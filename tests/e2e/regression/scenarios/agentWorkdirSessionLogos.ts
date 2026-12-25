@@ -115,6 +115,16 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
     await expect(list().getByTestId('agent-session-agent-icon')).toHaveCount(0)
   }
   const displayMode = () => page.evaluate(() => window.api.preference.get('agent.session.display_mode'))
+  // Project and Agent groupings start with every labelled group collapsed (ui.agent.session.expansion.* is
+  // null until toggled); the aria-expanded control is a direct child of the header row in both of them.
+  const expandGroup = async (name: string) => {
+    const label = list().getByRole('button', { name, exact: true })
+    await revealVirtualized(page, list().getByRole('listbox'), label)
+    await label.hover()
+    const toggle = label.locator('xpath=..').locator(':scope > [aria-expanded]')
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+    await expect(toggle, `${name}: the group must be expanded`).toHaveAttribute('aria-expanded', 'true')
+  }
 
   try {
     testInfo.annotations.push({
@@ -201,11 +211,7 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
       await expect(list().getByRole('listbox')).toBeVisible()
       await expect.poll(displayMode).toBe('workdir')
       // The directory header only exists in work-directory grouping; expand it so its rows render.
-      const projectHeader = list().getByRole('button', { name: projectName, exact: true })
-      await revealVirtualized(page, list().getByRole('listbox'), projectHeader)
-      await projectHeader.hover()
-      const expand = projectHeader.getByRole('button', { name: 'Expand', exact: true })
-      if (await expand.isVisible()) await expand.click()
+      await expandGroup(projectName)
 
       await expectRowLogo(sessionNames.cherryIpTask, CHERRY_IP_LOGO)
       await expectRowLogo(sessionNames.emojiTask, EMOJI_LOGO)
@@ -235,8 +241,9 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
       await selectConversationListOption(list(), 'Group by', en['agent.session.display.agent'])
       await expect.poll(displayMode).toBe('agent')
       // Agent grouping carries the logo on the group header, never on the rows.
+      await expandGroup(cherryIpAgentName)
+      await expandGroup(emojiAgentName)
       const cherryIpHeader = list().getByRole('button', { name: cherryIpAgentName, exact: true })
-      await revealVirtualized(page, list().getByRole('listbox'), cherryIpHeader)
       await expect(cherryIpHeader.locator(`[data-cherry-ip-outfit="${CHERRY_IP_LOGO.cherryIpOutfit}"]`)).toBeVisible()
       await expectNoRowLogo()
       await screenshot('MP-199 Agent grouping keeps logos on headers only')
@@ -249,6 +256,7 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
       // Switching back through the same menu restores the row logos without a reload.
       await selectConversationListOption(list(), 'Group by', en['agent.session.display.workdir'])
       await expect.poll(displayMode).toBe('workdir')
+      await expandGroup(projectName)
       await expectRowLogo(sessionNames.cherryIpTask, CHERRY_IP_LOGO)
       await expectRowLogo(sessionNames.emojiProject, EMOJI_LOGO)
     })

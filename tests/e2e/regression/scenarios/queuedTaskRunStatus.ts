@@ -235,12 +235,12 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     const queuedHubId = await createHub(queuedHubName)
     for (const { key, name, marker, hub } of taskSpecs) {
       const created = (await page.evaluate(
-        ({ agentId, name, prompt, reuseSessionId }) =>
+        ({ agentId, name, prompt, reuseSessionId, intervalMs }) =>
           window.api.ipcApi.request('ai.agent.task.create', {
             agentId,
             name,
             prompt,
-            trigger: { kind: 'interval', ms: DAY_MS },
+            trigger: { kind: 'interval', ms: intervalMs },
             workspace: { type: 'system' },
             timeoutMinutes: 10,
             reuseSession: true,
@@ -250,7 +250,8 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
           agentId,
           name,
           prompt: `Reply with one sentence that mentions ${marker} (MP-198 ${key}).`,
-          reuseSessionId: hub === 'running' ? runningHubId : queuedHubId
+          reuseSessionId: hub === 'running' ? runningHubId : queuedHubId,
+          intervalMs: DAY_MS
         }
       )) as IpcResult<ScheduledTaskEntity>
       expect(created.ok, `task "${name}" must bind its conversation`).toBe(true)

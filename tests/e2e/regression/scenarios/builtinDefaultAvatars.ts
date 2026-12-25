@@ -173,6 +173,9 @@ async function expectEmojiAvatar(row: Locator, emoji: string): Promise<void> {
  * legacy defaults. The legacy state is applied through the avatar IPC; the seed journal is then removed from
  * the run-owned SQLite file while the app is stopped, which reproduces a profile written by the previous
  * release, and the app is relaunched so the real seeder runs again.
+ *
+ * Agent avatars are read from the classic agent rail (`AgentResourceList`), which lists every agent; the
+ * default session-grouped side panel only shows agents that already own a session.
  */
 export async function builtinDefaultAvatars(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const screenshot = async (name: string) => {
@@ -183,15 +186,23 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
   const previousPreferences = await page.evaluate(async () => ({
     'assistant.icon_type': await window.api.preference.get('assistant.icon_type'),
     'agent.icon_type': await window.api.preference.get('agent.icon_type'),
-    'topic.tab.display_mode': await window.api.preference.get('topic.tab.display_mode')
+    'topic.tab.display_mode': await window.api.preference.get('topic.tab.display_mode'),
+    'agent.session.display_mode': await window.api.preference.get('agent.session.display_mode'),
+    'agent.session.position': await window.api.preference.get('agent.session.position')
   }))
   await page.evaluate(() =>
     window.api.preference.setMultiple({
       'assistant.icon_type': 'emoji',
       'agent.icon_type': 'emoji',
-      'topic.tab.display_mode': 'assistant'
+      'topic.tab.display_mode': 'assistant',
+      'agent.session.display_mode': 'agent',
+      'agent.session.position': 'right'
     })
   )
+  // `agent-entity-rail` mounts only in the classic layout with the list on the right; the shipped default
+  // position is 'left', which mounts the session-grouped side panel that never lists agents without sessions.
+  await page.reload()
+  await dismissOnboarding(page)
 
   const info = (await page.evaluate(() => window.api.ipcApi.request('app.get_info'))) as IpcResult<
     OutputFor<'app.get_info'>
