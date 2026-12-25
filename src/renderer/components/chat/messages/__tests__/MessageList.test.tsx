@@ -97,24 +97,24 @@ vi.mock('@renderer/services/ExportService', () => ({
   }
 }))
 
-vi.mock('@renderer/utils/style', () => ({
-  classNames: (value: unknown) => {
-    if (Array.isArray(value)) {
-      return value
-        .flatMap((item) => {
-          if (typeof item === 'string') return [item]
-          if (item && typeof item === 'object') {
-            return Object.entries(item as Record<string, boolean>)
-              .filter(([, enabled]) => enabled)
-              .map(([className]) => className)
-          }
-          return []
-        })
-        .join(' ')
-    }
-    return ''
-  }
-}))
+vi.mock('@renderer/utils/style', () => {
+  const classNames = (...values: unknown[]) =>
+    values
+      .flatMap((value) => {
+        if (typeof value === 'string' || typeof value === 'number') return [String(value)]
+        if (Array.isArray(value)) return [classNames(...value)]
+        if (value && typeof value === 'object') {
+          return Object.entries(value as Record<string, boolean>)
+            .filter(([, enabled]) => enabled)
+            .map(([className]) => className)
+        }
+        return []
+      })
+      .filter(Boolean)
+      .join(' ')
+
+  return { classNames, cn: classNames }
+})
 
 vi.mock('@renderer/utils/file', () => ({
   removeSpecialCharactersForFileName: (value: string) => value

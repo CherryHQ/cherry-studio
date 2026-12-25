@@ -67,6 +67,7 @@ export const BUILTIN_PLUGIN_TOOL_CATALOG: readonly BuiltinPluginToolEntry[] = [
   internal('workspace', 'session_rename', 'builtin.workspace', 'orchestration'),
   internal('workspace', 'session_create', 'builtin.workspace', 'orchestration'),
   internal('workspace', 'delegation_cancel', 'builtin.workspace', 'orchestration'),
+  internal('workspace', 'delegation_respond_approval', 'builtin.workspace', 'orchestration'),
   internal('workspace', 'agent_delegate', 'builtin.workspace', 'orchestration'),
   internal('workspace', 'session_deliveries', 'builtin.workspace', 'orchestration'),
   internal('workspace', 'session_send', 'builtin.workspace', 'orchestration'),
