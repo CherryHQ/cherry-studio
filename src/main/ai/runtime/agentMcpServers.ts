@@ -303,6 +303,7 @@ export function buildAgentMcpServers(
             sessionId: session.id,
             hostAppTools: exposure.hostAppTools,
             doctor: exposure.doctor,
+            redaction: exposure.redaction,
             allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.APP),
             resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.APP)
           }),

@@ -158,6 +158,10 @@ export function isKnownCherryMcpServer(serverId: string): boolean {
   return KNOWN_CHERRY_SERVER_ID_ALIASES.has(serverId)
 }
 
+export function requiresBuiltinToolApproval(server: string, name: string): boolean {
+  return server === CHERRY_MCP_SERVER.APP && name === 'redaction_update'
+}
+
 export function builtinToolLabelKey(name: string): string {
   return `agent.tools.builtin.${name}.label`
 }

@@ -133,8 +133,8 @@ while retaining CLI installations and per-Agent skill choices.
   the thread is unloaded. Otherwise the desktop starts a separate server to prevent
   reuse of a previous browser credential.
   OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
-  so browser-enabled OpenCode chats still require isolation. Copilot, Goose, Kimi,
-  MiniMax and Qwen accept separate HTTP MCP servers per session. Each browser
+  so OpenCode chats with browser or redaction leases require isolation. Copilot, Goose, Kimi,
+  MiniMax and Qwen accept separate HTTP MCP servers per session. Each session MCP
   lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
   automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
   preset declares this capability in `processSharing`. Unmarked presets, Claude
@@ -202,6 +202,14 @@ while retaining CLI installations and per-Agent skill choices.
   before running code or resetting the REPL. A manual call waits for a separate
   Cherry response. Ending the turn cancels the wait. The bundled Pi ACP bridge receives the MCP descriptor.
   Registering that descriptor with Pi on session creation and resume remains pending for `pi-acp@0.0.34`.
+- An interactive ACP session can receive a separate `cherry_redaction` lease even
+  when browser control is disabled. It exposes the enabled subset of `redaction_status`,
+  `redaction_overview` and `redaction_update` from the built-in App component.
+  [Cherry approval](./tool-approval.md#mcp-approval-contract) is required for each update.
+  The lease uses HTTP or the existing stdio adapter. Headless, channel-linked and
+  sealed sessions and presets that reject session MCP servers omit it. An ACP
+  adapter must register the supplied server to use these tools. The native Codex,
+  Cursor and Local Claude connections still receive only the browser lease.
 
 When the active connection binds a native steer, the session scheduler saves the input
 against that connection's context before submitting it. Explicit refusal permits the
