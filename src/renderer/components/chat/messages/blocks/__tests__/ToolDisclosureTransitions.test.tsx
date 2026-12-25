@@ -449,6 +449,31 @@ it('separates settled same-type sub-folds across commentary paragraphs while fol
   expect(screen.getByText('a.ts', { selector: 'span' })).toBeVisible()
 })
 
+it('collapses settled commentary into a single-line disclosure inside the completed process group', async () => {
+  const parts = [
+    {
+      type: 'text',
+      text: '### Inspecting the workflow\nReading the branch and pending stack state before changing anything.',
+      providerMetadata: { cherry: { phase: 'commentary' } }
+    },
+    read
+  ] as CherryMessagePart[]
+
+  render(tree(parts, { live: false, keepIntermediateAssistantText: false }))
+  fireEvent.click(screen.getByTestId('completed-process-trigger'))
+
+  const trigger = await screen.findByTestId('commentary-trigger')
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(trigger).toHaveTextContent('Inspecting the workflow')
+  expect(screen.queryByText('Reading the branch and pending stack state before changing anything.')).toBeNull()
+
+  fireEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByTestId('commentary-content')).toHaveTextContent(
+    'Reading the branch and pending stack state before changing anything.'
+  )
+})
+
 it('defers addressed shell IPC while live group is collapsed and folds adjacent same-program Bash on expand', async () => {
   const parts = [
     { ...shell, toolCallId: 'g1', preliminary: false, input: { command: 'git status' }, output: 'clean' },
