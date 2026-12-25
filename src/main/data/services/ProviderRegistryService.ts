@@ -1493,16 +1493,40 @@ class ProviderRegistryService {
     getDataService('ProviderService').assertAvailable(providerId)
     const context = this.getEffectiveProviderContext(providerId)
     const { providerModel, presetModel, registryOverride } = this.resolveModel(context, modelId)
+    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
     const support = providerModel
       ? providerModel.imageGeneration
-      : (registryOverride?.imageGeneration ?? presetModel?.imageGeneration)
-    const preset = this.resolveProviderPreset(context.id, context.presetProviderId)
+      : (registryOverride?.imageGeneration ??
+        // A fully custom provider (no preset) has no provider override of its own; its
+        // models.json entry carries the parameter form but not the vendor transport.
+        (preset ? undefined : this.findRegistryImageGeneration(modelId)) ??
+        presetModel?.imageGeneration)
     return projectImageGenerationSupport(
       support ?? null,
       context.endpointConfigs ??
         (preset ? buildPersistedEndpointConfigs(preset.endpointConfigs) : undefined) ??
         undefined
     )
+  }
+
+  /**
+   * Borrow the `imageGeneration` block (vendor transport included) from any registry
+   * provider override that declares this model with a `vendorTransport`. Used only for
+   * custom providers, which have no registry preset to resolve an override from — without
+   * it their image models never receive a `modelDescriptor` and the job transport fails.
+   */
+  private findRegistryImageGeneration(modelId: string): ImageGenerationSupport | null {
+    const loader = this.getModelLoader()
+    for (const provider of loader.loadProviders()) {
+      const imageGeneration = loader.findOverride(provider.id, modelId)?.imageGeneration
+      if (
+        imageGeneration?.modes &&
+        Object.values(imageGeneration.modes).some((mode) => mode?.vendorTransport?.endpoint)
+      ) {
+        return imageGeneration
+      }
+    }
+    return null
   }
 }
 

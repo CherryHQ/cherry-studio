@@ -1055,6 +1055,45 @@ describe('ProviderRegistryService', () => {
       expect(providerRegistryService.getImageGenerationSupport('custom-openai-image', 'image-model')).toEqual(block)
     })
 
+    it('getImageGenerationSupport borrows the vendor transport from a registry override for a custom provider', async () => {
+      const borrowed = {
+        modes: {
+          generate: {
+            supports: { size: { type: 'enum' as const, options: ['1024x1024'], render: 'chips' as const } },
+            vendorTransport: { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
+          }
+        }
+      }
+      mockReadModels.mockReturnValue({
+        version: '1.0',
+        models: [
+          {
+            id: 'qwen-image-test',
+            name: 'Qwen Image Test',
+            imageGeneration: { modes: { generate: { supports: {} } } }
+          }
+        ]
+      })
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [{ providerId: 'dashscope', modelId: 'qwen-image-test', imageGeneration: borrowed }]
+      })
+      mockReadProviders.mockReturnValue({
+        version: '1.0',
+        providers: [{ id: 'dashscope', name: 'DashScope', defaultChatEndpoint: null, metadata: {} }]
+      } as ReturnType<typeof readProviderRegistry>)
+      await dbh.db.insert(userProviderTable).values({
+        providerId: 'custom-dashscope-image',
+        presetProviderId: null,
+        name: 'Custom DashScope Image',
+        orderKey: generateOrderKeyBetween(null, null)
+      })
+
+      expect(providerRegistryService.getImageGenerationSupport('custom-dashscope-image', 'qwen-image-test')).toEqual(
+        borrowed
+      )
+    })
+
     it('projects official animation capabilities through the Desktop endpoint adapter', () => {
       vi.stubEnv('CHERRY_EDITION', 'global')
       mockReadModels.mockReturnValue(
@@ -1453,7 +1492,7 @@ describe('ProviderRegistryService', () => {
       expect(zImage?.modes.generate?.supports?.seed).toEqual({ type: 'text' })
     })
 
-    it('falls back to creator metadata without vendorTransport when a manually added qwen-image-plus provider has no catalog override', async () => {
+    it('borrows the DashScope vendor transport when a manually added qwen-image-plus provider has no catalog override', async () => {
       loadRealCatalog()
       await dbh.db
         .insert(userProviderTable)
@@ -1461,7 +1500,10 @@ describe('ProviderRegistryService', () => {
 
       const customSupport = providerRegistryService.getImageGenerationSupport('custom-dashscope', 'qwen-image-plus')
 
-      expect(customSupport?.modes.generate?.vendorTransport).toBeUndefined()
+      expect(customSupport?.modes.generate?.vendorTransport).toEqual({
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      })
       expect(customSupport?.modes.generate?.supports?.size).toEqual({ type: 'text' })
       expect(customSupport?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
     })
