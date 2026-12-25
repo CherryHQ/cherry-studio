@@ -78,13 +78,11 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
 import { settleToolCallView, type ToolCallView } from '../tools/model/toolCallView'
 import { canRenderToolCall, resolveToolRoute } from '../tools/registry/resolveToolRoute'
-import { SessionResultCards } from '../tools/SessionResultCards'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
@@ -1525,9 +1523,6 @@ function ProcessHistory({
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
-  const shortcuts = !running
-    ? toolItems.map((item) => item.view).filter((view) => isCherrySessionToolResponse(view))
-    : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
   const latestEntry =
@@ -1550,7 +1545,7 @@ function ProcessHistory({
       syncReasoning={!running && reasoningOnly ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
-      collapsedContent={running ? livePreview : shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
+      collapsedContent={running ? livePreview : null}
       digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
@@ -1854,16 +1849,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
-  // Minimal mode hides process tool rows, so session jump cards remain at the tail there only.
-  const sessionToolResponses = useMemo(
-    () =>
-      hideProcessDetails && !isActiveTurnProcessing
-        ? buildToolRenderItems(partEntries, message.id, true)
-            .map((item) => item.view)
-            .filter((view) => isCherrySessionToolResponse(view))
-        : [],
-    [hideProcessDetails, isActiveTurnProcessing, message.id, partEntries]
-  )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(
     (preview: ReadOnlyComposerFileTokenPreview, token: ChatTokenView) => {
@@ -2066,11 +2051,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   ) : null
 
   const empty =
-    !liveLayout?.visible &&
-    !hasVisibleNonArtifactEntry &&
-    !canRenderReportArtifacts &&
-    !subagentEntries.length &&
-    !(hideProcessDetails && sessionToolResponses.length > 0)
+    !liveLayout?.visible && !hasVisibleNonArtifactEntry && !canRenderReportArtifacts && !subagentEntries.length
   const pendingIds = useMemo(
     () =>
       !empty || !isActiveTurnProcessing
@@ -2127,11 +2108,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       {activeRetry && !hasActiveProcessGroup && (
         <AnimatedBlockWrapper key={`retry-status-${message.id}`} enableAnimation={false} animation="fade">
           <RetryStatusBlock data={activeRetry} />
-        </AnimatedBlockWrapper>
-      )}
-      {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
-        <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
-          <SessionResultCards toolCalls={sessionToolResponses} />
         </AnimatedBlockWrapper>
       )}
       {message.role === 'assistant' && message.status !== 'pending' && (
@@ -2276,15 +2252,7 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
       phase={completed ? 'completed' : 'active'}
       syncReasoning={completed && reasoningOnly ? !options.thoughtAutoCollapse : undefined}
       waitingForInput={!completed && last && options.waitingForInput}
-      collapsedContent={
-        completed ? (
-          section.shortcuts ? (
-            <SessionResultCards toolCalls={collect(section.shortcuts)} />
-          ) : null
-        ) : !retry && section.lastRun ? (
-          renderHistory(section.lastRun)
-        ) : null
-      }
+      collapsedContent={completed ? null : !retry && section.lastRun ? renderHistory(section.lastRun) : null}
       outcome={section.hasError ? 'error' : 'success'}
       defaultExpanded={
         (reasoningOnly && !options.thoughtAutoCollapse) ||
