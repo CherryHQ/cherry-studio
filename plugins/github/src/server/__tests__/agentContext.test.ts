@@ -73,7 +73,8 @@ describe('createGitHubAgentContextProvider', () => {
     pending.resolve(status())
     const second = await vi.waitFor(async () => {
       const item = await provider({ workspacePath: '/repo' }, callCtx)
-      expect(item?.id).toBe('github.pr')
+      if (!item) throw new Error('Expected cached PR context')
+      expect(item.id).toBe('github.pr')
       return item
     })
     expect(second.content).toContain('#7 "Support gh CLI"')
@@ -97,7 +98,8 @@ describe('createGitHubAgentContextProvider', () => {
     first.resolve(status())
     const initial = await vi.waitFor(async () => {
       const item = await provider({ workspacePath: '/repo' }, callCtx)
-      expect(item?.id).toBe('github.pr')
+      if (!item) throw new Error('Expected cached PR context')
+      expect(item.id).toBe('github.pr')
       return item
     })
 
@@ -109,7 +111,8 @@ describe('createGitHubAgentContextProvider', () => {
     second.resolve(status({ pr: { ...status().pr!, number: 8, title: 'Fresh PR' } }))
     const refreshed = await vi.waitFor(async () => {
       const item = await provider({ workspacePath: '/repo' }, callCtx)
-      expect(item?.content).toContain('#8 "Fresh PR"')
+      if (!item) throw new Error('Expected refreshed PR context')
+      expect(item.content).toContain('#8 "Fresh PR"')
       return item
     })
     expect(refreshed.content).toContain('#8 "Fresh PR"')
