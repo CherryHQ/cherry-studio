@@ -3227,6 +3227,8 @@
   "local_agents.auth_zcode_zai_browser_hint": "Im Browser über Z.AI OAuth anmelden (erfordert internationalen Z.AI-Zugriff).",
   "local_agents.auth_zcode_zai_setup": "Z.AI Coding Plan (Terminal)",
   "local_agents.auth_zcode_zai_setup_hint": "Speichern Sie einen Z.AI-Coding-Plan-API-Schlüssel im Terminal über zcode-acp setup.",
+  "local_agents.auto_update": "CLIs automatisch aktualisieren",
+  "local_agents.auto_update_hint": "Aktualisiert aktivierte CLIs mit In-App-Upgrade-Unterstützung automatisch. Laufende Unterhaltungen werden nicht unterbrochen.",
   "local_agents.badge": "Lokal",
   "local_agents.beta_badge": "Beta",
   "local_agents.beta_tooltip": "Agenten befinden sich derzeit in der Beta-Phase. Funktionen und CLI-Kompatibilität werden laufend verbessert.",

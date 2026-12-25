@@ -2417,12 +2417,19 @@ export class AgentSessionRuntimeService extends BaseService {
     return barrier.promise
   }
 
-  /** Close owned entries only after every matching session is free of turns and background work. */
+  /** Close owned primary and secondary entries only after every matching session is free of turns and background work. */
   async closeIdleSessions(sessionIds: readonly string[]): Promise<boolean> {
     const targets = new Set(sessionIds)
-    const entries = [...this.entries.values()].filter((entry) => targets.has(entry.sessionId))
-    if (entries.some((entry) => this.getSessionBusyState(entry.sessionId, { scope: 'runtime' }).busy)) return false
-    await Promise.all(entries.map((entry) => this.closeSession(entry.sessionId)))
+    const entries = [...this.allEntries()].filter((entry) => targets.has(entry.sessionId))
+    if (entries.some((entry) => this.getSessionBusyState(entry.sessionId, { scope: 'archive' }).busy)) return false
+    const secondaryEntries = entries.filter(
+      (entry) => !!entry.secondaryContextId && this.secondaryRoots.get(entry.secondaryContextId) === entry
+    )
+    const primarySessionIds = new Set(
+      entries.filter((entry) => !secondaryEntries.includes(entry)).map((entry) => entry.sessionId)
+    )
+    await Promise.all([...primarySessionIds].map((sessionId) => this.closeSession(sessionId)))
+    await Promise.all(secondaryEntries.map((entry) => this.closeSecondary(entry)))
     return true
   }
 
@@ -2573,6 +2580,23 @@ export class AgentSessionRuntimeService extends BaseService {
     if (this.recovery || this.replyRecoveries.size) return true
     for (const entry of this.allEntries()) if (this.entryCanWrite(entry)) return true
     return false
+  }
+
+  /** Session IDs currently tracked in memory across active entries, forks, edits, approvals, and queues. */
+  listTrackedSessionIds(): string[] {
+    const sessionIds = new Set<string>()
+    for (const entry of this.allEntries()) sessionIds.add(entry.sessionId)
+    for (const sessionId of this.closingSessions.keys()) sessionIds.add(sessionId)
+    for (const sessionId of this.failedClosures.keys()) sessionIds.add(sessionId)
+    for (const sessionId of this.workspaceChanges) sessionIds.add(sessionId)
+    for (const sessionId of this.forks.edits.keys()) sessionIds.add(sessionId)
+    for (const operation of this.forks.pending.values()) sessionIds.add(operation.sourceSessionId)
+    for (const sessionId of this.inFlightSessionWrites.values()) sessionIds.add(sessionId)
+    for (const sessionId of toolApprovalRegistry.listSessionIds()) sessionIds.add(sessionId)
+    for (const sessionId of application.get('ComposerFollowupQueueService').listQueuedAgentSessionIds()) {
+      sessionIds.add(sessionId)
+    }
+    return [...sessionIds]
   }
 
   /** Connections without confirmed teardown still own their runtime transcripts. */

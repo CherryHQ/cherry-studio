@@ -3227,6 +3227,8 @@
   "local_agents.auth_zcode_zai_browser_hint": "ลงชื่อเข้าใช้ผ่าน Z.AI OAuth ในเบราว์เซอร์ (ต้องเข้าถึง Z.AI เวอร์ชันสากลได้)",
   "local_agents.auth_zcode_zai_setup": "Z.AI Coding Plan (เทอร์มินัล)",
   "local_agents.auth_zcode_zai_setup_hint": "บันทึก API Key ของ Z.AI Coding Plan ในเทอร์มินัลผ่าน zcode-acp setup",
+  "local_agents.auto_update": "อัปเดต CLI อัตโนมัติ",
+  "local_agents.auto_update_hint": "อัปเดต CLI ที่เปิดใช้งานและรองรับการอัปเกรดในแอปโดยอัตโนมัติ โดยไม่ขัดจังหวะการสนทนาที่กำลังดำเนินอยู่",
   "local_agents.badge": "ในเครื่อง",
   "local_agents.beta_badge": "Beta",
   "local_agents.beta_tooltip": "เอเจนต์อยู่ในช่วง Beta โดยกำลังปรับปรุงความสามารถและความเข้ากันได้กับ CLI อย่างต่อเนื่อง",

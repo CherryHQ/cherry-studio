@@ -20,6 +20,7 @@ import type * as SessionMessageModule from '@data/services/AgentSessionMessageSe
 import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
+import { getAgentSessionRuntimeTurns } from '@main/ai/agentSession/agentSessionRuntimeState'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -1106,16 +1107,18 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks a secondary root for archive while idle teardown selects the primary entry', async () => {
+    it('closes idle primary and secondary entries only after checking archive busy state', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const secondary = getEntry(service)
       secondary.secondaryContextId = 'secondary-context'
-      secondary.connection = { close: vi.fn(), events: [] }
+      const secondaryClose = vi.fn()
+      secondary.connection = { close: secondaryClose, events: [] }
       service['entries'].delete('session-1')
       service.beginTurn(baseTurnInput)
       const primary = getEntry(service)
-      primary.connection = { close: vi.fn(), events: [] }
+      const primaryClose = vi.fn()
+      primary.connection = { close: primaryClose, events: [] }
       service.markTurnTerminal('session-1', 'success')
       service['secondaryRoots'].set(secondary.secondaryContextId, secondary)
       try {
@@ -1126,18 +1129,17 @@ describe('AgentSessionRuntimeService', () => {
           busy: true,
           reason: 'foreground_busy'
         })
-        const closeSession = vi.spyOn(service, 'closeSession').mockResolvedValue(undefined)
-        try {
-          await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(true)
-          expect(closeSession).toHaveBeenCalledExactlyOnceWith('session-1')
-          service['entries'].delete('session-1')
-          closeSession.mockClear()
-          await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
-          expect(closeSession).not.toHaveBeenCalled()
-        } finally {
-          service['entries'].set('session-1', primary)
-          closeSession.mockRestore()
-        }
+        await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(false)
+        expect(primaryClose).not.toHaveBeenCalled()
+        expect(secondaryClose).not.toHaveBeenCalled()
+
+        const secondaryTurn = getAgentSessionRuntimeTurns(secondary.runtimeState)[0] as { turnId: string }
+        service.markTurnTerminal('session-1', 'success', secondaryTurn.turnId)
+        await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
+        expect(primaryClose).toHaveBeenCalledTimes(1)
+        expect(secondaryClose).toHaveBeenCalledTimes(1)
+        expect(service['secondaryRoots'].size).toBe(0)
+        expect(service['entries'].has('session-1')).toBe(false)
       } finally {
         await service.closeSession('session-1')
       }
