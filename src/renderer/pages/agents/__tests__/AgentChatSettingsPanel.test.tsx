@@ -19,6 +19,8 @@ import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
 
+vi.unmock('@cherrystudio/ui')
+
 const partsByMessageIdMock = vi.hoisted(() => ({
   value: {} as Record<string, unknown[]>
 }))
