@@ -406,6 +406,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,

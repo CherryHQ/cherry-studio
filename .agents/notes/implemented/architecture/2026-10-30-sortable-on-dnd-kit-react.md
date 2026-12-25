@@ -14,7 +14,7 @@ The Chromium 151 probe ran the same gestures against `@dnd-kit/react` 0.5.1 with
 
 ## Decision
 
-`Sortable` and `ReorderableList` run on `@dnd-kit/react`, with `@dnd-kit/react`, `dom`, `abstract`, `collision`, and `helpers` pinned to exactly 0.5.1. `ReorderableList` keeps its props and gains `isItemDragDisabled`, which refuses to drag a row while it keeps accepting drops, and takes that row out of the tab order. Selection Assistant moved here too, and the single-library change it belonged to is recorded in [Keep dnd-kit as the only drag-and-drop library](../simplification/2026-10-30-single-drag-and-drop-library.md).
+`Sortable` and `ReorderableList` run on `@dnd-kit/react`, with `@dnd-kit/react`, `dom`, `abstract`, `collision`, and `helpers` pinned to exactly 0.5.1. `ReorderableList` keeps its props and gains `isItemDragDisabled`, which refuses to drag a row while it keeps accepting drops, and takes that row out of the tab order. Selection Assistant moved here too, and the single-library change it belonged to is recorded in [Keep dnd-kit as the only drag-and-drop library](../../archived/simplification/2026-10-30-single-drag-and-drop-library.md).
 
 | Earlier `Sortable` surface | Shipped surface |
 | --- | --- |

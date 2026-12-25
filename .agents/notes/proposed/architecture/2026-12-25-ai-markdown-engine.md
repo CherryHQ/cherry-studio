@@ -35,7 +35,7 @@ The adapter owns one incremental session per document/message identity. It recei
 
 Completed blocks retain identity and source ranges across appends. Their keys come from stable block position/identity rather than an index that changes when earlier blocks split. The engine's `remend` repair applies only to the unfinished tail. Do not use a repaired full-source string as a cache key, and do not keep module-global parser caches shared by messages.
 
-On completion, the adapter finalizes the last block through the normal full-parse path and verifies the streaming result against a static render in tests. The existing streaming pacing and completion behavior owned by [the streamed-text contract](../../implemented/feature/2026-12-14-streamed-text.md) stays unchanged.
+On completion, the adapter finalizes the last block through the normal full-parse path and verifies the streaming result against a static render in tests. The existing streaming pacing and completion behavior owned by [the streamed-text contract](../../archived/feature/2026-12-14-streamed-text.md) stays unchanged.
 
 ### 3. Preserve plugin, component and security parity
 
@@ -49,7 +49,7 @@ The engine's verified prefix-freeze boundary requires a confirmed blank line out
 
 ### 5. Deliver in a Spec stack and remove the old layers only after parity
 
-The first implementation layer wires the adapter and dual-path parity tests behind a feature boundary. The next layer migrates streaming Markdown consumers (Chat, Agent, reasoning, translation, plans and tool output) and records production-preview measurements. Only after parity and the benchmark are accepted does a cleanup layer remove `patches/streamdown@2.8.3.patch`, `parseLatexMarkdownBlocks.ts`, the `StreamingBlock` table/plain-suffix heuristics, the tail context in `useMarkdownStreaming.ts` and unused Streamdown packages. The existing [streaming-markdown-blocks note](../../implemented/bug-fix/2026-12-20-streaming-markdown-blocks.md) and [streamed-text note](../../implemented/feature/2026-12-14-streamed-text.md) remain active and cross-linked until the replacement is verified.
+The first implementation layer wires the adapter and dual-path parity tests behind a feature boundary. The next layer migrates streaming Markdown consumers (Chat, Agent, reasoning, translation, plans and tool output) and records production-preview measurements. Only after parity and the benchmark are accepted does a cleanup layer remove `patches/streamdown@2.8.3.patch`, `parseLatexMarkdownBlocks.ts`, the `StreamingBlock` table/plain-suffix heuristics, the tail context in `useMarkdownStreaming.ts` and unused Streamdown packages. The existing [streaming-markdown-blocks note](../../archived/bug-fix/2026-12-20-streaming-markdown-blocks.md) and [streamed-text note](../../archived/feature/2026-12-14-streamed-text.md) remain active and cross-linked until the replacement is verified.
 
 ### 6. Account for dependencies, bundle and measurement
 

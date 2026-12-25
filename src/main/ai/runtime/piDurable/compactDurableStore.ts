@@ -28,6 +28,11 @@ function checkpoint(value: unknown) {
   return DurableForkCheckpointSchema.safeParse(anchor.success ? anchor.data.checkpoint : value).data
 }
 
+/**
+ * @quirk pi-durable-schema-v2-compaction-patch: Rebuilds settled SQLite stores via local patch behind table/column fingerprint
+ * @why @earendil-works/pi-durable lacks a native prune API and in-place truncation risks shared fork/child history
+ * @revisit Upstream @earendil-works/pi-durable ships a native store prune/compaction API
+ */
 function retentionRequest(storeId: string, snapshot: DurableStoreRetentionSnapshot): SqliteStoreRetentionRequest {
   return {
     contexts: snapshot.contexts.map((claim) => {

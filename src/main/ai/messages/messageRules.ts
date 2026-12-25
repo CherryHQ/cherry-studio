@@ -255,6 +255,11 @@ function hasEncryptedWebSearchResult(output: unknown): boolean {
   })
 }
 
+/**
+ * @quirk anthropic-encrypted-web-search-replay: Omit completed provider-executed webSearch parts containing encrypted web_search_result blocks during outbound shaping
+ * @why Anthropic rejects replayed opaque encrypted web-search payloads with HTTP 400 after prior conversation history edits
+ * @revisit Remove if Anthropic stops rejecting stale encrypted web_search_result payloads or exposes validity metadata
+ */
 function isEncryptedProviderWebSearch(part: UIMessage['parts'][number]): boolean {
   if (!isToolUIPart(part) || part.providerExecuted !== true || part.state !== 'output-available') return false
   const toolName = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)

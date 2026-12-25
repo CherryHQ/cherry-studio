@@ -274,6 +274,11 @@ const backslashMath = (block: boolean) => {
   })
 }
 
+/**
+ * @quirk tiptap-markdown-backslash-math: Add dedicated \[...\] and \(...\) tokenizers paired with patches/@tiptap__markdown@3.26.1.patch
+ * @why @tiptap/markdown (marked) math tokenizers only recognize $$/$ delimiters and dropped backslash formulas migrated from 1.x markdown-it
+ * @revisit Drop custom tokenizers/patch only if @tiptap/markdown natively tokenizes and round-trips backslash math delimiters
+ */
 export const EnhancedMath = Extension.create<EnhancedMathOptions>({
   name: 'enhancedMath',
 
