@@ -19,6 +19,7 @@ import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitiv
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { TabIdContext } from '@renderer/hooks/tab'
@@ -5964,6 +5965,55 @@ describe('AgentComposer', () => {
       const reopened = renderComposer()
       expect(mocks.surfaceProps?.text).toBe('draft B final')
       reopened.unmount()
+    }
+  )
+
+  it.each(['close', 'switch-agent', 'edit'] as const)(
+    'keeps a newer shared draft when a hidden tab resumes before %s',
+    async (action) => {
+      mocks.useRealToolState = true
+      const draftCacheKey = 'agent.composer_draft.session_session-1'
+      const drafts = new Map<string, unknown>()
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      const composer = (mode: 'visible' | 'hidden', agentId = 'agent-1') => (
+        <KeepAliveActivity mode={mode}>
+          <AgentComposer
+            agentId={agentId}
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        </KeepAliveActivity>
+      )
+
+      const work = render(composer('visible'))
+      const workSurface = mocks.surfaceProps
+      act(() => workSurface?.onTextChange('draft A'))
+      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+      work.rerender(composer('hidden'))
+
+      const scheduled = render(composer('visible'))
+      act(() => mocks.surfaceProps?.onTextChange('draft B'))
+      await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+      scheduled.rerender(composer('hidden'))
+
+      work.rerender(composer('visible'))
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      if (action === 'switch-agent') {
+        work.rerender(composer('visible', 'agent-2'))
+        expect(mocks.surfaceProps?.text).toBe('draft B')
+      }
+      if (action === 'edit') {
+        act(() => mocks.surfaceProps?.onTextChange('draft C'))
+        await waitFor(() => expect(drafts.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
+      }
+      work.unmount()
+      expect(drafts.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
+      scheduled.unmount()
     }
   )
 
