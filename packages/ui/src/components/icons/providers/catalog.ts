@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Generated at: 2026-12-25T08:26:24.842Z
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -159,7 +159,7 @@ import { SkyworkIcon } from './skywork'
 import { SmitheryIcon } from './smithery'
 import { SophnetIcon } from './sophnet'
 import { StabilityIcon } from './stability'
-import { SteadyRouterIcon } from './steadyrouter'
+import { SteadyrouterIcon } from './steadyrouter/steadyrouter'
 import { StepIcon } from './step'
 import { StreamlakeIcon } from './streamlake'
 import { SunoIcon } from './suno'
@@ -341,7 +341,7 @@ export const PROVIDER_ICON_CATALOG = {
   smithery: SmitheryIcon,
   sophnet: SophnetIcon,
   stability: StabilityIcon,
-  steadyrouter: SteadyRouterIcon,
+  steadyrouter: SteadyrouterIcon,
   step: StepIcon,
   streamlake: StreamlakeIcon,
   suno: SunoIcon,

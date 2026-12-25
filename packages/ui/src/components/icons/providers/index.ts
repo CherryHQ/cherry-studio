@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 179
+ * Generated at: 2026-12-25T08:26:24.725Z
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -156,7 +156,7 @@ export { SkyworkIcon as Skywork } from './skywork'
 export { SmitheryIcon as Smithery } from './smithery'
 export { SophnetIcon as Sophnet } from './sophnet'
 export { StabilityIcon as Stability } from './stability'
-export { SteadyRouterIcon as SteadyRouter } from './steadyrouter'
+export { SteadyrouterIcon as Steadyrouter } from './steadyrouter/steadyrouter'
 export { StepIcon as Step } from './step'
 export { StreamlakeIcon as Streamlake } from './streamlake'
 export { SunoIcon as Suno } from './suno'
