@@ -66,10 +66,15 @@ export async function isPathWithinAllowedRoots(options: PathContainmentOptions):
   ]
   if (roots.some((root) => isSameOrInside(canonicalTarget, root))) return true
 
-  const allowedFiles = await Promise.all((options.allowedFiles ?? []).map(canonicalAllowedFile))
-  return allowedFiles.some(
-    (file) => file !== undefined && isSameOrInside(canonicalTarget, file) && isSameOrInside(file, canonicalTarget)
+  // Attachments inside a configured root are governed by that root; skipping their
+  // exact-file allowance keeps a swapped parent symlink from escaping containment.
+  const lexicalRoots = [...options.requiredRoots, ...(options.optionalRoots ?? [])].map((root) => path.resolve(root))
+  const allowedFiles = await Promise.all(
+    (options.allowedFiles ?? [])
+      .filter((candidate) => !lexicalRoots.some((root) => isSameOrInside(path.resolve(candidate), root)))
+      .map(canonicalAllowedFile)
   )
+  return allowedFiles.some((file) => file !== undefined && file === canonicalTarget)
 }
 
 async function canonicalAllowedFile(candidate: string): Promise<string | undefined> {
