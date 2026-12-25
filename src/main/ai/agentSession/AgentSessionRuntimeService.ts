@@ -578,7 +578,9 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
-    const state = this.evaluateSessionBusyState(sessionId, { scope: 'idle', ownEdit })
+    const state = ownEdit
+      ? this.evaluateSessionBusyState(sessionId, { scope: 'idle', ownEdit: true })
+      : this.getSessionBusyState(sessionId, { scope: 'idle' })
     if (state.busy) throw new AgentSessionEditError(state.reason === 'close_failed' ? 'close_failed' : 'busy')
   }
 
@@ -2440,14 +2442,14 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private publishSessionReadiness(sessionId: string): void {
-    const state = this.evaluateSessionBusyState(sessionId, { scope: 'idle' })
-    const signature = state.busy ? state.reason : 'idle'
-    if (this.lastPublishedReadiness.get(sessionId) === signature) return
-    this.lastPublishedReadiness.set(sessionId, signature)
     try {
+      const state = this.evaluateSessionBusyState(sessionId, { scope: 'idle' })
+      const signature = state.busy ? state.reason : 'idle'
+      if (this.lastPublishedReadiness.get(sessionId) === signature) return
       application.get('CacheService').setShared(AGENT_SESSION_READINESS_CACHE_KEY(sessionId), state)
+      this.lastPublishedReadiness.set(sessionId, signature)
     } catch (error) {
-      // Cache broadcast failures must not interrupt session lifecycle transitions.
+      // Readiness projection failures must not interrupt session lifecycle transitions.
       logger.warn('Failed to publish agent session readiness state', error as Error, { sessionId })
     }
   }
