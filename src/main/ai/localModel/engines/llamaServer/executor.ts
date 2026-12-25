@@ -31,6 +31,7 @@ import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer extends LlmLoadPlan {
+  pid?: number
   gpuLayers?: number
   pending: number[]
   executable: string
@@ -249,6 +250,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     throw new Error('Local multimodal runtime exited before initialization completed')
   }
   resident = {
+    pid: child.pid,
     backend,
     slots,
     gpuLayers,
@@ -491,7 +493,8 @@ export default nativeSession<LlamaServerGenerationRequest>(
       effectiveContextSize: server.effectiveContextSize,
       backend: server.backend,
       slots: server.slots,
-      gpuLayers: server.gpuLayers
+      gpuLayers: server.gpuLayers,
+      ...(server.pid !== undefined && { pids: [server.pid] })
     }
   },
   generateMultimodal,

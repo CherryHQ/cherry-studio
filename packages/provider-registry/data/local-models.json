@@ -1,6 +1,7 @@
 {
   "engineModels": [
     {
+      "adaptedBy": "Cherry Studio",
       "contextWindow": 32768,
       "engine": "ryzen-hybrid-bridge",
       "files": [
@@ -47,6 +48,7 @@
       "vendor": "Qwen"
     },
     {
+      "adaptedBy": "Cherry Studio",
       "contextWindow": 32768,
       "engine": "ryzen-hybrid-bridge",
       "files": [
@@ -2322,5 +2324,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "430c5a9d69a58824"
+  "version": "f15ac8fcaf0346eb"
 }

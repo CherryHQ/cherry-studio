@@ -15,6 +15,7 @@ import type { PreferenceSchemas } from './preferenceSchemas'
 
 export type { AgentSessionShowConfig, AgentSessionShowField, ConversationListSort } from '../types/conversationList'
 export type LocalChatModelSettings = Partial<Record<LocalModelBundleId, LocalChatSettings>>
+export type LocalModelDownloadSource = 'auto' | 'huggingface' | 'hf-mirror' | 'modelscope'
 
 /** DB-backed preferences only (stored in SQLite) */
 export type PreferenceDefaultScopeType = PreferenceSchemas['default']
