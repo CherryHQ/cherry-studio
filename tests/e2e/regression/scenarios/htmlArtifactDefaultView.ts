@@ -179,8 +179,15 @@ export async function htmlArtifactDefaultView(app: RegressionApp, page: Page, te
     }, edge)
     await expect(artifact(id)).toBeVisible()
   }
+  // The toolbar opens on hover or on a keyboard-focused control inside it (`group-has-[:focus-visible]`,
+  // HtmlArtifactView.tsx). CI ignored the synthetic pointer move for the host :hover chain (run 51713603900).
   const revealControls = async (id: string) => {
-    await surface(id).hover()
+    const probe = controls(id).locator('button:enabled').first()
+    // Script focus only counts as keyboard focus after a key press reached the host document, and mouse focus
+    // clears that again, so press before every reveal (the path MP-41's clickControl takes).
+    await page.keyboard.press('Shift')
+    await probe.focus()
+    await expect(probe).toBeFocused()
     await expect(controls(id)).toHaveCSS('pointer-events', 'auto')
   }
   const openTopic = async () => {

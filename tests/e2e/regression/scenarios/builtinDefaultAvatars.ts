@@ -378,7 +378,7 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
       (id) => window.api.dataApi.request({ id: 'mp200-restore', method: 'POST', path: `/assistants/${id}/restore` }),
       chat.id
     )
-    expect(restored.status).toBe(200)
+    expect(restored.status).toBe(201)
     chatArchived = false
     await setAssistantAvatar(page, chat.id, { kind: 'preset', preset: DEFAULT_CHERRY_IP_OUTFIT })
     await setAgentAvatar(page, assistantAgent.id, { kind: 'preset', preset: DEFAULT_CHERRY_IP_OUTFIT })
@@ -400,7 +400,7 @@ export async function builtinDefaultAvatars(app: RegressionApp, page: Page, test
             }),
           chat.id
         )
-        if (restored.status !== 200) failures.push(`restore default chat assistant: ${restored.status}`)
+        if (restored.status !== 201) failures.push(`restore default chat assistant: ${restored.status}`)
       }
       const setAvatar = async (route: 'agent.set_avatar' | 'assistant.set_avatar', id: string, avatar: unknown) => {
         const result = (await current.evaluate(

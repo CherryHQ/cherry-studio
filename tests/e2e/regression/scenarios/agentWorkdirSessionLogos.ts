@@ -81,7 +81,13 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
   let workspaceId: string | null = null
 
   const list = () => page.getByTestId('resource-list-session').filter({ visible: true }).last()
-  const row = (name: string) => list().getByTestId('agent-session-row').filter({ hasText: name })
+  // ResourceList.Item stamps each row with `id="resource-list-option-<session id>"`. Inline rename swaps the title
+  // text for an input, so rows are found by the seeded id; the case-unique names only key the seed records.
+  const seeded = (name: string) => sessions.find((session) => session.name === name)!
+  const row = (name: string) =>
+    list().locator(
+      `[data-testid="agent-session-row"][id="resource-list-option-${encodeURIComponent(seeded(name).id)}"]`
+    )
   const revealRow = (name: string) => revealVirtualized(page, list().getByRole('listbox'), row(name))
   const leadingSlot = (target: Locator) => target.locator('[data-resource-list-leading-slot]')
   const agentLogo = (target: Locator) => target.getByTestId('agent-session-agent-icon')
@@ -95,6 +101,7 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
   const expectRowLogo = async (name: string, signature: LogoSignature) => {
     await revealRow(name)
     await expect(row(name)).toHaveCount(1)
+    await expect(row(name), `${name}: the row must show its title`).toContainText(name)
     const slot = leadingSlot(row(name))
     await expect(slot, `${name}: the leading slot must exist`).toHaveCount(1)
     await expect(slot, `${name}: the leading slot must not stay empty`).not.toHaveAttribute('aria-hidden', 'true')
@@ -110,6 +117,7 @@ export async function agentWorkdirSessionLogos(app: RegressionApp, page: Page, t
     for (const name of Object.values(sessionNames)) {
       await revealRow(name)
       await expect(row(name)).toBeVisible()
+      await expect(row(name), `${name}: the row must show its title`).toContainText(name)
       await expect(agentLogo(row(name)), `${name}: no per-row Agent logo in this grouping`).toHaveCount(0)
     }
     await expect(list().getByTestId('agent-session-agent-icon')).toHaveCount(0)

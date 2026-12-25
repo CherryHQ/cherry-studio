@@ -344,7 +344,7 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     const absentStates = startedStates.map(() => 'absent')
     await expect
       .poll(() => runStates(everyKey), { timeout: 30_000, message: 'the three started runs must record a start time' })
-      .toEqual([...startedStates, ...absentStates])
+      .toEqual([...startedStates, ...queuedTasks.map(() => 'absent')])
 
     // Step 3: two more runs queue behind them: recorded, but not started.
     for (const { key } of queuedTasks) await fire(key)
