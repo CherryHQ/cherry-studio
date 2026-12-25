@@ -32,6 +32,7 @@ import {
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
 import { hasMcpAppResult } from '@shared/types/mcpApp'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { getFailedTaskPlanCanonicalTool } from './taskPlanProjection'
@@ -68,7 +69,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function toCitationSnippet(content: string): string {
   const trimmed = content.trim()
   if (trimmed.length <= CITATION_SNIPPET_MAX_CHARS) return trimmed
-  return `${trimmed.slice(0, CITATION_SNIPPET_MAX_CHARS)}…`
+  return `${trimmed.slice(0, clampSurrogateBoundary(trimmed, CITATION_SNIPPET_MAX_CHARS))}…`
 }
 
 /** Keep grep matches in order until their joined citation preview reaches its text budget. */
