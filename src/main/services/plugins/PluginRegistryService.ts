@@ -232,7 +232,7 @@ export class PluginRegistryService extends BaseService {
     }
     record.memoryCache.clear()
     this.clearPersistedPluginCache(pluginId)
-    this.purgePluginDirectory('feature.plugins.cache', pluginId)
+    this.purgePluginCacheDirectory(pluginId)
     this.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
@@ -248,7 +248,14 @@ export class PluginRegistryService extends BaseService {
     })
   }
 
+  assertProtectedDataPathsReady(): void {
+    // IPC can accept destructive requests before the workspace provider registers.
+    if (!this.protectedDataPathProviders.size)
+      throw new IpcError(IpcErrorCode.INTERNAL, 'Protected plugin paths unavailable')
+  }
+
   getProtectedDataPaths(pluginId: string): string[] {
+    this.assertProtectedDataPathsReady()
     const protectedPaths: string[] = []
     for (const provider of this.protectedDataPathProviders) {
       protectedPaths.push(...provider(pluginId))
@@ -256,10 +263,10 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
-  purgePluginDataDirectory(pluginId: string, options?: { requireProtectedPaths: boolean }): void {
+  async purgePluginDataDirectory(pluginId: string, options?: { requireProtectedPaths: boolean }): Promise<void> {
     const paths = this.getProtectedDataPaths(pluginId)
     if (options?.requireProtectedPaths && !paths.length) throw new Error('Protected plugin paths unavailable')
-    this.purgePluginDirectory('feature.plugins.data', pluginId, paths)
+    await this.prunePluginData(pluginId, paths)
   }
 
   /** Manager serializes the purge and any subsequent restart under its per-plugin lock. */
@@ -273,12 +280,12 @@ export class PluginRegistryService extends BaseService {
     this.clearPersistedPluginCache(pluginId)
     const generation = this.purgePluginStorage(pluginId, options?.includeSecrets === true)
     try {
-      this.purgePluginDirectory('feature.plugins.cache', pluginId)
+      this.purgePluginCacheDirectory(pluginId)
     } catch (err) {
       dirErrors.push(toLogError(err))
     }
     try {
-      this.purgePluginDirectory('feature.plugins.data', pluginId, protectedDataPaths)
+      await this.prunePluginData(pluginId, protectedDataPaths)
     } catch (err) {
       dirErrors.push(toLogError(err))
     }
@@ -952,17 +959,33 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
-  private purgePluginDirectory(
+  private pluginDirectory(
     pathKey: 'feature.plugins.cache' | 'feature.plugins.data',
-    pluginId: string,
-    protectedPaths: readonly string[] = []
-  ): void {
+    pluginId: string
+  ): string | undefined {
     if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
     const root = path.resolve(application.getPath(pathKey))
     const target = path.resolve(application.getPath(pathKey, pluginId))
     if (target === root || !target.startsWith(`${root}${path.sep}`)) return
-    if (!fs.existsSync(target)) return
+    return target
+  }
 
+  purgePluginCacheDirectory(pluginId: string): void {
+    const target = this.pluginDirectory('feature.plugins.cache', pluginId)
+    if (!target) return
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch (error) {
+      throw new IpcError(
+        IpcErrorCode.INTERNAL,
+        `Failed to clear plugin directory "${target}": ${toLogError(error).message}`
+      )
+    }
+  }
+
+  private async prunePluginData(pluginId: string, protectedPaths: readonly string[]): Promise<void> {
+    const target = this.pluginDirectory('feature.plugins.data', pluginId)
+    if (!target || !fs.existsSync(target)) return
     const resolvedTarget = this.resolveMaybeRealpath(target)
     const relevantProtected = protectedPaths
       .map((item) => this.resolveMaybeRealpath(item))
@@ -970,8 +993,8 @@ export class PluginRegistryService extends BaseService {
       // Released workspace rows can outlive their directories. Keep permission errors fatal.
       .filter((item) => fs.lstatSync(item, { throwIfNoEntry: false }))
 
-    const pruneDirectory = (dir: string): void => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const pruneDirectory = async (dir: string): Promise<void> => {
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
         const entryPath = path.join(dir, entry.name)
         const resolvedEntry = this.resolveMaybeRealpath(entryPath)
         const isProtectedOrInside = relevantProtected.some(
@@ -982,18 +1005,18 @@ export class PluginRegistryService extends BaseService {
           protectedPath.startsWith(`${resolvedEntry}${path.sep}`)
         )
         if (isAncestorOfProtected && entry.isDirectory()) {
-          pruneDirectory(entryPath)
+          await pruneDirectory(entryPath)
           continue
         }
-        fs.rmSync(entryPath, { recursive: true, force: true })
+        await fs.promises.rm(entryPath, { recursive: true, force: true })
       }
     }
 
     try {
       if (relevantProtected.length > 0) {
-        pruneDirectory(target)
+        await pruneDirectory(target)
       } else {
-        fs.rmSync(target, { recursive: true, force: true })
+        await fs.promises.rm(target, { recursive: true, force: true })
       }
     } catch (err) {
       const error = toLogError(err)
