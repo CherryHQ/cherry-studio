@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.9.4
+
+### Patch Changes
+
+- [#30004](https://github.com/CherryHQ/cherry-studio/pull/30004) [`e7c828f`](https://github.com/CherryHQ/cherry-studio/commit/e7c828f60f1d676116f2872c8645237d7e5aaee2) Thanks [@1lck](https://github.com/1lck)! - Keep provider error text truncation from emitting half a surrogate pair.
+
 ## 0.9.3
 
 ### Patch Changes
