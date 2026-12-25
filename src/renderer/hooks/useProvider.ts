@@ -53,6 +53,8 @@ export function useProviders(
       : undefined
 
   const { data, isLoading, error, refetch } = useQuery('/providers', queryOptions)
+  // Main-side repairs (System Doctor) change providers without a renderer mutation.
+  useDataChange(options?.enabled === false ? [] : '/providers', () => void refetch())
 
   const {
     trigger: createTrigger,
@@ -95,6 +97,9 @@ export function useProviderById(providerId: string | null | undefined) {
     params: { providerId: resolvedProviderId },
     enabled: !!providerId,
     swrOptions: { keepPreviousData: false }
+  })
+  useDataChange(providerId ? '/providers/:providerId' : [], () => void refetch(), {
+    routeParams: { providerId: resolvedProviderId }
   })
   return { provider: data, isLoading, error, refetch }
 }

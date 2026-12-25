@@ -10,6 +10,7 @@ import { and, asc, eq, inArray, type SQLWrapper } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { providerLogoFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { InsertUserProviderRow, UserProviderRow } from '@data/db/schemas/userProvider'
@@ -36,7 +37,11 @@ import { loggerService } from '@logger'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateProviderDto, ListProvidersQuery, UpdateProviderDto } from '@shared/data/api/schemas/providers'
-import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_PROVIDER_ID,
+  CHERRYAI_PROVIDER_ID,
+  isManagedCherryProviderId
+} from '@shared/data/presets/cherryai'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
 import type {
@@ -55,6 +60,19 @@ import { resolveEndpointDialect } from '@shared/utils/provider'
 import { isRetiredProvider } from '../retiredProviders'
 
 const logger = loggerService.withContext('DataApi:ProviderService')
+
+const MANAGED_CHERRY_PROVIDER_IDS = [CHERRYAI_PROVIDER_ID, CHERRY_CLOUD_PROVIDER_ID]
+
+function selectDisabledManagedCherryProviderIds(db: Pick<DbType, 'select'>): string[] {
+  return db
+    .select({ providerId: userProviderTable.providerId })
+    .from(userProviderTable)
+    .where(
+      and(inArray(userProviderTable.providerId, MANAGED_CHERRY_PROVIDER_IDS), eq(userProviderTable.isEnabled, false))
+    )
+    .all()
+    .map((row) => row.providerId)
+}
 
 function applyJsonMergePatch(target: unknown, patch: unknown): unknown {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch
@@ -491,6 +509,41 @@ class ProviderService {
     assertProviderAvailable(result?.provider, providerId)
 
     return rowToRuntimeProvider(result.provider, undefined, result.logoFileId ?? null)
+  }
+
+  /**
+   * Managed Cherry providers whose row exists but is disabled. Users cannot toggle these
+   * providers, so any result is corrupt state that empties their models from the selector.
+   */
+  listDisabledManagedCherryProviderIds(): string[] {
+    return selectDisabledManagedCherryProviderIds(application.get('DbService').getDb())
+  }
+
+  /**
+   * The only write that may change a managed Cherry provider's enablement, and only to `true`;
+   * `update` keeps rejecting every patch. Returns the provider ids it re-enabled.
+   */
+  enableManagedCherryProvidersTx(tx: Pick<DbType, 'select' | 'update'>): string[] {
+    const disabled = selectDisabledManagedCherryProviderIds(tx)
+    if (disabled.length === 0) return disabled
+
+    tx.update(userProviderTable).set({ isEnabled: true }).where(inArray(userProviderTable.providerId, disabled)).run()
+    return disabled
+  }
+
+  /** Runtime repair (System Doctor) for {@link enableManagedCherryProvidersTx}; open windows refetch providers. */
+  enableManagedCherryProviders(): string[] {
+    const enabled = application.get('DbService').withWriteTx((tx) => this.enableManagedCherryProvidersTx(tx))
+    if (enabled.length === 0) return enabled
+
+    // The cause of #28131 is unknown; each repair is evidence of when the row was disabled again.
+    logger.warn('Re-enabled disabled managed Cherry providers', { providerIds: enabled })
+    notifyDataApiDataChange([
+      { endpoint: '/providers', kind: 'projection', entityIds: enabled },
+      { endpoint: '/providers', kind: 'membership', entityIds: enabled },
+      ...enabled.map((providerId) => ({ endpoint: '/providers/:providerId' as const, routeParams: { providerId } }))
+    ])
+    return enabled
   }
 
   /**

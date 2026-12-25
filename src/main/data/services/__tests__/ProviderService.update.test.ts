@@ -166,6 +166,21 @@ describe('ProviderService.update', () => {
     expect(row.isEnabled).toBe(true)
   })
 
+  it('rejects an ordinary PATCH that re-enables a disabled managed provider', async () => {
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', orderKey: 'a0', isEnabled: false })
+
+    expect(() => providerService.update(CHERRY_CLOUD_PROVIDER_ID, { isEnabled: true })).toThrow(
+      expect.objectContaining({ code: ErrorCode.INVALID_OPERATION })
+    )
+    const [row] = await dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, CHERRY_CLOUD_PROVIDER_ID))
+    expect(row.isEnabled).toBe(false)
+  })
+
   it('serializes concurrent PATCHes so neither clobbers the other (read-merge-write inside the tx)', async () => {
     await dbh.db.insert(userProviderTable).values({
       providerId: 'p-concurrent',
