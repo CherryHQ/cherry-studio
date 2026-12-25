@@ -126,9 +126,8 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
-import { getQueuedSessionDeliveries, type QueuedSessionDeliveryItem } from '../queuedSessionDeliveries'
+import type { QueuedSessionDeliveryItem } from '../queuedSessionDeliveries'
 import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
-import { shouldSuggestSubscriptionModel } from '../subscriptionModelSuggestion'
 import {
   createComposerSkillCommandToken,
   isSameComposerSerializedDraft,
@@ -195,6 +194,7 @@ const logger = loggerService.withContext('AgentComposer')
 const AGENT_SKILLS_LAUNCHER_ID = 'agent-skills'
 const AGENT_NEW_SESSION_TOOL_ID = 'composer:new-session'
 const EMPTY_ACCESSIBLE_PATHS: readonly AbsoluteFilePath[] = []
+const EMPTY_QUEUED_SESSION_DELIVERIES: readonly QueuedSessionDeliveryItem[] = []
 
 const createSkillQuickPanelItems = (
   skills: readonly LocalSkill[],
@@ -264,10 +264,16 @@ type Props = {
   canChangeModel?: boolean
   onModelSelect?: (model: Model | undefined) => void | Promise<void>
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel?: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
   compactWhenSingleLine?: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   /** Sends during a running turn steer it instead of queueing, for windows that cannot keep a queue alive. */
@@ -303,10 +309,13 @@ const AgentComposerRoot = ({
   canChangeModel = true,
   onModelSelect,
   isStreaming,
-  messages,
+  suggestSubscriptionModel = false,
+  queuedSessionDeliveries = EMPTY_QUEUED_SESSION_DELIVERIES,
+  promptSuggestionMessages,
   sendDisabled = false,
   compactWhenSingleLine = false,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
@@ -540,10 +549,13 @@ const AgentComposerRoot = ({
         canChangeModel={canChangeModel}
         onModelSelectProp={onModelSelect}
         isStreaming={isStreaming}
-        messages={messages}
+        suggestSubscriptionModel={suggestSubscriptionModel}
+        queuedSessionDeliveries={queuedSessionDeliveries}
+        promptSuggestionMessages={promptSuggestionMessages}
         sendDisabled={sendDisabled}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={previewInputFile}
+        onLocateFileRange={onLocateFileRange}
         launchOptions={launchOptions}
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
@@ -598,10 +610,13 @@ interface InnerProps {
   canChangeModel: boolean
   onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
+  suggestSubscriptionModel: boolean
+  queuedSessionDeliveries: readonly QueuedSessionDeliveryItem[]
+  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   compactWhenSingleLine: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
@@ -701,10 +716,13 @@ const AgentComposerInner = ({
   canChangeModel,
   onModelSelectProp,
   isStreaming,
-  messages,
+  suggestSubscriptionModel,
+  queuedSessionDeliveries,
+  promptSuggestionMessages,
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
@@ -756,10 +774,7 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
-  const suggestSubscriptionModel = useMemo(
-    () => !!agent && canChangeModel && !!messages && shouldSuggestSubscriptionModel(messages),
-    [agent, canChangeModel, messages]
-  )
+  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -1206,12 +1221,14 @@ const AgentComposerInner = ({
   })
 
   const draftCacheRevisionRef = useRef(getAgentDraftCacheRevision(draftCacheKey))
+  const draftCacheMountedRef = useRef(false)
   useEffect(() => {
-    // A replaced composer's passive cleanup runs before this mount effect leaves its revision visible.
+    if (draftCacheMountedRef.current) return
+    draftCacheMountedRef.current = true
     draftCacheRevisionRef.current = getAgentDraftCacheRevision(draftCacheKey)
   }, [draftCacheKey])
   const persistedOnceRef = useRef(false)
-  useEffect(() => {
+  const persistDraft = useEffectEvent(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
     if (!persistedOnceRef.current) {
       persistedOnceRef.current = true
@@ -1230,22 +1247,32 @@ const AgentComposerInner = ({
       agentId,
       shouldValidateSkills
     })
+  })
+  const previousPersistenceInputsRef = useRef<readonly unknown[] | undefined>(undefined)
+  useEffect(() => {
+    const inputs = [
+      ordinaryDraftPersistenceEnabled,
+      draftTokens,
+      files,
+      isInputHistoryActive,
+      isKnowledgeBaseDraftHydrated,
+      selectedKnowledgeBases,
+      text,
+      shouldValidateSkills
+    ]
+    // Activity reconnects passive effects even when the draft inputs have not changed.
+    const previous = previousPersistenceInputsRef.current
+    previousPersistenceInputsRef.current = inputs
+    if (previous && inputs.every((input, index) => Object.is(input, previous[index]))) return
+    persistDraft()
   }, [
-    actionsRef,
-    agentId,
-    commandIntentFor,
-    cancelGeneratedText,
-    draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
     files,
     isInputHistoryActive,
     isKnowledgeBaseDraftHydrated,
-    knowledgeBaseIdsRef,
-    supportsKnowledgeBases,
-    syncKnowledgeBaseIds,
+    selectedKnowledgeBases,
     text,
-    workspaceKey,
     shouldValidateSkills
   ])
 
@@ -1964,7 +1991,6 @@ const AgentComposerInner = ({
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
-  const queuedSessionDeliveries = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
   const usesNativeFollowupQueue = hasDurableFollowUp && Boolean(onEditQueuedFollowup)
   const openDeliverySender = useCallback((delivery: QueuedSessionDeliveryItem) => {
     openRoute(CONVERSATION_ROUTES.agent.path, {
@@ -2062,7 +2088,7 @@ const AgentComposerInner = ({
     : true
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
-    messages,
+    messages: promptSuggestionMessages,
     model,
     localModelId: localInfo?.activeModel?.id,
     supported: promptSuggestionSupported,
@@ -2587,7 +2613,7 @@ const AgentComposerInner = ({
               ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               <SubscriptionModelNotice
-                providerFailed={suggestSubscriptionModel}
+                providerFailed={showSubscriptionModelNotice}
                 currentModel={model}
                 filter={agentModelFilter}
                 includeAgentOnlyModels
@@ -2676,6 +2702,7 @@ const AgentComposerInner = ({
           renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
+          onLocateFileRange={onLocateFileRange}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
           renderAboveControls={aboveControls ? () => aboveControls : undefined}

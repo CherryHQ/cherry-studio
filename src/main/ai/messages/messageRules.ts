@@ -33,11 +33,19 @@ import {
   stripUnsupportedMedia
 } from './messageCapabilities'
 import {
+  allocateImageWireBudgets,
   compactOutboundImageBase64,
   computeBudgetOmissionTargets,
+  computeShortSha256,
   currentTurnMaxImageBytesFor,
+  extractPathFromToolArgs,
+  fitOutboundImageBase64,
+  fitOutboundImageSameDimensionsBase64,
   formatBudgetOmittedMediaPlaceholder,
+  formatRejectedMediaPlaceholder,
   formatUnavailableMediaPlaceholder,
+  hardOutboundPayloadCapFor,
+  hasAutomationObservationInToolOutput,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   isInlineImagePart,
@@ -446,10 +454,70 @@ function isSupportedRefModality(ref: PersistedMediaRefBlock, caps: MediaCapabili
   return caps.video
 }
 
+type PreloadedRefPayload = { status: 'ok'; rawData: string; data: string; mimeType: string } | { status: 'unavailable' }
+
+function estimateHydrationNonMediaBytes(messages: readonly UIMessage[]): number {
+  let bytes = 64
+  for (const message of messages) {
+    bytes += 96
+    for (const part of message.parts) {
+      if (inlineMediaWireBytes(part) > 0) {
+        bytes += 128
+        continue
+      }
+      if (part.type === 'text') {
+        bytes += Buffer.byteLength(part.text, 'utf8') + 32
+        continue
+      }
+      if (isToolUIPart(part) && part.state === 'output-available') {
+        try {
+          bytes += Buffer.byteLength(JSON.stringify(part.input ?? {}), 'utf8') + 64
+        } catch {
+          bytes += 128
+        }
+        forEachRecognizedToolMediaNode(part.output, (node) => {
+          if (
+            inlineToolImageSchema.safeParse(node).success ||
+            inlineToolAudioSchema.safeParse(node).success ||
+            inlineToolVideoSchema.safeParse(node).success ||
+            parseHydratableMediaRef(node) !== undefined
+          ) {
+            bytes += 128
+          } else if (
+            typeof node === 'object' &&
+            node !== null &&
+            (node as { type?: unknown }).type === 'text' &&
+            typeof (node as { text?: unknown }).text === 'string'
+          ) {
+            bytes += Buffer.byteLength((node as { text: string }).text, 'utf8') + 32
+          } else {
+            try {
+              bytes += Buffer.byteLength(JSON.stringify(node), 'utf8') + 16
+            } catch {
+              bytes += 128
+            }
+          }
+        })
+        continue
+      }
+      try {
+        bytes += Buffer.byteLength(JSON.stringify(part), 'utf8') + 16
+      } catch {
+        bytes += 128
+      }
+    }
+  }
+  return bytes
+}
+
+function refModalityOf(ref: PersistedMediaRefBlock): 'image' | 'audio' | 'video' {
+  return ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+}
+
 async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   messages: T[],
   toolResultCaps: MediaCapabilities,
-  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+  mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
 ): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
   const transformedToolCallIds = new Set<string>()
   const hasAnyRef = messages.some((message) =>
@@ -460,57 +528,280 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   if (!hasAnyRef) return { messages, transformedToolCallIds }
 
   const protectedIndex = resolveProtectedMessageIndex(messages)
-  let totalBytes = 0
-  let totalImages = 0
-  const candidates: Array<{
-    messageIndex: number
-    partIndex: number
-    blockIndex: number
-    wireBytes: number
-    isImage: boolean
-  }> = []
-
-  messages.forEach((message, messageIndex) => {
-    message.parts.forEach((part, partIndex) => {
-      totalBytes += inlineMediaWireBytes(part)
-      if (isInlineImagePart(part)) totalImages++
-      if (!isToolUIPart(part) || part.state !== 'output-available') return
-
-      let blockIndex = 0
-      forEachRecognizedToolMediaNode(part.output, (node) => {
-        const currentBlock = blockIndex++
-        const inlineDirect =
-          inlineToolImageSchema.safeParse(node).data ??
-          inlineToolAudioSchema.safeParse(node).data ??
-          inlineToolVideoSchema.safeParse(node).data
-        if (inlineDirect) {
-          totalBytes += inlineDirect.data.length
-          if (inlineDirect.type === 'image') totalImages++
-          return
-        }
-        const ref = parseHydratableMediaRef(node)
-        if (!ref || !isSupportedRefModality(ref, toolResultCaps)) return
-        const wireBytes = Math.ceil(ref.bytes / 3) * 4
-        totalBytes += wireBytes
-        const isImage = ref.type === 'image_ref'
-        if (isImage) totalImages++
-        candidates.push({ messageIndex, partIndex, blockIndex: currentBlock, wireBytes, isImage })
-      })
-    })
-  })
+  const currentTurnThreshold = mediaBudget ? currentTurnMaxImageBytesFor(mediaBudget.bodyLimit) : 0
+  const hardCap =
+    mediaBudget?.hardBodyLimit !== undefined ? hardOutboundPayloadCapFor(mediaBudget.hardBodyLimit) : undefined
+  const maxRasterDecodeBytes =
+    mediaBudget?.hardBodyLimit !== undefined
+      ? Math.max(20 * 1024 * 1024, mediaBudget.hardBodyLimit * 4)
+      : Number.POSITIVE_INFINITY
 
   const omittedKeys = new Set<string>()
-  if (mediaBudget && (totalBytes > mediaBudget.budget.highBytes || totalImages > mediaBudget.budget.highImages)) {
-    const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, mediaBudget.budget)
+  const rejectedRefKeys = new Set<string>()
+  const omittedInlineToolParts = new Set<string>()
+  const resolvedRefPayloads = new Map<string, PreloadedRefPayload>()
+
+  if (mediaBudget) {
+    const preloadCache = new Map<string, Promise<PreloadedRefPayload>>()
+    const preloadRasterImage = (
+      ref: Extract<PersistedMediaRefBlock, { type: 'image_ref' }>,
+      mode: OutboundImageVariantMode
+    ): Promise<PreloadedRefPayload> => {
+      const cacheKey = `${ref.fileEntryId}:${mode}`
+      let pending = preloadCache.get(cacheKey)
+      if (!pending) {
+        pending = (async (): Promise<PreloadedRefPayload> => {
+          try {
+            const rawData = await readToolMediaAsBase64(ref.fileEntryId)
+            const threshold = mode === 'current-turn' ? currentTurnThreshold : HISTORICAL_IMAGE_COMPACT_THRESHOLD
+            const compacted = await compactOutboundImageBase64(rawData, ref.mimeType, mode, threshold)
+            return {
+              status: 'ok',
+              rawData,
+              data: compacted?.base64 ?? rawData,
+              mimeType: compacted?.mimeType ?? ref.mimeType
+            }
+          } catch {
+            return { status: 'unavailable' }
+          }
+        })()
+        preloadCache.set(cacheKey, pending)
+      }
+      return pending
+    }
+
+    const nonMediaBytes = hardCap !== undefined ? estimateHydrationNonMediaBytes(messages) : 0
+    let totalBytes = 0
+    let totalImages = 0
+    const historicalSlots: Array<{
+      key: string
+      toolPartKey?: string
+      wireBytes: number
+      isImage: boolean
+    }> = []
+    const currentFixedInlineSizes: number[] = []
+    const currentRefSlots: Array<{
+      key: string
+      ref: PersistedMediaRefBlock
+      wireBytes: number
+      isRasterImage: boolean
+      preserveGeometry: boolean
+      rawData?: string
+    }> = []
+
+    for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+      const message = messages[messageIndex]
+      const isHistorical = messageIndex < protectedIndex
+
+      for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
+        const part = message.parts[partIndex]
+        const inlineFileBytes = inlineMediaWireBytes(part)
+        if (inlineFileBytes > 0) {
+          const isImage = isInlineImagePart(part)
+          totalBytes += inlineFileBytes
+          if (isImage) totalImages++
+          if (isHistorical) {
+            historicalSlots.push({
+              key: `file:${messageIndex}:${partIndex}`,
+              wireBytes: inlineFileBytes,
+              isImage
+            })
+          } else if (!isImage || (part.type === 'file' && part.mediaType === 'image/svg+xml')) {
+            currentFixedInlineSizes.push(inlineFileBytes)
+          }
+        }
+
+        if (!isToolUIPart(part) || part.state !== 'output-available') continue
+        const partHasObservation = hasAutomationObservationInToolOutput(part.output)
+        const blocks: unknown[] = []
+        forEachRecognizedToolMediaNode(part.output, (node) => blocks.push(node))
+
+        for (let currentBlock = 0; currentBlock < blocks.length; currentBlock++) {
+          const node = blocks[currentBlock]
+          const inlineDirect =
+            inlineToolImageSchema.safeParse(node).data ??
+            inlineToolAudioSchema.safeParse(node).data ??
+            inlineToolVideoSchema.safeParse(node).data
+          if (inlineDirect) {
+            const wireBytes = inlineDirect.data.length
+            const isImage = inlineDirect.type === 'image'
+            totalBytes += wireBytes
+            if (isImage) totalImages++
+            if (isHistorical) {
+              historicalSlots.push({
+                key: `tool:${messageIndex}:${partIndex}:${currentBlock}`,
+                toolPartKey: `${messageIndex}:${partIndex}`,
+                wireBytes,
+                isImage
+              })
+            } else if (!isImage || inlineDirect.mimeType === 'image/svg+xml') {
+              currentFixedInlineSizes.push(wireBytes)
+            }
+            continue
+          }
+
+          const ref = parseHydratableMediaRef(node)
+          if (!ref || !isSupportedRefModality(ref, toolResultCaps)) continue
+          const refKey = `ref:${messageIndex}:${partIndex}:${currentBlock}`
+          const isUncompressibleRef = ref.type !== 'image_ref' || ref.mimeType === 'image/svg+xml'
+          const rawWireBytes = Math.ceil(ref.bytes / 3) * 4
+
+          if (isHistorical) {
+            if (!isUncompressibleRef && ref.type === 'image_ref') {
+              // Measure deterministic post-compaction historical wire bytes so `#28714` step convergence holds.
+              const loaded = await preloadRasterImage(ref, 'historical')
+              resolvedRefPayloads.set(refKey, loaded)
+              if (loaded.status === 'unavailable') continue
+              const wireBytes = loaded.data.length
+              totalBytes += wireBytes
+              totalImages++
+              historicalSlots.push({ key: refKey, wireBytes, isImage: true })
+            } else {
+              totalBytes += rawWireBytes
+              if (ref.type === 'image_ref') totalImages++
+              historicalSlots.push({ key: refKey, wireBytes: rawWireBytes, isImage: ref.type === 'image_ref' })
+            }
+            continue
+          }
+
+          // Current-turn ref: reject impossible oversized uncompressible payloads before touching disk.
+          if (
+            hardCap !== undefined &&
+            (isUncompressibleRef ? rawWireBytes + nonMediaBytes > hardCap : ref.bytes > maxRasterDecodeBytes)
+          ) {
+            rejectedRefKeys.add(refKey)
+            continue
+          }
+
+          if (!isUncompressibleRef && ref.type === 'image_ref') {
+            const loaded = await preloadRasterImage(ref, 'current-turn')
+            resolvedRefPayloads.set(refKey, loaded)
+            if (loaded.status === 'unavailable') continue
+            const wireBytes = loaded.data.length
+            totalBytes += wireBytes
+            totalImages++
+            currentRefSlots.push({
+              key: refKey,
+              ref,
+              wireBytes,
+              isRasterImage: true,
+              preserveGeometry: partHasObservation,
+              rawData: loaded.rawData
+            })
+          } else {
+            totalBytes += rawWireBytes
+            if (ref.type === 'image_ref') totalImages++
+            currentRefSlots.push({
+              key: refKey,
+              ref,
+              wireBytes: rawWireBytes,
+              isRasterImage: false,
+              preserveGeometry: false
+            })
+          }
+        }
+      }
+    }
+
+    const prunableBytes = historicalSlots.reduce((sum, slot) => sum + slot.wireBytes, 0)
+    const prunableImages = historicalSlots.reduce((sum, slot) => sum + (slot.isImage ? 1 : 0), 0)
+    const exceedsSoft = totalBytes > mediaBudget.budget.highBytes || totalImages > mediaBudget.budget.highImages
+    const exceedsHard = hardCap !== undefined && totalBytes + nonMediaBytes > hardCap
     let omittedBytes = 0
     let omittedImages = 0
-    for (const candidate of candidates) {
-      if (candidate.messageIndex >= protectedIndex) break
-      if (omittedBytes >= toOmitBytes && omittedImages >= toOmitImages) break
-      if (omittedBytes >= toOmitBytes && !candidate.isImage) continue
-      omittedKeys.add(`${candidate.messageIndex}:${candidate.partIndex}:${candidate.blockIndex}`)
-      omittedBytes += candidate.wireBytes
-      if (candidate.isImage) omittedImages++
+
+    if (exceedsSoft || exceedsHard) {
+      const { toOmitBytes: softOmitBytes, toOmitImages } = computeBudgetOmissionTargets(
+        totalBytes,
+        totalImages,
+        mediaBudget.budget,
+        { bytes: prunableBytes, images: prunableImages }
+      )
+      const hardExcessBytes = hardCap !== undefined ? Math.max(0, totalBytes + nonMediaBytes - hardCap) : 0
+      const toOmitBytes = Math.max(softOmitBytes, hardExcessBytes)
+
+      for (const slot of historicalSlots) {
+        if (omittedBytes >= toOmitBytes && omittedImages >= toOmitImages) break
+        if (omittedBytes >= toOmitBytes && !slot.isImage) continue
+        omittedKeys.add(slot.key)
+        if (slot.toolPartKey) omittedInlineToolParts.add(slot.toolPartKey)
+        omittedBytes += slot.wireBytes
+        if (slot.isImage) omittedImages++
+      }
+    }
+
+    // Enforce `hardCap` on remaining current-turn refs: fit raster `image_ref`s, then reject excess before reading uncompressible files.
+    if (hardCap !== undefined && totalBytes - omittedBytes + nonMediaBytes > hardCap) {
+      let remainingTotal = totalBytes - omittedBytes + nonMediaBytes
+      const geometryRefs = currentRefSlots.filter((slot) => slot.isRasterImage && slot.preserveGeometry)
+      const resizableRefs = currentRefSlots.filter((slot) => slot.isRasterImage && !slot.preserveGeometry)
+      const uncompressibleCurrentBytes =
+        currentFixedInlineSizes
+          .filter((bytes) => bytes + nonMediaBytes <= hardCap)
+          .reduce((sum, bytes) => sum + bytes, 0) +
+        currentRefSlots
+          .filter((slot) => !slot.isRasterImage && slot.wireBytes + nonMediaBytes <= hardCap)
+          .reduce((sum, slot) => sum + slot.wireBytes, 0)
+      const availableForRasterRefs = Math.max(0, hardCap - nonMediaBytes - uncompressibleCurrentBytes)
+
+      if (geometryRefs.length > 0) {
+        const jointTargets = allocateImageWireBudgets(
+          [...geometryRefs.map((slot) => slot.wireBytes), ...resizableRefs.map((slot) => slot.wireBytes)],
+          availableForRasterRefs
+        )
+        for (let i = 0; i < geometryRefs.length; i++) {
+          const target = jointTargets.get(i)
+          if (target === undefined) continue
+          const slot = geometryRefs[i]
+          if (!slot.rawData) continue
+          const fitted = await fitOutboundImageSameDimensionsBase64(slot.rawData, slot.ref.mimeType, target)
+          if (fitted && fitted.base64.length < slot.wireBytes) {
+            remainingTotal -= slot.wireBytes - fitted.base64.length
+            slot.wireBytes = fitted.base64.length
+            resolvedRefPayloads.set(slot.key, {
+              status: 'ok',
+              rawData: slot.rawData,
+              data: fitted.base64,
+              mimeType: fitted.mimeType
+            })
+          }
+        }
+      }
+
+      if (remainingTotal > hardCap && resizableRefs.length > 0) {
+        const currentGeometryBytes = geometryRefs.reduce((sum, slot) => sum + slot.wireBytes, 0)
+        const availableForResizable = Math.max(0, availableForRasterRefs - currentGeometryBytes)
+        const targets = allocateImageWireBudgets(
+          resizableRefs.map((slot) => slot.wireBytes),
+          availableForResizable
+        )
+        for (let i = 0; i < resizableRefs.length; i++) {
+          const target = targets.get(i)
+          if (target === undefined) continue
+          const slot = resizableRefs[i]
+          if (!slot.rawData) continue
+          const fitted = await fitOutboundImageBase64(slot.rawData, slot.ref.mimeType, target)
+          if (fitted && fitted.base64.length < slot.wireBytes) {
+            remainingTotal -= slot.wireBytes - fitted.base64.length
+            slot.wireBytes = fitted.base64.length
+            resolvedRefPayloads.set(slot.key, {
+              status: 'ok',
+              rawData: slot.rawData,
+              data: fitted.base64,
+              mimeType: fitted.mimeType
+            })
+          }
+        }
+      }
+
+      if (remainingTotal > hardCap) {
+        for (const slot of currentRefSlots) {
+          if (remainingTotal <= hardCap) break
+          if (rejectedRefKeys.has(slot.key)) continue
+          rejectedRefKeys.add(slot.key)
+          remainingTotal -= slot.wireBytes
+        }
+      }
     }
   }
 
@@ -518,20 +809,60 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
     const message = messages[messageIndex]
     const mode: OutboundImageVariantMode = messageIndex >= protectedIndex ? 'current-turn' : 'historical'
-    const currentTurnThreshold = mediaBudget ? currentTurnMaxImageBytesFor(mediaBudget.bodyLimit) : 0
     let parts: T['parts'] | undefined
 
     for (let partIndex = 0; partIndex < message.parts.length; partIndex++) {
       const part = message.parts[partIndex]
-      if (!isToolUIPart(part) || part.state !== 'output-available' || !hasHydratableMediaRef(part.output)) continue
+      if (part.type === 'file' && omittedKeys.has(`file:${messageIndex}:${partIndex}`)) {
+        parts ??= [...message.parts]
+        parts[partIndex] = {
+          type: 'text',
+          text: formatBudgetOmittedMediaPlaceholder({
+            name: part.filename,
+            mimeType: part.mediaType,
+            sha256: computeShortSha256(part.url)
+          })
+        } as T['parts'][number]
+        continue
+      }
 
+      const hasOmittedInlineToolMedia = omittedInlineToolParts.has(`${messageIndex}:${partIndex}`)
+      if (
+        !isToolUIPart(part) ||
+        part.state !== 'output-available' ||
+        (!hasHydratableMediaRef(part.output) && !hasOmittedInlineToolMedia)
+      ) {
+        continue
+      }
+
+      const toolSourcePath = extractPathFromToolArgs(part.input)
       let blockIndex = 0
       const { output: nextOutput, changed } = await mapRecognizedToolMediaBlocksAsync(part.output, async (block) => {
         const currentBlock = blockIndex++
+        if (omittedKeys.has(`tool:${messageIndex}:${partIndex}:${currentBlock}`)) {
+          const inlineDirect =
+            inlineToolImageSchema.safeParse(block).data ??
+            inlineToolAudioSchema.safeParse(block).data ??
+            inlineToolVideoSchema.safeParse(block).data
+          if (inlineDirect) {
+            return {
+              type: 'text',
+              text: formatBudgetOmittedMediaPlaceholder({
+                name: toolSourcePath ? path.basename(toolSourcePath) : undefined,
+                mimeType: inlineDirect.mimeType,
+                sha256: computeShortSha256(inlineDirect.data),
+                sourcePath: toolSourcePath,
+                recoveryHint: 'tool'
+              })
+            }
+          }
+        }
+
         const ref = parseHydratableMediaRef(block)
         if (!ref || !isSupportedRefModality(ref, toolResultCaps)) return block
+        const refKey = `ref:${messageIndex}:${partIndex}:${currentBlock}`
 
-        if (omittedKeys.has(`${messageIndex}:${partIndex}:${currentBlock}`)) {
+        if (omittedKeys.has(refKey)) {
           return {
             type: 'text',
             text: formatBudgetOmittedMediaPlaceholder({
@@ -540,6 +871,44 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
               sourcePath: ref.sourcePath,
               recoveryHint: 'tool'
             })
+          }
+        }
+
+        if (rejectedRefKeys.has(refKey)) {
+          const preloaded = resolvedRefPayloads.get(refKey)
+          return {
+            type: 'text',
+            text: formatRejectedMediaPlaceholder({
+              modality: refModalityOf(ref),
+              reason: 'exceeds provider payload limit',
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              ...(preloaded?.status === 'ok' ? { sha256: computeShortSha256(preloaded.rawData) } : {})
+            })
+          }
+        }
+
+        const preloaded = resolvedRefPayloads.get(refKey)
+        if (preloaded) {
+          if (preloaded.status === 'unavailable') {
+            return {
+              type: 'text',
+              text: formatUnavailableMediaPlaceholder({
+                modality: refModalityOf(ref),
+                name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+                mimeType: ref.mimeType,
+                width: ref.type === 'image_ref' ? ref.width : undefined,
+                height: ref.type === 'image_ref' ? ref.height : undefined,
+                sourcePath: ref.sourcePath
+              })
+            }
+          }
+          const inlineType = refModalityOf(ref)
+          return {
+            ...omit(ref, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
+            type: inlineType,
+            data: preloaded.data,
+            mimeType: preloaded.mimeType
           }
         }
 
@@ -554,7 +923,7 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
               mimeType = compacted.mimeType
             }
           }
-          const inlineType = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+          const inlineType = refModalityOf(ref)
           return {
             ...omit(ref, ['type', 'fileEntryId', 'mimeType', 'bytes', 'sourcePath', 'width', 'height']),
             type: inlineType,
@@ -564,11 +933,10 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
         } catch {
           // Persisted media file is missing or unreadable; emit an unavailable notice
           // instead of falling back to a non-vision placeholder or raw ref JSON.
-          const modality = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
           return {
             type: 'text',
             text: formatUnavailableMediaPlaceholder({
-              modality,
+              modality: refModalityOf(ref),
               name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
               mimeType: ref.mimeType,
               width: ref.type === 'image_ref' ? ref.width : undefined,
@@ -619,7 +987,7 @@ export async function toModelMessages(
   options: {
     preserveEmptyAnthropicThinking?: boolean
     preserveSignedGeminiWhitespace?: boolean
-    mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+    mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
   } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))

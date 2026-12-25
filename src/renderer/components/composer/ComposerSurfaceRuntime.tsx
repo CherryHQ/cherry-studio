@@ -51,6 +51,7 @@ import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import { readTextFile } from '@renderer/utils/file'
 import {
@@ -136,7 +137,7 @@ import {
   type ComposerSerializedToken,
   createComposerSkillCommandToken
 } from './tokens'
-import { FileComposerToken } from './tokenView'
+import { FileComposerToken, ReferenceComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
 import { useComposerEditorFrameSizing } from './useComposerEditorFrameSizing'
@@ -358,6 +359,7 @@ export interface ComposerSurfaceProps {
   supportedExts: string[]
   setFiles: React.Dispatch<React.SetStateAction<ComposerAttachment[]>>
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   filesCount: number
   isExpanded: boolean
   onExpandedChange: (expanded: boolean) => void
@@ -701,6 +703,7 @@ export default function ComposerSurfaceRuntime({
   supportedExts,
   setFiles,
   previewInputFile,
+  onLocateFileRange,
   filesCount,
   isExpanded,
   onExpandedChange,
@@ -1679,10 +1682,29 @@ export default function ComposerSurfaceRuntime({
   const activateFilePreview = useCallback<ComposerInputFilePreviewAction>((input) => {
     return previewInputFileRef.current?.(input)
   }, [])
+  const onLocateFileRangeRef = useRef(onLocateFileRange)
+  useLayoutEffect(() => {
+    onLocateFileRangeRef.current = onLocateFileRange
+  }, [onLocateFileRange])
+  const locateFileRange = useCallback((path: string, location: FileLocation) => {
+    onLocateFileRangeRef.current?.(path, location)
+  }, [])
 
   const renderComposerToken = useCallback<ComposerTokenRenderer>(
     (token, { selected, nodeViewProps }) => {
       const currentToken = tokenByIdRef.current.get(token.id) ?? token
+      if (currentToken.kind === 'reference' && onLocateFileRangeRef.current) {
+        const referenceToken = currentToken as ComposerDraftToken & { kind: 'reference' }
+        return (
+          <ReferenceComposerToken
+            token={referenceToken}
+            selected={selected}
+            onLocateFileRange={locateFileRange}
+            onRemove={() => removeToken(referenceToken.id)}
+            removeLabel={t('common.delete')}
+          />
+        )
+      }
       if (currentToken.kind !== 'file') return undefined
 
       const fileToken = currentToken as ComposerDraftToken & { kind: 'file' }
@@ -1717,7 +1739,7 @@ export default function ComposerSurfaceRuntime({
         />
       )
     },
-    [activateFilePreview, handleShowPastedTextFileInInput, previewInputFile, removeToken, t]
+    [activateFilePreview, handleShowPastedTextFileInInput, locateFileRange, previewInputFile, removeToken, t]
   )
 
   const editorExtensions = useMemo(

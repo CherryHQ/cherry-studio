@@ -93,6 +93,7 @@ import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
 import {
   compactOutboundMedia,
+  declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit
@@ -1025,12 +1026,15 @@ export class AiService extends BaseService {
     })
 
     let effectiveMessages = preparedMessages
-    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
+    let chatMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
     if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
       const bodyLimit = upstreamBodyLimit(provider)
       const budget = outboundMediaBudgetFor(bodyLimit, model)
-      chatMediaBudget = { bodyLimit, budget }
-      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      chatMediaBudget = { bodyLimit, ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}), budget }
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit, hardBodyLimit })
       if (compacted.reencodedCount > 0) {
         logger.info('Compacted oversized outbound images for Chat request', {
           reencodedCount: compacted.reencodedCount,
@@ -1044,7 +1048,8 @@ export class AiService extends BaseService {
           ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
           : new Map<string, string>()
       const budgeted = pruneOutboundMedia(compacted.messages, budget, {
-        readFileHandles
+        readFileHandles,
+        bodyLimit: hardBodyLimit
       })
       if (budgeted.omittedCount > 0) {
         logger.info('Omitted historical outbound media over Chat request budget', {
@@ -1459,6 +1464,18 @@ export class AiService extends BaseService {
     // SDK as-is, so without these the structured tool-result media the converter produces would
     // be JSON/base64-encoded or rejected on OpenAI/Ollama, diverging from `stream`.
     const mediaCapabilities = resolveMediaCapabilities(model)
+    let textMediaBudget:
+      | { bodyLimit: number; hardBodyLimit?: number; budget: ReturnType<typeof outboundMediaBudgetFor> }
+      | undefined
+    if (request.contextOwner !== 'caller') {
+      const hardBodyLimit = declaredUpstreamBodyLimit(provider)
+      const bodyLimit = upstreamBodyLimit(provider)
+      textMediaBudget = {
+        bodyLimit,
+        ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
+        budget: outboundMediaBudgetFor(bodyLimit, model)
+      }
+    }
     const agent = new Agent({
       contextOwner: request.contextOwner,
       providerId: sdkConfig.providerId,
@@ -1474,7 +1491,8 @@ export class AiService extends BaseService {
       toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
-      )
+      ),
+      ...(textMediaBudget ? { mediaBudget: textMediaBudget } : {})
     })
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.

@@ -17,7 +17,6 @@ import {
   restoreRuntimeFiles,
   remainingArchiveBytes,
   isArtifactInstalled,
-  isAcceleratorInstalled,
   removeArtifact,
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
@@ -88,10 +87,6 @@ class RuntimeArtifactManager {
     return isArtifactInstalled(getSharedArtifact(id))
   }
 
-  hasAccelerator(id: SharedArtifactId, backend: RuntimeAccelerator): boolean {
-    return isAcceleratorInstalled(getSharedArtifact(id), backend)
-  }
-
   plan(ids: readonly SharedArtifactId[], backend: RuntimeAccelerator | undefined): RuntimeInstallPlan[] {
     const plans: RuntimeInstallPlan[] = []
     for (const id of ids) {
@@ -109,17 +104,20 @@ class RuntimeArtifactManager {
   }
 
   downloadSize(plans: readonly RuntimeInstallPlan[]) {
+    const breakdown = { runtime: 0, decoder: 0, accelerator: 0 }
     let archives = 0
     let extracted = 0
     for (const plan of plans) {
-      for (const { archive: item } of plan.steps) {
+      for (const { archive: item, required } of plan.steps) {
         const remaining = remainingArchiveBytes(plan.artifact, item)
         if (remaining === undefined || item.installedBytes === undefined) return undefined
+        const group = !required ? 'accelerator' : plan.artifact.id === 'ffmpeg' ? 'decoder' : 'runtime'
+        breakdown[group] += remaining
         archives += remaining
         extracted += item.installedBytes
       }
     }
-    return { archives, extracted }
+    return { archives, extracted, breakdown }
   }
 
   async sweepAll(): Promise<void> {

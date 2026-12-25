@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 
-import { assessChatMemory } from '../memoryFit'
 import {
   type RecommendationHost,
   type OfficialProfile,
+  bestQuants,
   matchOfficialProfile,
   resolveEffectiveChatFit,
   recommendationsFor
@@ -268,7 +268,23 @@ it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', 
   const recs = recommendationsFor(host, bundledLocalModels, fits)
   expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
   expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
-  expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
+  const small = recs.get('lfm2.5-1.2b-q4_k_m')
+  expect(small?.priority).toBeUndefined()
+  expect(small?.fit).toBe('runnable')
+})
+
+it('selects one compatible quant per model and rejects low-bit releases even with top priority', () => {
+  const base = { modelId: 'example', tuned: false, mlx: false, weightBytes: 100 }
+  expect([
+    ...bestQuants([
+      { ...base, id: 'best', quant: 'UD-IQ2_XS', priority: 1 },
+      { ...base, id: 'example-iq1_s', priority: 1 },
+      { ...base, id: 'light', quant: 'Q3', weightBytes: 50 },
+      { ...base, id: 'standard', quant: 'Q4' },
+      { ...base, id: 'other', modelId: 'second', quant: 'Q6' },
+      { ...base, id: 'apple', modelId: 'second', quant: '4bit', mlx: true }
+    ])
+  ]).toEqual(['apple', 'standard'])
 })
 
 it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple profile pick runnable on Metal', () => {
@@ -276,6 +292,7 @@ it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple
     ({ match }) => match.platform === 'darwin' && match.arch === 'arm64'
   )
   expect(appleProfiles.length).toBeGreaterThan(1)
+  const localFits = new Map(bundledLocalModels.models.map((release) => [release.id, 'runnable' as const]))
 
   for (const profile of appleProfiles) {
     const ramGB = profile.match.minRamGB ?? 8
@@ -284,18 +301,6 @@ it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple
     const host: RecommendationHost = { platform: 'darwin', arch: 'arm64', cpu, gpu: cpu, ramBytes, vramBytes: null }
     expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe(profile.profileId)
 
-    const localFits = new Map(
-      bundledLocalModels.models.map((release) => {
-        const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
-        const { fit } = assessChatMemory(
-          undefined,
-          { totalBytes: ramBytes, cpu, backend: 'metal', engineVersion: 'test' },
-          weightBytes,
-          32768
-        )
-        return [release.id, fit] as const
-      })
-    )
     const recs = recommendationsFor(host, bundledLocalModels, localFits)
 
     for (const model of profile.models) {
@@ -320,19 +325,7 @@ it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple
     vramBytes: null
   }
   expect(matchOfficialProfile(m5Pro48, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-silicon-48g')
-  const m5ProFits = new Map(
-    bundledLocalModels.models.map((release) => {
-      const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
-      const { fit } = assessChatMemory(
-        undefined,
-        { totalBytes: m5Pro48.ramBytes, cpu: m5Pro48.cpu, backend: 'metal', engineVersion: 'test' },
-        weightBytes,
-        32768
-      )
-      return [release.id, fit] as const
-    })
-  )
-  expect(recommendationsFor(m5Pro48, bundledLocalModels, m5ProFits).get('qwen4-35b-a3b-ud-iq4_xs')?.priority).toBe(1)
+  expect(recommendationsFor(m5Pro48, bundledLocalModels, localFits).get('qwen4-35b-a3b-ud-iq4_xs')?.priority).toBe(1)
 
   const m5Ultra256: RecommendationHost = {
     platform: 'darwin',

@@ -1,5 +1,17 @@
 # @cherrystudio/provider-registry
 
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
+## 0.13.3
+
+### Patch Changes
+
+- [#30006](https://github.com/CherryHQ/cherry-studio/pull/30006) [`7e55255`](https://github.com/CherryHQ/cherry-studio/commit/7e55255d40a3b4f5391c410bcd8f567e3fb491da) Thanks [@1lck](https://github.com/1lck)! - Update desktop model recommendations for AMD and NVIDIA hardware, pin the CUDA packages for llama-server, and use llama-server for new text-only LFM, GPT-OSS and Qwen3 Instruct installations.
+
 ## 0.13.2
 
 ### Patch Changes

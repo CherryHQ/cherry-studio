@@ -515,6 +515,14 @@ describe('createGitVcsProvider', () => {
     expect(diff.patch.length).toBeLessThanOrEqual(512 * 1024)
   })
 
+  it('caps patches by UTF-8 byte length without splitting multibyte characters', async () => {
+    await writeFile(path.join(repo, 'multibyte.txt'), `${'😀'.repeat(300 * 1024)}\n`)
+    const diff = await provider.getFileDiff(repo, { kind: 'working' }, 'multibyte.txt')
+    expect(diff).toMatchObject({ path: 'multibyte.txt', kind: 'untracked', binary: false, truncated: true })
+    expect(Buffer.byteLength(diff.patch, 'utf8')).toBeLessThanOrEqual(512 * 1024)
+    expect(diff.patch.isWellFormed()).toBe(true)
+  })
+
   it('validates createWorktree refs and matches canonical paths across symlinks', async () => {
     await expect(
       provider.worktree.create(repo, { branch: '--orphan', path: path.join(tmp, 'bad-wt'), createBranch: true })

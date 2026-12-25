@@ -785,7 +785,7 @@ function SessionDiffReviewPanel({
 
   const renderScopeRadioItem = (entry: LoadedScopeEntry) => (
     <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate">{entry.descriptor.label}</span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{entry.descriptor.label}</span>
       {entry.descriptor.badge ? (
         <span className="shrink-0 font-code text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
       ) : null}

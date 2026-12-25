@@ -78,7 +78,7 @@ const HOST = {
   totalBytes: 24 * 1024 ** 3,
   availableBytes: 17 * 1024 ** 3,
   diskFreeBytes: 200 * 1024 ** 3,
-  backends: ['metal']
+  engines: [{ backend: 'metal', status: 'available' }]
 }
 
 /** What the registry reports as installable; the cards are rendered from it. */
@@ -543,6 +543,18 @@ describe('LocalModelsSection', () => {
     act(() =>
       publishLocalModelStatus(EMBEDDING, {
         status: 'downloading',
+        percent: 5,
+        runtimePercent: 43,
+        stage: 'runtime',
+        source: 'github.com'
+      })
+    )
+    expect(within(embeddingCard()).getByText(/github\.com/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/43%/)).toBeInTheDocument()
+
+    act(() =>
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'downloading',
         percent: 30,
         stage: 'weights',
         source: 'hf-mirror.com'
@@ -699,7 +711,8 @@ describe('LocalModelsSection', () => {
               display: { name: 'Ryzen' },
               versions: {
                 installed: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.2' },
-                available: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.3' },
+                available: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.2' },
+                runtimeUpdateVersion: '0.1.3',
                 runtimeUpdate: true
               }
             }
@@ -726,7 +739,7 @@ describe('LocalModelsSection', () => {
       if (route === 'local_model.unload') loaded = false
       if (route === 'local_model.get_loaded_models')
         return loaded
-          ? { id, state: 'loaded', session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' } }
+          ? { id, state: 'loaded', session: { engine: 'llama-server', backend: 'cpu', fallbackReason: 'allocation' } }
           : null
       return { status: 'ready' }
     })
@@ -757,6 +770,46 @@ describe('LocalModelsSection', () => {
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+  })
+
+  it('repairs only the GPU package and waits for a usable runtime before opening an Agent', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    const user = userEvent.setup()
+    let missingAccelerator = true
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id, task: 'llm' }] }
+      if (route === 'local_model.download') return { result: 'ready' }
+      return { status: 'ready', missingAccelerator }
+    })
+    getModelOrProvider.mockResolvedValue({ isEnabled: true })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100, missingAccelerator })
+    renderSection()
+    const repair = await screen.findByRole('button', { name: 'settings.dependencies.localModels.repair' })
+    await user.click(repair)
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, repairAccelerator: true })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    mockRequest.mockImplementationOnce(async () => ({ status: 'ready', missingAccelerator: true }))
+    missingAccelerator = false
+    await user.click(repair)
+    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + id)
+  })
+
+  it('offers a new runtime for the installed weights without opening another Agent', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const user = userEvent.setup()
+    const versions = { installed: { releaseId: 'old' }, available: { releaseId: 'new' }, runtimeUpdate: false }
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id, task: 'llm', versions, updateBytes: 0 }] }
+      if (route === 'local_model.download') return { result: 'ready' }
+      return { status: 'ready' }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection()
+    const more = await screen.findByRole('button', { name: /common.more/ })
+    await user.click(more)
+    await user.click(await screen.findByRole('menuitem', { name: /settings.dependencies.update/ }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, releaseId: 'new' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('returns to download after uninstalling a disabled chat model from the menu', async () => {
@@ -982,6 +1035,35 @@ describe('LocalModelsSection', () => {
     expect(orderedNames).toEqual(['gpt-oss-20b', 'Qwen3.5 9B', 'Qwen3.5 4B', 'LFM2.5-1.2B-Instruct'])
   })
 
+  it('renders and searches the selected release metadata even when its ID has a built-in card', async () => {
+    const user = userEvent.setup()
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const display = {
+      name: 'Liquid Instruct',
+      vendor: 'Liquid AI',
+      quant: 'Q5_K_M',
+      summary: { 'en-US': 'For short chats.' },
+      repoLinks: ['LiquidAI/current']
+    }
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? { host: HOST, models: [{ id, task: 'llm', display, memory: { fit: 'runnable' } }] }
+        : undefined
+    )
+    renderSection()
+    const row = await screen.findByRole('listitem')
+    expect(within(row).getByText('For short chats.')).toBeInTheDocument()
+    expect(within(row).getByText('Liquid Instruct')).toBeInTheDocument()
+    expect(within(row).getByText('Q5_K_M')).toBeInTheDocument()
+    await user.type(screen.getByRole('searchbox'), 'short chats')
+    expect(screen.getByRole('listitem')).toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: /more/i }))
+    expect(await screen.findByRole('menuitem', { name: 'LiquidAI/current' })).toHaveAttribute(
+      'href',
+      'https://huggingface.co/LiquidAI/current'
+    )
+  })
+
   it('renders and searches dynamic cloud models missing from static MODEL_CARDS', async () => {
     const user = userEvent.setup()
     mockRequest.mockImplementation(async (route) =>
@@ -1188,7 +1270,10 @@ describe('LocalModelsSection', () => {
         gpu: 'GeForce RTX',
         gpuVendor: 'nvidia',
         vram: { totalBytes: 8 * 1024 ** 3, freeBytes },
-        backends: ['cuda', 'cpu']
+        engines: [
+          { backend: 'cuda', status: 'available' },
+          { backend: 'cpu', status: 'available' }
+        ]
       }
       mockRequest.mockImplementation(async (route) => {
         if (route === 'local_model.list') return { ...LISTED_MODELS, host }
@@ -1196,7 +1281,7 @@ describe('LocalModelsSection', () => {
           return {
             id: 'chat',
             state: 'loaded',
-            session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' }
+            session: { engine: 'llama-server', backend: 'cpu', fallbackReason: 'allocation' }
           }
         return undefined
       })

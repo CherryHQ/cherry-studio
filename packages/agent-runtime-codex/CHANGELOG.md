@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-codex
 
+## 0.3.1
+
+### Patch Changes
+
+- [#30187](https://github.com/CherryHQ/cherry-studio/pull/30187) [`cd749dd`](https://github.com/CherryHQ/cherry-studio/commit/cd749ddab479bf38437ddce223d8cc919a14117c) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited object keys when resolving Codex effort labels.
+
 ## 0.3.0
 
 ### Minor Changes

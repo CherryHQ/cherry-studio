@@ -68,6 +68,7 @@ export async function downloadBundleFiles(
     const { derivation } = file
     const url = await downloadFile({
       urls: applyGithubMirror(baseUrls, githubMirror),
+      githubReleaseUrl: file.key === 'runtime' ? baseUrls[0] : undefined,
       target: `${bundle.id}/${file.key}`,
       destination: path.join(installDir, file.relPath),
       sha256: file.sha256,

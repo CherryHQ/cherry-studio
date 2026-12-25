@@ -3922,20 +3922,6 @@
       "successor": "src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts (localized fix verified in tests/code)"
     },
     {
-      "path": ".agents/notes/archived/bug-fix/2026-12-24-agent-composer-draft-revision.md",
-      "sha256": "c0d0409b5de95648d1eefb3981a134d6d725792603042ca789c867632640d329",
-      "archivedAt": "2026-12-25",
-      "disposition": "B4",
-      "successor": "src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx (localized fix verified in tests/code)"
-    },
-    {
-      "path": ".agents/notes/archived/bug-fix/2026-12-24-agent-composer-draft-revision.zh.md",
-      "sha256": "293fe842f8a99f0db8a702e4a129acf9af260aaf5f8d1387c022c767976e0126",
-      "archivedAt": "2026-12-25",
-      "disposition": "B4",
-      "successor": "src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx (localized fix verified in tests/code)"
-    },
-    {
       "path": ".agents/notes/archived/bug-fix/2026-12-24-terminal-completed-output-retention.md",
       "sha256": "f6d92e7f6037a2002409803bd606ea179284d9cf2fc73d9438cf4322ed5b2a37",
       "archivedAt": "2026-12-25",
@@ -4382,20 +4368,6 @@
       "archivedAt": "2026-12-25",
       "disposition": "B2",
       "successor": "docs/dev/references/chat/README.md"
-    },
-    {
-      "path": ".agents/notes/archived/feature/2026-11-25-conversation-selection-reply.md",
-      "sha256": "62d2c14b6b976416d5f387054946a9c41ae83fb62b27136cf6d73cf2f4344cc5",
-      "archivedAt": "2026-12-25",
-      "disposition": "B4",
-      "successor": "src/renderer/components/__tests__/TextSelectionToolbar.test.tsx"
-    },
-    {
-      "path": ".agents/notes/archived/feature/2026-11-25-conversation-selection-reply.zh.md",
-      "sha256": "f90f0724dfb800fa0e79f7e7dd43444317c828c32875ff0d91420d6cb033934f",
-      "archivedAt": "2026-12-25",
-      "disposition": "B4",
-      "successor": "src/renderer/components/__tests__/TextSelectionToolbar.test.tsx"
     },
     {
       "path": ".agents/notes/archived/feature/2026-11-27-plantuml-local-render.md",

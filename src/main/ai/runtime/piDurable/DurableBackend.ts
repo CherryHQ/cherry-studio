@@ -232,6 +232,7 @@ export class DurableBackend {
               fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
               ...(inheritParentContext ? host.desktop.inheritAgentConfig : host.desktop.childAgentConfig),
+              compaction: binding.compaction,
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -353,7 +354,7 @@ export class DurableBackend {
         const name = `cherry-gateway/${createHash('sha256').update(frozen).digest('hex')}`
         const aliases = checkpoints.filter((ref) => ref.modelId === modelId).map((ref) => ref.provider)
         return createPiGatewayModelBinding(
-          input,
+          { ...input, agentContextId: context.id },
           provider,
           model,
           (...args) => host.sink?.usage?.(...args),
@@ -385,6 +386,7 @@ export class DurableBackend {
         behavior,
         agent: {
           ...desktop.agentConfig,
+          compaction: binding.compaction,
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
       }

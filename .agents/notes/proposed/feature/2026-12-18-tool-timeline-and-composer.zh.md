@@ -1,6 +1,6 @@
 # Agent Note: 对话中的工具活动与输入区的用户请求
 
-Status: implemented
+Status: proposed
 
 [English](2026-12-18-tool-timeline-and-composer.md) | 中文
 
@@ -8,7 +8,7 @@ Status: implemented
 
 用户想核对一次修改，可能要先展开读取结果，在参数表里找路径，再猜差异对应这次编辑还是整个回合。命令返回句柄后，进程可能仍在运行。订阅事件到达时，甚至可能没有工具在运行。重复的输入输出面板掩盖了这些区别。嵌套文本框和弹窗又让用户难以判断下一次输入会发给谁。
 
-## 决策
+## 提案
 
 工具活动留在对话里。只有存在需要用户回答的有效请求时，现有输入区才切换到明确且唯一的接收方。范围涵盖普通聊天和智能体共用的工具、嵌套活动、恢复的历史及对话截图。保留模型上下文、已存结果、权限策略、工作区访问边界和运行时能力。
 
@@ -20,7 +20,7 @@ Status: implemented
 
 折叠组显示进度、失败和待决事项。单次调用的意图留在对应步骤。[工具分组决策](../../implemented/feature/2026-12-18-tool-process-groups.md)进一步区分整段工作的状态标题与组内具体操作的摘要。沿用普通聊天与智能体各自的展开偏好和用户手动选择。只有一条含义明确的调用时省去外层标题。仅在原回合和任务内合并连续探索，遇到写入、错误、用户请求或正文就分隔。折叠详情不能藏起待处理操作。
 
-每行以一个位置固定的 14 px 单色图标开头。读取、修改、写入、命令、搜索和抓取分别使用文件、铅笔、保存、终端、放大镜和地球图标。随后按需显示弱化的动词、可辨认的对象、简短结果和展开入口。本提案仅调整[工具意图展示](../../archived/feature/2026-11-12-tool-call-intent.md)中的标题规则。已有的 `intent` 在当前可见层级只显示一次，工具行用真实命令或对象替代推测的活动标题。保留意图采集与推理内容的可见性规则。
+每行以一个位置固定的 14 px 单色图标开头。读取、修改、写入、命令、搜索和抓取分别使用文件、铅笔、保存、终端、放大镜和地球图标。随后按需显示弱化的动词、可辨认的对象、简短结果和展开入口。本提案仅调整[工具意图展示](../../implemented/feature/2026-11-12-tool-call-intent.md)中的标题规则。已有的 `intent` 在当前可见层级只显示一次，工具行用真实命令或对象替代推测的活动标题。保留意图采集与推理内容的可见性规则。
 
 用文字替代骨架屏、装饰性表情、彩底头像、嵌套卡片和常规成功徽标。保留用户身份与真实媒体。区分参数准备、等待决定、运行、成功、失败、拒绝、取消及回合结束但结果未知。读屏只播报关键转换。失败时保留类型图标，提供简短原因和可用的恢复操作。
 
@@ -31,7 +31,7 @@ Status: implemented
 | 操作 | 对话内 | 按需查看 |
 | --- | --- | --- |
 | Bash、PowerShell 与终端内容块 | 单层等宽排版，直接显示真实命令。首段输出前用文字说明运行中，随后展示有界尾部，初版取六行。区分无输出成功、退出码、失败与源记录截断。 | 在同一滚动区展开已记录的命令和日志，保留换行与复制语义。按原终端代次打开，不重跑、不接管、不创建 PTY。资源失效仍保留已记录输出。 |
-| Read | 文件图标、动作、路径和可靠的行号或范围。省略正文、图片、统计、占位及展开入口。 | 在右侧打开或复用文件标签并定位请求首行。保留复制和错误反馈。禁止把远端路径映射到同名本地文件。 |
+| Read | 文件图标、动作、路径和可靠的行号或范围。文本、大文件和延迟 Read 省略正文、统计、占位及展开入口；图片 Read 通过轻量化媒体链接直接在对话流内渲染紧凑缩略图，并保留可点击的文件导航。 | 在右侧打开或复用文件标签并定位请求首行。保留复制和错误反馈。禁止把远端路径映射到同名本地文件。 |
 | Edit、MultiEdit、Write、笔记本和补丁 | 每个受影响的文件列一次路径，增删数或查看变更独立可点。省略参数、回执与替换正文。 | 路径打开当前文件，增删数打开本次调用对该文件的历史差异。多文件分组，保留多段修改，删除项只提供差异。没有侧栏时仅原位展开差异。 |
 | Grep 与 Glob | 模式、范围和已知命中数。 | 展开去重路径和短匹配行，直接定位原文，不重复搜索。 |
 | WebSearch | 查询词与已知来源数。 | 按原排名显示标题、域名和短摘要。合并重复网址时保留原引用目标。 |
@@ -100,36 +100,36 @@ Status: implemented
 
 通用输入输出卡片重复展示数据，容易引入提前加载。每条消息再挂一个实时终端会重复管理进程。用当前磁盘猜历史改动、用显示名称猜身份，都可能给出看似可信的错误结论。独立审批弹窗和内嵌应答框会与当前草稿争夺焦点。把所有唤醒都当作工具完成，会丢失主动推送事件的来源和目标。
 
-## 影响
+## 验收标准
+
+- AC1 — 每个工具调用头的首项均为对应类型图标，状态切换和收起展开时位置稳定。同一活动在可见层级不重复显示同一标题。手动收起后，流式输出不强制重开。失败和等待审批在收起时可辨认。（验证：渲染进程、Electron）
+- AC2 — 参数生成、执行、待审批、完成、失败、拒绝、取消以及回合结束但未知均呈现正确。无骨架、无永久运行提示、无重复审批。审批仍显示完整关键内容。（验证：渲染进程）
+- AC3 — 文本、长文件及延迟 Read 都没有结果正文、统计与无效展开入口；图片 Read 通过轻量化媒体链接渲染紧凑缩略图，不泄露原始 base64 JSON。点击相对路径、Windows 路径、含空格路径和指定行正确定位。文件失效有反馈。（验证：渲染进程、Electron）
+- AC4 — 等待首包、正常无输出、多行、超长、失败、截断、后台和历史命令均可辨认。打开原终端不会重跑或接管。没有资源时仍可看已记录内容，不出现误导按钮。（验证：渲染进程、真实终端 Electron）
+- AC5 — 连续两次改同一文件，路径打开当前版本，两次变更分别打开对应历史差异。多文件、删除、空文本和多段修改能准确定位。点击与键盘行为一致。（验证：渲染进程、Electron）
+- AC6 — 新建、覆盖、未知旧版本、无变化、失败和取消分别验证。未知不计作全量新增，行内、回合、Changes 一致，没有伪造的文件行号或裸回执。（验证：差异模型单测、渲染进程）
+- AC7 — 单页、多页、重复来源、部分返回、空结果、错误、加密结果、文本及延迟来源分别验证。引用仍指向原条目，无额外网页请求。（验证：渲染进程、Electron）
+- AC8 — 各类内置工具至少覆盖一个正常与异常样本。创建、管理、会话跳转、提问、审批、二维码和产物仍可用。第三方同名工具保留原始身份。（验证：渲染进程、Electron）
+- AC9 — 以相同的长历史和连续流式调用验证，折叠时重型查看器挂载数为零，文本 Read 不触发结果详情请求，图片 Read 使用轻量化媒体资源链接而不下发原始 base64，不新增每行终端订阅或工作区读盘。比较前后挂载数、请求量、滚动位置与交互延迟。（验证：渲染进程计数、Electron 性能记录）
+- AC10 — 浅色、深色、窄栏、键盘、长路径、中英文、减少动效、历史恢复及导出截图无裁切、失焦、重复正文或不可用按钮。每个变更工具族有前后对照。（验证：Electron）
+- AC11 — 普通 MCP 调用、拒绝与取消保留对应的前置标识、服务器和工具名。不同服务器同名调用可区分，不能误走本地动作。参数生成不自动展开，手动状态在结束后保持。文本、结构化、混合资源、延迟结果和原始复制可用。（验证：渲染进程、Electron）
+- AC12 — 后台任务等待输入时能够响应或取消，状态可更新，恢复历史不重复执行。MCP App 同一调用只挂载一次，保留来源确认、隔离、失败重试和原有独立交互。（验证：渲染进程、Electron）
+- AC13 — 已确认的第一方连接器使用单色品牌标志，同一连接器跨工具、重命名及状态变化保持一致。同名自建服务、缺失资产、不可确认的旧记录均显示通用 MCP 图标。多来源组不误标，亮暗主题及窄屏下能辨认，浏览历史不新增远程图标请求。（验证：渲染进程、Electron）
+- AC14 — 普通聊天和智能体的居中、停靠、多行、附件、固定工具、排队、发送和停止状态可用，模型选择保留在输入区。窄栏不裁切主操作。（验证：渲染进程、Electron）
+- AC15 — 提问的单选、多选、补充、回退、跳过和表单校验符合各自请求。提交失败不丢稿，历史只读且不回显敏感值。（验证：渲染进程、Electron）
+- AC16 — 命令、文件变更、MCP 和子任务审批保留真实来源、完整目标、风险和授权范围。拒绝原因不会误批准，授权结果不冒充执行成功。（验证：渲染进程、Electron）
+- AC17 — 普通计划文本没有批准按钮，审批中的计划可读全文，提交反馈后历史可查。更新或删除计划条目不会产生错误计数、重复正文或额外授权。（验证：渲染进程、Electron）
+- AC18 — 多请求、会话切换、并发响应、过期、输入法组合及失败重试时只有一个可操作输入层。处理完恢复原草稿、引用和适当焦点，历史无法再次执行。（验证：渲染进程、Electron）
+- AC19 — 自动进入、自动退出、纯 Markdown、真实审批四种计划输入分别验证。只有真实请求激活操作区，长文按正文排版，无重复回显。反馈绑定原请求。（验证：渲染进程、实际支持相应模式的运行时）
+- AC20 — 即时表单、外部授权、后台多问题和结构化提问均在所属会话输入区处理，不重复弹窗。校验错误、拒绝、取消、过期、跨窗口和摘要变化不会误提交，不泄露原草稿或重跑工具。（验证：渲染进程、Electron、MCP 测试服务）
+- AC21 — 消息仅受理、处理中、已处理但执行失败、投递失败、无回复策略、关联回复均可区分。等待、中断、恢复、停止、取消委派互不冒充。所有通信和子任务控制事件都不能触发输入区切换、改变草稿和焦点或拦截发送键。（验证：渲染进程、双会话 Electron）
+- AC22 — 提问、反馈和审批只使用一个主编辑入口，回应只发给原请求方，无内嵌“其他回答”小框。输入拒绝理由或计划反馈后不能误批准。原消息、附件和焦点按会话恢复。（验证：渲染进程、Electron）
+- AC23 — 同一条长调用前台转后台后仍为单行。直接后台启动和手动转入均不重跑。能力有限的运行时不显示无效操作。当前回合结束或用户继续聊天不等于任务结束。（验证：渲染进程、真实终端、驱动契约）
+- AC24 — 相同命令并发、无关联任务、列表全量替换、断连和晚到的历史事件都不能关联到错误调用、重复计数或误报成功。焦点、草稿、滚动位置及折叠状态保持不变。（验证：渲染进程、双会话 Electron）
+- AC25 — 快速返回、只有进度、分离任务、等待输入、取消竞态、失败、恢复与真实唤醒各自呈现正确。仅真实通知形成回报，调用和通知间可定位，不重复提交或请求远端。（验证：MCP 测试服务、Electron）
+- AC26 — 订阅建立完成后不计入运行数。批量事件仅在收到它的会话出现一次，区分当前会话、新建和复用。处理事件触发的工具拥有独立记录和审批边界。（验证：MCP 测试服务、多会话 Electron）
+- AC27 — 截断批次有提示。事件内的远端图片、链接、伪造指令和表单只作为数据，不触发外部请求、授权、输入区切换或自动发送。（验证：渲染进程）
+
+## 风险
 
 历史数据稀疏时只能保守展示。缺少基线时可核实的行数可能减少，无法确认的连接器也可能失去品牌标志。明确提示这些缺口，新增元数据另行评审。长回合中决策入口与待审内容相距较远，容易忽略风险。保持来源与返回入口可见，提交时复核具体请求。否则迟到的事件可能覆盖更新的任务或草稿。
-
-## 验证
-
-- AC1 — `src/renderer/components/chat/messages/tools/frame/ToolPartRenderer.tsx`、`src/renderer/components/chat/messages/tools/frame/__tests__/ToolPartRenderer.test.tsx`、`src/renderer/components/chat/messages/tools/shared/ToolIdentity.tsx` 与 `src/renderer/components/chat/messages/blocks/MessageProcessGroup.tsx` 保持稳定前置图标、单层意图展示、尊重手动折叠并保留失败与待审批可见性。
-- AC2 — `src/renderer/components/chat/messages/tools/model/projectToolCall.ts`、`src/renderer/components/chat/messages/tools/model/__tests__/projectToolCall.test.ts` 与 `src/renderer/components/chat/messages/tools/__tests__/AgentToolRenderer.test.tsx` 验证了参数准备、执行、待审批、完成、失败、拒绝、取消及回合结束但未知状态。
-- AC3 — `src/renderer/components/chat/messages/tools/agent/__tests__/ReadTool.test.tsx` 与 `src/renderer/components/chat/messages/tools/__tests__/ClickableFilePath.test.tsx` 验证了无正文 Read 行、相对路径/Windows 路径/空格路径与行号定位及文件失效反馈。
-- AC4 — `src/renderer/components/chat/messages/tools/agent/__tests__/TerminalOutput.test.tsx` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/BashOutputTool.test.tsx` 验证了有界命令输出、无输出成功、失败、截断、后台与历史命令及不重跑、不接管地打开原终端。
-- AC5 — `src/renderer/components/chat/messages/tools/agent/__tests__/AgentFileDiffView.test.tsx` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/CoreToolPresenters.test.tsx` 验证了路径打开当前文件与增删数打开本次历史差异、多文件、删除、空文本与多段修改。
-- AC6 — `packages/agent-runtime-acp/src/filePatches.ts`、`packages/agent-runtime-acp/tests/tools.test.ts`、`src/main/ai/runtime/acp/__tests__/harnessTools.test.ts` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/AgentFileDiffView.test.tsx` 验证了已核实写入统计、未知基线如实呈现及行内/回合/Changes 一致性。
-- AC7 — `src/renderer/components/chat/messages/tools/agent/WebFetchTool.tsx`、`src/renderer/components/chat/messages/tools/webSearch/MessageWebSearch.tsx`、`src/renderer/components/chat/messages/tools/webSearch/__tests__/MessageWebSearch.test.tsx` 与 `src/renderer/components/chat/messages/tools/frame/__tests__/ToolPartRenderer.test.tsx` 验证了单页/批量/重复/部分/空/错误搜索与抓取结果及原引用目标保留。
-- AC8 — `src/renderer/components/chat/messages/tools/agent/__tests__/CoreToolPresenters.test.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/ScheduledTaskTool.test.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/ToMarkdownTool.test.tsx`、`src/renderer/components/chat/messages/tools/knowledge/__tests__/MessageKnowledgeSearch.test.tsx`、`src/renderer/components/chat/messages/tools/painting/__tests__/MessageGenerateImage.test.tsx` 与 `src/renderer/components/chat/messages/tools/genUi/__tests__/MessageGenUi.test.tsx` 覆盖了内置工具族与第三方同名隔离。
-- AC9 — `src/renderer/components/chat/messages/tools/frame/__tests__/ToolPartRenderer.test.tsx` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/ReadTool.test.tsx` 验证了折叠态延迟挂载及 Read 不触发结果详情请求。
-- AC10 — `src/renderer/components/chat/messages/tools/frame/__tests__/ToolPartRenderer.test.tsx`、`src/renderer/components/chat/messages/tools/__tests__/toolRenderBoundary.test.ts` 与 `src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx` 验证了键盘焦点、本地化文案、窄栏截断与恢复边界。
-- AC11 — `src/renderer/components/chat/messages/tools/mcp/MessageMcpTool.tsx`、`src/renderer/components/chat/messages/tools/__tests__/MessageMcpTool.test.tsx` 与 `src/renderer/components/chat/messages/tools/registry/__tests__/resolveToolRoute.test.ts` 保留了拒绝/取消时的 MCP 身份、第三方同名隔离以及文本/结构化/延迟/原始复制路径。
-- AC12 — `src/renderer/components/chat/messages/tools/__tests__/MessageMcpTool.test.tsx`、`src/renderer/components/mcp/McpTaskRespondDialog.tsx` 与 `src/renderer/components/mcp/__tests__/McpTaskRespondDialog.test.tsx` 覆盖了后台任务响应与取消不重跑以及 MCP App 单次隔离挂载。
-- AC13 — `src/renderer/components/chat/messages/tools/shared/ProviderMark.tsx`、`src/renderer/components/chat/messages/tools/shared/ToolIdentity.tsx` 与 `src/renderer/components/chat/messages/tools/__tests__/MessageMcpTool.test.tsx` 验证了本地单色第一方品牌标志、改名稳定性及未验证连接器的 `McpLogo` 回退。
-- AC14 — `src/renderer/components/composer/ComposerCore.tsx`、`src/renderer/components/composer/__tests__/ComposerCore.test.tsx`、`src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx` 与 `src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` 覆盖了居中与停靠布局、多行输入、附件、固定工具、排队、模型选择及发送/停止控件。
-- AC15 — `src/renderer/components/composer/variants/AskUserQuestionComposer.tsx`、`src/renderer/components/composer/variants/__tests__/AskUserQuestionComposer.test.tsx`、`src/renderer/components/composer/variants/__tests__/askUserQuestionComposerRequest.test.ts` 与 `src/renderer/components/composer/variants/__tests__/askUserQuestionDraftCache.test.ts` 验证了单选/多选、补充文本、回退/跳过、校验、失败保稿与只读历史。
-- AC16 — `src/renderer/components/composer/variants/PermissionRequestComposer.tsx`、`src/renderer/components/composer/variants/__tests__/PermissionRequestComposer.test.tsx`、`src/renderer/components/composer/variants/__tests__/permissionRequestComposerRequest.test.ts` 与 `src/renderer/components/composer/__tests__/ComputerUseApprovalComposer.test.tsx` 验证了完整审批目标与范围、输入拒绝理由禁用允许以及 Computer Use 专用审查。
-- AC17 — `src/renderer/components/chat/messages/tools/agent/ExitPlanModeTool.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/agentPanelMarkdown.test.tsx` 与 `src/renderer/components/composer/variants/__tests__/PermissionRequestComposer.test.tsx` 区分了普通计划正文与有效计划评审的批准/反馈。
-- AC18 — `src/renderer/components/composer/useToolApprovalComposerOverrides.ts`、`src/renderer/components/composer/__tests__/useToolApprovalComposerOverrides.test.ts`、`src/renderer/components/composer/variants/__tests__/agentDraftCache.test.ts` 与 `src/renderer/components/composer/__tests__/ComposerCore.test.tsx` 验证了多请求排队、会话切换、IME、过期及原草稿与焦点恢复下仅有一个可操作输入区。
-- AC19 — `src/renderer/components/chat/messages/tools/agent/ExitPlanModeTool.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/agentPanelMarkdown.test.tsx` 与 `src/renderer/components/chat/messages/tools/__tests__/AgentToolRenderer.test.tsx` 覆盖了计划模式自动进出、纯 Markdown 排版与显式评审反馈。
-- AC20 — `src/renderer/components/McpInteractionHost.tsx`、`src/renderer/components/__tests__/McpInteractionHost.test.tsx`、`src/renderer/components/mcp/McpRequestSurface.tsx`、`src/renderer/components/mcp/McpTaskRespondDialog.tsx` 与 `src/renderer/components/mcp/__tests__/McpTaskRespondDialog.test.tsx` 将即时表单、外部 URL 授权与后台任务问题收敛到所属输入区，并执行新鲜度与 `questionDigest` 校验。
-- AC21 — `src/renderer/components/chat/messages/tools/agent/__tests__/SessionSendTool.test.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/SessionCreateTool.test.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/SessionResultCards.test.tsx` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/AgentDelegationCard.test.tsx` 区分了投递/回复状态与子任务控制且不切换输入区。
-- AC22 — `src/renderer/components/composer/variants/__tests__/AskUserQuestionComposer.test.tsx`、`src/renderer/components/composer/variants/__tests__/PermissionRequestComposer.test.tsx` 与 `src/renderer/components/composer/__tests__/ComposerCore.test.tsx` 验证了提问/反馈/审批共用单一主编辑区、无内嵌“其他回答”框及按会话恢复原草稿。
-- AC23 — `src/renderer/components/chat/messages/blocks/BackgroundShellContext.tsx`、`src/renderer/components/chat/messages/tools/agent/__tests__/TerminalOutput.test.tsx` 与 `src/renderer/components/chat/messages/tools/agent/__tests__/BashOutputTool.test.tsx` 验证了后台转入保持单行、按能力控制操作以及回合结束与任务结束分离。
-- AC24 — `src/renderer/components/chat/messages/tools/agent/__tests__/AgentExecutionTimeline.test.tsx` 与 `src/renderer/components/chat/messages/blocks/BackgroundShellContext.tsx` 验证了显式驱动关联、未关联任务隔离、快照全量替换与断连处理不产生误关联或重复计数。
-- AC25 — `src/renderer/components/chat/messages/blocks/McpWakeupMessageCard.tsx`、`src/renderer/components/chat/messages/blocks/__tests__/McpWakeupMessageCard.test.tsx` 与 `src/renderer/components/chat/messages/tools/__tests__/MessageMcpTool.test.tsx` 验证了快速返回、仅进度、分离任务、输入/取消态与真实唤醒回报。
-- AC26 — `src/renderer/components/chat/messages/blocks/__tests__/McpWakeupMessageCard.test.tsx`、`src/renderer/pages/agents/components/AgentRightPane/__tests__/SessionMcpConnectorsSection.test.tsx` 与 `src/main/ai/mcp/events/__tests__/McpEventSubscriptionService.test.ts` 验证了已完成订阅不计入运行数及批次仅在所属会话投递一次。
-- AC27 — `src/renderer/components/chat/messages/blocks/McpWakeupMessageCard.tsx` 与 `src/renderer/components/chat/messages/blocks/__tests__/McpWakeupMessageCard.test.tsx` 提示截断批次，并将不可信事件数据作为只读展示而不触发远端请求、授权、输入区切换或自动发送。

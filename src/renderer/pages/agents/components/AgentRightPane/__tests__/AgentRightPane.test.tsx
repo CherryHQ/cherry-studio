@@ -792,6 +792,12 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
   }
 }
 
+function activeWorkbenchTab() {
+  const tab = document.querySelector<HTMLElement>('[data-workbench-tab-key][data-workbench-tab-active="true"]')
+  if (!tab) throw new Error('No active workbench tab')
+  return tab
+}
+
 function createPreviewToolPart(
   toolCallId: string,
   toolName: 'Bash' | 'BashOutput' | 'TaskOutput',
@@ -2759,12 +2765,56 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'open flow' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Native child transcript is unavailable')
-    expect(screen.getByRole('heading', { name: 'agent.right_pane.info.context_usage' })).toBeInTheDocument()
     expect(screen.queryByRole('meter')).toBeNull()
     expect(screen.queryByRole('button', { name: 'chat.input.send' })).toBeNull()
     expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
       target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'native-agent-tool' },
       subscriptionId: expect.any(String)
+    })
+  })
+
+  it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: true
+          }
+        : undefined
+    )
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('child-archive'), {
+      sessionId: 'child-archive',
+      result: {
+        status: 'confirmed',
+        value: {
+          model: 'child-model',
+          revision: 'r1',
+          basis: 'current-context',
+          contextWindow: 100_000,
+          used: { tokens: 5_000, precision: 'reported' }
+        }
+      }
+    })
+    render(
+      <TestAgentRightPane sessionId="claude-owner" runtimeType="claude-code" messages={[]} partsByMessageId={{}}>
+        <OpenFlowButton toolCallId="native-agent-tool" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
+
+    const meter = await screen.findByRole('meter', { name: /context_usage/ })
+    fireEvent.pointerEnter(meter)
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.refresh_context_usage', {
+      sessionId: 'child-archive'
     })
   })
 
@@ -3057,7 +3107,7 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'open second flow' }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect second flow')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect second flow')
   })
 
   it('scopes desktop control to the session and keeps a stop bound to its original app', async () => {
@@ -3115,10 +3165,11 @@ describe('AgentRightPane', () => {
     fireEvent.click(taskButton)
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(within(activeWorkbenchTab()).getByRole('status')).toHaveTextContent('message.tools.status.running')
   })
 
-  it('returns through nested tasks in order and resets the path for a new root task', () => {
+  it('returns through nested tasks in order and resets the path for a new root task', async () => {
     render(
       <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
         <OpenFlowButton title="Parent task" />
@@ -3135,15 +3186,18 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Child task')
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Parent task')
+    expect(activeWorkbenchTab()).toHaveTextContent('Parent task')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'open child' }))
     fireEvent.click(screen.getByRole('button', { name: 'open other root' }))
-    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    expect(activeWorkbenchTab()).toHaveTextContent('Other root')
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.close Other root' }))
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
-  it('returns from a subagent flow to the details card', async () => {
+  it('closes a root subagent flow from its tab without a back header', async () => {
     const user = userEvent.setup()
 
     renderStatusTasks([
@@ -3158,12 +3212,12 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: /Inspect task state/ }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'common.back' }))
+    await user.click(screen.getByRole('button', { name: 'common.close Inspect task state' }))
 
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    expect(screen.getByText('agent.right_pane.info.subagents')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
