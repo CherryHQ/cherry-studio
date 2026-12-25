@@ -12,6 +12,7 @@ import type { ChatHistoryItem, ChatModelFunctions, Llama, LlamaContextSequence, 
 
 import {
   LLM_CONTEXT_OVERFLOW,
+  LLM_OFFLOAD_FAILED,
   type LlmWorkerGenerateEvent,
   type LlmInitData
 } from '@main/ai/localModel/capabilities/llm/protocol'
@@ -33,7 +34,6 @@ let logger: UtilityProcessLogger
 let runtime: typeof NodeLlamaCpp | undefined
 let llama: Llama | undefined
 let loaded: LoadedModel | undefined
-let fallbackReason: 'initialization' | 'allocation' | undefined
 const FINISH_REASONS = {
   eogToken: 'stop',
   stopGenerationTrigger: 'stop',
@@ -51,7 +51,6 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 export async function disposeLlamaCpp(): Promise<void> {
   const previous = loaded
   loaded = undefined
-  fallbackReason = undefined
   await previous?.model.dispose()
   await llama?.dispose()
   llama = undefined
@@ -65,11 +64,8 @@ interface LlmLoaderContext {
 
 interface LlmLoaderModel<TContext extends LlmLoaderContext = LlmLoaderContext> {
   readonly gpuLayers: number
-  createContext(options: {
-    contextSize: { max: number }
-    threads?: number
-    createSignal: AbortSignal
-  }): Promise<TContext>
+  readonly fileInsights: { readonly totalLayers: number }
+  createContext(options: { contextSize: number; threads?: number; createSignal: AbortSignal }): Promise<TContext>
   dispose(): Promise<void>
 }
 
@@ -87,18 +83,6 @@ export function resolveCpuThreads(cpuMathCores?: number): number {
   return Math.max(1, Math.min(cores, MAX_AUTO_CPU_THREADS))
 }
 
-export function isMemoryExhaustionError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  if (error.name === 'InsufficientMemoryError') return true
-  return /too large for the available (?:vram|ram|resources)\b|\b(?:not enough|insufficient)\s+(?:vram|memory to (?:load|fit|run))\b|\bout of (?:video )?memory\b|\b(?:vk::outofdevicememoryerror|error_out_of_device_memory|cudaerrormemoryallocation)\b|\bfailed to allocate\b.{0,60}\b(?:buffer|memory|vram|kv cache)\b/i.test(
-    error.message
-  )
-}
-
-export function isContextCreationError(error: unknown): boolean {
-  return error instanceof Error && /\bfailed to create context\b/i.test(error.message)
-}
-
 export async function loadModelWithContext<TContext extends LlmLoaderContext, TModel extends LlmLoaderModel<TContext>>(
   llamaInstance: {
     readonly gpu: Llama['gpu']
@@ -112,58 +96,28 @@ export async function loadModelWithContext<TContext extends LlmLoaderContext, TM
   },
   modelPath: string,
   maxContextSize: number,
-  signal: AbortSignal,
-  log: Pick<UtilityProcessLogger, 'warn'>
-): Promise<{ model: TModel; llamaContext: TContext; retried?: boolean }> {
-  let usedGpu = llamaInstance.gpu !== false
-  let creatingContext = false
-
-  const loadFresh = async (gpuLayers: NodeLlamaCpp.LlamaModelOptions['gpuLayers']) => {
-    usedGpu = gpuLayers !== 0
-    creatingContext = false
-    const model = await llamaInstance.loadModel({
-      modelPath,
-      gpuLayers,
-      loadSignal: signal,
-      useMmap: process.platform === 'win32' && llamaInstance.gpu === 'vulkan' ? false : undefined
-    })
-    usedGpu = model.gpuLayers > 0
-    const threads = model.gpuLayers === 0 ? resolveCpuThreads(llamaInstance.cpuMathCores) : undefined
-    try {
-      signal.throwIfAborted()
-      creatingContext = true
-      // oxlint-disable-next-line @eslint-react/naming-convention-context-name -- a llama.cpp context, not React
-      const llamaContext = await model.createContext({
-        contextSize: { max: maxContextSize },
-        ...(threads !== undefined && { threads }),
+  signal: AbortSignal
+): Promise<{ model: TModel; llamaContext: TContext }> {
+  const model = await llamaInstance.loadModel({
+    modelPath,
+    gpuLayers: llamaInstance.gpu ? 'max' : 0,
+    loadSignal: signal,
+    useMmap: process.platform === 'win32' && llamaInstance.gpu === 'vulkan' ? false : undefined
+  })
+  try {
+    signal.throwIfAborted()
+    if (llamaInstance.gpu && (!model.gpuLayers || model.gpuLayers !== model.fileInsights.totalLayers))
+      throw Object.assign(new Error('The selected GPU could not load the model'), { code: LLM_OFFLOAD_FAILED })
+    return {
+      model,
+      llamaContext: await model.createContext({
+        contextSize: maxContextSize,
+        ...(!llamaInstance.gpu && { threads: resolveCpuThreads(llamaInstance.cpuMathCores) }),
         createSignal: signal
       })
-      return { model, llamaContext }
-    } catch (error) {
-      await model.dispose().catch(() => undefined)
-      throw error
     }
-  }
-
-  if (llamaInstance.gpu === false) {
-    return await loadFresh(0)
-  }
-
-  try {
-    return await loadFresh({ fitContext: { contextSize: maxContextSize } })
   } catch (error) {
-    if (
-      !signal.aborted &&
-      usedGpu &&
-      (isMemoryExhaustionError(error) || (creatingContext && isContextCreationError(error)))
-    ) {
-      log.warn('GPU VRAM insufficient for local model; falling back to CPU', {
-        gpu: llamaInstance.gpu,
-        maxContextSize,
-        error: String(error)
-      })
-      return { ...(await loadFresh(0)), retried: true }
-    }
+    await model.dispose().catch(() => undefined)
     throw error
   }
 }
@@ -175,64 +129,29 @@ export async function loadSequence(input: LlamaGenerationRequest, signal: AbortS
     runtime: { maxContextSize }
   } = input
   if (!runtime) process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = input.binsDir
-  if (loaded && loaded.modelPath !== modelPath) {
-    await loaded.model.dispose()
-    loaded = undefined
-  }
-  if (loaded?.context?.maxContextSize === maxContextSize) return loaded.context.sequence
+  if (loaded?.modelPath === modelPath && loaded.context?.maxContextSize === maxContextSize)
+    return loaded.context.sequence
+  if (loaded) await disposeLlamaCpp()
+  signal.throwIfAborted()
   runtime ??= (await import(
     pathToFileURL(createRequire(`${appPath}/`).resolve('node-llama-cpp')).href
   )) as typeof NodeLlamaCpp
-  if (!llama) {
-    const options: NodeLlamaCpp.LlamaOptions = {
-      gpu: backend,
-      build: 'never',
-      logLevel: runtime.LlamaLogLevel.warn,
-      logger: (level, message) => logger[level === runtime!.LlamaLogLevel.warn ? 'warn' : 'error'](message)
-    }
-    try {
-      llama = await runtime.getLlama(options)
-    } catch (error) {
-      signal.throwIfAborted()
-      if (backend !== 'cuda' && backend !== 'vulkan') throw error
-      logger.warn('GPU runtime failed to initialize; using CPU', { backend, error: String(error) })
-      fallbackReason = 'initialization'
-      llama = await runtime.getLlama({ ...options, gpu: false })
-    }
+  const gpu = backend
+  if (llama && llama.gpu !== gpu) await disposeLlamaCpp()
+  llama ??= await runtime.getLlama({
+    gpu,
+    build: 'never',
+    logLevel: runtime.LlamaLogLevel.warn,
+    logger: (level, message) => logger[level === runtime!.LlamaLogLevel.warn ? 'warn' : 'error'](message)
+  })
+  if (llama.gpu !== gpu) {
+    await disposeLlamaCpp()
+    throw Object.assign(new Error('The local inference driver could not activate the selected backend'), {
+      code: LLM_OFFLOAD_FAILED
+    })
   }
   signal.throwIfAborted()
-  if (loaded) {
-    if (loaded.context) {
-      await loaded.context.sequence.context.dispose()
-      loaded.context = undefined
-    }
-    const wasGpu = loaded.model.gpuLayers > 0
-    try {
-      const threads = loaded.model.gpuLayers === 0 ? resolveCpuThreads(llama.cpuMathCores) : undefined
-      const llamaContext = await loaded.model.createContext({
-        contextSize: { max: maxContextSize },
-        ...(threads !== undefined && { threads }),
-        createSignal: signal
-      })
-      logger.info('local chat model loaded', {
-        gpu: llama.gpu,
-        gpuLayers: loaded.model.gpuLayers,
-        threads,
-        contextSize: llamaContext.contextSize
-      })
-      loaded.context = { maxContextSize, sequence: llamaContext.getSequence() }
-      return loaded.context.sequence
-    } catch (error) {
-      await loaded.model.dispose().catch(() => undefined)
-      loaded = undefined
-      if (signal.aborted || (!isMemoryExhaustionError(error) && !(wasGpu && isContextCreationError(error)))) {
-        throw error
-      }
-    }
-  }
-
-  const { model, llamaContext, retried } = await loadModelWithContext(llama, modelPath, maxContextSize, signal, logger)
-  if (retried) fallbackReason = 'allocation'
+  const { model, llamaContext } = await loadModelWithContext(llama, modelPath, maxContextSize, signal)
   const sequence = llamaContext.getSequence()
   loaded = {
     modelPath,
@@ -387,7 +306,7 @@ export default nativeSession<LlamaGenerationRequest>(
       backend,
       gpuLayers,
       effectiveContextSize: sequence.contextSize,
-      fallbackReason: backend === 'cpu' && input.backend ? (fallbackReason ?? 'no_gpu_layers') : undefined
+      slots: 1
     }
   },
   generateLlamaCpp,

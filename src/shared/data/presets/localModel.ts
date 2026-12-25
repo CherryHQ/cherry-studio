@@ -52,6 +52,16 @@ export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
   remainingDownloadBytes?: number
+  /** Remaining transfer bytes, excluding installed files and verified ranges. */
+  downloadPlan?: {
+    weights: number
+    projector: number
+    runtime: number
+    decoder: number
+    accelerator: number
+  }
+  missingAccelerator?: boolean
+  runtimePercent?: number
   /** Model files already on disk for a bundle that is not ready; resuming skips them. */
   keptBytes?: number
   /** Set only while `downloading`. */

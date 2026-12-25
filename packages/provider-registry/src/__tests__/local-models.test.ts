@@ -124,8 +124,14 @@ describe('local releases', () => {
     expect(LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(release)))).toEqual(release)
   })
 
+  it('shares one llama.cpp server across offline GGUF recommendations', () => {
+    const gguf = LocalModelListSchema.parse(data).models.filter((entry) => entry.format === 'gguf')
+    expect(gguf.filter((entry) => entry.engine !== 'llama-server').map((entry) => entry.id)).toEqual([])
+  })
+
   it('preserves an explicit text engine and rejects an engine incompatible with a projector', () => {
-    const text = data.models[0]
+    // Old snapshots without an engine keep their installed native binding.
+    const text = { ...data.models[0], engine: undefined }
     expect(LocalModelReleaseSchema.parse(text).engine).toBe('node-llama-cpp')
     expect(LocalModelReleaseSchema.parse({ ...text, engine: 'llama-server' }).engine).toBe('llama-server')
     const media = data.models.find((m) => m.inputModalities.includes('image'))!

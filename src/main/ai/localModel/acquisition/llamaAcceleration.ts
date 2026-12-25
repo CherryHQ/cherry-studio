@@ -14,6 +14,7 @@ import { loggerService } from '@logger'
 import type { LocalModelHardwareVendor } from '@shared/data/presets/localModel'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
+import type { ChatBinding } from '../runtime/modelRuntime'
 import type { RuntimeAccelerator } from './runtimeArtifacts'
 
 const logger = loggerService.withContext('llamaAcceleration')
@@ -37,17 +38,43 @@ function isIntegratedAmdGpu(
 ): boolean {
   if (gpuVendor(controller.vendor, controller.model) !== 'amd') return false
   if (controller.vramDynamic === true) return true
-  if (/radeon(?:\(tm\))?\s+graphics\b|radeon\s+(?:[678]\d{2}m|80\d0s|vega\s*\d+)\b/i.test(controller.model ?? '')) {
+  if (/radeon(?:\(tm\))?\s+(?:graphics|[678]\d{2}m|80\d0s)\b|radeon\s+vega\s*\d+\b/i.test(controller.model ?? '')) {
     return true
   }
   const reportedMiB = controller.memoryTotal ?? controller.vram ?? 0
   return /\bw\/\s*radeon\b|\bwith\s+radeon\b/i.test(cpuModel) && reportedMiB <= 4096
 }
 
-let usable: RuntimeAccelerator[] = []
+function isSharedGpu(controller: Parameters<typeof isIntegratedAmdGpu>[0]): boolean {
+  return (
+    !!controller.vramDynamic ||
+    isIntegratedAmdGpu(controller) ||
+    (gpuVendor(controller.vendor, controller.model) === 'intel' &&
+      /\b(?:UHD|Iris|HD Graphics|Arc\(TM\) Graphics)\b/i.test(controller.model ?? ''))
+  )
+}
 
-export function availableLlamaAccelerators(): readonly RuntimeAccelerator[] {
+let usable: RuntimeAccelerator[] = []
+let nativeCuda = false
+
+export function availableLlamaAccelerators(engine?: ChatBinding['runtime']['engine']): readonly RuntimeAccelerator[] {
+  if (engine === 'node-llama-cpp' && !nativeCuda) return usable.filter((backend) => backend !== 'cuda')
   return usable
+}
+
+/** The server ships CUDA 12.4 on Windows and 12.8 on Linux. The binding still needs a local toolkit. */
+export function supportsBundledCuda(
+  controllers: Awaited<ReturnType<typeof graphics>>['controllers'],
+  platform = process.platform
+) {
+  return controllers.some((gpu) => {
+    if (isVirtualAdapter(gpu) || gpuVendor(gpu.vendor, gpu.model) !== 'nvidia' || !gpu.memoryTotal) return false
+    const [major, minor] = (gpu.driverVersion ?? '').split('.').map(Number)
+    return (
+      (platform === 'win32' && (major > 551 || (major === 551 && minor >= 61))) ||
+      (platform === 'linux' && (major > 570 || (major === 570 && minor >= 26)))
+    )
+  })
 }
 
 export interface GpuInfo {
@@ -59,7 +86,7 @@ export interface GpuInfo {
 function controllerMemory(
   gpu: Awaited<ReturnType<typeof graphics>>['controllers'][number]
 ): ChatModelHost['gpuMemory'] {
-  if (gpu.vramDynamic || isIntegratedAmdGpu(gpu)) return { kind: 'shared' }
+  if (isSharedGpu(gpu)) return { kind: 'shared' }
   const totalMiB = gpu.memoryTotal ?? gpu.vram ?? 0
   const totalBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
   const usedMiB = gpu.memoryUsed
@@ -138,7 +165,7 @@ export function readMetalWorkingSetBytes(): Promise<number | undefined> {
   }))
 }
 
-let detection: Promise<RuntimeAccelerator | undefined> | undefined
+let detection: Promise<void> | undefined
 
 /** The pinned Windows CUDA backends link against cuBLAS 13 or CUDA 12. The upstream driver probe also accepts CUDA 11. */
 export async function hasWindowsCudaLibraries(): Promise<boolean> {
@@ -161,33 +188,42 @@ export async function hasWindowsCudaLibraries(): Promise<boolean> {
 }
 
 /** The native loader checks driver compatibility. Vendor detection selects which archives to fetch. */
-export function detectLlamaAcceleration(): Promise<RuntimeAccelerator | undefined> {
+export async function detectLlamaAcceleration(
+  engine?: ChatBinding['runtime']['engine']
+): Promise<RuntimeAccelerator | undefined> {
   if (process.arch !== 'x64' || (process.platform !== 'win32' && process.platform !== 'linux')) {
-    return Promise.resolve(undefined)
+    return undefined
   }
-  return (detection ??= app
+  await (detection ??= app
     .getGPUInfo('basic')
-    .then(async (info): Promise<RuntimeAccelerator | undefined> => {
+    // Chromium can disable rendering acceleration while the native inference driver still works.
+    .catch(() => ({}))
+    .then(async (info) => {
       const devices = (info as { gpuDevice?: Array<{ vendorId: number }> }).gpuDevice ?? []
       let nvidia = devices.some((gpu) => gpu.vendorId === 0x10de)
       let amd = devices.some((gpu) => gpu.vendorId === 0x1002)
-      if (!nvidia && !amd) {
+      let intel = devices.some((gpu) => gpu.vendorId === 0x8086)
+      let bundledCuda = false
+      if (nvidia || !amd) {
         const { controllers } = await graphics().catch(() => ({ controllers: [] }))
         const physical = controllers.filter((controller) => !isVirtualAdapter(controller))
-        nvidia = physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'nvidia')
-        amd = physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'amd')
+        bundledCuda = supportsBundledCuda(physical)
+        nvidia ||= physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'nvidia')
+        amd ||= physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'amd')
+        intel ||= physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'intel')
       }
-      if (!nvidia && !amd) return undefined
+      if (!nvidia && !amd && !intel) return undefined
       const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
       const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
       const supported = await api.getLlamaGpuTypes('supported')
-      const cuda =
+      nativeCuda =
         nvidia && supported.includes('cuda') && (process.platform !== 'win32' || (await hasWindowsCudaLibraries()))
-      usable = [...(cuda ? (['cuda'] as const) : []), ...(supported.includes('vulkan') ? (['vulkan'] as const) : [])]
-      return usable[0]
+      usable = []
+      if (bundledCuda) usable.push('cuda')
+      if (supported.includes('vulkan')) usable.push('vulkan')
     })
     .catch((error) => {
       logger.warn('Failed to detect llama GPU acceleration, falling back to CPU', { error: String(error) })
-      return undefined
     }))
+  return availableLlamaAccelerators(engine)[0]
 }
