@@ -8,6 +8,9 @@ sources:
   - src/main/services/plugins/registerBuiltinPlugins.ts
   - src/renderer/services/plugins/registerBuiltinUiPlugins.ts
   - src/main/features/plugins/PluginManagerService.ts
+  - src/main/features/plugins/package/community.ts
+  - scripts/official-plugins/package.ts
+  - scripts/official-plugins/registry.ts
 ---
 
 # Plugin dependencies
@@ -47,6 +50,8 @@ The [external package loader](../../../../src/main/features/plugins/PluginManage
 - `INV-PLUGIN-02` — Built-in plugins (`plugins/vcs`, `plugins/github`) enforce standalone server and UI TypeScript boundaries with no host path aliases, no DOM globals on server entries, and no Node globals on UI entries. (Enforced by: `plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`, `plugins/github/src/server/__tests__/moduleBoundaries.test.ts`)
 - `INV-PLUGIN-03` — `PluginManagerService` binds official plugin install consent to a single sender, access digest, and commit, rejects expired or revoked previews, and refuses to overwrite conflicting archive bytes on disk. (Enforced by: `src/main/features/plugins/__tests__/PluginManagerService.test.ts`)
 - `INV-PLUGIN-04` — Plugin-managed MCP servers project read-only `sourcePluginEnabled` from their owning plugin, disable UI activation toggles while the parent plugin is disabled, and strip the read-only field from outgoing DTOs and service writes. (Enforced by: `src/main/data/services/__tests__/McpServerService.test.ts`)
+- `INV-PLUGIN-05` — Community and official plugin packaging channels stay strictly isolated: `--community` rejects reserved `cherry.*`, `builtin.*`, and `@cherrystudio/*` namespaces while official verification rejects community tarballs, both without executing package code. (Enforced by: `scripts/official-plugins/community.test.ts`)
+- `INV-PLUGIN-06` — Community registry pinning rejects byte modifications to an already-pinned version, retains identity bindings across unlisting without triggering emergency revocation, and keeps host community previews read-only without native execution. (Enforced by: `scripts/official-plugins/registry.test.ts`)
 
 ## Deprecated & Anti-patterns
 
