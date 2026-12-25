@@ -3107,7 +3107,36 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "MOSS - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://www.moss.online"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://www.moss.online/v1",
+          "modelsApiUrls": {
+            "default": "https://www.moss.online/v1/models"
+          }
+        }
+      },
+      "id": "moss",
+      "metadata": {
+        "website": {
+          "apiKey": "https://www.moss.online",
+          "billing": "https://www.moss.online",
+          "docs": "https://www.moss.online/docs",
+          "models": "https://www.moss.online/v1/pricing",
+          "official": "https://www.moss.online"
+        }
+      },
+      "name": "MOSS"
     }
   ],
-  "version": "cb03111d996b1479"
+  "version": "ca63ff2a078b2471"
 }

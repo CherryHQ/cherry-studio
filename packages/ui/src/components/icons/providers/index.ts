@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 179
+ * Generated at: 2026-12-24T15:57:53.115Z
+ * Total icons: 180
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -113,6 +113,7 @@ export { MixedbreadIcon as Mixedbread } from './mixedbread'
 export { ModelscopeIcon as Modelscope } from './modelscope'
 export { MonicaIcon as Monica } from './monica'
 export { MoonshotIcon as Moonshot } from './moonshot'
+export { MossIcon as Moss } from './moss/moss'
 export { N8nIcon as N8n } from './n8n'
 export { NamiAiIcon as NamiAi } from './nami-ai'
 export { NapkinIcon as Napkin } from './napkin/napkin'

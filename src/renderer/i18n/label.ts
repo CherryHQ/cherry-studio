@@ -65,6 +65,7 @@ const providerKeyMap = {
   mistral: 'provider.mistral',
   modelscope: 'provider.modelscope',
   moonshot: 'provider.moonshot',
+  moss: 'provider.moss',
   'new-api': 'provider.new-api',
   nvidia: 'provider.nvidia',
   o3: 'provider.o3',
