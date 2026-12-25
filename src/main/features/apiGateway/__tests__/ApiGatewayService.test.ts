@@ -2,7 +2,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { VaultLockedError } from '@data/vault'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 

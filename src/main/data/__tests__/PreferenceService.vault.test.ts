@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { vaultSecretTable } from '@data/db/schemas/vault'
-import { OsKeyStore } from '@data/vault'
-import { VaultLockedError, VaultService } from '@data/vault'
+import { OsKeyStore } from '@data/vault/OsKeyStore'
+import { VaultLockedError, VaultService } from '@data/vault/VaultService'
 import { BaseService } from '@main/core/lifecycle'
 import {
   savedWebDavConfig,

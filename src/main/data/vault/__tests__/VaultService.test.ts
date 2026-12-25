@@ -365,7 +365,7 @@ describe('VaultService with the production SQLite schema', () => {
 })
 
 describe('vault schema upgrade on a populated database', () => {
-  const database = setupTestDatabase({ beforeMigration: '0066_credential_vault' })
+  const database = setupTestDatabase({ beforeMigration: '0067_sloppy_warstar' })
 
   it('adds vault tables and can migrate a preference stored before the schema upgrade', async () => {
     const key = 'data.backup.webdav.pass'

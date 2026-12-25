@@ -16,7 +16,7 @@ import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import type { DbOrTx } from '@data/db/types'
-import { type TransformVaultCredentials } from '@data/vault'
+import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { type EntityType, EntityTypeSchema } from '@shared/data/types/entityType'
 import { encodeVaultSecretKey } from '@shared/utils/vault'

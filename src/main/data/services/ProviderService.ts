@@ -32,15 +32,15 @@ import {
   type LogoBindInput,
   reconcileLogoSlotTx
 } from '@data/services/utils/singleFileRef'
+import { maskSecret } from '@data/vault/vaultMask'
 import {
-  maskSecret,
   type TransformVaultCredentials,
   mapRecord,
   authReference,
   authSchema,
   makeStoredAuthConfig,
   projectAuthConfig
-} from '@data/vault'
+} from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'

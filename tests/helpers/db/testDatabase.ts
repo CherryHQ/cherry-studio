@@ -13,8 +13,8 @@ import { applyMigrations } from '@data/db/applyMigrations'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import type { DbType, ISeeder } from '@data/db/types'
-import { OsKeyStore } from '@data/vault'
-import { VaultService } from '@data/vault'
+import { OsKeyStore } from '@data/vault/OsKeyStore'
+import type { VaultService } from '@data/vault/VaultService'
 import { BaseService } from '@main/core/lifecycle'
 
 import { copyMigrationPrefix, resolveMigrationsPath } from './internal/migrationsPath'
@@ -152,6 +152,7 @@ export function setupTestDatabase(options: TestDatabaseOptions = {}): TestDataba
         }
       })
       BaseService.resetInstances()
+      const { VaultService } = await import('@data/vault/VaultService')
       vault = new VaultService(store)
       MockApplicationUtils.setService('VaultService', vault)
       await vault._doInit()

@@ -209,7 +209,7 @@ export class VaultService extends BaseService {
       const db = drizzle({ client: sqlite, casing: 'snake_case' })
       if (operation === 'export') this.exportBackup(db)
       else {
-        // Backups from before migration 0066 go through the normal preboot migrations.
+        // Backups from before the vault migration go through the normal preboot migrations.
         if (
           !sqlite
             .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('vault_secret','vault_key_slot')")

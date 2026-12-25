@@ -5,13 +5,13 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import {
-  type TransformVaultCredentials,
   isNewCredential,
   isSensitivePreference,
   mapPreferenceSecrets,
   projectPreferenceForRenderer,
   transformPreferenceForStorage
-} from '@data/vault'
+} from '@data/vault/sensitivePreferences'
+import { type TransformVaultCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, ServicePhase } from '@main/core/lifecycle'
 import { Phase } from '@main/core/lifecycle'
