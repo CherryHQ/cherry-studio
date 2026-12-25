@@ -787,6 +787,80 @@ describe('AiService', () => {
     ).resolves.toMatchObject({ text: 'ok' })
   })
 
+  it.each([
+    {
+      label: 'video generation',
+      model: makeModel({
+        id: 'agnes-custom::agnes-video-2.5-flash',
+        providerId: 'agnes-custom',
+        apiModelId: 'agnes-video-2.5-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION]
+      })
+    },
+    {
+      label: 'image generation',
+      model: makeModel({
+        id: 'agnes-custom::agnes-image-2.5-flash',
+        providerId: 'agnes-custom',
+        apiModelId: 'agnes-image-2.5-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+    },
+    {
+      label: 'capability-only video generation',
+      model: makeModel({
+        id: 'agnes-custom::agnes-video-cap-only',
+        providerId: 'agnes-custom',
+        apiModelId: 'agnes-video-cap-only',
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION]
+      })
+    }
+  ])('rejects custom OpenAI-compatible $label models before chat dispatch', async ({ model: genModel }) => {
+    const service = createService()
+    mockApplicationGet.mockImplementation((name: keyof typeof defaultServiceInstances) => defaultServiceInstances[name])
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: 'agnes-custom',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily: 'openai-compatible', baseUrl: 'https://api.agnes-ai.cn/v1' } }
+      })
+    )
+    mockModelGetByKey.mockReturnValue(genModel)
+
+    expect.soft(service.prepareModelCheck(genModel.id).supportsChat).toBe(false)
+    await expect(
+      service.generateText({ uniqueModelId: genModel.id, conversation: { id: 'work-chat' }, prompt: 'hello' })
+    ).rejects.toMatchObject({ modelType: 'languageModel', modelId: genModel.apiModelId })
+    await expect(
+      service.streamText({
+        uniqueModelId: genModel.id,
+        conversation: { id: 'work-chat', topicId: 'topic-1' },
+        trigger: 'submit-message',
+        messageId: 'msg-1',
+        messages: [],
+        requestOptions: { signal: new AbortController().signal }
+      })
+    ).rejects.toMatchObject({ modelType: 'languageModel', modelId: genModel.apiModelId })
+    expect(mockCreateAgent).not.toHaveBeenCalled()
+    expect(mockAgentGenerate).not.toHaveBeenCalled()
+
+    const chatModel = makeModel({
+      id: 'agnes-custom::agnes-chat-2.5',
+      providerId: 'agnes-custom',
+      apiModelId: 'agnes-chat-2.5',
+      endpointTypes: [endpoint],
+      capabilities: []
+    })
+    mockModelGetByKey.mockReturnValue(chatModel)
+    expect(service.prepareModelCheck(chatModel.id).supportsChat).toBe(true)
+    await expect(
+      service.generateText({ uniqueModelId: chatModel.id, conversation: { id: 'work-chat' }, prompt: 'hello' })
+    ).resolves.toMatchObject({ text: 'ok' })
+  })
+
   describe('sleep prevention', () => {
     afterEach(() => vi.restoreAllMocks())
 

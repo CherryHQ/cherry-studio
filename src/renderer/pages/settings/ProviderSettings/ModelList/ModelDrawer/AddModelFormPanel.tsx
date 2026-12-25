@@ -28,7 +28,9 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
-  type ModelPurposeFields
+  type ModelPurpose,
+  type ModelPurposeFields,
+  suggestModelPurposeFromId
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
 import type {
@@ -51,6 +53,26 @@ function getInitialPurposeFields(
     inputModalities: prefill?.model?.inputModalities,
     outputModalities: prefill?.model?.outputModalities
   }
+}
+
+function syncPrimaryTypeForPurpose(current: ModelPrimaryType | null, purpose: ModelPurpose): ModelPrimaryType | null {
+  if (purpose === 'video-generation') {
+    return 'video'
+  }
+  if (purpose === 'image-generation' || purpose === 'image-edit') {
+    return 'image'
+  }
+  return current === 'image' || current === 'video' ? 'text' : current
+}
+
+function purposeForPrimaryType(primaryType: ModelPrimaryType, currentPurpose: ModelPurpose): ModelPurpose {
+  if (primaryType === 'video') {
+    return 'video-generation'
+  }
+  if (primaryType === 'image') {
+    return currentPurpose === 'image-edit' ? 'image-edit' : 'image-generation'
+  }
+  return 'chat'
 }
 
 export interface AddModelDrawerFooterBinding {
@@ -92,6 +114,7 @@ export default function AddModelFormPanel({
   )
   const [classification, setClassification] = useState(() => getInitialModelClassification())
   const [modelIdTouched, setModelIdTouched] = useState(false)
+  const [purposeTouched, setPurposeTouched] = useState(false)
   const [endpointTypeTouched, setEndpointTypeTouched] = useState(false)
   const [capabilitiesTouched, setCapabilitiesTouched] = useState(false)
   const [inputModalitiesTouched, setInputModalitiesTouched] = useState(false)
@@ -112,6 +135,7 @@ export default function AddModelFormPanel({
     setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
     setClassification(getInitialModelClassification(prefill?.model))
     setModelIdTouched(false)
+    setPurposeTouched(false)
     setEndpointTypeTouched(false)
     setCapabilitiesTouched(false)
     setInputModalitiesTouched(false)
@@ -135,8 +159,25 @@ export default function AddModelFormPanel({
       if (value.trim()) {
         setModelIdTouched(false)
       }
+      if (mode === 'purpose' && showPurposeSelection && !prefill?.model && !purposeTouched) {
+        const suggestedPurpose = suggestModelPurposeFromId(value) ?? 'chat'
+        setPurposeFields((current) => {
+          const currentPurpose = inferModelPurpose(current)
+          if (currentPurpose === suggestedPurpose) {
+            return current
+          }
+          return applyModelPurpose(current, suggestedPurpose, {
+            previousPurpose: currentPurpose,
+            chatEndpointType: getInitialChatEndpointType(current, defaultChatEndpoint)
+          })
+        })
+        setClassification((current) => {
+          const nextPrimaryType = syncPrimaryTypeForPurpose(current.primaryType, suggestedPurpose)
+          return nextPrimaryType === current.primaryType ? current : { ...current, primaryType: nextPrimaryType }
+        })
+      }
     },
-    [provider]
+    [defaultChatEndpoint, mode, prefill?.model, provider, purposeTouched, showPurposeSelection]
   )
 
   const addSingleModel = useCallback(
@@ -279,10 +320,27 @@ export default function AddModelFormPanel({
     }
   }, [addSingleModel, formState, mode, onSuccess, t])
 
-  const handlePrimaryTypeChange = useCallback((primaryType: ModelPrimaryType) => {
-    setCapabilitiesTouched(true)
-    setClassification((current) => ({ ...current, primaryType }))
-  }, [])
+  const handlePrimaryTypeChange = useCallback(
+    (primaryType: ModelPrimaryType) => {
+      setCapabilitiesTouched(true)
+      setClassification((current) => ({ ...current, primaryType }))
+      if (mode === 'purpose') {
+        setPurposeTouched(true)
+        setPurposeFields((current) => {
+          const currentPurpose = inferModelPurpose(current)
+          const nextPurpose = purposeForPrimaryType(primaryType, currentPurpose)
+          if (nextPurpose === currentPurpose) {
+            return current
+          }
+          return applyModelPurpose(current, nextPurpose, {
+            previousPurpose: currentPurpose,
+            chatEndpointType: getInitialChatEndpointType(current, defaultChatEndpoint)
+          })
+        })
+      }
+    },
+    [defaultChatEndpoint, mode]
+  )
 
   const handleCapabilityToggle = useCallback((capability: ModelCapabilityToggle) => {
     setCapabilitiesTouched(true)
@@ -389,11 +447,11 @@ export default function AddModelFormPanel({
               chatEndpointType={chatEndpointType}
               chatEndpointTypes={providerChatEndpointTypes}
               onPurposeChange={(nextPurpose) => {
+                setPurposeTouched(true)
                 setCapabilitiesTouched(true)
                 setClassification((current) => ({
                   ...current,
-                  primaryType:
-                    nextPurpose === 'chat' ? (current.primaryType === 'image' ? 'text' : current.primaryType) : 'image'
+                  primaryType: syncPrimaryTypeForPurpose(current.primaryType, nextPurpose)
                 }))
                 setPurposeFields((current) =>
                   applyModelPurpose(current, nextPurpose, {

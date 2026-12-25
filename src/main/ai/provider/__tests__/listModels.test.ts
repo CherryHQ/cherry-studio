@@ -2483,3 +2483,68 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — OpenAI-compatible generation metadata', () => {
+  const customProvider = makeProvider({
+    id: 'agnes-custom',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+    }
+  })
+
+  it('classifies declared video and image generation models as non-chat while keeping chat and multimodal models chat-capable', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          { id: 'agnes-chat-2.5' },
+          { id: 'agnes-video-ep', supported_endpoints: ['/v1/videos'] },
+          { id: 'agnes-image-ep', supported_endpoints: ['/v1/images/generations'] },
+          { id: 'agnes-image-edit-ep', supported_endpoints: ['/v1/images/edits'] },
+          { id: 'agnes-image-type-ep', supported_endpoint_types: ['image-generation'] },
+          { id: 'agnes-mixed-ep', supported_endpoints: ['/v1/chat/completions', '/v1/images/generations'] },
+          { id: 'agnes-video-mod', architecture: { output_modalities: ['video'] } },
+          { id: 'agnes-image-mod', output_modalities: ['image'] },
+          { id: 'agnes-multimodal-mod', architecture: { output_modalities: ['text', 'image'] } },
+          { id: 'agnes-video-task', type: 'video-generation' },
+          { id: 'agnes-image-task', task: 'text-to-image' },
+          { id: 'agnes-chat-task', type: 'chat' }
+        ]
+      }
+    })
+
+    const { models } = await listModels(customProvider, undefined, { throwOnError: true })
+    const byId = new Map(models.map((m) => [m.apiModelId, m]))
+
+    expect(isNonChatModel(makeModel(byId.get('agnes-chat-2.5')))).toBe(false)
+    expect(isNonChatModel(makeModel(byId.get('agnes-mixed-ep')))).toBe(false)
+    expect(isNonChatModel(makeModel(byId.get('agnes-multimodal-mod')))).toBe(false)
+    expect(isNonChatModel(makeModel(byId.get('agnes-chat-task')))).toBe(false)
+
+    for (const id of ['agnes-video-ep', 'agnes-video-mod', 'agnes-video-task']) {
+      expect(byId.get(id)).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        outputModalities: [MODALITY.VIDEO]
+      })
+      expect(isNonChatModel(makeModel(byId.get(id)))).toBe(true)
+    }
+
+    for (const id of ['agnes-image-ep', 'agnes-image-type-ep', 'agnes-image-mod', 'agnes-image-task']) {
+      expect(byId.get(id)).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        outputModalities: [MODALITY.IMAGE]
+      })
+      expect(isNonChatModel(makeModel(byId.get(id)))).toBe(true)
+    }
+
+    expect(byId.get('agnes-image-edit-ep')).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+      capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+      inputModalities: [MODALITY.IMAGE],
+      outputModalities: [MODALITY.IMAGE]
+    })
+    expect(isNonChatModel(makeModel(byId.get('agnes-image-edit-ep')))).toBe(true)
+  })
+})
