@@ -37,7 +37,8 @@ describe('CherryCloudQuotaNotice', () => {
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
       catalogModelIds: [modelId],
-      gatewayAvailableModelIds: null
+      gatewayAvailableModelIds: null,
+      autoPolicy: null
     }
     const freePlan = {
       id: crypto.randomUUID(),
@@ -65,7 +66,8 @@ describe('CherryCloudQuotaNotice', () => {
         freshness: 'fresh',
         value: { measured_at: '2030-01-02T03:00:00Z', available_plans: [freePlan, paidPlan], entitlements: [] },
         observedRevision: 1
-      }
+      },
+      autoPolicyFollowsPlans: false
     }
     function ComposerQuotaNotice({ model }: { model: Model }) {
       const exhaustion = useCherryCloudQuotaExhaustion(model)

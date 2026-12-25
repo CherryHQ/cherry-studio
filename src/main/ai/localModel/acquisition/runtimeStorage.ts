@@ -8,6 +8,7 @@ import { application } from '@application'
 import { hashFileSha256, PARALLEL_RANGE_MIN_BYTES, resumablePartialBytesSync, writeFileAtomic } from './downloadEngine'
 import {
   currentPlatformKey,
+  getSharedArtifact,
   getRuntimeRelease,
   runtimeArchives,
   type RuntimeArchive,
@@ -29,6 +30,19 @@ export function artifactEntryPath(artifact: SharedArtifact): string {
   const release = getRuntimeRelease(artifact)
   if (!release) return path.join(application.getPath(artifact.installDirKey), '')
   return path.join(artifactInstallDir(artifact, release.base), release.base.entryFile)
+}
+
+/** Paths come only from the pinned release and a complete set of installation receipts. */
+export function llamaServerCudaPaths() {
+  const artifact = getSharedArtifact('llama-server')
+  const archives = getRuntimeRelease(artifact)?.accelerators?.cuda
+  const runtime = archives?.find((archive) => archive.entryFile.includes('cudart'))
+  const plugin = archives?.find((archive) => archive.entryFile.includes('ggml-cuda'))
+  if (!runtime || !plugin || !isAcceleratorInstalled(artifact, 'cuda')) return undefined
+  return {
+    runtimeDir: artifactInstallDir(artifact, runtime),
+    plugin: path.join(artifactInstallDir(artifact, plugin), plugin.entryFile)
+  }
 }
 
 export function isArtifactInstalled(artifact: SharedArtifact): boolean {

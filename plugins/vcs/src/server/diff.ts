@@ -104,7 +104,11 @@ async function resolveRevision(
     }
     case 'commit':
       assertHexOid(scope.sha, 'commit sha')
-      return { subcommand: 'show', args: ['--format=', scope.sha], includesUntracked: false }
+      return {
+        subcommand: 'show',
+        args: ['--format=', '--diff-merges=first-parent', scope.sha],
+        includesUntracked: false
+      }
     case 'turn':
       assertHexOid(scope.beforeTreeOid, 'beforeTreeOid')
       assertHexOid(scope.afterTreeOid, 'afterTreeOid')

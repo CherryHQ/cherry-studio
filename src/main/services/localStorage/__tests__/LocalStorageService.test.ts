@@ -681,6 +681,49 @@ describe('LocalStorageService', () => {
     expect(releaseMock).not.toHaveBeenCalled()
   })
 
+  it('sweepExpiredEnvironments rechecks filesystem activity after sizing', async () => {
+    const now = Date.UTC(2026, 11, 21, 0, 0, 0)
+    const oldDate = new Date(now - 20 * 24 * 60 * 60 * 1000)
+    const recentDate = new Date(now - 2 * 24 * 60 * 60 * 1000)
+    const oldIso = oldDate.toISOString()
+
+    const envDir = path.join(worktreesRoot, 'b', 'edited-during-sizing')
+    const trackedFile = path.join(envDir, 'tracked.txt')
+    await writeSizedFile(trackedFile, 32)
+    await fs.utimes(trackedFile, oldDate, oldDate)
+    await fs.utimes(envDir, oldDate, oldDate)
+
+    listUnreferencedMock.mockReturnValue([{ id: 'env-sizing', path: envDir, createdAt: oldIso, updatedAt: oldIso }])
+    inspectReleaseMock.mockResolvedValueOnce({
+      available: true,
+      inUse: false,
+      pluginId: 'test.storage',
+      risks: [],
+      options: []
+    })
+
+    const originalRealpath = fs.realpath.bind(fs)
+    let touched = false
+    const realpathSpy = vi.spyOn(fs, 'realpath').mockImplementation(async (targetPath, ...rest) => {
+      const result = await originalRealpath(targetPath, ...rest)
+      // Touch a tracked file after activity checks already ran, while sizing is in progress.
+      if (!touched && path.resolve(String(targetPath)) === path.resolve(envDir)) {
+        touched = true
+        await fs.utimes(trackedFile, recentDate, recentDate)
+      }
+      return result
+    })
+
+    try {
+      const result = await service.sweepExpiredEnvironments(14, now)
+      expect(result.releasedCount).toBe(0)
+      expect(result.skippedCount).toBe(1)
+      expect(releaseMock).not.toHaveBeenCalled()
+    } finally {
+      realpathSpy.mockRestore()
+    }
+  })
+
   it('cleanSafeEnvironments releases only existing unreferenced risk-free environments', async () => {
     const safePath = path.join(worktreesRoot, 'b', 'safe')
     const riskyPath = path.join(worktreesRoot, 'b', 'risky')

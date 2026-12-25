@@ -150,7 +150,7 @@ export function AskUserQuestionCard({ view }: { view: ToolCallView }) {
             </span>
             <span className="text-muted-foreground">{t('agent.askUserQuestion.title')}</span>
           </div>
-          {trailing && <div className="shrink-0">{trailing}</div>}
+          {trailing && <div className="shrink-0 empty:hidden">{trailing}</div>}
         </div>
       }
       renderBody={() => (

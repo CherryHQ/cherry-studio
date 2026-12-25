@@ -284,7 +284,8 @@ export const vcsRpcContract = {
           setUpstream: z.boolean().optional()
         })
       )
-      .output(OkOutput)
+      .output(OkOutput),
+    pull: oc.input(WorkspacePathInput).output(OkOutput)
   }
 }
 

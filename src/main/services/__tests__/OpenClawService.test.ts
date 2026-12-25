@@ -2524,6 +2524,45 @@ describe('OpenClawService gateway status state machine', () => {
       expect(result).toEqual({ success: false, message: 'Provider openai has no enabled API key configured' })
     })
 
+    it('does not treat inherited object members as placeholder providers for an API-key provider without a key', async () => {
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({ id: 'constructor', name: 'Constructor' })
+      )
+      const model = createModel({ id: 'constructor::gpt-4o', providerId: 'constructor' })
+      vi.mocked(modelService.getByKey).mockReturnValue(model)
+      vi.mocked(modelService.list).mockReturnValue([model])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
+
+      const result = await service.syncConfig('constructor::gpt-4o')
+
+      expect(result).toEqual({ success: false, message: 'Provider constructor has no enabled API key configured' })
+      expect(syncProviderConfigSpy).not.toHaveBeenCalled()
+    })
+
+    it('uses the generic placeholder instead of an inherited object member for a keyless provider', async () => {
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({ id: 'toString', name: 'ToString', authOptional: true })
+      )
+      const model = createModel({ id: 'toString::gpt-4o', providerId: 'toString' })
+      vi.mocked(modelService.getByKey).mockReturnValue(model)
+      vi.mocked(modelService.list).mockReturnValue([model])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([])
+      const syncProviderConfigSpy = vi.spyOn(service, 'syncProviderConfig').mockResolvedValue({ success: true })
+
+      const result = await service.syncConfig('toString::gpt-4o')
+
+      expect(result).toEqual({ success: true })
+      expect(syncProviderConfigSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'toString', apiKey: 'no-key-required' }),
+        expect.objectContaining({ id: 'gpt-4o' })
+      )
+    })
+
     it('returns an error when the selected OpenClaw model is non-chat', async () => {
       const { modelService } = await import('@data/services/ModelService')
       const { providerService } = await import('@data/services/ProviderService')

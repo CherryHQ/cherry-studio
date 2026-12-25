@@ -194,9 +194,7 @@ export function buildPathRegistry() {
     'feature.mlx.binary': path.join(appUserDataToolchain, 'mlx-node'),
 
     'feature.ffmpeg.binary': path.join(appUserDataToolchain, 'ffmpeg'),
-    // llama.cpp prebuilt binaries for node-llama-cpp, downloaded on demand.
     'feature.llama_server.binary': path.join(appUserDataToolchain, 'llama-server'),
-    'feature.llama_cpp.binary': path.join(appUserDataToolchain, 'node-llama-cpp'),
     'feature.llm.models': path.join(appUserDataRuntime, 'models', 'gguf'),
     'feature.tts.qwen3': path.join(appUserDataRuntime, 'models', 'qwen3-tts-0.6b-customvoice-8bit'),
     'feature.tts.kokoro': path.join(appUserDataRuntime, 'models', 'kokoro-multi-lang-v1.1'),

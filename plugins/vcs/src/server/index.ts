@@ -269,6 +269,10 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
                 { signal: context.signal }
               )
               return { ok: true as const }
+            }),
+            pull: osContract.changes.pull.handler(async ({ input, context }) => {
+              await provider.pull(input.workspacePath, undefined, { signal: context.signal })
+              return { ok: true as const }
             })
           }
         })

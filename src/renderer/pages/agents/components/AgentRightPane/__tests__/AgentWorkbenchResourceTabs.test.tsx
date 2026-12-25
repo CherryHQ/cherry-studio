@@ -1098,14 +1098,13 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   ]
   const user = userEvent.setup()
   mount()
-  await user.click(await screen.findByRole('button', { name: t('terminal.run_background') }))
+  const promote = await screen.findByRole('button', { name: t('terminal.run_background') })
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
+  await user.click(promote)
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   )
   expect(screen.queryByRole('tab', { name: /bash/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: t('terminal.output') }))
-  expect(await screen.findByRole('tab', { name: /bash/ })).toBeInTheDocument()
-  expect(screen.getByLabelText('Selected terminal')).toHaveTextContent(original.id)
   expect(resources[0].retention).toEqual({ kind: 'session' })
   expect(requests.filter((route) => route === 'terminal.promote')).toEqual(['terminal.promote'])
   expect(requests).not.toContain('terminal.create')
@@ -1310,7 +1309,7 @@ it('keeps a delayed create receipt out of the next conversation', async () => {
   expect(screen.getByLabelText('Selected terminal')).toBeEmptyDOMElement()
 })
 
-it('opens each retained Bash task independently when two rounds reuse a call ID', async () => {
+it('matches a retained Bash task by task ID when two rounds reuse a call ID', async () => {
   const first = {
     ...original,
     kind: 'pipe',
@@ -1333,15 +1332,14 @@ it('opens each retained Bash task independently when two rounds reuse a call ID'
   limited = true
   const user = userEvent.setup()
   mount()
-  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: t('terminal.run_background') })).toHaveLength(1)
-  for (const [index, item] of resources.entries()) {
-    await user.click(screen.getAllByRole('button', { name: t('terminal.output') })[index])
-    expect(screen.getByLabelText('Selected terminal')).toHaveTextContent(item.id)
-  }
-  await user.click(screen.getByRole('button', { name: `${t('common.close')} bash 1` }))
-  await waitFor(() => expect(screen.queryByRole('tab', { name: 'bash 1' })).not.toBeInTheDocument())
-  expect(stopCalls).toBe(0)
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: t('terminal.run_background') }))
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
+  )
+  expect(resources.find((item) => item.id === second.id)?.retention).toEqual({ kind: 'session' })
 })
 
 it('finishes an accepted close after switching away even outside the bounded projection', async () => {
@@ -1408,11 +1406,17 @@ it.each([true, false])('refreshes hidden Bash results on settlement (initial mis
   await waitFor(() => expect(requests).toContain('terminal.list'))
   if (!miss) expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
   resources = [
-    { ...running, revision: 2, cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0, signal: null } }
+    {
+      ...running,
+      revision: 2,
+      controlRevision: 1,
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    }
   ]
   bashRunning = false
   view.rerender(<App open={false} />)
-  expect(await screen.findByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   )
@@ -1433,7 +1437,6 @@ it('refreshes once when completed shell cards first mount after the hidden pane 
   }))
   view.rerender(<App open={false} settled={['bash', 'powershell']} />)
   await waitFor(() => expect(screen.getByLabelText('Terminal resource count')).toHaveTextContent('2'))
-  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
   expect(requests.filter((route) => route === 'terminal.list')).toHaveLength(1)
 })
 
@@ -1441,7 +1444,12 @@ it('does not look up nested file tools when the terminal list is truncated', asy
   limited = true
   resources = [{ ...original, toolCallId: 'pending-bash', toolTaskId: '1' }]
   const view = render(<App open={false} />)
-  await screen.findByRole('button', { name: t('terminal.output') })
+  await waitFor(() =>
+    expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenCalledWith(
+      'terminal.list',
+      expect.objectContaining({ call: { toolCallId: 'pending-bash', toolTaskId: '1' } })
+    )
+  )
   requests = []
   await act(async () => view.rerender(<App open={false} settled={['read', 'write']} />))
   expect(requests).not.toContain('terminal.list')
@@ -1469,9 +1477,8 @@ it('refreshes a cached running command when its settled Bash card mounts with th
     }
   ]
   view.rerender(<App open={false} settled={['bash']} />)
-  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
-  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
 })
 
 it('omits browser from workbench launcher and toolbar pins when browserEnabled is false', async () => {

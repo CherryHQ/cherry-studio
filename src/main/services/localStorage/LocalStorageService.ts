@@ -669,18 +669,6 @@ export class LocalStorageService {
             continue
           }
 
-          const preActivityLiveDays = readRetentionDays()
-          if (!Number.isFinite(preActivityLiveDays) || preActivityLiveDays <= 0) break
-          const preActivityCutoffMs = now - preActivityLiveDays * MS_PER_DAY
-          if (rowActivityMs > preActivityCutoffMs) {
-            skippedCount += 1
-            continue
-          }
-          if ((await hasRecentWorktreeActivity(env.path, preActivityCutoffMs)) !== 'idle') {
-            skippedCount += 1
-            continue
-          }
-
           const measure = await measurePaths([{ item: env.id, path: env.path }]).catch(() => ({
             bytes: 0,
             issues: []
@@ -688,7 +676,12 @@ export class LocalStorageService {
 
           const admitLiveDays = readRetentionDays()
           if (!Number.isFinite(admitLiveDays) || admitLiveDays <= 0) break
-          if (rowActivityMs > now - admitLiveDays * MS_PER_DAY) {
+          const admitCutoffMs = now - admitLiveDays * MS_PER_DAY
+          if (rowActivityMs > admitCutoffMs) {
+            skippedCount += 1
+            continue
+          }
+          if ((await hasRecentWorktreeActivity(env.path, admitCutoffMs)) !== 'idle') {
             skippedCount += 1
             continue
           }

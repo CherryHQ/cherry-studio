@@ -285,14 +285,13 @@ export function useOverviewCacheCleanup({
         }
         await onRefreshOverview()
       } finally {
-        if (mountedRef.current) {
-          setCleaningGroup(null)
-          setRefreshingGroups((prev) => {
-            const next = new Set(prev)
-            next.delete(group)
-            return next
-          })
-        }
+        // Reset even while hidden by React Activity; otherwise the busy guards stay latched.
+        setCleaningGroup(null)
+        setRefreshingGroups((prev) => {
+          const next = new Set(prev)
+          next.delete(group)
+          return next
+        })
       }
     },
     [cleaningGroup, confirmLegacyV1Delete, onRefreshOverview, runSingleCleanup]

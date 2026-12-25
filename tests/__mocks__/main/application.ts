@@ -147,7 +147,8 @@ export const defaultServiceInstances = {
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
     closeSessionForArchive: vi.fn(async () => {}),
-    resolveOriginatingReplyId: vi.fn(() => undefined)
+    resolveOriginatingReplyId: vi.fn(() => undefined),
+    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' }))
   },
   ComposerFollowupQueueService: {
     hasQueuedItemsForSession: vi.fn(() => false),

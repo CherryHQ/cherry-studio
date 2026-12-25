@@ -281,7 +281,7 @@ describe('createVcsStorageProvider', () => {
 
   it('protects an outer clone when a hidden nested clone inside it has a live linked worktree', async () => {
     const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
-    const hiddenInnerRepo = path.join(outerRepo, '.inner')
+    const hiddenInnerRepo = path.join(outerRepo, '.cherry-clone-inner')
     const innerWorktree = path.join(defaultWorktreesRoot, 'hidden-bucket', 'retained-wt')
     await initCommitRepo(outerRepo)
     await initCommitRepo(hiddenInnerRepo)
@@ -422,6 +422,46 @@ describe('createVcsStorageProvider', () => {
     await execFileAsync('git', ['worktree', 'remove', '--force', subWorktree], { cwd: subCheckout })
     await provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)
     await expect(fs.access(outerRepo)).rejects.toThrow()
+  })
+
+  it('protects an outer clone when a deinitialized submodule has a retained linked worktree', async () => {
+    const subSource = path.join(outsideDir, 'sub-source')
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'deinit-submodule')
+    await initCommitRepo(subSource)
+    await initCommitRepo(outerRepo)
+    await execFileAsync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', subSource, 'deps/sub'], {
+      cwd: outerRepo
+    })
+    await execFileAsync('git', ['commit', '-m', 'add submodule'], { cwd: outerRepo })
+
+    const subCheckout = path.join(outerRepo, 'deps', 'sub')
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: subCheckout })
+    await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: subCheckout })
+    const subWorktree = path.join(defaultWorktreesRoot, 'sub-bucket', 'retained-deinit-wt')
+    await fs.mkdir(path.dirname(subWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/deinit-wt', subWorktree], { cwd: subCheckout })
+    await execFileAsync('git', ['submodule', 'deinit', '-f', 'deps/sub'], { cwd: outerRepo })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(repos[0]).toMatchObject({ name: 'deinit-submodule', inUse: true })
+    await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    await expect(fs.access(outerRepo)).resolves.toBeUndefined()
+    await expect(fs.access(path.join(outerRepo, '.git', 'modules', 'deps', 'sub'))).resolves.toBeUndefined()
   })
 
   it('prevents concurrent preflightGitClone from reusing a repository while removeRepo is in flight', async () => {

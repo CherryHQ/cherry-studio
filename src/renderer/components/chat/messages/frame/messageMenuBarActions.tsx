@@ -37,7 +37,7 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import {
   type AssistantMessageEditUnavailableReason,
   getAssistantMessageEditUnavailableReason,
@@ -45,7 +45,6 @@ import {
   hasTextParts,
   hasTranslationParts
 } from '@renderer/utils/message/partsHelpers'
-import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -281,16 +280,9 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
   }
 }
 
-function selectCopyParts(parts: CherryMessagePart[]): CherryMessagePart[] {
-  const projected = parts.map(projectGenUiPartForCopy)
-  if (!projected.some(isCommentaryTextPart)) return projected
-  const answerParts = projected.filter((part) => !isCommentaryTextPart(part))
-  return getComposerTextFromParts(answerParts).trim() ? answerParts : projected
-}
-
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = selectCopyParts(messageParts)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment

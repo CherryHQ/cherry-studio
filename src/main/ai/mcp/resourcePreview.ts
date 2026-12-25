@@ -8,6 +8,7 @@
 
 import { application } from '@application'
 import type { McpResource } from '@shared/types/mcp'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { McpInteractionContext } from './connections/McpConnection'
 
@@ -45,7 +46,7 @@ export async function readMcpResourcePreview({
     .join('\n')
 
   return {
-    text: text.slice(0, maxChars),
+    text: text.slice(0, clampSurrogateBoundary(text, maxChars)),
     totalChars: text.length,
     mimeType: contents[0]?.mimeType,
     isBinary: !text && contents.some((content: McpResource) => !!content.blob)

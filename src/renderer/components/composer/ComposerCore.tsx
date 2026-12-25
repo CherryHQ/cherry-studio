@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react'
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { usePreference } from '@data/hooks/usePreference'
+import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
+
 import {
   DecisionToolbarTargetContext,
   DecisionToolbarRefContext,
@@ -12,10 +16,14 @@ import {
 type ComposerCoreProps = {
   fallback: ReactNode
   className?: string
+  narrowMode?: boolean
 }
 
-export default function ComposerCore({ fallback, className }: ComposerCoreProps) {
+export default function ComposerCore({ fallback, className, narrowMode }: ComposerCoreProps) {
   const activeOverride = useActiveComposerOverride()
+  const [preferredNarrowMode] = usePreference('chat.narrow_mode')
+  const resolvedNarrowMode = narrowMode ?? preferredNarrowMode
+  const { railGutterPx, sidePaddingPx } = useChatLayoutMode()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const layerActive = useComposerLayerActive()
   const primaryLayerRef = useRef<HTMLDivElement>(null)
@@ -91,7 +99,19 @@ export default function ComposerCore({ fallback, className }: ComposerCoreProps)
           className="relative w-full">
           <ComposerLayerActiveProvider value={layerActive}>
             <DecisionToolbarRefContext value={setToolbar}>
-              {activeOverride.render({ className })}
+              {activeOverride.composerWidth ? (
+                <NarrowLayout
+                  narrowMode={resolvedNarrowMode}
+                  withSidePadding
+                  style={{
+                    paddingLeft: sidePaddingPx + railGutterPx,
+                    paddingRight: sidePaddingPx + railGutterPx
+                  }}>
+                  {activeOverride.render({ className })}
+                </NarrowLayout>
+              ) : (
+                activeOverride.render({ className })
+              )}
             </DecisionToolbarRefContext>
           </ComposerLayerActiveProvider>
         </div>

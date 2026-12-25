@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-07-cloud-default-model-on-subscription.md) | 中文
 
-部分内容已被[按服务端策略在客户端为 Cherry Cloud Auto 选模型](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md)取代：默认模型改为取自 Auto 策略里的 `auto_model.is_default`，不再读目录。下面关于套餐生效、适用范围和提示的规则仍然有效。
+部分内容已被[按服务端策略在客户端为 Cherry Cloud Auto 选模型](../../proposed/feature/2026-12-16-cloud-auto-model-policy.md)取代：套餐生效时，新套餐的 Auto 策略标了 `auto_model.is_default` 才把默认模型切到 Auto，绝不切到目录默认模型，也不再提示切换。下面关于套餐生效和适用范围的规则仍然有效。
 
 ## 问题
 

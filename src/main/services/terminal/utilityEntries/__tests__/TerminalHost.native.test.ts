@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises'
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -15,6 +15,7 @@ import {
   type TerminalContext,
   type TerminalLaunch,
   type TerminalMutation,
+  type TerminalResourceId,
   type TerminalResourceState
 } from '../../contracts'
 import { GhosttyRuntime } from '../../ghostty/GhosttyRuntime'
@@ -201,6 +202,53 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
       }
     }
   )
+
+  it('recovers PTY initialization after a transient Ghostty asset failure', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'ghostty-assets-'))
+    const item = createHost(0, directory)
+    const host = item.host.init.host
+    const start = (id: TerminalResourceId, script: string) =>
+      item.run({
+        kind: 'start',
+        id,
+        context,
+        retention: { kind: 'session' },
+        launch: {
+          kind: 'pty',
+          shell: 'bash',
+          file: '/bin/bash',
+          args: ['--noprofile', '--norc', '-c', script],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 80,
+          rows: 24
+        }
+      })
+    try {
+      const source = path.join(root, 'resources/terminal/ghostty')
+      await cp(source, directory, { recursive: true })
+      const asset = path.join(directory, 'ghostty-vt.wasm')
+      const original = await readFile(asset)
+      await rm(asset)
+      await item.run({ kind: 'bind', context })
+      const failedId = terminalResourceId.parse(randomUUID())
+      expect(await start(failedId, 'exit 0')).toMatchObject({
+        kind: 'resource',
+        resource: { process: { kind: 'lost' } }
+      })
+      await writeFile(asset, original)
+      const recoveredId = terminalResourceId.parse(randomUUID())
+      expect(await start(recoveredId, 'printf RECOVERED; sleep 10')).toMatchObject({
+        kind: 'resource',
+        resource: { process: { kind: 'running' } }
+      })
+      const view = { host, id: recoveredId, viewId: randomUUID(), rowStart: 0, offset: 0, revision: null }
+      await expect.poll(() => item.host.view(view).snapshot.rowData[0].text).toContain('RECOVERED')
+    } finally {
+      await item.dispose()
+      await rm(directory, { force: true, recursive: true })
+    }
+  })
 
   it('preserves legacy mouse coordinates through PTY writes and wheel repetition', async () => {
     const item = createHost()

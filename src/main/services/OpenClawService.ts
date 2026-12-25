@@ -477,11 +477,11 @@ const OPENCLAW_API_TYPES = {
  * OpenClaw requires a non-empty apiKey value even for local providers.
  * Keys are matched by provider preset/id first, then by provider type.
  */
-const NO_KEY_PLACEHOLDERS: Record<string, string> = {
+const NO_KEY_PLACEHOLDERS: Record<string, string> = Object.assign(Object.create(null), {
   gpustack: 'gpustack',
   ollama: 'ollama',
   lmstudio: 'lmstudio'
-}
+})
 
 /**
  * Providers that always use Anthropic API format

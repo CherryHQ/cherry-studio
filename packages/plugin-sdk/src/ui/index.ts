@@ -239,7 +239,7 @@ const BASE_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
  */
 export function normalizePluginLocale(locale: string): string {
   const normalized = locale.trim().replace(/_/g, '-').toLowerCase()
-  const mapped = BASE_LOCALE_DEFAULTS[normalized]
+  const mapped = Object.hasOwn(BASE_LOCALE_DEFAULTS, normalized) ? BASE_LOCALE_DEFAULTS[normalized] : undefined
   if (mapped) return mapped
   const [lang, region, ...rest] = normalized.split('-')
   if (!region) return lang

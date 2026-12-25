@@ -225,9 +225,14 @@ async function scanClonedRepoDirs(reposRoot: string, logger: ServerPluginContext
       continue
     }
     for (const entry of entries) {
-      if (entry.name === '.git' || entry.name.startsWith('.cherry-clone-')) continue
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (entry.name === '.git') continue
       const fullPath = path.join(dir, entry.name)
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (entry.name.startsWith('.cherry-clone-')) {
+        if (!(await hasGitMarker(fullPath))) continue
+        repos.push(fullPath)
+        continue
+      }
       if (await hasGitMarker(fullPath)) {
         repos.push(fullPath)
       } else {
@@ -405,6 +410,74 @@ async function pathExistsOrInaccessible(targetPath: string): Promise<boolean> {
   }
 }
 
+async function collectLiveAdminWorktrees(
+  commonDir: string,
+  repoCanonical: string,
+  liveWorktrees: Set<string>,
+  logger: ServerPluginContext['logger']
+): Promise<boolean> {
+  const worktreesAdminDir = path.join(commonDir, 'worktrees')
+  try {
+    const entries = await fs.readdir(worktreesAdminDir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+      const adminDir = path.join(worktreesAdminDir, entry.name)
+      const locked = await pathExistsOrInaccessible(path.join(adminDir, 'locked'))
+      if (locked) {
+        liveWorktrees.add(`admin:${commonDir}:${entry.name}`)
+        continue
+      }
+      try {
+        const rawGitDir = (await fs.readFile(path.join(adminDir, 'gitdir'), 'utf8')).trim()
+        if (!rawGitDir) continue
+        const pointerFile = path.resolve(adminDir, rawGitDir)
+        const checkoutDir = path.dirname(pointerFile)
+        const canonicalCheckout = (await resolveCanonicalSafe(checkoutDir)) ?? checkoutDir
+        if (canonicalCheckout !== repoCanonical && (await pathExistsOrInaccessible(checkoutDir))) {
+          liveWorktrees.add(canonicalCheckout)
+        }
+      } catch (error) {
+        if (!isNodeError(error, 'ENOENT')) return false
+      }
+    }
+    return true
+  } catch (error) {
+    if (!isNodeError(error, 'ENOENT')) {
+      logger.warn('Failed to read Git worktrees admin directory; treating repo as protected', {
+        repoPath: commonDir,
+        error
+      })
+      return false
+    }
+    return true
+  }
+}
+
+async function collectSubmoduleGitDirs(modulesRoot: string): Promise<{ dirs: string[]; failed: boolean }> {
+  const dirs: string[] = []
+  const stack = [modulesRoot]
+  let failed = false
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    let entries
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) failed = true
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      const childPath = path.join(dir, entry.name)
+      if (await pathExistsOrInaccessible(path.join(childPath, 'HEAD'))) {
+        dirs.push(childPath)
+      }
+      stack.push(childPath)
+    }
+  }
+  return { dirs, failed }
+}
+
 async function inspectNestedRepoTree(
   repoPath: string
 ): Promise<{ repos: string[]; lockFiles: string[]; failed: boolean }> {
@@ -433,8 +506,8 @@ async function inspectNestedRepoTree(
         lockFiles.push(childPath)
         continue
       }
-      if (entry.name.startsWith('.cherry-clone-')) continue
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (entry.name.startsWith('.cherry-clone-') && !(await hasGitMarker(childPath))) continue
       if (await hasGitMarker(childPath)) {
         repos.push(childPath)
       }
@@ -503,35 +576,17 @@ export async function countLiveLinkedWorktrees(
     return 1
   }
 
-  const worktreesAdminDir = path.join(commonDir, 'worktrees')
-  try {
-    const entries = await fs.readdir(worktreesAdminDir, { withFileTypes: true })
-    for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-      const adminDir = path.join(worktreesAdminDir, entry.name)
-      const locked = await pathExistsOrInaccessible(path.join(adminDir, 'locked'))
-      if (locked) {
-        liveWorktrees.add(`admin:${entry.name}`)
-        continue
-      }
-      try {
-        const rawGitDir = (await fs.readFile(path.join(adminDir, 'gitdir'), 'utf8')).trim()
-        if (!rawGitDir) continue
-        const pointerFile = path.resolve(adminDir, rawGitDir)
-        const checkoutDir = path.dirname(pointerFile)
-        const canonicalCheckout = (await resolveCanonicalSafe(checkoutDir)) ?? checkoutDir
-        if (canonicalCheckout !== repoCanonical && (await pathExistsOrInaccessible(checkoutDir))) {
-          liveWorktrees.add(canonicalCheckout)
-        }
-      } catch (error) {
-        if (!isNodeError(error, 'ENOENT')) return 1
-      }
-    }
-  } catch (error) {
-    if (!isNodeError(error, 'ENOENT')) {
-      logger.warn('Failed to read .git/worktrees admin directory; treating repo as protected', { repoPath, error })
-      return 1
-    }
+  if (!(await collectLiveAdminWorktrees(commonDir, repoCanonical, liveWorktrees, logger))) return 1
+
+  // Deinitialized submodules keep their Git admin dir (including retained linked
+  // worktrees) under `.git/modules`, so inspect those repositories too.
+  const submodules = await collectSubmoduleGitDirs(path.join(commonDir, 'modules'))
+  if (submodules.failed) {
+    logger.warn('Failed to inspect Git submodule directories; treating repo as protected', { repoPath })
+    return 1
+  }
+  for (const moduleDir of submodules.dirs) {
+    if (!(await collectLiveAdminWorktrees(moduleDir, repoCanonical, liveWorktrees, logger))) return 1
   }
 
   return liveWorktrees.size
