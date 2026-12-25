@@ -11,6 +11,7 @@ import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import {
   DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
+  LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
@@ -48,6 +49,7 @@ const {
   keptBundleBytes,
   isArtifactReady,
   removeArtifactIfUnused,
+  restoreVerifiedFiles,
   sweepStaleDownloads
 } = vi.hoisted(() => ({
   localInstallationIds: vi.fn((): string[] => []),
@@ -58,6 +60,7 @@ const {
   keptBundleBytes: vi.fn(() => 0),
   isArtifactReady: vi.fn(),
   removeArtifactIfUnused: vi.fn(),
+  restoreVerifiedFiles: vi.fn(async (_id: string, _signal: AbortSignal) => false),
   sweepStaleDownloads: vi.fn()
 }))
 
@@ -115,6 +118,7 @@ vi.mock('../installation/LocalModelStorageService', async (importOriginal) => {
       getPendingInstallation,
       finishAttempt: vi.fn(),
       restoreInstallations: () => {},
+      restoreVerifiedFiles,
       beginRelease: vi.fn(),
       commitRelease: vi.fn(),
       isCommitted: () => true,
@@ -177,6 +181,67 @@ beforeEach(() => {
 })
 
 describe('lifecycle', () => {
+  async function verifyingCopy() {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const installed = chatCandidates().get(id)!
+    localInstallationIds.mockReturnValue([id])
+    getInstallation.mockImplementation((key) => (key === id ? installed : undefined))
+    const verification = Promise.withResolvers<boolean>()
+    restoreVerifiedFiles.mockReturnValueOnce(verification.promise)
+    await service._doInit()
+    await service._doAllReady()
+    return { service, id, installed, verification }
+  }
+
+  it('finishes startup before hashing completes and publishes a verified copy when ready', async () => {
+    const { service, id, installed, verification } = await verifyingCopy()
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([])
+    onDisk({ [id]: INSTALLED })
+    chatRuntimeDir.mockReturnValue('/models/chat')
+    verification.resolve(true)
+    await vi.waitFor(() => expect(syncLocalChatModels).toHaveBeenLastCalledWith([installed.llmModel]))
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]).toMatchObject({
+      status: 'ready'
+    })
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY)).toBe(1)
+    await service._doStop()
+  })
+
+  it('delays a same-model download until copied weights have been checked', async () => {
+    const { service, id, verification } = await verifyingCopy()
+    const source = vi.fn(() => new Promise<never>(() => {}))
+    const download = service.download(id, source)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(source).not.toHaveBeenCalled()
+    verification.resolve(false)
+    await vi.waitFor(() => expect(source).toHaveBeenCalledOnce())
+    await service._doStop()
+    await expect(download).resolves.toBe('cancelled')
+  })
+
+  it('waits for copied model verification before removal without republishing the model', async () => {
+    const { service, id, verification } = await verifyingCopy()
+    const removal = service.remove(id)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fs.promises.rm).not.toHaveBeenCalledWith('/install', expect.anything())
+    localInstallationIds.mockReturnValue([])
+    verification.resolve(true)
+    await expect(removal).resolves.toEqual({ removed: true })
+    expect(fs.promises.rm).toHaveBeenCalledWith('/install', expect.anything())
+    await service._doStop()
+  })
+
+  it.each(['stop', 'destroy'])('aborts copied model verification on %s and ignores late results', async (action) => {
+    const { service, id, verification } = await verifyingCopy()
+    const stop = action === 'stop' ? service._doStop() : service._doDestroy()
+    expect(restoreVerifiedFiles.mock.calls[0]?.[1].aborted).toBe(true)
+    verification.resolve(true)
+    await stop
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[id]).toBeUndefined()
+  })
+
   it('sweeps every bundle on init and keeps going when one sweep fails', async () => {
     sweepStaleDownloads.mockRejectedValueOnce(new Error('EACCES'))
 

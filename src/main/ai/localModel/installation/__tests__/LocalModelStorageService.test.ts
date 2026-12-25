@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,6 +18,7 @@ import { LocalModelListSchema, LocalModelReleaseSchema } from '@cherrystudio/pro
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
+import * as downloadEngine from '../../acquisition/downloadEngine'
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
 import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
 import { chatCandidates, chatVersions, resolveRuntimeUpdate } from '../modelResolution'
@@ -87,6 +97,67 @@ describe('GGUF installation identity', () => {
   }
 
   beforeEach(() => storage.restoreInstallations())
+
+  async function copiedInstallation(contents: string) {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const file = storage.bundleFilePath(bundle, bundle.files[0])
+    function replace(bytes: string) {
+      writeFileSync(file + '.copy', bytes)
+      renameSync(file + '.copy', file)
+    }
+    replace(contents)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+    return { bundle, replace }
+  }
+
+  it('revalidates copied weights against the committed release once and leaves a pending replacement alone', async () => {
+    const { bundle } = await copiedInstallation('one')
+    const next = await stage('two')
+    storage.restoreInstallations()
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    const signal = new AbortController().signal
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(true)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBe(storage.bundleInstallDir(bundle))
+    expect(storage.getPendingInstallation(bundle.id)?.bundle.releaseId).toBe(next.releaseId)
+    await expect(storage.restoreVerifiedFiles(bundle.id, signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers single-file GGUF weights from the shared content directory', async () => {
+    const bundle = await stage('one')
+    await storage.commitRelease(bundle)
+    const local = storage.bundleFilePath(bundle, bundle.files[0])
+    rmSync(local)
+    const shared = storage.bundleFilePath(bundle, bundle.files[0])
+    expect(shared).not.toBe(local)
+    mkdirSync(path.dirname(shared), { recursive: true })
+    writeFileSync(shared, 'one')
+    storage.restoreInstallations()
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(true)
+    expect(storage.pendingBundleFiles(bundle)).toEqual([])
+  })
+
+  it.each(['corrupt', 'short', 'changed'])('keeps copied weights unavailable when %s', async (failure) => {
+    const { bundle, replace } = await copiedInstallation({ corrupt: 'bad', short: 'x', changed: 'one' }[failure]!)
+    const manifest = path.join(storage.bundleRootDir(bundle), 'manifest.json')
+    const originalManifest = readFileSync(manifest, 'utf8')
+    const original = downloadEngine.hashFileSha256
+    const hash = vi.spyOn(downloadEngine, 'hashFileSha256')
+    if (failure === 'changed')
+      hash.mockImplementationOnce(async (...args) => {
+        const digest = await original(...args)
+        replace('bad')
+        return digest
+      })
+    await expect(storage.restoreVerifiedFiles(bundle.id, new AbortController().signal)).resolves.toBe(false)
+    expect(hash).toHaveBeenCalledTimes(failure === 'short' ? 0 : 1)
+    expect(readFileSync(manifest, 'utf8')).toBe(originalManifest)
+    storage.restoreInstallations()
+    expect(storage.resolveInstalledDir(bundle)).toBeNull()
+  })
 
   it('ignores preparation without any reusable bytes after cancellation or restart', async () => {
     const { bundle } = materializeChatModel(release('one'))

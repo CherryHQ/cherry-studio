@@ -122,6 +122,7 @@ type ModelOperation =
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
+  private verification?: AbortController
   private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
   private readonly interruptions = new Map<LocalModelBundleId, InstallationInterruption>()
   private registrationPending = false
@@ -186,6 +187,8 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onInit(): Promise<void> {
+    this.verification = new AbortController()
+    const { signal } = this.verification
     localModelStorageService.restoreInstallations()
     this.registerDisposable(
       application.get('ProviderRegistryUpdaterService').onDidUpdate(() => {
@@ -203,16 +206,26 @@ export class LocalModelService extends BaseService {
     ]
     for (const bundle of bundles) {
       const id = bundle.id
-      const sweep = localModelStorageService
-        .sweepStaleDownloads(bundle)
+      const cleanup = localModelStorageService.sweepStaleDownloads(bundle).catch((error) => {
+        logger.warn('failed to sweep stale local model downloads', { bundle: id, error: String(error) })
+      })
+      // Only operations on this model need to wait for a potentially multi-GB recheck.
+      sweeps.push(cleanup)
+      const sweep = cleanup
+        .then(async () => {
+          if (signal.aborted || bundle.task !== 'llm' || !localModelStorageService.getInstallation(id)) return
+          if (!(await localModelStorageService.restoreVerifiedFiles(id, signal))) return
+          if (signal.aborted || this.operations.has(id)) return
+          this.refreshStatus(id)
+          this.notifyCatalogChange()
+        })
         .catch((error) => {
-          logger.warn('failed to sweep stale local model downloads', { bundle: id, error: String(error) })
+          if (!signal.aborted) logger.warn('Failed to reverify local model', { bundle: id, error })
         })
         .finally(() => {
           if (this.bundleSweeps.get(id) === sweep) this.bundleSweeps.delete(id)
         })
       this.bundleSweeps.set(id, sweep)
-      sweeps.push(sweep)
     }
     await Promise.all(sweeps)
   }
@@ -227,13 +240,23 @@ export class LocalModelService extends BaseService {
     }
   }
 
+  private async stopVerification() {
+    this.verification?.abort()
+    await Promise.allSettled(this.bundleSweeps.values())
+  }
+
+  protected async onDestroy(): Promise<void> {
+    await this.stopVerification()
+  }
+
   protected async onStop(): Promise<void> {
-    await Promise.allSettled(
-      Array.from(this.operations.values(), async (operation) => {
+    await Promise.allSettled([
+      this.stopVerification(),
+      ...Array.from(this.operations.values(), async (operation) => {
         if (operation.phase === 'removing') await operation.promise
         else await this.cancelDownload(operation)
       })
-    )
+    ])
   }
 
   private async probeHostContext() {
