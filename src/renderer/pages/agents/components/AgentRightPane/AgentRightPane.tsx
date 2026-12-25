@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, GitBranch } from 'lucide-react'
+import { ArrowLeft, GitBranch } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
   Activity,
@@ -21,7 +21,6 @@ import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
 import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
-  Badge,
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
@@ -32,10 +31,12 @@ import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
-  ScrollArea
+  ScrollArea,
+  Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
+import { ContextUsageMeter } from '@renderer/components/chat/contextUsage'
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
@@ -2249,9 +2250,7 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
         renderConfig: {
           ...providerValue.state.renderConfig,
           collapseCompletedToolHistory: true,
-          subagentListTitle: t('agent.right_pane.flow.child_subtasks'),
-          fontSize: 14,
-          messageStyle: 'bubble' as const
+          subagentListTitle: t('agent.right_pane.flow.child_subtasks')
         }
       }
     }),
@@ -2321,16 +2320,56 @@ function AgentFlowRightPanel({
 
   if (!tab) return null
 
-  const flowHeader = group ? (
-    <div className="flex shrink-0 items-center border-b-[0.5px] border-border px-2 py-1 text-sm font-medium text-foreground">
+  const taskPath = [tab.title]
+  const visited = new Set([tab.toolCallId])
+  let parentId = flow.selectedTool?.parentToolCallId
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId)
+    const parent = flow.toolNodes.find((node) => node.toolCallId === parentId)
+    if (!parent) break
+    taskPath.unshift(parent.title ?? parent.toolName)
+    parentId = parent.parentToolCallId
+  }
+  const isNested = taskPath.length > 1
+  if (isNested) taskPath.unshift(t('agent.right_pane.flow.main_task'))
+  const pathLabel = isNested ? taskPath.join(' › ') : undefined
+  const task = status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
+  const taskStatus = child?.view?.active ? 'in_progress' : task?.status
+  const statusLabels = {
+    pending: t('message.tools.pending'),
+    in_progress: t('message.tools.status.running'),
+    completed: t('common.completed'),
+    error: t('message.tools.status.error'),
+    stopped: t('message.tools.cancelled')
+  }
+
+  const flowHeader = (
+    <div className="flex h-(--navbar-height) shrink-0 items-center gap-1.5 border-b-[0.5px] border-border px-2">
       <AgentFlowPanelTitle
         title={tab.title}
+        pathLabel={pathLabel}
         previousTab={scope.previousFlowTab}
         goBack={scope.goBackFlow}
         group={group}
       />
+      {taskStatus && (
+        <span
+          role="status"
+          className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
+          <TaskStatusIcon compact status={taskStatus} />
+          {statusLabels[taskStatus]}
+        </span>
+      )}
+      {child?.view && (
+        <AgentFlowContextUsage
+          sessionId={child.view.sessionId}
+          usage={contextUsage.usage}
+          percentage={contextUsage.percentage}
+        />
+      )}
+      {!group && <RightPanelHeaderControls canMaximize={false} />}
     </div>
-  ) : null
+  )
 
   if (!flow.messages.length && !child?.view) {
     return (
@@ -2346,63 +2385,9 @@ function AgentFlowRightPanel({
     )
   }
 
-  const taskPath = [tab.title]
-  const visited = new Set([tab.toolCallId])
-  let parentId = flow.selectedTool?.parentToolCallId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = flow.toolNodes.find((node) => node.toolCallId === parentId)
-    if (!parent) break
-    taskPath.unshift(parent.title ?? parent.toolName)
-    parentId = parent.parentToolCallId
-  }
-  taskPath.unshift(t('agent.right_pane.flow.main_task'))
-  const pathLabel = taskPath.join(' › ')
-  const task = status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
-  const taskStatus = child?.view?.active ? 'in_progress' : task?.status
-  const statusLabels = {
-    pending: t('message.tools.pending'),
-    in_progress: t('message.tools.status.running'),
-    completed: t('common.completed'),
-    error: t('message.tools.status.error'),
-    stopped: t('message.tools.cancelled')
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {flowHeader}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
-          <span className="flex size-5 shrink-0 items-center justify-center">
-            <Bot size={16} aria-hidden="true" />
-          </span>
-          <Breadcrumb className="min-w-0" aria-label={t('agent.right_pane.flow.main_task')}>
-            <BreadcrumbList className="min-w-0 flex-nowrap">
-              <BreadcrumbItem className="min-w-0">
-                <OverflowTooltip content={pathLabel} asChild>
-                  <BreadcrumbPage className="block truncate font-normal text-muted-foreground">
-                    {pathLabel}
-                  </BreadcrumbPage>
-                </OverflowTooltip>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        </div>
-        {taskStatus && (
-          <Badge variant="outline" className="gap-1 border-border-subtle font-normal" role="status">
-            <TaskStatusIcon status={taskStatus} />
-            {statusLabels[taskStatus]}
-          </Badge>
-        )}
-      </div>
-      {child?.view && (
-        <AgentContextUsageSummary
-          usage={contextUsage.usage}
-          percentage={contextUsage.percentage}
-          showCategories={false}
-          className="shrink-0 border-b-[0.5px] border-border px-4 py-2"
-        />
-      )}
       <div className="min-h-0 flex-1">
         <AgentToolFlowMessageList
           archiveSessionId={child?.view?.sessionId}
@@ -2424,13 +2409,57 @@ function AgentFlowRightPanel({
   )
 }
 
+function AgentFlowContextUsage({
+  sessionId,
+  usage,
+  percentage
+}: {
+  sessionId: string
+  usage: ReturnType<typeof useAgentSessionContextUsage>['usage']
+  percentage: number | null
+}) {
+  const { t } = useTranslation()
+  const [tokenFormat] = usePreference('chat.input.context_usage_format')
+  if (!usage || percentage === null) return null
+
+  return (
+    <Tooltip
+      placement="bottom"
+      sideOffset={8}
+      showArrow={false}
+      classNames={{
+        placeholder: 'inline-grid shrink-0',
+        content:
+          'w-64 max-w-64 rounded-md border border-border bg-card p-3 text-card-foreground shadow-md dark:bg-card dark:text-card-foreground'
+      }}
+      content={
+        <AgentContextUsageSummary
+          usage={usage}
+          percentage={percentage}
+          showCategories={false}
+          tokenFormat={tokenFormat}
+        />
+      }>
+      <ContextUsageMeter
+        label={t('agent.right_pane.info.context_usage')}
+        percentage={percentage}
+        onPointerEnter={() => {
+          void ipcApi.request('ai.agent.session.refresh_context_usage', { sessionId })
+        }}
+      />
+    </Tooltip>
+  )
+}
+
 function AgentFlowPanelTitle({
   title,
+  pathLabel,
   previousTab,
   goBack,
   group
 }: {
   title: string
+  pathLabel?: string
   previousTab: AgentFlowTab | null
   goBack: () => void
   group?: WorkbenchDockGroup
@@ -2460,9 +2489,27 @@ function AgentFlowPanelTitle({
         }}>
         <ArrowLeft size={16} />
       </Button>
-      <span data-testid="shell-tab-title" className="min-w-0 flex-1 truncate px-1">
-        {title}
-      </span>
+      {pathLabel ? (
+        <Breadcrumb className="min-w-0 flex-1" aria-label={t('agent.right_pane.flow.main_task')}>
+          <BreadcrumbList className="min-w-0 flex-nowrap gap-1">
+            <BreadcrumbItem className="min-w-0">
+              <OverflowTooltip content={pathLabel} asChild>
+                <BreadcrumbPage
+                  data-testid="shell-tab-title"
+                  className="block min-w-0 truncate text-sm font-normal text-muted-foreground">
+                  {pathLabel}
+                </BreadcrumbPage>
+              </OverflowTooltip>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      ) : (
+        <span
+          data-testid="shell-tab-title"
+          className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground select-none">
+          {title}
+        </span>
+      )}
     </div>
   )
 }
@@ -2965,8 +3012,9 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
       return {
         id: getFlowTabValue(tab.toolCallId),
         instanceKey: `session:${scope.meta.sessionId ?? ''}:flow:${tab.toolCallId}`,
-        title: <AgentFlowPanelTitle title={tab.title} previousTab={scope.previousFlowTab} goBack={scope.goBackFlow} />,
+        title: tab.title,
         readiness: scope.meta.conversationState,
+        headerMode: 'content',
         canMaximize: false
       }
     }

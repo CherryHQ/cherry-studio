@@ -2759,12 +2759,56 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'open flow' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Native child transcript is unavailable')
-    expect(screen.getByRole('heading', { name: 'agent.right_pane.info.context_usage' })).toBeInTheDocument()
     expect(screen.queryByRole('meter')).toBeNull()
     expect(screen.queryByRole('button', { name: 'chat.input.send' })).toBeNull()
     expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
       target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'native-agent-tool' },
       subscriptionId: expect.any(String)
+    })
+  })
+
+  it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: true
+          }
+        : undefined
+    )
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('child-archive'), {
+      sessionId: 'child-archive',
+      result: {
+        status: 'confirmed',
+        value: {
+          model: 'child-model',
+          revision: 'r1',
+          basis: 'current-context',
+          contextWindow: 100_000,
+          used: { tokens: 5_000, precision: 'reported' }
+        }
+      }
+    })
+    render(
+      <TestAgentRightPane sessionId="claude-owner" runtimeType="claude-code" messages={[]} partsByMessageId={{}}>
+        <OpenFlowButton toolCallId="native-agent-tool" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
+
+    const meter = await screen.findByRole('meter', { name: /context_usage/ })
+    fireEvent.pointerEnter(meter)
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.refresh_context_usage', {
+      sessionId: 'child-archive'
     })
   })
 
