@@ -20,7 +20,7 @@ export default defineConfig({
   dts: true,
   tsconfig: 'tsconfig.json',
   deps: {
-    // Bundle eager ESM-only imports for CommonJS consumers on Node 18.
+    // Bundle eager ESM-only imports so CommonJS consumers can load the UI entries.
     alwaysBundle: [
       '@ai-markdown/engine',
       'color',
