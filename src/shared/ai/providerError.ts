@@ -5,6 +5,7 @@ import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
+import { clampSurrogateBoundary } from '../utils/text'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -274,7 +275,9 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, clampSurrogateBoundary(text, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -333,7 +336,7 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   if (!rawMessage) return undefined
   const message =
     rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
-      ? `${rawMessage.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+      ? `${rawMessage.slice(0, clampSurrogateBoundary(rawMessage, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
       : rawMessage
 
   const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
