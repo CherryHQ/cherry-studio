@@ -27,6 +27,7 @@ import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as registerBuiltinPlugins from '@main/services/plugins/registerBuiltinPlugins'
+import * as remoteFetch from '@main/utils/remoteFetch'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
@@ -50,6 +51,14 @@ function writeFile(baseDir: string, relPath: string, content: string): void {
   const full = path.join(baseDir, relPath)
   fs.mkdirSync(path.dirname(full), { recursive: true })
   fs.writeFileSync(full, content, 'utf-8')
+}
+
+async function createSkillsZip(...skillNames: string[]): Promise<Buffer> {
+  const zip = new JSZip()
+  for (const name of skillNames) {
+    zip.file(`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Use ${name}\n---\n# ${name}\n`)
+  }
+  return zip.generateAsync({ type: 'nodebuffer' })
 }
 
 function createSamplePackage(
@@ -1325,6 +1334,90 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(await manager.readUiManifest(id)).toBeNull()
     }
   )
+
+  it('installs same-ref GitHub archives from different repositories as separate plugins', async () => {
+    const anthropicsUrl = 'https://github.com/anthropics/skills/archive/refs/heads/main.zip'
+    const vercelUrl = 'https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip'
+    const archives = new Map([
+      [anthropicsUrl, await createSkillsZip('docx', 'pdf')],
+      [vercelUrl, await createSkillsZip('react-best-practices', 'web-design-guidelines')]
+    ])
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      const zip = archives.get(url)
+      if (!zip) throw new Error(`Unexpected fetchRemoteFile URL: ${url}`)
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: anthropicsUrl }, 'win-1')
+    await manager.confirmInstall(first.previewId, 'win-1')
+    const second = await manager.previewInstall({ kind: 'url', target: vercelUrl }, 'win-1')
+    expect(second.isUpgrade).toBe(false)
+    expect(second.pluginId).not.toBe(first.pluginId)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    const catalog = await manager.listCatalog()
+    expect(catalog).toHaveLength(2)
+    const anthropics = catalog.find((entry) => entry.sourceUrl === anthropicsUrl)
+    const vercel = catalog.find((entry) => entry.sourceUrl === vercelUrl)
+    expect(anthropics?.id).toBe(first.pluginId)
+    expect(anthropics?.skills.map((skill) => skill.id).sort()).toEqual(['docx', 'pdf'])
+    expect(vercel?.id).toBe(second.pluginId)
+    expect(vercel?.skills.map((skill) => skill.id).sort()).toEqual(['react-best-practices', 'web-design-guidelines'])
+
+    const repeat = await manager.previewInstall({ kind: 'url', target: anthropicsUrl }, 'win-1')
+    expect(repeat.pluginId).toBe(first.pluginId)
+    expect(repeat.isUpgrade).toBe(true)
+    await manager.confirmInstall(repeat.previewId, 'win-1')
+    expect(await manager.listCatalog()).toHaveLength(2)
+  })
+
+  it('upgrades a GitHub attachment when the filename uses an equivalent percent escape', async () => {
+    const plainUrl = 'https://github.com/user-attachments/files/12345678/skillforge-skills-0.2.1.zip'
+    const escapedUrl = 'https://github.com/user-attachments/files/12345678/skillforge%2Dskills-0.2.1.zip'
+    const zip = await createSkillsZip('review', 'format')
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: plainUrl }, 'win-1')
+    await manager.confirmInstall(first.previewId, 'win-1')
+    const second = await manager.previewInstall({ kind: 'url', target: escapedUrl }, 'win-1')
+    expect(second.pluginId).toBe(first.pluginId)
+    expect(second.isUpgrade).toBe(true)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    expect(await manager.listCatalog()).toMatchObject([{ id: first.pluginId, sourceUrl: escapedUrl }])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual([plainUrl, escapedUrl])
+  })
+
+  it('treats percent-encoded equivalent GitHub archive paths as upgrades of the same plugin', async () => {
+    const plainUrl = 'https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip'
+    const encodedRepoUrl = 'https://github.com/vercel-labs/agent%2Dskills/archive/refs/heads/main.zip'
+    const encodedArchiveUrl = 'https://github.com/vercel-labs/agent-skills/%61rchive/refs/heads/main.zip'
+    const zip = await createSkillsZip('react-best-practices', 'web-design-guidelines')
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await fs.promises.writeFile(destination, zip)
+    })
+
+    const first = await manager.previewInstall({ kind: 'url', target: plainUrl }, 'win-1')
+    expect(first.pluginId).not.toBe('main')
+    await manager.confirmInstall(first.previewId, 'win-1')
+
+    const second = await manager.previewInstall({ kind: 'url', target: encodedRepoUrl }, 'win-1')
+    expect(second.pluginId).toBe(first.pluginId)
+    expect(second.isUpgrade).toBe(true)
+    await manager.confirmInstall(second.previewId, 'win-1')
+
+    const third = await manager.previewInstall({ kind: 'url', target: encodedArchiveUrl }, 'win-1')
+    expect(third.pluginId).toBe(first.pluginId)
+    expect(third.isUpgrade).toBe(true)
+    await manager.confirmInstall(third.previewId, 'win-1')
+
+    const catalog = await manager.listCatalog()
+    expect(catalog).toHaveLength(1)
+    expect(catalog).toMatchObject([{ id: first.pluginId, sourceUrl: encodedArchiveUrl }])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual([plainUrl, encodedRepoUrl, encodedArchiveUrl])
+  })
 
   it('installs a local plugin package, projects skills and MCP servers with final paths, toggles enabled, clears data, and uninstalls cleanly', async () => {
     const sourcePkg = path.join(tempRoot, 'source-acme')

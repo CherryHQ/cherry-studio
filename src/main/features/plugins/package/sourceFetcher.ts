@@ -24,9 +24,21 @@ import {
   unwrapSingleTopLevelDir,
   validateArchiveUploadPayload
 } from './archive'
-import { resolveContainedLexicalPath, resolveContainedPath, sanitizeStagedPackageTree } from './containment'
+import {
+  deriveDeterministicPluginId,
+  resolveContainedLexicalPath,
+  resolveContainedPath,
+  sanitizeStagedPackageTree
+} from './containment'
 
 const logger = loggerService.withContext('PluginSourceFetcher')
+
+export function decodeUnreservedPercentEscapes(value: string): string {
+  return value.replace(/%([\da-f]{2})/gi, (escape, hex: string) => {
+    const character = String.fromCharCode(Number.parseInt(hex, 16))
+    return /^[A-Za-z0-9._~-]$/.test(character) ? character : escape
+  })
+}
 
 const SKIPPED_COPY_DIRS = new Set(['.git', 'node_modules'])
 const MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024 // 150 MB
@@ -537,12 +549,23 @@ async function fetchRemoteUrl(
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
     await sanitizeStagedPackageTree(packageRoot)
     await assertPluginDirectoryWithinLimits(packageRoot, limits)
+    let fallbackName = path.basename(parsed.pathname).replace(/\.zip$/i, '')
+    if (parsed.hostname === 'github.com') {
+      const segments = parsed.pathname.split('/').filter(Boolean).map(decodeUnreservedPercentEscapes)
+      if (segments.length >= 4 && segments[2] === 'archive' && /\.zip$/i.test(parsed.pathname)) {
+        const owner = segments[0]
+        const repo = segments[1].replace(/\.git$/i, '')
+        fallbackName = deriveDeterministicPluginId('github', `${owner}/${repo}`.toLowerCase(), `${owner}-${repo}`)
+      } else {
+        fallbackName = decodeUnreservedPercentEscapes(fallbackName)
+      }
+    }
     return {
       sourceKind: 'remote',
       sourceUrl: trimmed,
       commitSha: null,
       packageRoot,
-      fallbackName: path.basename(parsed.pathname).replace(/\.zip$/i, '') || undefined
+      fallbackName: fallbackName || undefined
     }
   }
 
