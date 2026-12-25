@@ -3,6 +3,7 @@ import { validate as isUuid } from 'uuid'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
@@ -283,7 +284,27 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       const opened = await connection.start()
       if (!('status' in opened)) return opened
       await connection.close()
-      rebuildClaudeBranch(opened.context, input.branchHead)
+      // Confirmed-missing archive (`native-storage-missing` from native open)
+      // leaves older checkpoint rows pinning the dead resume token, so a later
+      // edit/fork of the recovered suffix would fail `unsupported_checkpoint`.
+      // The dead binding is retired, the reset boundary pinned, and the
+      // successor reserved in ONE transaction after resolving the selected
+      // product branch: retiring first in separate transactions leaves the
+      // branch unresolvable (`The branch no longer exists`), and the
+      // thread-ownership schema (#26252) no longer carries `anchorMessageId`
+      // — the boundary resolves from `branchHead ?? sessionHead` instead.
+      // Transient `native-storage-unavailable` never reaches here as
+      // confirmed-missing (start() throws), and other unavailable reasons skip
+      // invalidation to preserve bindings (#23519 review inv_7965089eb0bef695).
+      // Other unavailable reasons use the branch-aware rebuild, which resolves
+      // the handoff cutoff from `input.branchHead` when present.
+      const deadId = opened.context.nativeThreadId
+      const isConfirmedMissing = opened.reason.includes('native-storage-missing')
+      if (isConfirmedMissing && deadId) {
+        contexts.rebuildFileBranchAfterConfirmedMissing(input.sessionId, opened.context, deadId, input.branchHead)
+      } else {
+        rebuildClaudeBranch(opened.context, input.branchHead)
+      }
       logger.warn('Rebuilding Claude context from session messages', {
         sessionId: input.sessionId,
         reason: opened.reason

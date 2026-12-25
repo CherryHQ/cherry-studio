@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import {
   agentSessionMessagePartTable,
   agentSessionMessageTable,
@@ -5518,6 +5519,389 @@ describe('AgentSessionMessageService', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(dbh.db.select().from(aiUsageRecordTable).all()).toHaveLength(0)
+    })
+  })
+
+  describe('stale scoped invalidation (#23519)', () => {
+    it('clears only the failed runtime token, preserving healthy sibling rows', () => {
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          status: 'active'
+        })
+      )
+      const healthy = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'healthy-id',
+          status: 'active'
+        })
+      )
+
+      agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
+
+      const rows = dbh.db
+        .select({ id: agentSessionContextTable.id, token: agentSessionContextTable.nativeThreadId })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
+        .all()
+      expect(rows.find((row) => row.id === stale.id)?.token).toBeNull()
+      expect(rows.find((row) => row.id === healthy.id)?.token).toBe('healthy-id')
+      expect(agentSessionContextService.context(stale.id).status).toBe('reclaimable')
+      expect(agentSessionContextService.context(healthy.id).status).toBe('active')
+    })
+
+    it('clears only the failed native id, preserving healthy sibling bindings', () => {
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'native-stale',
+          status: 'active'
+        })
+      )
+      const healthy = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'native-healthy',
+          status: 'active'
+        })
+      )
+
+      agentSessionMessageService.clearNativeSessionIds(SESSION_ID, 'native-stale')
+
+      const rows = dbh.db
+        .select()
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
+        .all()
+      expect(rows.find((row) => row.id === stale.id)?.nativeThreadId).toBeNull()
+      expect(rows.find((row) => row.id === healthy.id)?.nativeThreadId).toBe('native-healthy')
+    })
+
+    it('clears multiple stale values in one call (inArray path)', () => {
+      const mk = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const staleA = mk('stale-a')
+      const staleB = mk('stale-b')
+      const healthy = mk('healthy-id')
+
+      agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, ['stale-a', 'stale-b'])
+
+      const tokenRows = dbh.db
+        .select({ id: agentSessionContextTable.id, token: agentSessionContextTable.nativeThreadId })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
+        .all()
+      expect(tokenRows.find((row) => row.id === staleA.id)?.token).toBeNull()
+      expect(tokenRows.find((row) => row.id === staleB.id)?.token).toBeNull()
+      expect(tokenRows.find((row) => row.id === healthy.id)?.token).toBe('healthy-id')
+
+      const nativeA = mk('native-a')
+      const nativeB = mk('native-b')
+      const nativeOk = mk('native-ok')
+
+      agentSessionMessageService.clearNativeSessionIds(SESSION_ID, ['native-a', 'native-b'])
+
+      const nativeRows = dbh.db
+        .select()
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, SESSION_ID))
+        .all()
+      expect(nativeRows.find((row) => row.id === nativeA.id)?.nativeThreadId).toBeNull()
+      expect(nativeRows.find((row) => row.id === nativeB.id)?.nativeThreadId).toBeNull()
+      expect(nativeRows.find((row) => row.id === nativeOk.id)?.nativeThreadId).toBe('native-ok')
+    })
+
+    it('blocks ancestor fallback with a branch-specific reset boundary while preserving siblings', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d060'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d061'
+      const SIBLING_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d062'
+      const parentMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const siblingMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: SIBLING_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      const siblingCtx = mkActive('healthy-sibling')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [siblingMsg.id], siblingCtx.id)
+      })
+
+      // Sanity: the stale child resolves to its own token before reset.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBe('stale-id')
+
+      agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
+      // Without a boundary the cleared child would fall back to the healthy
+      // ancestor — the regression this boundary fixes.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBe('healthy-parent')
+
+      agentSessionMessageService.markStaleResumeResetBoundary(SESSION_ID, STALE_CHILD_ID)
+
+      // The failed branch goes fresh instead of resuming the discarded parent.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBeNull()
+      expect(agentSessionMessageService.getNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBeUndefined()
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBeUndefined()
+      // Healthy parent and sibling branches keep their identities.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, SIBLING_ID)).toBe('healthy-sibling')
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
+    })
+
+    it('blocks native ancestor fallback with a branch-specific reset boundary', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d070'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d071'
+      const SIBLING_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d072'
+      const parentMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'user', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'user', status: 'success', data: { parts: [] } }
+      })
+      const siblingMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: SIBLING_ID, role: 'user', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('native-healthy-parent')
+      const staleCtx = mkActive('native-stale')
+      const siblingCtx = mkActive('native-healthy-sibling')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [siblingMsg.id], siblingCtx.id)
+      })
+
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBe('native-stale')
+
+      agentSessionMessageService.clearNativeSessionIds(SESSION_ID, 'native-stale')
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBe(
+        'native-healthy-parent'
+      )
+
+      agentSessionMessageService.markStaleResumeResetBoundary(SESSION_ID, STALE_CHILD_ID)
+
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBeUndefined()
+      expect(agentSessionMessageService.getNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBeUndefined()
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, SIBLING_ID)).toBe(
+        'native-healthy-sibling'
+      )
+      expect(agentSessionMessageService.getPersistedNativeSessionId(SESSION_ID, PARENT_ID)).toBe(
+        'native-healthy-parent'
+      )
+    })
+
+    it('preserves the stale-reset boundary across message PATCH without accepting caller markers', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d080'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d081'
+      const parentMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [parentMsg.id], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+      agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
+      agentSessionMessageService.markStaleResumeResetBoundary(SESSION_ID, STALE_CHILD_ID)
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBeNull()
+
+      agentSessionMessageService.updateSessionMessage(SESSION_ID, STALE_CHILD_ID, {
+        data: { parts: [{ type: 'text', text: 'edited' }] }
+      })
+
+      // PATCH must not drop the Main-owned boundary and re-expose ancestor fallback (#23519 review).
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBeNull()
+      expect(agentSessionMessageService.getNativeSessionId(SESSION_ID, STALE_CHILD_ID)).toBeUndefined()
+
+      // Caller-authored markers are stripped and never create a boundary.
+      agentSessionMessageService.updateSessionMessage(SESSION_ID, PARENT_ID, {
+        data: {
+          parts: [{ type: 'text', text: 'edited parent' }],
+          staleResumeReset: true
+        } as unknown as { parts: [{ type: 'text'; text: string }] }
+      })
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
+    })
+
+    it('notifies scoped GC with the pre-clear native id and config dir (#23519 review)', () => {
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          runtimeMeta: { configDir: '/non-default-claude' },
+          status: 'active'
+        })
+      )
+      const seen: Array<{ nativeThreadId: string | null; configDir?: string; status: string }> = []
+      agentSessionContextService.setReclaimableObserver((rows) => {
+        seen.push(
+          ...rows.map((row) => ({
+            nativeThreadId: row.nativeThreadId,
+            configDir: row.runtimeMeta?.configDir,
+            status: row.status
+          }))
+        )
+      })
+      try {
+        agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
+      } finally {
+        agentSessionContextService.setReclaimableObserver(undefined)
+      }
+
+      // Scoped GC must receive the dead identity BEFORE it was erased, else
+      // transcripts under a non-default config dir are never reclaimed.
+      expect(seen).toEqual([{ nativeThreadId: 'stale-id', configDir: '/non-default-claude', status: 'reclaimable' }])
+      expect(agentSessionContextService.context(stale.id).nativeThreadId).toBeNull()
+    })
+
+    it('retires bindings and pins the reset boundary atomically (#23519 review)', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d090'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [PARENT_ID], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+
+      const retired = agentSessionMessageService.invalidateStaleResumeBindings(SESSION_ID, ['stale-id'], STALE_CHILD_ID)
+
+      expect(retired.map((row) => row.id)).toEqual([staleCtx.id])
+      expect(retired[0].nativeThreadId).toBe('stale-id')
+      // Boundary landed with the clear: no ancestor fallback, sibling intact.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBeNull()
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
+    })
+
+    it('confirmed-missing rebuild notifies GC with the dead native id (#23519 review)', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a0'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a1'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleCtx = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          runtimeMeta: { configDir: '/non-default-claude' },
+          status: 'active'
+        })
+      )
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+      const seen: Array<{ id: string; nativeThreadId: string | null; configDir?: string }> = []
+      agentSessionContextService.setReclaimableObserver((rows) => {
+        seen.push(
+          ...rows.map((row) => ({
+            id: row.id,
+            nativeThreadId: row.nativeThreadId,
+            configDir: row.runtimeMeta?.configDir
+          }))
+        )
+      })
+      try {
+        agentSessionContextService.rebuildFileBranchAfterConfirmedMissing(
+          SESSION_ID,
+          agentSessionContextService.context(staleCtx.id),
+          'stale-id',
+          STALE_CHILD_ID
+        )
+      } finally {
+        agentSessionContextService.setReclaimableObserver(undefined)
+      }
+
+      expect(seen).toContainEqual(
+        expect.objectContaining({ id: staleCtx.id, nativeThreadId: 'stale-id', configDir: '/non-default-claude' })
+      )
+      expect(agentSessionContextService.context(staleCtx.id).nativeThreadId).toBeNull()
+      expect(agentSessionContextService.context(staleCtx.id).status).toBe('reclaimable')
     })
   })
 

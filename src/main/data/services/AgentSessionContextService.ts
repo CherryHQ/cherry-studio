@@ -148,6 +148,7 @@ class AgentSessionContextService {
     }
 
     let hasVisibleHistory = false
+    let resetFound = false
     let sawAnyRow = false
     let startId: string | null = branchHeadId
     let chunkSize = 16
@@ -162,8 +163,9 @@ class AgentSessionContextService {
         contextId: string | null
         inputContextId: string | null
         stopHere: number
+        staleResumeReset: number | null
       }>(sql`
-        WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here) AS (
+        WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here, stale_resume_reset) AS (
           SELECT
             m.id,
             m.parent_id,
@@ -173,7 +175,8 @@ class AgentSessionContextService {
             0,
             CASE WHEN m.role = 'root' OR EXISTS (
               SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-            ) THEN 1 ELSE 0 END
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.staleResumeReset') END
           FROM agent_session_message m
           WHERE m.session_id = ${sessionId} AND m.id = ${startId}
           UNION ALL
@@ -186,12 +189,13 @@ class AgentSessionContextService {
             path.depth + 1,
             CASE WHEN parent.role = 'root' OR EXISTS (
               SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
-            ) THEN 1 ELSE 0 END
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.staleResumeReset') END
           FROM path
           JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
           WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
         )
-        SELECT id, parent_id AS parentId, role, context_id AS contextId, input_context_id AS inputContextId, stop_here AS stopHere
+        SELECT id, parent_id AS parentId, role, context_id AS contextId, input_context_id AS inputContextId, stop_here AS stopHere, stale_resume_reset AS staleResumeReset
         FROM path
         ORDER BY depth ASC
       `)
@@ -212,6 +216,16 @@ class AgentSessionContextService {
         for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
         if (row.contextId) pushCandidate(byId.get(row.contextId))
         if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        if (row.staleResumeReset) {
+          // Stale-resume reset boundary (#23421, #23519): the failed branch
+          // reconnects fresh instead of falling back to a healthy ancestor,
+          // while sibling branches (whose paths exclude the boundary row)
+          // keep theirs. Truncate the walk at the most recent reset — this
+          // row's own candidates above still count.
+          resetFound = true
+          stopped = true
+          break
+        }
         if (row.stopHere !== 0 || row.parentId === null) {
           stopped = true
           break
@@ -229,7 +243,10 @@ class AgentSessionContextService {
 
     let contextRow: AgentSessionContextRow | undefined
     if (sawAnyRow) {
-      if (ordered.length === 0) {
+      // When a stale-reset boundary truncates the path, do not fall back to
+      // unattached root bindings: the failed branch must go fresh, while
+      // siblings (no truncation) still resolve to the retained root.
+      if (ordered.length === 0 && !resetFound) {
         const unattached = sessionContexts
           .filter(
             (ctx) =>
@@ -1034,7 +1051,12 @@ class AgentSessionContextService {
 
   detachBranchTx(tx: DbOrTx, contextId: string): AgentSessionContextRow {
     // Keep row for message.context_id FK & child references while marking storage reclaimable.
-    return tx
+    // Returns the PRE-detach snapshot (marked reclaimable): scoped autoGC
+    // needs the dead `nativeThreadId` / config dir to reclaim transcripts
+    // under non-default config directories, which the post-update row has
+    // already erased (`UPDATE ... RETURNING` exposes post-update values).
+    const before = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
+    const detached = tx
       .update(contexts)
       .set({
         nativeThreadId: null,
@@ -1046,6 +1068,15 @@ class AgentSessionContextService {
       .where(eq(contexts.id, contextId))
       .returning()
       .get()
+    if (!before) return detached
+    // Restore the GC-relevant identity the update erased; the DB row itself
+    // stays detached (null nativeThreadId, reclaimable).
+    return {
+      ...detached,
+      nativeThreadId: before.nativeThreadId,
+      durableStoreId: before.durableStoreId,
+      runtimeMeta: before.runtimeMeta
+    }
   }
 
   rebuildFileBranchTx(
@@ -1079,6 +1110,139 @@ class AgentSessionContextService {
       .get('DbService')
       .withWriteTx((tx) => this.rebuildFileBranchTx(tx, context, handoffCutoffMessageId))
     if (detached) this.notifyReclaimable([detached])
+    return reserved
+  }
+
+  /**
+   * Confirmed-missing archive rebuild (#23421, #23519): the native archive is
+   * gone, so the dead native binding is retired, a stale-reset boundary is
+   * pinned, and a successor is reserved. All of it commits in ONE transaction
+   * AFTER resolving the selected product branch — retiring first in separate
+   * transactions leaves `resolveBranchContextTx` with nothing to resolve and
+   * the rebuild fails with `The branch no longer exists`.
+   *
+   * The boundary resolves from the selected product branch
+   * (`branchHead ?? sessionHead`) under the current thread-ownership model —
+   * contexts no longer carry `anchorMessageId` (#26252). When `branchHead`
+   * is omitted the session head is the selected branch; the context's own
+   * latest message (falling back to its handoff cutoff) only pins the failed
+   * branch's boundary when the selected branch has diverged from it.
+   */
+  rebuildFileBranchAfterConfirmedMissing(
+    sessionId: string,
+    failedContext: AgentSessionContextRow,
+    deadNativeId: string,
+    branchHead?: string
+  ): AgentSessionContextRow {
+    let detached: AgentSessionContextRow | undefined
+    let cleared: AgentSessionContextRow[] = []
+    const reserved = application.get('DbService').withWriteTx((tx) => {
+      const failedLatest = this.latestMessageIdForContextTx(tx, sessionId, failedContext.id)
+      const sessionHead = getAgentSessionHead(tx, sessionId)
+      // A normal send hits a missing archive with `branchHead` as the pending
+      // assistant reply over an unbound user message. The retry (`prepareClaudeBranch`
+      // via `resolvePreTurnBranchHeadTx`) steps back to the settled pre-turn head,
+      // so the reset, reservation, and retry must all resolve the SAME settled head —
+      // otherwise the successor is reserved at the pending reply while the retry
+      // allocates a second context, and the unused handoff shadows the recovered
+      // binding on the next cold reconnect (#23519 review inv_b2632f8be1257d18).
+      // Duplicated from `resolvePreTurnBranchHeadTx` to avoid a service cycle.
+      const settleHead = (headId: string): string => {
+        const head = tx
+          .select({
+            role: messages.role,
+            status: messages.status,
+            parentId: messages.parentId
+          })
+          .from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, headId)))
+          .limit(1)
+          .get()
+        if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
+          return headId
+        }
+        const parent = tx
+          .select({
+            role: messages.role,
+            parentId: messages.parentId,
+            inputContextId: messages.inputContextId,
+            nativeInputId: messages.nativeInputId,
+            pos: messages.pos
+          })
+          .from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, head.parentId)))
+          .limit(1)
+          .get()
+        if (
+          parent?.role !== 'user' ||
+          parent.inputContextId !== null ||
+          parent.nativeInputId !== null ||
+          parent.pos !== null
+        ) {
+          return headId
+        }
+        return parent.parentId ?? headId
+      }
+      const rawSelectedHead =
+        branchHead ?? sessionHead ?? failedLatest ?? failedContext.handoffCutoffMessageId ?? undefined
+      const selectedHead = rawSelectedHead ? settleHead(rawSelectedHead) : undefined
+      const current = selectedHead
+        ? this.resolveBranchContextTx(tx, sessionId, selectedHead).branchContext?.row
+        : undefined
+      if (!selectedHead || !current) throw new Error('The branch no longer exists')
+      // Scoped invalidation: retire only bindings carrying the dead native
+      // id so healthy sibling branches keep theirs. Snapshot BEFORE the
+      // update: `UPDATE ... RETURNING` exposes post-update rows whose
+      // nativeThreadId is already null, and scoped autoGC needs the dead id
+      // (plus config dir) to reclaim the transcript (#23519 review).
+      const clearedSnapshots = tx
+        .select()
+        .from(contexts)
+        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
+        .all()
+      cleared = clearedSnapshots.map((row) => ({ ...row, status: 'reclaimable' as const }))
+      tx.update(contexts)
+        .set({
+          nativeThreadId: null,
+          status: 'reclaimable',
+          handoffStatus: 'none',
+          handoffCutoffMessageId: null,
+          updatedAt: Date.now()
+        })
+        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
+        .run()
+      const markBoundary = (messageId: string) => {
+        tx.update(messages)
+          .set({ data: sql`json_set(${messages.data}, '$.staleResumeReset', 1)` })
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, messageId)))
+          .run()
+      }
+      markBoundary(selectedHead)
+      const rawFailedHead =
+        failedLatest ?? branchHead ?? sessionHead ?? failedContext.handoffCutoffMessageId ?? undefined
+      const failedHead = rawFailedHead ? settleHead(rawFailedHead) : undefined
+      if (failedHead && failedHead !== selectedHead) markBoundary(failedHead)
+      if (current.id !== failedContext.id) return current
+      const cutoff = selectedHead ?? null
+      detached = this.detachBranchTx(tx, failedContext.id)
+      return this.reserveBranchTx(tx, {
+        sessionId: failedContext.sessionId,
+        runtimeKind: failedContext.runtimeKind,
+        durableStoreId: failedContext.durableStoreId,
+        localProviderId: failedContext.localProviderId,
+        runtimeMeta: failedContext.runtimeMeta,
+        nativeThreadId: uuid(),
+        status: 'pending',
+        handoffCutoffMessageId: cutoff,
+        handoffStatus: cutoff ? 'pending' : 'none'
+      })
+    })
+    // Cleared snapshots win the dedupe: the scoped clear already nulled the
+    // failed row's nativeThreadId before `detachBranchTx` read it back, so
+    // its snapshot for the same id carries no dead identity for scoped GC.
+    this.notifyReclaimable([
+      ...new Map([...(detached ? [detached] : []), ...cleared].map((row) => [row.id, row])).values()
+    ])
     return reserved
   }
 
