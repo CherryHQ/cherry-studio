@@ -159,7 +159,9 @@ describe('multimodalServer', () => {
     const child = makeChildProcess()
     spawnMock.mockReturnValue(child)
     const cuda = { runtimeDir: '/gpu/libs', plugin: '/gpu/backend/libggml-cuda.so' }
-    const request = { ...REQUEST, loadPlan: { backend: 'cuda' as const, slots: 4, cuda } }
+    const { llmHandlers, disposeLlm } = await import('../inferenceLlmHandlers')
+    const request = { ...REQUEST, loadPlan: undefined }
+    const callHost = vi.fn(async () => ({ backend: 'cuda', slots: 4, cuda }))
     const requests: Record<string, unknown>[] = []
     const pending = Promise.withResolvers<void>()
     agentRequestMock.mockImplementation(async ({ path, body }) => {
@@ -171,22 +173,32 @@ describe('multimodalServer', () => {
         'data: {"prompt_progress":{"processed":60,"cache":40,"total":80}}\n\ndata: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
       return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
     })
-    const signal = new AbortController().signal
     const emit = vi.fn()
-    const first = generateMultimodal(
+    const context = {
+      signal: new AbortController().signal,
+      callHost,
+      emit,
+      logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    }
+    onTestFinished(async () => {
+      pending.resolve()
+      await disposeLlm()
+    })
+    const first = llmHandlers.generate(
       { ...request, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }, stream: true },
-      signal,
-      emit
+      context
     )
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
     child.stderr.write(
       'using device CUDA0 (NVIDIA)\noffloaded 33/33 layers to GPU\nserver is listening on http://127.0.0.1:12345\n'
     )
     await vi.waitFor(() => expect(requests).toHaveLength(1))
-    await generateMultimodal({ ...request, utilityTask: true }, signal, vi.fn())
-    await generateMultimodal(request, signal, vi.fn())
+    await llmHandlers.generate({ ...request, utilityTask: true }, { ...context, emit: vi.fn() })
+    await llmHandlers.generate(request, { ...context, emit: vi.fn() })
     pending.resolve()
     await first
+    expect(callHost).toHaveBeenCalledOnce()
+    expect(callHost).toHaveBeenCalledWith('prepareLoad', null)
     expect(spawnMock).toHaveBeenCalledOnce()
     const [, args, opts] = spawnMock.mock.calls[0]
     expect(args).toEqual(expect.arrayContaining(['CUDA0', 'all', '--parallel', '4', '32768']))

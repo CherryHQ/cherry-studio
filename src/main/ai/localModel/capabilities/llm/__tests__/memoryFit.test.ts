@@ -45,6 +45,7 @@ describe('planChatMemory', () => {
     const busy = { ...desktop, gpuMemory: { ...gpu, freeBytes: 0 } }
     expect(planChatMemory(undefined, busy, 3 * GiB)).toMatchObject({ fit: 'not_recommended', pressure: true })
     expect(planChatMemory(undefined, desktop, 3 * GiB, { placement: 'split' }).fit).toBe('unverified')
+    expect(planChatMemory(undefined, busy, 3 * GiB, { placement: 'split' }).fit).toBe('not_recommended')
   })
 
   it('does not recommend a slot smaller than the default Agent prompt and tool definitions', () => {

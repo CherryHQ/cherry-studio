@@ -356,6 +356,31 @@ it('rejects media against the installed text-only deployment before opening a wo
   expect(clientRequestMock).not.toHaveBeenCalled()
 })
 
+it('keeps the foreground turn running while a title completes and a manual load is queued', async () => {
+  const started = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
+  const session = { engine: 'llama-server', backend: 'vulkan', slots: 4, effectiveContextSize: CONFIGURED_CTX }
+  clientRequestMock
+    .mockImplementationOnce(async (_, __, { onEvent }) => {
+      onEvent({ type: 'session_info', session })
+      started.resolve()
+      await done.promise
+      return result
+    })
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce(session)
+  const foreground = service.generate(MODEL_A, { prompt: [] }, {})
+  await started.promise
+  await service.generate(MODEL_A, { prompt: [], utilityTask: true }, {})
+  const manual = service.load(MODEL_A)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const during = service.residency()
+  done.resolve()
+  await Promise.all([foreground, manual])
+  expect(during).toMatchObject({ id: MODEL_A, state: 'running', session })
+  expect(service.residency()).toMatchObject({ id: MODEL_A, state: 'loaded', session })
+})
+
 it('drains generation before explicit offload with keep-alive enabled', async () => {
   const started = Promise.withResolvers<void>()
   const done = Promise.withResolvers<void>()

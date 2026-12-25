@@ -82,7 +82,6 @@ export function planChatMemory(
   plan.bytes = bytes
   if (host.backend !== 'cpu' && host.gpuMemory?.kind === 'dedicated' && host.gpuMemory.freeBytes !== undefined)
     plan.pressure = bytes > host.gpuMemory.freeBytes
-  if (placement === 'split') return plan
   if (maximum === undefined) return plan
   const available = budgetBytes ?? maximum
   if (bytes > available) {
@@ -92,7 +91,7 @@ export function planChatMemory(
         : undefined
     return { ...plan, fit: 'not_recommended', suggestedContextSize: smaller }
   }
-  if (budgetBytes === undefined) return plan
+  if (budgetBytes === undefined || placement === 'split') return plan
   if (parallel && host.backend !== 'cpu') {
     const slots = [4, 2].find(
       (count) => contextSize * count <= 2 ** 31 - 1 && estimate(contextSize, count) <= budgetBytes

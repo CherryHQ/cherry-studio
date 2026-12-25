@@ -107,7 +107,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
         } else await result
         return { result }
       },
-      priority
+      priority,
+      parallel
     )
     return result
   }
@@ -148,7 +149,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
     operation: () => Promise<T>,
-    priority = 0
+    priority = 0,
+    parallel = false
   ): Promise<T> {
     const bundle = this.inferenceBundle(modelId)
     const unsupportedArtifact = requiredArtifacts(bundle.runtime).find((id) => !runtimeArtifactManager.isSupported(id))
@@ -171,15 +173,15 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
         dispatchSignal.throwIfAborted()
         this.assertModelAvailable(modelId, generation)
         const config = this.runtimeConfigId(modelId)
-        if (
+        const replace =
           this.residentModelId !== null &&
           (this.residentModelId !== modelId || this.launchedProfileId !== profile || this.launchedConfig !== config)
-        ) {
+        if ((!parallel || replace) && this.parallelRequests.size) {
           await Promise.allSettled(this.parallelRequests)
           dispatchSignal.throwIfAborted()
           this.assertModelAvailable(modelId, generation)
-          await this.terminate()
         }
+        if (replace) await this.terminate()
         dispatchSignal.throwIfAborted()
         this.assertModelAvailable(modelId, generation)
         this.launchedProfileId = profile
