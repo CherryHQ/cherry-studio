@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { dataApiService } from '@data/DataApiService'
 import { cherryPluginWindowCommands } from '@renderer/components/plugins/cherryPluginWindowCommands'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
@@ -1045,6 +1046,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
   })
 
   it('provisions pending worktree before dispatching confirmed plugin turn submissions and blocks unconfirmed/hidden sends', async () => {
+    vi.spyOn(dataApiService, 'get').mockResolvedValue(baseSession)
     const callOrder: string[] = []
     const onEnvironmentSessionUpdated = vi.fn()
     vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {

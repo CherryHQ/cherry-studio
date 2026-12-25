@@ -1,4 +1,5 @@
-import { render } from '@testing-library/react'
+import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { act, render, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -291,11 +292,11 @@ describe('cherryPluginWindowCommands', () => {
       else vi.mocked(dataApiService.get).mockRejectedValueOnce(new Error('offline'))
       const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
       const dispatch = vi.fn(async () => true)
-      await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(true)
+      await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(reason === 'empty name')
       const text = expectLabels(confirm.mock.calls[0][0].content, i18n.t('common.unnamed'))
       if (reason === 'empty name') expect(text).toContain(sampleSession.workspace.path)
       else expect(text).not.toContain(i18n.t('agent.session.display.workdir'))
-      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledTimes(reason === 'empty name' ? 1 : 0)
     })
 
     it.each(['abort', 'inactive', 'pending provision'])(
@@ -327,16 +328,74 @@ describe('cherryPluginWindowCommands', () => {
       }
     )
 
+    it.each(['confirm', 'cancel'] as const)(
+      'refreshes an unopened destination after a cross-window change, then %s',
+      async (choice) => {
+        let current = { ...sampleSession, id: sessionId }
+        vi.mocked(dataApiService.get).mockImplementation(async () => current)
+        let answer!: (value: boolean) => void
+        const confirm = vi.spyOn(popup, 'confirm').mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              answer = resolve
+            })
+        )
+        const dispatch = vi.fn(async () => true)
+        const pending = commands.agent?.turns?.submit?.({ ...request, dispatch })
+        await waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+        const view = render(confirm.mock.calls[0][0].content)
+        expect(view.container.textContent).toContain('/repo')
+        current = {
+          ...current,
+          workspace: { ...current.workspace, id: 'updated-project', name: 'Updated', path: '/updated' }
+        }
+        await act(async () => {
+          MockDataApiUtils.emitDataChange([{ endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] }])
+        })
+        expect(view.container.textContent).toContain('Updated')
+        expect(view.container.textContent).toContain('/updated')
+        expect(view.container.textContent).not.toContain('/repo')
+        answer(choice === 'confirm')
+        await expect(pending).resolves.toBe(choice === 'confirm')
+        expect(dispatch).toHaveBeenCalledTimes(choice === 'confirm' ? 1 : 0)
+        view.unmount()
+        const reads = vi.mocked(dataApiService.get).mock.calls.length
+        MockDataApiUtils.emitDataChange([{ endpoint: '/agent-sessions/:sessionId', entityIds: [sessionId] }])
+        await Promise.resolve()
+        expect(vi.mocked(dataApiService.get).mock.calls.length).toBe(reads)
+      }
+    )
+
+    it.each(['changed', 'unreadable'] as const)(
+      'rejects a destination that becomes %s immediately after confirmation',
+      async (change) => {
+        vi.spyOn(popup, 'confirm').mockImplementation(async () => {
+          if (change === 'unreadable') vi.mocked(dataApiService.get).mockRejectedValue(new Error('offline'))
+          else
+            vi.mocked(dataApiService.get).mockResolvedValue({
+              ...sampleSession,
+              workspace: { ...sampleSession.workspace, path: '/changed' }
+            })
+          return true
+        })
+        const dispatch = vi.fn(async () => true)
+        await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(false)
+        expect(dispatch).not.toHaveBeenCalled()
+      }
+    )
+
     it('uses the live name and provisioning when the session opens during lookup', async () => {
       const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
       const dispatch = vi.fn(async () => true)
       const pending = commands.agent?.turns?.submit?.({ ...request, dispatch })
-      const target = mountTarget(true, {
+      const liveSession = {
         ...sampleSession,
         id: sessionId,
         name: 'Renamed Session',
         workspace: { ...sampleSession.workspace, name: 'Live workspace', path: '/live' }
-      })
+      }
+      const target = mountTarget(true, liveSession)
+      vi.mocked(dataApiService.get).mockResolvedValue(liveSession)
       try {
         await expect(pending).resolves.toBe(true)
         const text = expectLabels(confirm.mock.calls[0][0].content, 'Renamed Session')
