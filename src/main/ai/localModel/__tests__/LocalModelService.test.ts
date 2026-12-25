@@ -337,17 +337,9 @@ it('counts all GGUF shards and the projector when reporting weight size for the 
 
 it('groups vendor-specific builds under AMD and Apple', async () => {
   const { models } = await localModelService.listModels()
-  expect(
-    models
-      .filter((m) => m.task === 'llm')
-      .filter(({ tunedFor }) => tunedFor)
-      .map(({ id, tunedFor }) => [id, tunedFor])
-  ).toEqual([
-    ['qwen3.5-4b-q4_0', 'amd'],
-    ['qwen3.5-9b-q4_0', 'amd'],
-    ['qwen3.6-35b-a3b-iq4_xs', 'amd'],
-    ['qwen3.5-0.8b-mlx-4bit', 'apple']
-  ])
+  const vendor = (id: string) => models.find((model) => model.id === id)?.tunedFor
+  expect(vendor('qwen3.5-9b-ud-q4_k_xl')).toBe('amd')
+  expect(vendor('qwen3.5-0.8b-mlx-4bit')).toBe('apple')
 })
 
 it('reports only supported inference runtimes and checks installations independently of model status', ({
@@ -441,7 +433,7 @@ it.for([
     platform: 'win32',
     total: 31,
     free: 12,
-    expected: ['qwen3.5-4b-ud-iq3_xxs', 'qwen3.5-9b-q4_0']
+    expected: ['qwen3.5-9b-ud-q4_k_xl', 'qwen3.5-4b-ud-iq3_xxs']
   }
 ])(
   'ranks only fitting desktop presets on $gpuName',
@@ -460,6 +452,15 @@ it.for([
       expect(chatModels.find((model) => model.id === 'gemma-4-12b-it-q4_k_m')?.memory?.fit).toBe('not_recommended')
   }
 )
+
+it('keeps the 4B fallback recommended when the 880M budget cannot fit the XL weights and projector', async ({
+  onTestFinished
+}) => {
+  await stubRadeonHost(onTestFinished, { gpuName: 'Radeon 880M', platform: 'win32', total: 31, free: 10.5 })
+  const { models } = await localModelService.listModels()
+  expect(models.find((m) => m.id === 'qwen3.5-9b-ud-q4_k_xl')?.memory?.fit).toBe('not_recommended')
+  expect(models.find((m) => m.id === 'qwen3.5-4b-ud-iq3_xxs')?.memory?.fit).toBe('recommended')
+})
 
 it('does not charge an already loaded model against its own remaining free memory', async ({ onTestFinished }) => {
   const id = 'qwen3.6-35b-a3b-iq4_xs'

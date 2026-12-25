@@ -486,6 +486,77 @@ export const qwen = [
             tunedFor: 'amd'
           }
         ]
+      },
+      {
+        format: 'gguf',
+        quant: 'UD-Q4_K_XL',
+        files: [
+          {
+            key: 'weights',
+            relPath: 'Qwen3.5-9B-UD-Q4_K_XL.gguf',
+            sha256: '6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293',
+            sizeBytes: 5966095584,
+            sources: sources(
+              'unsloth/Qwen3.5-9B-GGUF',
+              '3885219b6810b007914f3a7950a8d1b469d598a5',
+              'ae90f0d1c1be2b9250b0ef68265615f6fe3c777b',
+              'modelscope'
+            )
+          },
+          {
+            key: 'projector',
+            relPath: 'mmproj-F16.gguf',
+            sha256: 'f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f',
+            sizeBytes: 918166080,
+            sources: sources(
+              'unsloth/Qwen3.5-9B-GGUF',
+              '3885219b6810b007914f3a7950a8d1b469d598a5',
+              'ae90f0d1c1be2b9250b0ef68265615f6fe3c777b',
+              'huggingface'
+            )
+          }
+        ],
+        bindings: [
+          {
+            engine: 'llama-server',
+            contextSize: 32768,
+            group: 'Qwen',
+            id: 'qwen3.5-9b-ud-q4_k_xl',
+            preset: true,
+            name: 'Qwen3.5 9B UD-Q4_K_XL',
+            provenance: {
+              conversion: {
+                license: {
+                  spdx: 'Apache-2.0',
+                  url: 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5'
+                },
+                revision: '3885219b6810b007914f3a7950a8d1b469d598a5',
+                url: 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF'
+              },
+              license: {
+                spdx: 'Apache-2.0',
+                url: 'https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE'
+              },
+              upstream: {
+                revision: 'c202236235762e1c871ad0ccb60c8ee5ba337b9a',
+                url: 'https://huggingface.co/Qwen/Qwen3.5-9B'
+              }
+            },
+            repoLinks: ['unsloth/Qwen3.5-9B-GGUF'],
+            sampling: {
+              presencePenalty: 1.5,
+              temperature: 1,
+              topK: 20,
+              topP: 0.95
+            },
+            summary: {
+              'en-US': 'A 4-bit Qwen3.5 9B variant for Radeon 880M laptops with 32 GB of memory.',
+              'zh-CN': '适用于配备 Radeon 880M 核显和 32 GB 内存的笔记本电脑。'
+            },
+            thinkingToggle: true,
+            tunedFor: 'amd'
+          }
+        ]
       }
     ]
   },

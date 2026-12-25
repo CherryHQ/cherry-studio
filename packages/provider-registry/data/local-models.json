@@ -907,6 +907,100 @@
       "vendor": "Qwen"
     },
     {
+      "contextSize": 32768,
+      "contextWindow": 262144,
+      "engine": "llama-server",
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-9B-UD-Q4_K_XL.gguf",
+          "sha256": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293",
+          "sizeBytes": 5966095584,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "source": "modelscope"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "source": "huggingface"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+          "sizeBytes": 918166080,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "source": "huggingface"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "source": "modelscope"
+            }
+          ]
+        }
+      ],
+      "format": "gguf",
+      "functionCall": true,
+      "group": "Qwen",
+      "id": "qwen3.5-9b-ud-q4_k_xl",
+      "inputModalities": ["text", "image", "video"],
+      "modelId": "qwen3-5-9b",
+      "name": "Qwen3.5 9B UD-Q4_K_XL",
+      "preset": true,
+      "provenance": {
+        "conversion": {
+          "license": {
+            "spdx": "Apache-2.0",
+            "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5"
+          },
+          "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF"
+        },
+        "license": {
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE"
+        },
+        "upstream": {
+          "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+          "url": "https://huggingface.co/Qwen/Qwen3.5-9B"
+        }
+      },
+      "quant": "UD-Q4_K_XL",
+      "repoLinks": ["unsloth/Qwen3.5-9B-GGUF"],
+      "sampling": {
+        "presencePenalty": 1.5,
+        "temperature": 1,
+        "topK": 20,
+        "topP": 0.95
+      },
+      "summary": {
+        "en-US": "A 4-bit Qwen3.5 9B variant for Radeon 880M laptops with 32 GB of memory.",
+        "zh-CN": "适用于配备 Radeon 880M 核显和 32 GB 内存的笔记本电脑。"
+      },
+      "thinkingToggle": true,
+      "tunedFor": "amd",
+      "vendor": "Qwen"
+    },
+    {
       "contextSize": 65536,
       "contextWindow": 262144,
       "engine": "llama-server",
@@ -1847,15 +1941,15 @@
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen3.5-4b-ud-iq3_xxs",
-          "modelId": "qwen3-5-4b",
+          "id": "qwen3.5-9b-ud-q4_k_xl",
+          "modelId": "qwen3-5-9b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen3.5-9b-q4_0",
-          "modelId": "qwen3-5-9b",
+          "id": "qwen3.5-4b-ud-iq3_xxs",
+          "modelId": "qwen3-5-4b",
           "priority": 2
         },
         {
@@ -2322,5 +2416,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "430c5a9d69a58824"
+  "version": "6b02be9963e74377"
 }

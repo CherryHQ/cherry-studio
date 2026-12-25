@@ -17,13 +17,13 @@ export default [
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-IQ3_XXS' },
+        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'UD-Q4_K_XL' },
         priority: 1
       },
       {
         contextSize: 32768,
         fit: 'recommended',
-        variant: { modelId: 'qwen3-5-9b', format: 'gguf', quant: 'Q4_0' },
+        variant: { modelId: 'qwen3-5-4b', format: 'gguf', quant: 'UD-IQ3_XXS' },
         priority: 2
       },
       {
