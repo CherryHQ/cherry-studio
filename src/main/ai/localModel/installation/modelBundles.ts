@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 
+import { gt } from 'semver'
+
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
@@ -10,6 +12,7 @@ import {
   type LocalModelHardwareVendor
 } from '@shared/data/presets/localModel'
 
+import { engineDefinitions } from '../engines/registry'
 import { chatRuntime, type ChatBinding, type NativeBinding } from '../runtime/modelRuntime'
 
 /**
@@ -36,6 +39,7 @@ interface BundleBase {
 type BuiltinBundle = BundleBase & NativeBinding
 
 export interface ChatBundle extends BundleBase, ChatBinding {
+  weightsDir?: string
   releaseId: string
   release: LocalModelRelease
   installDirKey: 'feature.llm.models'
@@ -132,6 +136,10 @@ function chatReleaseId(entry: LocalModelRelease) {
     architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
+    ...('runtime' in entry && {
+      runtime: { ...entry.runtime, url: undefined },
+      options: engineDefinitions[entry.engine].releaseOptions?.(entry)
+    }),
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
@@ -141,18 +149,54 @@ function chatReleaseId(entry: LocalModelRelease) {
   })
 }
 
-export function materializeChatModel(entry: LocalModelRelease): ChatModelRecord {
-  const files = entry.files.map((file) => ({
+function runtimeBundleFile(
+  runtime: { url: string; sha256: string; sizeBytes: number },
+  upgrading: boolean
+): BundleFile {
+  const { url, sha256, sizeBytes } = runtime
+  return {
+    key: 'runtime',
+    relPath: upgrading ? `runtimes/${sha256}.tgz` : 'runtime.tgz',
+    sha256,
+    sizeBytes,
+    minBytes: sizeBytes,
+    weight: Math.ceil(sizeBytes / 1_000_000),
+    urls: [url]
+  }
+}
+
+export function runtimeUpgrade(installed?: ChatBundle, available?: ChatBundle) {
+  const next = available?.release
+  const current = installed?.release
+  if (
+    !installed ||
+    !current ||
+    !next ||
+    !('runtime' in current) ||
+    !('runtime' in next) ||
+    current.engine !== next.engine ||
+    current.runtime.target !== next.runtime.target ||
+    !gt(next.runtime.version, current.runtime.version) ||
+    chatReleaseId({ ...current, runtime: next.runtime }) !== available?.releaseId
+  )
+    return
+  return materializeChatModel(next, installed.installSubdir).bundle
+}
+
+export function materializeChatModel(entry: LocalModelRelease, weightsDir?: string): ChatModelRecord {
+  const files: BundleFile[] = entry.files.map((file) => ({
     ...file,
     minBytes: file.sizeBytes,
     weight: Math.ceil(file.sizeBytes / 1_000_000)
   }))
+  if ('runtime' in entry) files.push(runtimeBundleFile(entry.runtime, Boolean(weightsDir)))
   const bundle: ChatBundle = {
     id: entry.id,
     task: 'llm',
     installDirKey: 'feature.llm.models',
     rootSubdir: entry.id,
-    installSubdir: digest(entry.files.map(({ relPath, sha256 }) => [relPath, sha256])),
+    ...(weightsDir && { weightsDir }),
+    installSubdir: weightsDir ?? digest(files.map(({ relPath, sha256 }) => [relPath, sha256])),
     releaseId: chatReleaseId(entry),
     release: entry,
     provenance: entry.provenance,
@@ -171,7 +215,7 @@ export function sameChatRelease(a: ChatBundle, b: ChatBundle): boolean {
 
 export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
   const entry = bundle.release
-  const llmModel = localLlmModelFromRelease(entry)
+  const llmModel = { ...localLlmModelFromRelease(entry), ...engineDefinitions[entry.engine].capabilities?.(entry) }
   const { name, summary, vendor, quant, repoLinks } = entry
   const display = { name, summary, vendor, quant, repoLinks }
 
