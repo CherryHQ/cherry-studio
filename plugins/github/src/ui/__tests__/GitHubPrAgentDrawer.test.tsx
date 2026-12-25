@@ -113,6 +113,8 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
 }))
 
 vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
+  formatWorkspaceEnvironmentName: (name: string) =>
+    name.endsWith(')') && name.lastIndexOf(' (') > 0 ? name.slice(name.lastIndexOf(' (') + 2, -1) : name,
   AgentConversation: ({
     sessionId,
     toolbar,
@@ -139,7 +141,9 @@ vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
 const SelectContext = createContext<{ value?: string; onValueChange?: (v: string) => void }>({})
 
 vi.mock('@cherrystudio/ui', () => ({
-  Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+  Badge: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <span className={className}>{children}</span>
+  ),
   Button: ({ children, type = 'button', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type={type} {...props}>
       {children}
@@ -651,5 +655,49 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       workspaceId: 'ws-a',
       provisioner: undefined
     })
+  })
+  it('keeps the narrow session toolbar inside its container queries so the worktree badge cannot overlap actions', async () => {
+    const prKey = 'github.com::alice\0org/app#83'
+    setPersistValue('pr_agent_sessions', { [prKey]: ['sess-wide'] })
+    mockSessionGet.mockResolvedValue({
+      id: 'sess-wide',
+      agentId: 'agent-1',
+      name: 'Last session',
+      environmentId: 'env-1',
+      environmentName: 'project (pr/1-feat)',
+      workspacePath: '/ws/worktree'
+    } as AgentSessionSummary)
+
+    render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 83, title: 'Toolbar', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    const conversation = await screen.findByTestId('mock-agent-conversation')
+    const toolbar = conversation.querySelector<HTMLElement>('[class*="@container/agent"]')
+    expect(toolbar).not.toBeNull()
+
+    const sessionTrigger = screen
+      .getAllByRole('button', { name: /Last session/ })
+      .find((button) => button.className.includes('max-w-[200px]'))!
+    expect(sessionTrigger.className).toContain('min-w-0')
+    expect(sessionTrigger.className).toContain('shrink')
+
+    const badgeLabel = screen
+      .getAllByText('pr/1-feat')
+      .find((el) => el.parentElement?.className.includes('@[22rem]/agent:inline-flex'))
+    const badge = badgeLabel?.parentElement
+    expect(badge?.className).not.toContain('sm:inline-flex')
+    expect(badge?.className).toContain('@[22rem]/agent:inline-flex')
+
+    const cleanupLabel = screen.getByText('pr.agent.cleanup')
+    expect(cleanupLabel.className).not.toContain('sm:inline')
+    expect(cleanupLabel.className).toContain('@[26rem]/agent:inline')
   })
 })

@@ -782,7 +782,7 @@ export function GitHubPrAgentDrawer({
 
   if (viewMode === 'chat' && activeSession) {
     const drawerToolbar = (
-      <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
+      <div className="@container/agent flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Bot className="size-3.5 shrink-0 text-muted-foreground" />
           <DropdownMenu>
@@ -791,7 +791,7 @@ export function GitHubPrAgentDrawer({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 max-w-[200px] justify-start gap-1 px-1.5 text-xs font-medium">
+                className="h-7 min-w-0 max-w-[200px] shrink justify-start gap-1 px-1.5 text-xs font-medium">
                 <span className="truncate">{activeSession.name}</span>
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
               </Button>
@@ -842,7 +842,7 @@ export function GitHubPrAgentDrawer({
             <Tooltip content={activeSession.workspacePath ?? undefined} asChild>
               <Badge
                 variant="outline"
-                className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] sm:inline-flex">
+                className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] @[22rem]/agent:inline-flex">
                 <GitBranch className="size-2.5 shrink-0" />
                 <span className="truncate">{formatWorkspaceEnvironmentName(activeSession.environmentName)}</span>
               </Badge>
@@ -868,7 +868,7 @@ export function GitHubPrAgentDrawer({
               onClick={() => void handleCleanupActiveSession()}
               className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive">
               {cleaningUp ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-              <span className="hidden sm:inline">{t('pr.agent.cleanup')}</span>
+              <span className="hidden @[26rem]/agent:inline">{t('pr.agent.cleanup')}</span>
             </Button>
           </Tooltip>
           <Tooltip content={t('pr.agent.open_in_host')} asChild>
