@@ -1060,6 +1060,30 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       }
     )
 
+    it('asks for each global redaction change in Full Access and blocks unattended updates', async () => {
+      const tool = 'mcp__app__redaction_update'
+      let unattended = false
+      const { handler, emitted } = buildGate({
+        getInteractionState: () =>
+          unattended
+            ? { currentTurn: 'headless', userResponse: 'unavailable' }
+            : { currentTurn: 'interactive', userResponse: 'stream' },
+        getPermissionMode: () => 'bypassPermissions',
+        accessFor: () => sessionToolAccess('app', 'redaction_update')
+      })
+      for (const approved of [false, true]) {
+        const pending = handler(toolEvent(tool, { enabled: false }), extCtx)
+        await flush()
+        const request = emitted.at(-1)!.request
+        expect(request.input).toEqual({ enabled: false })
+        toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        expect(Boolean((await pending)?.block)).toBe(!approved)
+      }
+      unattended = true
+      await expect(handler(toolEvent(tool, { enabled: false }), extCtx)).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(2)
+    })
+
     it('denies tools without a live turn even if a stale grant is supplied', async () => {
       const { handler } = buildGate({
         getInteractionState: () => ({ ...authorized(), currentTurn: 'none' }),

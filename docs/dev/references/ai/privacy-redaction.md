@@ -2,6 +2,8 @@
 description: Local pre-egress privacy redaction pipeline, three-layer detection (secret, rule, ONNX NER), streaming restoration, encrypted audit storage, and Settings UI ownership
 sources:
   - src/main/ai/redaction
+  - src/main/ai/mcp/servers/registerRedactionTools.ts
+  - src/main/ai/mcp/servers/redactionServer.ts
   - src/main/ai/localModel/capabilities/redaction
   - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/data/services/RedactionAuditService.ts
@@ -47,3 +49,13 @@ False-positive filtering (`filters/falsePositiveFilter.ts`) suppresses exact whi
 - **Retention & queries:** DataApi serves `/redaction/overview`, `/redaction/requests`, `/redaction/requests/:id`, and `/redaction/values`. IpcApi handles `redaction.reveal_value`, `redaction.whitelist_by_hash`, `redaction.clear_logs`, `redaction.cleanup_expired`, and `redaction.live_event`.
 - **Overview.** **Settings › Tools › Redaction** (`/settings/redaction`) shows a 7- or 30-day trend, the flow from request sources to providers, and audit records grouped by request or sensitive value. **Live** shows incoming events. Request details pair masked values with the placeholders sent to the provider. When an original is available, users can reveal it or add it to the whitelist. Closing the detail dialog or leaving the value list hides revealed originals.
 - **Rules & Config.** The configuration button and settings search both open `/settings/redaction?panel=config`. Search also targets the matching settings group. Both views share the master switch. Configuration covers detection layers, local model download and removal, custom rules, the whitelist, exemptions, failure mode, and retention. Clearing the audit log requires confirmation and also resets session placeholder mappings.
+
+## Agent controls
+
+Interactive desktop agents use the built-in App component. Pi can load the tools with `tool_search` and the query `redaction`. Compatible [ACP sessions](./local-agent-runtime.md) get a dedicated `cherry_redaction` server. Both paths work while Settings is closed.
+
+- `redaction_status` reports switches, local model readiness, failure policy, retention and exception counts.
+- `redaction_overview` returns numeric counters for 7 or 30 days, capped at the configured retention period. It includes the effective window.
+- `redaction_update` requires [approval](./tool-approval.md#mcp-approval-contract) for each patch, including in Full Access. It merges the requested switches, failure policy and retention into the latest `feature.redaction.settings` preference. The local layer requires an installed model.
+
+The tools omit audit samples, provider and model IDs, rule text and whitelist values. Users manage individual exceptions, install models, reveal values and clear history in Settings.

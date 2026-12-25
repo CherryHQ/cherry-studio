@@ -402,13 +402,18 @@ check at the last host-controlled handoff still matters for SDK callbacks,
 changed settings and resumed calls. TypeScript and lint alone cannot establish
 that an external client dispatched the exact arguments or executed only once.
 
-### Claude Code, Chat and local browser calls
+### Claude Code, Chat and local MCP calls
 
 | Entry | Who decides and waits | Final check |
 |---|---|---|
 | Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
 | AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Unlike agent-session approvals (which latch mid-wait revocations through `watchMcpRevocation`), Chat approvals resume through stateless persisted continuations and check live server/tool availability at continuation execution time—disabling and re-enabling a source before the user answers does not permanently revoke the pending card. Script calls cannot manufacture a response. |
 | Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
+| ACP redaction lease | Cherry uses the App component's live tool permissions and the session mode. Each settings patch needs a separate decision in Cherry. | The controller checks the session owner, active turn and enabled tool again after approval. Ending the turn or closing the lease cancels the wait. |
+
+A local MCP approval message records the user's decision. On approval it
+shows a settled decision even if the client reports execution in a separate
+message. The decision alone does not establish that the operation succeeded.
 
 `ToolApprovalRegistry` correlates pending answers and cancellation. The session
 runtime presents stream requests and persists separate message requests. Chat
@@ -504,6 +509,12 @@ Once the session permits the call, an enabled tool follows this table.
 |---|---|---|
 | Automatic | Allow | Allow |
 | Manual | Ask, or deny without a responder | Allow |
+
+The App component marks `redaction_update` as requiring a fresh decision
+(`alwaysAsk`) in all modes, including Full Access. The automatic setting cannot
+override it. Plan permits only the two read operations, `redaction_status` and
+`redaction_overview`, subject to normal tool access. All three require an
+interactive turn and omit audit samples, raw values and rule text from results.
 
 Explicit SDK ask rules remain binding. A disabled tool, a missing grant or an
 interactive-only operation on a headless turn cannot be authorized by changing
