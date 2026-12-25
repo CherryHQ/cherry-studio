@@ -49,11 +49,6 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     super(llmInferenceProcess, 'llm')
   }
 
-  protected override async runtimeProfileId(modelId: LocalModelBundleId) {
-    const { engine } = this.inferenceBundle(modelId).runtime
-    return engineDefinitions[engine].profile?.(runtimeArtifactManager) ?? engine
-  }
-
   protected override runtimeConfigId(modelId: LocalModelBundleId) {
     const bundle = this.inferenceBundle(modelId)
     if (bundle.task !== 'llm') throw new Error('Invalid chat model')
@@ -184,7 +179,6 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const settings = getLocalChatSettings(modelId).settings
     const plan = resolveExecutionPlan({
       stream,
-      profile: this.launchedProfileId,
       bundle,
       modelDir,
       settings,
@@ -209,24 +203,15 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const bundle = this.inferenceBundle(modelId)
     if (bundle.task !== 'llm') throw new Error('Invalid chat model')
     const { settings } = getLocalChatSettings(modelId)
-    const profile = this.launchedProfileId
     return async (method: string, _input: unknown, signal: AbortSignal): Promise<LlmLoadPlan> => {
       if (method !== 'prepareLoad') throw new Error('Unsupported local inference operation')
       this.observation = undefined
       this.allocation = undefined
       const host = await probeChatHost()
       signal.throwIfAborted()
-      const plan = planChatRuntime(bundle, host, settings, profile)
+      const plan = planChatRuntime(bundle, host, settings)
       const { backend, slots } = plan
       const engine = bundle.runtime.engine
-      if (
-        engine === 'node-llama-cpp' &&
-        plan.mode !== 'cpu' &&
-        (host.backend === 'cuda' || host.backend === 'vulkan') &&
-        backend === 'cpu'
-      ) {
-        throw new Error(t('local_model.errors.accelerator'))
-      }
       if (plan.fit === 'not_recommended') throw new Error(t('local_model.errors.budget'))
       if (plan.budgetBytes === undefined) throw new Error(t('local_model.errors.unknown_memory'))
       const cuda = engine === 'llama-server' && backend === 'cuda' ? llamaServerCudaPaths() : undefined

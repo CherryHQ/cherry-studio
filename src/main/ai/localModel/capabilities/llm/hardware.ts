@@ -27,9 +27,9 @@ export async function probeChatHost(): Promise<Host & { gpu: Awaited<ReturnType<
   }
 }
 
-export function planChatRuntime(bundle: ChatBundle, host: Host, settings: LocalChatSettings, profile: string | null) {
+export function planChatRuntime(bundle: ChatBundle, host: Host, settings: LocalChatSettings) {
   const { engine, config } = bundle.runtime
-  const { target, runtime } = resolveChatPlan(bundle, settings, profile)
+  const { target, runtime } = resolveChatPlan(bundle, settings)
   const fixed = engine === 'mlx' || engine === 'ryzen-hybrid-bridge'
   const mode = fixed && settings.memoryMode === 'cpu' ? 'balanced' : (settings.memoryMode ?? 'balanced')
   const backend = target.backend === 'auto' ? host.backend : target.backend

@@ -10,7 +10,7 @@ import type { RyzenGenerationRequest } from '../../../engines/ryzenHybridBridge/
 import { disposeLlm, llmHandlers } from '../inferenceLlmHandlers'
 
 // A broken, unrelated binding must not prevent a Ryzen session from starting.
-vi.mock('../../../engines/nodeLlamaCpp/executor', () => {
+vi.mock('../../../engines/llamaServer/executor', () => {
   throw new Error('Unexpected llama.cpp executor import')
 })
 

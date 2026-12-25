@@ -1,20 +1,15 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import { app } from 'electron'
-import type * as LlamaApi from 'node-llama-cpp'
 import { graphics } from 'systeminformation'
 
-import { application } from '@application'
 import { loggerService } from '@logger'
 import type { LocalModelHardwareVendor } from '@shared/data/presets/localModel'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
-import type { ChatBinding } from '../runtime/modelRuntime'
 import type { RuntimeAccelerator } from './runtimeArtifacts'
 
 const logger = loggerService.withContext('llamaAcceleration')
@@ -55,14 +50,12 @@ function isSharedGpu(controller: Parameters<typeof isIntegratedAmdGpu>[0]): bool
 }
 
 let usable: RuntimeAccelerator[] = []
-let nativeCuda = false
 
-export function availableLlamaAccelerators(engine?: ChatBinding['runtime']['engine']): readonly RuntimeAccelerator[] {
-  if (engine === 'node-llama-cpp' && !nativeCuda) return usable.filter((backend) => backend !== 'cuda')
+export function availableLlamaAccelerators(): readonly RuntimeAccelerator[] {
   return usable
 }
 
-/** The server ships CUDA 12.4 on Windows and 12.8 on Linux. The binding still needs a local toolkit. */
+/** The server ships CUDA 12.4 on Windows and 12.8 on Linux. */
 export function supportsBundledCuda(
   controllers: Awaited<ReturnType<typeof graphics>>['controllers'],
   platform = process.platform
@@ -167,30 +160,29 @@ export function readMetalWorkingSetBytes(): Promise<number | undefined> {
 
 let detection: Promise<void> | undefined
 
-/** The pinned Windows CUDA backends link against cuBLAS 13 or CUDA 12. The upstream driver probe also accepts CUDA 11. */
-export async function hasWindowsCudaLibraries(): Promise<boolean> {
-  const cudaEnvDirs = Object.entries(process.env)
-    .filter(([key, value]) => Boolean(value) && /^CUDA_PATH(?:_V(?:12|13)_.*)?$/i.test(key))
-    .map(([, value]) => path.join(value!, 'bin'))
-  const dirs = [path.dirname(process.execPath), ...cudaEnvDirs, ...(process.env.PATH ?? '').split(path.delimiter)]
-  if (process.env.SystemRoot) dirs.push(path.join(process.env.SystemRoot, 'System32'))
-  const searchPaths = [...new Set(dirs.filter((dir) => path.isAbsolute(dir)))]
-  const has = (dll: string) =>
-    Promise.any(searchPaths.map((dir) => access(path.join(dir, dll)))).then(
-      () => true,
-      () => false
-    )
-  const [cuda13, cuda12] = await Promise.all([
-    Promise.all(['cublas64_13.dll', 'cublasLt64_13.dll'].map(has)),
-    Promise.all(['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'].map(has))
-  ])
-  return cuda13.every(Boolean) || cuda12.every(Boolean)
+// Chromium's rendering backend can be disabled even when the native Vulkan loader is present.
+async function hasVulkanLoader(): Promise<boolean> {
+  const windows = process.platform === 'win32'
+  const pathsApi = windows ? path.win32 : path.posix
+  const paths = windows
+    ? [pathsApi.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'), ...(process.env.PATH ?? '').split(';')]
+    : [
+        '/usr/lib',
+        '/usr/lib64',
+        '/usr/lib/x86_64-linux-gnu',
+        '/lib/x86_64-linux-gnu',
+        ...(process.env.LD_LIBRARY_PATH ?? '').split(':')
+      ]
+  const names = windows ? ['vulkan-1.dll'] : ['libvulkan.so.1', 'libvulkan.so']
+  return Promise.any(
+    paths.filter(pathsApi.isAbsolute).flatMap((dir) => names.map((name) => access(pathsApi.join(dir, name))))
+  ).then(
+    () => true,
+    () => false
+  )
 }
 
-/** The native loader checks driver compatibility. Vendor detection selects which archives to fetch. */
-export async function detectLlamaAcceleration(
-  engine?: ChatBinding['runtime']['engine']
-): Promise<RuntimeAccelerator | undefined> {
+export async function detectLlamaAcceleration(): Promise<RuntimeAccelerator | undefined> {
   if (process.arch !== 'x64' || (process.platform !== 'win32' && process.platform !== 'linux')) {
     return undefined
   }
@@ -213,17 +205,12 @@ export async function detectLlamaAcceleration(
         intel ||= physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'intel')
       }
       if (!nvidia && !amd && !intel) return undefined
-      const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
-      const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
-      const supported = await api.getLlamaGpuTypes('supported')
-      nativeCuda =
-        nvidia && supported.includes('cuda') && (process.platform !== 'win32' || (await hasWindowsCudaLibraries()))
       usable = []
       if (bundledCuda) usable.push('cuda')
-      if (supported.includes('vulkan')) usable.push('vulkan')
+      if (await hasVulkanLoader()) usable.push('vulkan')
     })
     .catch((error) => {
       logger.warn('Failed to detect llama GPU acceleration, falling back to CPU', { error: String(error) })
     }))
-  return availableLlamaAccelerators(engine)[0]
+  return availableLlamaAccelerators()[0]
 }

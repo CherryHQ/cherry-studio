@@ -175,7 +175,6 @@
     "jsdom": "26.1.0",
     "koffi": "3.3.8",
     "node-datachannel": "0.33.7",
-    "node-llama-cpp": "3.22.1",
     "node-pty": "1.1.0",
     "node-screenshots": "^0.2.8",
     "onnxruntime-common": "1.25.1",
