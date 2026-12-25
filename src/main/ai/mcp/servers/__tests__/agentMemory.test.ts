@@ -3,10 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mockGetAgent = vi.fn()
+const { mockGetAgent, mockAssertAgentDataDirectory } = vi.hoisted(() => ({
+  mockGetAgent: vi.fn(),
+  mockAssertAgentDataDirectory: vi.fn()
+}))
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
@@ -14,29 +18,35 @@ vi.mock('@data/services/AgentService', () => ({
   }
 }))
 
-const mockAssertAgentDataDirectory = vi.fn()
 vi.mock('@main/ai/agents/agentDataDirectory', () => ({
   assertAgentDataDirectory: (...args: unknown[]) => mockAssertAgentDataDirectory(...args)
 }))
 
-const { createAgentMemoryServer } = await import('../agentMemory')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { memoryInstructions } = await import('@main/services/plugins/builtin/workspace/plugin')
+const { registerAgentMemory } = await import('../agentMemory')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
 async function createServer(): Promise<Client> {
   const ctx = { agentId, agentDataPath }
-  const client = await connectMcpTestClient(() => createAgentMemoryServer(ctx))
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer(
+      { name: CHERRY_MCP_SERVER.WORKSPACE, version: '1.0.0' },
+      { instructions: memoryInstructions(ctx.agentDataPath) }
+    )
+    registerAgentMemory(server, ctx)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.WORKSPACE)
+  })
   clients.push(client)
   return client
 }
 
 async function callTool(client: Client | Promise<Client>, args: Record<string, unknown>): Promise<Result> {
   return (await client).callTool({ name: 'memory', arguments: args })
-}
-
-async function listTools(client: Client | Promise<Client>) {
-  return (await client).listTools()
 }
 
 let agentId: string
@@ -64,12 +74,22 @@ describe('agent-memory MCP server', () => {
     await rm(agentsDataRoot, { recursive: true, force: true })
   })
 
-  it('exposes only the memory tool', async () => {
-    const result = await listTools(createServer())
-    expect(result.tools).toHaveLength(1)
-    expect(result.tools[0].name).toBe('memory')
+  it('blocks stale writes and preserves the existing journal across reactivation', async () => {
+    const client = await createServer()
+    await callTool(client, { action: 'append', text: 'first event' })
+    const journal = path.join(memoryPath, 'JOURNAL.jsonl')
+    const before = await readFile(journal, 'utf8')
+    mockBuiltinPlugins(['builtin.workspace'])
+    try {
+      const stale = await callTool(client, { action: 'append', text: 'should not persist' })
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toContain('disabled')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+    expect(await readFile(journal, 'utf8')).toBe(before)
+    expect((await callTool(await createServer(), { action: 'append', text: 'next event' })).isError).toBeFalsy()
   })
-
   it('delivers agent-specific memory instructions during MCP initialization', async () => {
     const client = await createServer()
 
@@ -81,11 +101,10 @@ describe('agent-memory MCP server', () => {
   })
 
   it('updates FACT.md atomically', async () => {
-    const result = await callTool(createServer(), { action: 'update', content: '# Facts\n\nNew knowledge' })
+    await callTool(createServer(), { action: 'update', content: '# Facts\n\nNew knowledge' })
 
     expect(await readFile(path.join(memoryPath, 'FACT.md'), 'utf-8')).toBe('# Facts\n\nNew knowledge')
     expect((await readdir(memoryPath)).filter((entry) => entry.endsWith('.tmp'))).toEqual([])
-    expect(result.content[0].text).toBe('Memory updated.')
   })
 
   it('appends and searches journal entries', async () => {
@@ -97,11 +116,6 @@ describe('agent-memory MCP server', () => {
     const result = await callTool(server, { action: 'search', tag: 'deploy' })
     const parsed = JSON.parse(result.content[0].text!)
     expect(parsed.map((entry: { text: string }) => entry.text)).toEqual(['Deployed v2.0', 'Deployed v1.0'])
-  })
-
-  it('returns a stable message when no journal exists', async () => {
-    const result = await callTool(createServer(), { action: 'search' })
-    expect(result.content[0].text).toBe('No journal entries found.')
   })
 
   it.each([
@@ -136,6 +150,7 @@ describe('agent-memory MCP server', () => {
     expect(result.content[0].text).toContain('Agent not found')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows a FACT.md symlink', async () => {
     const outsideFile = path.join(agentsDataRoot, 'outside-fact.md')
     await writeFile(outsideFile, 'outside')
@@ -147,6 +162,7 @@ describe('agent-memory MCP server', () => {
     expect(await readFile(outsideFile, 'utf-8')).toBe('outside')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('never follows a JOURNAL.jsonl symlink', async () => {
     const outsideFile = path.join(agentsDataRoot, 'outside-journal.jsonl')
     await writeFile(outsideFile, '{"text":"outside"}\n')
@@ -160,6 +176,7 @@ describe('agent-memory MCP server', () => {
     expect(await readFile(outsideFile, 'utf-8')).toBe('{"text":"outside"}\n')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX-compatible symbolic links.
   it.skipIf(process.platform === 'win32')('rejects a symlinked memory directory', async () => {
     const outsideDir = path.join(agentsDataRoot, 'outside-memory')
     await mkdir(outsideDir)

@@ -25,7 +25,7 @@ The source baseline is commit `3ace7c1389454fea8cb02aa3029fefa15dc7c3df`. These 
 | Durable desktop history | Driver has no `fork()`; no desktop fork checkpoint is emitted | Present unsupported operation honestly; require a separate native-storage design before enabling it |
 | Workspace rewind | No desktop file-checkpoint/rewind integration | Keep history actions free of file rollback and state their scope |
 
-Source owners are [fork operations](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts), [checkpoint persistence](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts), [Claude fork](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts), [Pi fork](../../../../src/main/ai/runtime/pi/piFork.ts), [Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts), and [message action availability](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts).
+Source owners are [fork operations](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts), [checkpoint persistence](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts), [Claude fork](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts), Pi fork, [Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts), and [message action availability](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts).
 
 ## Proposal
 
@@ -101,6 +101,8 @@ Continue using `AgentSessionForkOperations` and its existing resource intent rec
 Cancellation or a failed write removes only proven operation-owned resources that are not bound to a committed product context. Recovery retains committed contexts and never deletes a different file at a reused path. An explicit conversation fork does not inherit live approval cards, task ownership or execution receipts. Product message IDs and native IDs are remapped at their respective owners; native compaction must not erase the retained product branch.
 
 ### 7. Durable and file-rewind enablement gates
+
+The follow-up [Durable desktop fork decision](../../implemented/feature/2026-11-09-pi-durable-desktop-fork.md) uses a shared backend owner instead of a separate target backend, using public same-storage native forks without a new SDK behavior patch; that decision supersedes the Durable desktop fork/edit exclusions below and owns implementation and verification evidence.
 
 This delivery keeps Durable desktop fork/edit unavailable. Its shared-behavior child fork remains unchanged. Enabling desktop history needs a follow-up proposal with evidence for all of these conditions:
 

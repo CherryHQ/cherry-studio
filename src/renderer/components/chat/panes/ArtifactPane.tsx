@@ -1,11 +1,11 @@
-import type { TFunction } from 'i18next'
 import {
   AlertCircle,
-  AtSign,
-  Copy,
+  Check,
+  Clock3,
   Eye,
   Folder,
   List,
+  LoaderCircle,
   MessageSquareText,
   Sparkles,
   SquareDashedMousePointer,
@@ -38,20 +38,21 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import { useRightPaneTransparency } from '@renderer/components/chat/shell/RightPaneHost'
+import type { MenuAction } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import type { LineComment } from '@renderer/components/FileEditor'
 import { canProduceSelectionReference, FilePreview, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import { buildOpenTargetMenuItems, loadOpenTargetMenuItems, OpenTargetButton } from '@renderer/components/OpenTarget'
+import { RightPaneTabs } from '@renderer/components/RightPaneTabs'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
-import {
-  FILE_EDIT_MAX_SIZE_BYTES as ARTIFACT_PREVIEW_MAX_SIZE_BYTES,
-  type FileEditSession
-} from '@renderer/hooks/useFileEditSession'
+import { type FileEditSession } from '@renderer/hooks/useFileEditSession'
+import { useFileObservation } from '@renderer/hooks/useFileObservation'
 import { useFileSize } from '@renderer/hooks/useFileSize'
 import { useIsTextFile } from '@renderer/hooks/useIsTextFile'
-import { ipcApi } from '@renderer/ipc'
+import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { toast } from '@renderer/services/toast'
 import {
   type ComposerFileReference,
@@ -59,31 +60,33 @@ import {
   type SelectionReference
 } from '@renderer/types/selectionReference'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { getFileExtension } from '@renderer/utils/file'
 import { joinPath } from '@renderer/utils/path'
 import { isMac, isWin } from '@renderer/utils/platform'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
 
 import { ArtifactPaneBreadcrumb } from './ArtifactPaneBreadcrumb'
-import { ArtifactPaneFileTabs } from './ArtifactPaneFileTabs'
 import {
   type ArtifactPaneFileSelection,
   getArtifactPaneSelectionPath,
-  getArtifactPaneSelectionDisplayPath,
   getArtifactPaneSelectionRelativePath,
   getCopyableAbsolutePath,
   getPathBasename,
   WORKSPACE_ROOT_ID
 } from './artifactPanePath'
-import { ArtifactPaneSettingsMenu, useFilePaneSettings } from './ArtifactPaneSettingsMenu'
+import { ArtifactPaneRefreshButton } from './ArtifactPaneRefreshButton'
+import {
+  ArtifactPaneSettingsMenu,
+  ArtifactPaneSettingsMenuItems,
+  useFilePaneSettings
+} from './ArtifactPaneSettingsMenu'
 import {
   type ArtifactFileTreeErrorKind,
   type ArtifactFileTreeModel,
   isSelectableFileNode
 } from './useArtifactFileTreeModel'
+import { buildCopyMenu, canCopyFileContent, getCopyFileState, useArtifactPaneMenus } from './useArtifactPaneMenus'
 
 // Re-exported from their home modules so existing imports of these from
 // `ArtifactPane` keep working.
@@ -110,98 +113,9 @@ const ARTIFACT_FILE_TREE_ERROR_KEYS = {
 
 export { FILE_EDIT_MAX_SIZE_BYTES as ARTIFACT_PREVIEW_MAX_SIZE_BYTES } from '@renderer/hooks/useFileEditSession'
 
-const DOCUMENT_CONTENT_COPY_MAX_SIZE_BYTES = 25 * 1024 * 1024
-const COPYABLE_DOCUMENT_EXTENSIONS = new Set(['.doc', '.docx'])
-const NON_TEXT_DOCUMENT_EXTENSIONS = new Set(['.pdf', '.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods'])
-const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
+const TOOLBAR_BUTTON_CLASS =
+  'text-muted-foreground! hover:bg-accent hover:text-foreground! focus-visible:text-foreground!'
 const SPLIT_MIN_WIDTH_PX = 672
-
-type CopyFileState = 'ready' | 'checking' | 'unavailable'
-
-async function getCopyFileState(path: string): Promise<CopyFileState> {
-  try {
-    const status = await ipcApi.request(
-      'file.get_clipboard_status',
-      createFilePathHandle(AbsoluteFilePathSchema.parse(path))
-    )
-    return status.ok ? 'ready' : 'unavailable'
-  } catch {
-    return 'unavailable'
-  }
-}
-
-/** The shared "Copy" submenu for a file or folder in the tree and the open-file header. */
-function buildCopyMenu({
-  t,
-  copy,
-  onCopyContent,
-  absolutePath,
-  relativePath,
-  fileName,
-  copyFile
-}: {
-  t: TFunction
-  copy: (text: string) => void
-  onCopyContent?: () => void
-  absolutePath: string
-  relativePath: string | null
-  fileName: string
-  copyFile: { state: CopyFileState; onSelect: () => void }
-}): CommandContextMenuExtraItem {
-  return {
-    type: 'submenu',
-    id: 'artifact-pane.file.copy',
-    label: t('common.copy'),
-    icon: <Copy size={14} />,
-    children: [
-      ...(onCopyContent
-        ? [
-            {
-              type: 'item' as const,
-              id: 'artifact-pane.overlay.copy-content',
-              label: t('agent.preview_pane.copy_menu.content'),
-              onSelect: onCopyContent
-            }
-          ]
-        : []),
-      {
-        type: 'item',
-        id: 'artifact-pane.overlay.copy-path',
-        label: t('agent.preview_pane.copy_menu.absolute_path'),
-        onSelect: () => copy(absolutePath)
-      },
-      ...(relativePath
-        ? [
-            {
-              type: 'item' as const,
-              id: 'artifact-pane.overlay.copy-relative-path',
-              label: t('agent.preview_pane.copy_menu.relative_path'),
-              onSelect: () => copy(relativePath)
-            }
-          ]
-        : []),
-      {
-        type: 'item',
-        id: 'artifact-pane.overlay.copy-file-name',
-        label: t('agent.preview_pane.copy_menu.file_name'),
-        onSelect: () => copy(fileName)
-      },
-      {
-        type: 'item',
-        id: 'artifact-pane.overlay.copy-file',
-        label: t(
-          copyFile.state === 'ready'
-            ? 'agent.preview_pane.copy_menu.file'
-            : copyFile.state === 'checking'
-              ? 'agent.preview_pane.copy_menu.file_checking'
-              : 'agent.preview_pane.copy_menu.file_unavailable'
-        ),
-        enabled: copyFile.state === 'ready',
-        onSelect: copyFile.onSelect
-      }
-    ]
-  }
-}
 
 function FilePaneSplit({
   treeOnRight,
@@ -253,14 +167,6 @@ function getPreviewFileTitle(selection: ArtifactPaneFileSelection): string {
   return getPathBasename(selection.filePath)
 }
 
-function canCopyFileContent(filePath: string | null, isText: string, fileSize: { status: string; size?: number }) {
-  if (!filePath || fileSize.status !== 'ok' || typeof fileSize.size !== 'number') return false
-  const extension = getFileExtension(filePath)
-  if (COPYABLE_DOCUMENT_EXTENSIONS.has(extension)) return fileSize.size <= DOCUMENT_CONTENT_COPY_MAX_SIZE_BYTES
-  if (NON_TEXT_DOCUMENT_EXTENSIONS.has(extension)) return false
-  return isText === 'text' && fileSize.size <= ARTIFACT_PREVIEW_MAX_SIZE_BYTES
-}
-
 function getFileTreeNodeTargetPath(workspacePath: string | undefined, node: { id: string }): string | null {
   if (!workspacePath) return null
   return node.id === WORKSPACE_ROOT_ID ? workspacePath : joinPath(workspacePath, node.id)
@@ -269,6 +175,8 @@ function getFileTreeNodeTargetPath(workspacePath: string | undefined, node: { id
 interface ArtifactPaneViewProps {
   paneTitle: ReactNode
   paneActions: ReactNode
+  renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (items: ReactNode) => ReactNode
   workspacePath?: string
   previewFileSelection?: ArtifactPaneFileSelection | null
   onPreviewClose: () => void
@@ -331,6 +239,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     onAttachPathToContext
   } = props
   const { t } = useTranslation()
+  const transparentPane = useRightPaneTransparency()
   const [paneElement, artifactPaneRef] = useState<HTMLDivElement | null>(null)
   const [paneSettings] = useFilePaneSettings()
   // Wide panes keep the tree beside the preview; narrow panes cover it with the preview overlay.
@@ -395,6 +304,41 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   const previewWorkspacePath = overlayWorkspacePath ?? (hasInvalidWorkspacePath ? undefined : workspacePath)
   const previewFilePath = overlayFilePath ?? selectedFile
   const previewKey = `${previewWorkspacePath ?? ''}\0${previewFilePath ?? ''}`
+  const observation = useFileObservation(overlaySelection ? getArtifactPaneSelectionPath(overlaySelection) : undefined)
+  const refreshScope = `${previewKey}:${editMode}`
+  const currentRefreshScope = useRef(refreshScope)
+  currentRefreshScope.current = refreshScope
+  const previewRefresh = useRef<{ token: number; resolve(): void; reject(error: Error): void } | undefined>(undefined)
+  useEffect(
+    () => () => {
+      previewRefresh.current?.reject(new Error('File preview changed during refresh'))
+      previewRefresh.current = undefined
+    },
+    [previewKey, editMode]
+  )
+  const handlePreviewLoadState = useCallback(
+    ({ refreshKey, status }: { refreshKey: number; status: 'loading' | 'ready' | 'error' }) => {
+      const pending = previewRefresh.current
+      if (!pending || pending.token !== refreshKey || status === 'loading') return
+      previewRefresh.current = undefined
+      if (status === 'error') pending.reject(new Error('File preview refresh failed'))
+      else pending.resolve()
+    },
+    []
+  )
+  const refreshFile = async () => {
+    if (editMode === 'edit' && fileSession) {
+      await fileSession.refresh()
+      return
+    }
+    await observation.refresh()
+    if (currentRefreshScope.current !== refreshScope) return
+    await new Promise<void>((resolve, reject) => {
+      const token = contentRefreshToken + 1
+      previewRefresh.current = { token, resolve, reject }
+      setContentRefreshToken(token)
+    })
+  }
   // Narrow panes cover the tree with the open file; the header toggle reveals it until another file opens.
   const [treeRevealedFor, setTreeRevealedFor] = useState<string | null>(null)
   const treeRevealed = !isWide && treeRevealedFor === previewKey
@@ -426,6 +370,43 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   const fileSize = useFileSize(previewWorkspacePath, previewFilePath, contentRefreshToken, knownFileSizeBytes)
   const canCopyPreviewContent = canCopyFileContent(previewFilePath ?? null, isText, fileSize)
   const isEditDirty = fileSession?.isDirty ?? false
+  const editSessionId = editMode === 'edit' ? fileSession?.sessionId : undefined
+  const saveCount = fileSession?.saveCount ?? 0
+  const observedSave = useRef({ sessionId: editSessionId, count: saveCount })
+  const [recentlySavedSessionId, showSaved] = useTemporaryValue<string | undefined>(undefined)
+  useEffect(() => {
+    const previous = observedSave.current
+    observedSave.current = { sessionId: editSessionId, count: saveCount }
+    const saved = previous.sessionId === editSessionId && previous.count !== saveCount && !isEditDirty
+    showSaved(saved ? editSessionId : undefined)
+  }, [editSessionId, isEditDirty, saveCount, showSaved])
+  const saveStatus =
+    editMode === 'edit' && fileSession?.sessionId
+      ? fileSession.isSaving
+        ? {
+            label: t('agent.preview_pane.edit.saving'),
+            icon: LoaderCircle,
+            tone: 'text-muted-foreground',
+            spinning: true
+          }
+        : fileSession.conflict || fileSession.readOnly || fileSession.status !== 'ready'
+          ? { label: t('agent.preview_pane.edit.paused'), icon: AlertCircle, tone: 'text-warning', spinning: false }
+          : fileSession.saveError
+            ? { label: t('common.save_failed'), icon: AlertCircle, tone: 'text-error', spinning: false }
+            : fileSession.isDirty
+              ? {
+                  label: t(
+                    paneSettings.autoSave ? 'agent.preview_pane.edit.waiting' : 'agent.preview_pane.edit.unsaved'
+                  ),
+                  icon: Clock3,
+                  tone: 'text-muted-foreground',
+                  spinning: false
+                }
+              : recentlySavedSessionId === fileSession.sessionId
+                ? { label: t('common.saved'), icon: Check, tone: 'text-muted-foreground', spinning: false }
+                : null
+      : null
+  const [saveStatusRef, saveStatusOverflows] = useTextOverflow<HTMLSpanElement>(saveStatus?.label ?? '')
   const editorDraft = editMode === 'edit' && fileSession?.status === 'ready' ? fileSession.draft : ''
   const wordWrapUnavailable = useMemo(() => hasUnwrappableLine(editorDraft), [editorDraft])
 
@@ -463,13 +444,10 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     setSelectionReference(null)
   }, [pickerActive])
 
-  // Successful writes return an exact byte size through the edit session.
-  // Invalidate the separate metadata gate whenever that size changes so a
-  // saved file that crosses the preview limit cannot reuse stale metadata.
+  // Saved growth must invalidate metadata gates even when the active editor can keep growing.
   useEffect(() => {
     if (fileSession?.savedSizeBytes === undefined) return
     setKnownFileSizeBytes(fileSession.savedSizeBytes)
-    setContentRefreshToken((value) => value + 1)
   }, [fileSession?.savedSizeBytes])
 
   // Surface an unresolved external-change conflict as the reload dialog;
@@ -496,11 +474,10 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   // pause until the user explicitly retries or discards it.
   useEffect(() => {
     if (!fileSession?.saveError) return
-    if (fileSession.metadataRecoveryPending) {
-      toast.warning(t('agent.preview_pane.edit.metadata_pending'))
-    } else {
-      toast.error(t('agent.preview_pane.edit.save_failed'))
-    }
+    const key = fileSession.metadataRecoveryPending
+      ? toast.warning(t('agent.preview_pane.edit.metadata_pending'))
+      : toast.error(t('agent.preview_pane.edit.save_failed'))
+    return () => toast.closeToast(key)
   }, [fileSession?.metadataRecoveryPending, fileSession?.saveError, t])
 
   useEffect(() => {
@@ -544,67 +521,16 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     [editMode, fileSession?.isDirty, fileSessionFlush, onPreviewClose, pickerActive]
   )
 
-  const copyPath = useCallback(
-    async (path: string) => {
-      try {
-        await navigator.clipboard.writeText(path)
-        toast.success(t('message.copy.success'))
-      } catch (error) {
-        logger.error('Failed to copy path', error as Error)
-        toast.error(t('message.copy.failed'))
-      }
-    },
-    [t]
-  )
-
-  const copyFile = useCallback(
-    async (path: string) => {
-      try {
-        await ipcApi.request('file.copy_to_clipboard', createFilePathHandle(AbsoluteFilePathSchema.parse(path)))
-        toast.success(t('message.copy.success'))
-      } catch (error) {
-        logger.error('Failed to copy file', error as Error)
-        toast.error(t('message.copy.failed'))
-      }
-    },
-    [t]
-  )
-
+  const fileMenus = useArtifactPaneMenus({ workspacePath, onAttachPathToContext })
+  const { buildFileMenuItems, copyPath, copyFile, copyFileContent, attachMenuItems } = fileMenus
   const handleCopyPreviewContent = useCallback(async () => {
     const { filePath, workspacePath } = overlayPathsRef.current
     if (!filePath || !workspacePath || !canCopyPreviewContentRef.current) return
-    try {
-      const absolutePath = getArtifactPaneSelectionPath({ workspacePath, filePath })
-      const extension = getFileExtension(absolutePath)
-      const content = COPYABLE_DOCUMENT_EXTENSIONS.has(extension)
-        ? await window.api.file.readExternal(absolutePath, true)
-        : await window.api.fs.readText(absolutePath)
-      await navigator.clipboard.writeText(content)
-      toast.success(t('message.copy.success'))
-    } catch (error) {
-      logger.error('Failed to copy file content', error as Error)
-      toast.error(t('message.copy.failed'))
-    }
-  }, [t])
-
-  const attachMenuItems = useCallback(
-    (path: string, kind: 'file' | 'directory', name?: string): CommandContextMenuExtraItem[] =>
-      onAttachPathToContext
-        ? [
-            {
-              type: 'item',
-              id: 'artifact-pane.file.attach',
-              label: t('agent.preview_pane.attach_as_context'),
-              icon: <AtSign size={14} />,
-              onSelect: () => onAttachPathToContext(path, kind, name)
-            }
-          ]
-        : [],
-    [onAttachPathToContext, t]
-  )
+    await copyFileContent(getArtifactPaneSelectionPath({ workspacePath, filePath }))
+  }, [copyFileContent])
 
   const getFileTreeMenuItems = useCallback(
-    async (node: FileTreeNode): Promise<readonly CommandContextMenuExtraItem[]> => {
+    async (node: FileTreeNode): Promise<readonly MenuAction[]> => {
       const targetPath = getFileTreeNodeTargetPath(workspacePath, node)
       if (!targetPath) return []
 
@@ -646,7 +572,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
             variant="ghost"
             size="icon-sm"
             className={cn(
-              'text-muted-foreground hover:bg-accent hover:text-foreground',
+              'text-muted-foreground! hover:bg-accent hover:text-foreground! focus-visible:text-foreground!',
               pickerActive && 'bg-accent text-foreground'
             )}
             aria-label={t('agent.preview_pane.pick_selection')}
@@ -712,32 +638,6 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   )
 
   // One file menu for the breadcrumb and the tabs, built from the same pieces as the tree's.
-  const buildFileMenuItems = useCallback(
-    (
-      selection: ArtifactPaneFileSelection,
-      openItems: readonly CommandContextMenuExtraItem[],
-      copyState: CopyFileState,
-      onCopyContent?: () => void
-    ): CommandContextMenuExtraItem[] => {
-      const absolutePath = getArtifactPaneSelectionDisplayPath(selection)
-      const relativePath = getArtifactPaneSelectionRelativePath(workspacePath, selection)
-      return [
-        // Attach the file the preview reads; an attachment's original path may no longer exist.
-        ...attachMenuItems(getArtifactPaneSelectionPath(selection), 'file', getPreviewFileTitle(selection)),
-        buildCopyMenu({
-          t,
-          copy: (text) => void copyPath(text),
-          onCopyContent,
-          absolutePath: getCopyableAbsolutePath(absolutePath, isWin),
-          relativePath,
-          fileName: getPreviewFileTitle(selection),
-          copyFile: { state: copyState, onSelect: () => void copyFile(getArtifactPaneSelectionPath(selection)) }
-        }),
-        ...(openItems.length ? [{ type: 'separator' as const }, ...openItems] : [])
-      ]
-    },
-    [attachMenuItems, copyFile, copyPath, t, workspacePath]
-  )
   const activeOpenItems = useMemo(
     () => buildOpenTargetMenuItems({ targets: fileOpenTargets, onOpen: handleOpenFileTarget, t }),
     [fileOpenTargets, handleOpenFileTarget, t]
@@ -768,24 +668,17 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     if (key === activeTabKey) onPreviewClose()
     else onCloseFileTab?.(tab)
   }
-  const getTabMenuItems = async (key: string): Promise<readonly CommandContextMenuExtraItem[]> => {
+  const getTabMenuItems = async (key: string): Promise<readonly MenuAction[]> => {
     const tab = findTab(key)
     if (!tab) return []
-    const active = key === activeTabKey
-    const [openItems, copyState] = await Promise.all([
-      active
-        ? Promise.resolve(activeOpenItems)
-        : loadOpenTargetMenuItems({ targetPath: getArtifactPaneSelectionPath(tab), pathKind: 'file', t }),
-      getCopyFileState(getArtifactPaneSelectionPath(tab))
-    ])
-    const closeItem = (id: string, label: string, onSelect: () => void): CommandContextMenuExtraItem => ({
-      type: 'item',
+    const closeItem = (id: string, label: string, onSelect: () => void): MenuAction => ({
+      type: 'command',
       id: `artifact-pane.tab.${id}`,
       label,
-      onSelect
+      run: onSelect
     })
     return [
-      ...buildFileMenuItems(tab, openItems, copyState, active ? copyActiveContent : undefined),
+      ...(await fileMenus.getTabMenuItems({ selection: tab, active: key === activeTabKey })),
       { type: 'separator' },
       closeItem('close', t('agent.preview_pane.tabs.close'), () => closeTab(key)),
       ...(onRetainFileTab
@@ -820,19 +713,32 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     ) : null
   // The toggle follows the tree to the right; a narrow pane covers the file instead, so it stays left.
   const treeToggleOnRight = isWide && paneSettings.treePosition === 'right'
-  const paneHeader = (
+  const paneHeader = props.renderHeader ? (
+    props.renderHeader(
+      props.renderHeaderMenu ? (
+        treeToggle
+      ) : (
+        <>
+          {treeToggle}
+          <ArtifactPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} wordWrapUnavailable={wordWrapUnavailable} />
+        </>
+      )
+    )
+  ) : (
     <div
+      data-right-pane-header
       data-testid="artifact-pane-header"
-      className="flex min-h-(--navbar-height) shrink-0 items-center gap-2 border-b border-border-subtle bg-card px-2 [-webkit-app-region:no-drag]">
+      className="flex min-h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       {treeToggleOnRight ? null : treeToggle}
       {fileTabs.length ? (
-        <ArtifactPaneFileTabs
+        <RightPaneTabs
           tabs={fileTabs.map((tab) => ({
             key: tabKey(tab),
             title: getPreviewFileTitle(tab),
             path: getArtifactPaneSelectionPath(tab)
           }))}
           activeKey={activeTabKey}
+          italicActive
           activeDirty={isEditDirty}
           dirtyLabel={t('agent.preview_pane.edit.unsaved')}
           closeLabel={t('agent.preview_pane.close')}
@@ -885,8 +791,10 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
 
   const previewContent = overlaySelection ? (
     <FilePreview
+      location={overlaySelection.location}
       filePath={getArtifactPaneSelectionPath(overlaySelection)}
       refreshKey={contentRefreshToken}
+      onLoadStateChange={handlePreviewLoadState}
       type={overlaySelection.previewType ?? 'artifact'}
       onSelectionReference={onInsertSelectionReference && pickerActive ? setSelectionReference : undefined}
       onLineComment={onInsertSelectionReference ? handleLineComment : undefined}
@@ -923,6 +831,13 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         {/* Plugin toolbars (e.g. an attachment's Markdown/HTML preview-source toggle) portal into this slot. */}
         <FilePreviewToolbarPortalHost />
         {pickerToggle}
+        <ArtifactPaneRefreshButton
+          key={`${previewKey}:${editMode}`}
+          label={t(editMode === 'edit' ? 'agent.preview_pane.refresh.check_file' : 'agent.preview_pane.refresh.file')}
+          disabled={fileSession?.isSaving || (editMode === 'edit' && fileSession?.status === 'loading')}
+          disabledReason={fileSession?.isSaving ? t('agent.preview_pane.refresh.after_save') : undefined}
+          onRefresh={refreshFile}
+        />
         {!paneSettings.autoSave && editMode === 'edit' && fileSession?.isDirty ? (
           <>
             <Button type="button" variant="ghost" size="sm" onClick={() => void handleDiscardFailedSave()}>
@@ -961,9 +876,12 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
         data-testid="artifact-file-preview-overlay"
         tabIndex={-1}
         onKeyDown={handleOverlayKeyDown}
-        className="absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
+        className={cn(
+          'absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden text-card-foreground',
+          !transparentPane && 'bg-chat-message-well-solid'
+        )}>
         <FilePreviewToolbarPortalProvider>
-          <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle pr-2 pl-3">
+          <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground">
               <div className="flex min-w-0 cursor-context-menu font-normal">
                 <ArtifactPaneBreadcrumb
@@ -981,12 +899,37 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                 />
               </div>
             </div>
+            {saveStatus && (
+              <Tooltip content={saveStatus.label} delay={800} isOpen={saveStatusOverflows ? undefined : false}>
+                <span
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  className={cn('flex shrink-0 items-center gap-1 text-xs', saveStatus.tone)}>
+                  <saveStatus.icon
+                    size={14}
+                    aria-hidden
+                    className={saveStatus.spinning ? 'motion-safe:animate-spin' : undefined}
+                  />
+                  <span ref={saveStatusRef} className="max-w-28 truncate">
+                    {saveStatus.label}
+                  </span>
+                </span>
+              </Tooltip>
+            )}
             <div className="ml-auto flex shrink-0 items-center gap-1">{overlayActions}</div>
           </div>
+          {editMode === 'edit' && observation.coverage === 'unavailable' && (
+            <div
+              role="status"
+              className="shrink-0 border-b border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+              {t('file_preview.observation_unavailable')}
+            </div>
+          )}
           {fileSession?.saveError && (
             <div
               role="alert"
-              className="flex shrink-0 items-center gap-2 border-b border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
+              className="flex shrink-0 flex-wrap items-center gap-2 border-b border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               <AlertCircle className="size-4 shrink-0" />
               <span className="min-w-0 flex-1">
                 {t(
@@ -1019,6 +962,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
             {editMode === 'edit' && fileSession?.status === 'ready' ? (
               <Suspense fallback={<LoadingState label={t('common.loading')} />}>
                 <FileEditor
+                  location={overlaySelection.location}
                   // Pierre measures tab stops when it attaches, so a tab-size change remounts the editor.
                   key={`${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}:${paneSettings.tabSize}`}
                   sessionKey={`artifact:${previewKey}:${fileSession.sessionId}:${fileSession.documentEpoch}`}
@@ -1056,7 +1000,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   // stable callbacks), so typing in the editor never re-renders the file tree.
   const fileTreeContent = useMemo(
     () =>
-      model.isLoading ? (
+      model.isLoading && model.filteredTree.length === 0 ? (
         <LoadingState variant="skeleton" rows={4} />
       ) : (
         <FileTree
@@ -1066,12 +1010,16 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
           selectedId={selectedFile}
           onSelectedChange={handleSelectedChange}
           showSearch
+          searchClassName="px-3.5"
+          contentProps={{ className: 'px-1.5 pb-[max(3px,var(--chat-composer-inset,0px))]' }}
           searchKeyword={searchKeyword}
           onSearchKeywordChange={onSearchKeywordChange}
           searchPlaceholder={t('agent.preview_pane.search_placeholder')}
           searchClearLabel={t('common.clear')}
           getMenuItems={getFileTreeMenuItems}
           showFolderIcons={false}
+          stickyFolders={!transparentPane}
+          stuckFolderBackground="oklch(from var(--background) l c h / 1)"
           emptyState={
             <div className="px-2 py-3 text-xs text-muted-foreground">
               {treeErrorKeys
@@ -1098,15 +1046,17 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       getFileTreeMenuItems,
       trimmedFileSearch,
       workspacePath,
+      transparentPane,
       t
     ]
   )
 
   if (!workspacePath && !overlaySelection) {
     return (
-      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
+      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
         {paneHeader}
         <EmptyState
+          className="[&_h3]:font-medium [&_h3]:text-foreground"
           icon={Sparkles}
           title={t('agent.preview_pane.empty.title')}
           description={t('agent.preview_pane.empty.description')}
@@ -1115,21 +1065,40 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     )
   }
 
-  if (treeErrorKeys && !overlaySelection) {
-    return (
-      <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-card text-card-foreground">
-        {paneHeader}
-        <EmptyState icon={AlertCircle} title={t(treeErrorKeys.title)} description={t(treeErrorKeys.description)} />
-      </div>
-    )
-  }
-
   const treeAside = (
-    <aside className={cn('flex h-full w-full flex-col overflow-hidden', isWide && !treePinned && 'hidden')}>
-      <div
-        data-artifact-file-tree-scroll-region
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1.5 pb-[var(--chat-composer-inset,0px)]">
-        {fileTreeContent}
+    <aside
+      className={cn(
+        'flex h-full w-full flex-col overflow-hidden',
+        isWide && !treePinned && 'hidden',
+        transparentPane && !isWide && overlaySelection && !treeRevealed && 'invisible'
+      )}>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border px-3">
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{paneTitle}</span>
+        {!hasInvalidWorkspacePath && workspacePath && (
+          <ArtifactPaneRefreshButton
+            key={workspacePath}
+            label={t('agent.preview_pane.refresh.tree')}
+            disabled={model.isLoading}
+            onRefresh={model.refresh}
+          />
+        )}
+      </div>
+      {model.errorKind === 'load_error' && model.filteredTree.length > 0 && (
+        <div role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">
+          {t('common.refresh_failed')}
+        </div>
+      )}
+      <div data-artifact-file-tree-scroll-region className="min-h-0 flex-1 overflow-hidden">
+        {treeErrorKeys && model.filteredTree.length === 0 ? (
+          <EmptyState
+            className="[&_h3]:font-medium [&_h3]:text-foreground"
+            icon={AlertCircle}
+            title={t(treeErrorKeys.title)}
+            description={t(treeErrorKeys.description)}
+          />
+        ) : (
+          fileTreeContent
+        )}
       </div>
     </aside>
   )
@@ -1138,6 +1107,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       {isWide && !overlaySelection ? (
         <div className="flex h-full min-w-0 flex-1">
           <EmptyState
+            className="[&_h3]:font-medium [&_h3]:text-foreground"
             icon={Folder}
             title={t('agent.preview_pane.no_file_selected.title')}
             description={t('agent.preview_pane.no_file_selected.description')}
@@ -1151,6 +1121,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   return (
     <div ref={artifactPaneRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
       {paneHeader}
+      {props.renderHeaderMenu?.(<ArtifactPaneSettingsMenuItems wordWrapUnavailable={wordWrapUnavailable} />)}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {isSplit ? (
           // Swapping panel order inside a live group loops the layout, so a position change remounts it.

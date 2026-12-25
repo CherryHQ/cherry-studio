@@ -1,4 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react'
+import { createElement, type PropsWithChildren } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const paintingTemplateCatalogMocks = vi.hoisted(() => ({
@@ -22,6 +24,13 @@ vi.mock('react-i18next', () => ({
 
 import { usePaintingTemplateCatalog } from '../usePaintingTemplateCatalog'
 
+function createSwrWrapper() {
+  const cache = new Map()
+  return function SwrWrapper({ children }: PropsWithChildren) {
+    return createElement(SWRConfig, { value: { provider: () => cache, dedupingInterval: 0 } }, children)
+  }
+}
+
 describe('painting template catalog', () => {
   beforeEach(() => {
     paintingTemplateCatalogMocks.language = 'zh-CN'
@@ -43,25 +52,24 @@ describe('painting template catalog', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: paintingTemplateCatalogMocks.read
+        ipcApi: {
+          ...window.api.ipcApi,
+          request: async (route: string, input: { path: string }) => {
+            if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await paintingTemplateCatalogMocks.read(input.path) }
+          }
         }
       }
     })
   })
 
   it('loads localized prompts and preview URLs from bundled resources', async () => {
-    const { result } = renderHook(() => usePaintingTemplateCatalog())
+    const { result } = renderHook(() => usePaintingTemplateCatalog(), { wrapper: createSwrWrapper() })
 
     await waitFor(() => expect(result.current.templates).toHaveLength(1))
+    expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith('/resources/data/painting-templates/catalog.json')
     expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/catalog.json',
-      'utf-8'
-    )
-    expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/locales/zh-cn.json',
-      'utf-8'
+      '/resources/data/painting-templates/locales/zh-cn.json'
     )
     expect(result.current.templates[0]).toEqual({
       id: 'birthday-poster',
@@ -74,12 +82,11 @@ describe('painting template catalog', () => {
   it('falls back to English when a bundled locale is unavailable', async () => {
     paintingTemplateCatalogMocks.language = 'zh-TW'
 
-    const { result } = renderHook(() => usePaintingTemplateCatalog())
+    const { result } = renderHook(() => usePaintingTemplateCatalog(), { wrapper: createSwrWrapper() })
 
     await waitFor(() => expect(result.current.templates).toHaveLength(1))
     expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/locales/en-us.json',
-      'utf-8'
+      '/resources/data/painting-templates/locales/en-us.json'
     )
   })
 
@@ -99,7 +106,7 @@ describe('painting template catalog', () => {
     })
     const random = vi.spyOn(Math, 'random').mockReturnValue(0)
 
-    const { result, rerender } = renderHook(() => usePaintingTemplateCatalog())
+    const { result, rerender } = renderHook(() => usePaintingTemplateCatalog(), { wrapper: createSwrWrapper() })
 
     await waitFor(() => expect(result.current.templates).toHaveLength(3))
     expect(result.current.templates.map(({ id }) => id)).toEqual([

@@ -34,6 +34,14 @@ Acceptance criteria:
 ### Verification
 
 <!-- List only evidence actually run. Map Spec work to AC IDs; use Regression/N/A for direct fixes or process changes. -->
+<!--
+Summarize results and gaps here. Link the verification PR Artifact for the tested head, including for text-only checks.
+Publish after draft creation and refresh after head changes. See .agents/skills/verification/SKILL.md.
+In the report, for each material claim, identify what was checked, the revision, replay steps, and the observed result.
+For every user-visible change, include labeled before/after screenshots or a video that shows both states. Use the same scenario and relevant settings on the baseline and PR revisions. Use video when still images cannot show the behavior.
+For every performance optimization, provide measured baseline and PR results for the claimed improvement under the same workload and environment. Include the revisions, scenario, measurement method, metric and units, before/after values, and delta. Include sample count and statistic for repeated measurements.
+If both apply, include both kinds of evidence. Evidence links must be accessible to reviewers.
+-->
 
 -
 
@@ -57,7 +65,7 @@ Approvers are expected to review this list.
 - [ ] Code: [Write code that humans can understand](https://en.wikiquote.org/wiki/Martin_Fowler#code-for-humans) and [Keep it simple](https://en.wikipedia.org/wiki/KISS_principle)
 - [ ] Refactor: You have [left the code cleaner than you found it (Boy Scout Rule)](https://learning.oreilly.com/library/view/97-things-every/9780596809515/ch08.html)
 - [ ] Upgrade: Impact of this change on upgrade flows was considered and addressed if required
-- [ ] Documentation: A [user-guide update](https://docs.cherry-ai.com) was considered and is present (link) or not required. Check this only when the PR introduces or changes a user-facing feature or behavior.
+- [ ] Documentation: A [user-guide update](https://cherryai.com/docs) was considered and is present (link) or not required. Check this only when the PR introduces or changes a user-facing feature or behavior.
 - [ ] Self-review: I have reviewed my own code (e.g., via [`/gh-pr-review`](/.claude/skills/gh-pr-review/SKILL.md), `gh pr diff`, or GitHub UI) before requesting review from others
 
 ### Release note

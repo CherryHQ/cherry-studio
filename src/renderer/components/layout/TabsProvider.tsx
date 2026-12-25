@@ -12,6 +12,7 @@ import {
   CloseConversationTabsContext,
   findClosableConversationTabIds,
   type OpenTabOptions,
+  subscribeCloseConversationTabs,
   TabsContext,
   type TabsContextValue,
   useConversationNavigationOwner
@@ -70,10 +71,8 @@ function isTransientMiniAppTab(tab: Tab): boolean {
 }
 
 /**
- * Reconcile persisted pinned tabs against routes that have since been removed or relocated: drop
- * `/app/library` pins outright, and redirect `/app/openclaw` pins to `/app/code` (deduping so the
- * redirect never produces a second Code pin). `changed` is true when anything was dropped or
- * rewritten, signalling the caller to write the reconciled list back to the persistent cache.
+ * Reconcile persisted pins with removed or relocated routes. A change signals that the
+ * caller should write the reconciled list back to the persistent cache.
  */
 export function migratePinnedTabs(pinnedTabs: Tab[]): { tabs: Tab[]; changed: boolean } {
   let hasCodePin = pinnedTabs.some((tab) => routePathOfTab(tab) === CODE_ROUTE_PATH)
@@ -114,7 +113,7 @@ export function repairPinnedTabs(raw: unknown, normalTabs: readonly Tab[]): Pinn
     if (entry.type !== 'route' && entry.type !== 'webview') continue
     if (typeof entry.url !== 'string' || !entry.url.trim()) continue
     try {
-      new URL(entry.url, 'https://www.cherry-ai.com')
+      new URL(entry.url, 'https://cherryai.com')
     } catch {
       continue
     }
@@ -124,6 +123,7 @@ export function repairPinnedTabs(raw: unknown, normalTabs: readonly Tab[]): Pinn
     if ('isDormant' in tab && typeof tab.isDormant !== 'boolean') tab.isDormant = true
     if (typeof tab.lastAccessTime !== 'number' || !Number.isFinite(tab.lastAccessTime)) delete tab.lastAccessTime
     if (typeof tab.icon !== 'string') delete tab.icon
+    if (typeof tab.iconFallback !== 'string') delete tab.iconFallback
     if ('metadata' in tab && !isPlainObject(tab.metadata)) delete tab.metadata
     if ('savedState' in tab) {
       if (tab.savedState === undefined || !isPlainObject(tab.savedState)) delete tab.savedState
@@ -143,11 +143,11 @@ export function repairPinnedTabs(raw: unknown, normalTabs: readonly Tab[]): Pinn
   return { tabs, changed: !isEqual(raw, tabs) }
 }
 
-function withLocalizedRouteTitle(tab: Tab): Tab {
+function withLocalizedRouteTitle(tab: Tab, language?: string): Tab {
   if (tab.type !== 'route') return tab
   // Chat / agent tabs are page-titled — never auto-localize, or the route title clobbers them.
   if (isPageTitledRoute(tab.url)) {
-    return tab.title ? tab : { ...tab, title: getDefaultRouteTitle(tab.url) }
+    return tab.title ? tab : { ...tab, title: getDefaultRouteTitle(tab.url, language) }
   }
   // Only auto-localize titles for top-level and settings routes. Parameterized
   // routes (e.g. /app/mini-app/<id>) preserve the title supplied at openTab
@@ -162,7 +162,7 @@ function withLocalizedRouteTitle(tab: Tab): Tab {
   // routes the branch below still relocalizes the home tab, so language changes
   // are unaffected.
   if (!isTopLevelRoute(tab.url) && !isSettingsRouteTab(tab)) return tab
-  return { ...tab, title: getDefaultRouteTitle(tab.url) }
+  return { ...tab, title: getDefaultRouteTitle(tab.url, language) }
 }
 
 function isSettingsRouteTab(tab: Tab): boolean {
@@ -187,11 +187,10 @@ function computeInitialSession(params: {
   includePinnedTabs: boolean
   initialDefaultTab: Tab | null
   pinnedTabs: Tab[]
-  persistedNormalTabs: Tab[]
+  restorableNormalTabs: Tab[]
   persistedActiveTabId: string
 }): InitialSession {
-  const { includePinnedTabs, initialDefaultTab, pinnedTabs, persistedNormalTabs, persistedActiveTabId } = params
-  const restorableNormalTabs = persistedNormalTabs.filter((tab) => !isTransientMiniAppTab(tab))
+  const { includePinnedTabs, initialDefaultTab, pinnedTabs, restorableNormalTabs, persistedActiveTabId } = params
 
   const freshSession: InitialSession = {
     normalTabs:
@@ -250,6 +249,7 @@ export function TabsProvider({
 }: TabsProviderProps) {
   // Route-derived tab titles are localized, so recompute them on language change.
   const { i18n } = useTranslation()
+  const language = i18n.language
 
   // Pinned tabs - persistent storage. The setter natively supports functional
   // updates resolved against the latest persisted value, so callers can use
@@ -277,10 +277,11 @@ export function TabsProvider({
   // have to be reworked (e.g. re-seed when the hydrated value arrives) before that change lands.
   const initialSessionRef = useRef<InitialSession | null>(null)
   if (!initialSessionRef.current) {
-    const restorableNormals = (persistedNormalTabs ?? []).filter((tab) => !isTransientMiniAppTab(tab))
+    const restorableNormalTabs = (persistedNormalTabs ?? []).filter((tab) => !isTransientMiniAppTab(tab))
+
     const initialPins =
       includePinnedTabs && !pinnedTabFeedbackService.episode.closed
-        ? repairPinnedTabs(pinnedTabs, restorableNormals).tabs
+        ? repairPinnedTabs(pinnedTabs, restorableNormalTabs).tabs
         : []
     initialSessionRef.current = computeInitialSession({
       includePinnedTabs,
@@ -288,7 +289,7 @@ export function TabsProvider({
       // Check the active-pinned tab against the migrated set that actually renders, not the raw
       // persisted pins — a pin dropped/redirected by migratePinnedTabs must not resolve as active.
       pinnedTabs: initialPins,
-      persistedNormalTabs: persistedNormalTabs ?? [],
+      restorableNormalTabs,
       persistedActiveTabId: persistedActiveTabId ?? ''
     })
   }
@@ -369,8 +370,8 @@ export function TabsProvider({
   // Merge tabs: pinned + normal (route titles follow current i18n language)
   const tabs = useMemo(() => {
     const currentPinnedTabs = includePinnedTabs ? pinnedTabsForRender : []
-    return [...currentPinnedTabs.map(withLocalizedRouteTitle), ...normalTabs.map(withLocalizedRouteTitle)]
-  }, [includePinnedTabs, pinnedTabsForRender, normalTabs, i18n.language])
+    return [...currentPinnedTabs, ...normalTabs].map((tab) => withLocalizedRouteTitle(tab, language))
+  }, [includePinnedTabs, pinnedTabsForRender, normalTabs, language])
 
   // Local actions can span the normal and persisted pinned stores before React commits.
   // Keep a projected merged state for those batches, then reset it to committed state.
@@ -420,7 +421,7 @@ export function TabsProvider({
       )
       const preparePins = (latest: readonly Tab[]): Tab[] => {
         const restored = restoring ? restoreTabs(latest, activeId) : [...latest]
-        const localized = restored.map(withLocalizedRouteTitle)
+        const localized = restored.map((tab) => withLocalizedRouteTitle(tab))
         const next = localized.map((tab) =>
           hibernateTab(tab.id === activeId && tab.isDormant ? { ...tab, isDormant: false } : tab, hibernatedIds)
         )
@@ -722,6 +723,7 @@ export function TabsProvider({
   useIpcOn('tab.attached', (tabData) => attachTab(tabData))
 
   useConversationNavigationOwner({ tabs, activeTabId, openTab, setActiveTab })
+  useEffect(() => subscribeCloseConversationTabs(closeConversationTabs), [closeConversationTabs])
 
   /**
    * Get the currently active tab

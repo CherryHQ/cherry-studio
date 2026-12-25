@@ -8,82 +8,85 @@
  *   const settings = await buildClaudeCodeSessionSettings(session, provider, options)
  */
 
-import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 
-import type { CanUseTool, Options, PermissionResult, SdkPluginConfig } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, Options, SdkPluginConfig } from '@anthropic-ai/claude-agent-sdk'
 
 import { application } from '@application'
+import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import {
   resolveAgentCapabilities,
-  resolveAutomationAccess,
-  resolveMountedMcpServers
+  resolveAgentMcpToolExposure,
+  resolveAutomationAccess
 } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { BUILTIN_AGENT_PLUGIN_NAME } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
+import { type BuiltinMcpContext, builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import {
   type AgentNotificationContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
+  type McpToolCallAuthorizer,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { buildAgentRuntimePrompt } from '@main/ai/runtime/agentPrompt'
 import {
   AgentSessionWorkspaceError,
   assertAgentSessionWorkspaceDirectory,
   isAgentSessionWorkspaceError,
   prepareAgentSessionWorkspaceDirectory
 } from '@main/ai/runtime/agentSessionWorkspace'
-import { buildCitationsGuidance } from '@main/ai/runtime/citationsGuidance'
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
-import {
-  findBuiltinToolPolicy,
-  listBuiltinToolPolicies,
-  resolveDelegationApproval,
-  toCherryBuiltinRuntimeName,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
-import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { createClaudeGate, automaticMcpNames } from '@main/ai/toolApproval/claudeGate'
+import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import {
-  KB_READ_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME
-} from '@shared/ai/builtinTools'
-import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import { isLinux } from '@main/core/platform'
+import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
+import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { CherryToolMeta } from '@shared/data/types/uiParts'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
 import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
 import {
-  AUTO_COMPACT_TRIGGER_PCT,
+  resolveCompactPercent,
   buildEnvironment,
   resolveAutoCompactWindow,
   resolveClaudeExecutablePath,
   resolveRequestedOutputTokens
 } from './environment'
 import {
-  approvalRequiredRuntimeNames,
-  ASK_USER_QUESTION_TOOL_NAME,
-  HEADLESS_INTERACTIVE_TOOL_DENIAL
+  CLAUDE_TOOL_GUARD_RULES,
+  CLAUDE_FILE_WRITE_TOOLS,
+  FILE_WRITE_PLAN_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  HEADLESS_INTERACTIVE_TOOL_DENIAL,
+  SHELL_PLAN_DENIAL
 } from './guardRules'
 import { buildClaudeCodeHooks, surfaceExitPlanModeInput } from './hooks'
 import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from './mcpCatalog'
+import {
+  checkClaudeCodeSandboxAvailability,
+  claudeCodeSandboxTempRoots,
+  SANDBOX_PROMPT_GUIDANCE,
+  toClaudeCodeSandboxSettings
+} from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
 import { decisionToPermissionResult } from './ToolApprovalRegistry'
 import type { ClaudeCodeSettings, McpToolDisplayMetadata } from './types'
@@ -94,9 +97,6 @@ const logger = loggerService.withContext('ClaudeCodeSettingsBuilder')
 // sync) is owned by the container singleton so warm-pool-baked callbacks and the settings build
 // resolve the SAME instances by session id at fire-time.
 const sessionState = () => application.get('ClaudeCodeSessionStateService')
-
-const OUT_OF_TURN_APPROVAL_DENIAL =
-  'This tool call arrived after its turn had already ended, so no one can approve it. Request it again in your next turn if you still need it.'
 
 // Claude has no cleanup-off value while transcript persistence remains enabled.
 // Cherry owns transcript retention through Agent Session purge and orphan reconciliation.
@@ -120,9 +120,11 @@ export function registerMcpSessionCatalogSync(
 // ── Input types ─────────────────────────────────────────────────────
 
 export interface ClaudeCodeSessionOptions {
+  compactionPercent?: number
   lastAgentSessionId?: string
   /** Whether the connection model accepts native image input. */
   supportsImages?: boolean
+  supportsDocuments?: boolean
   /** Model-declared context window used to align Claude Code's automatic compaction threshold. */
   contextWindow?: number
   /** Model-declared output cap; pinned as the per-request limit and reserved out of the budget. */
@@ -136,6 +138,7 @@ export interface ClaudeCodeSessionOptions {
   linkedChannelSnapshot?: LinkedChannelSnapshot
   /** Turn-local notification authority captured by the request builder. */
   notificationContext?: AgentNotificationContext
+  builtinMcp?: BuiltinMcpContext
   /** Per-turn composer selection captured by the connection builder. */
   knowledgeBaseIds?: readonly string[]
   thinkingOptions?: {
@@ -144,6 +147,10 @@ export interface ClaudeCodeSessionOptions {
   }
   /** Claude Code SDK-native Fast mode. */
   fastMode?: boolean
+  /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
+  promptModelName?: string | null
+  /** Effective connection model; defaults to `session.model ?? agent.model`. */
+  effectiveModelId?: UniqueModelId
 }
 
 export type { LinkedChannelSnapshot, McpServerSnapshotMap } from '@main/ai/runtime/agentMcpServers'
@@ -180,21 +187,42 @@ export async function buildClaudeCodeSessionSettings(
   const notificationContext =
     options?.notificationContext ?? resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
   const capabilities = resolveAgentCapabilities(agent)
-  const mountedServers = resolveMountedMcpServers(agent, {
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-    channelLinked: linkedChannelSnapshot !== null
-  })
+  const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, options?.knowledgeBaseIds)
+  const builtin = options?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseScope, notificationContext)
+  const mountedServers = builtin.mounted
 
   // Validate before opening MCP connections, then overlap the independent setup work.
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareClaudeCodeWorkspaceDirectory(session)
+  // Sealed agents exclude filesystem settings and native workspace instructions.
+  const settingSources = capabilities.environment === 'sealed' ? [] : getSettingSources(provider)
   const mcpWarmPromise = warmAgentMcpToolCaches(agent)
+  const effectiveModelId = options?.effectiveModelId ?? session.model ?? agent.model ?? undefined
   const [agentDataPath, env, workspacePlugins] = await Promise.all([
     ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id),
     buildEnvironment(provider, agent),
     discoverPlugins(cwd, agent.id)
   ])
+  const homeDir = application.getPath('sys.home')
+  const resolvedSandbox = await resolveSandbox(capabilities.sandbox, {
+    homeDir,
+    sessionPaths: [cwd, agentDataPath, ...claudeCodeSandboxTempRoots(env)],
+    logsDir: application.getPath('app.logs'),
+    path: env.PATH
+  })
+  // The probe and a sandboxed CLI must find the same `bwrap` and `socat`.
+  const sandboxEnv = resolvedSandbox && isLinux ? { ...env, PATH: resolvedSandbox.trustedPath } : env
+  const sandboxAvailability = resolvedSandbox
+    ? await checkClaudeCodeSandboxAvailability(resolveClaudeExecutablePath(), sandboxEnv, cwd)
+    : undefined
+  if (sandboxAvailability?.available === true) env.PATH = sandboxEnv.PATH
+  if (sandboxAvailability?.available === false) {
+    logger.info('Shell sandbox unavailable; keeping per-call shell approval', {
+      sessionId: session.id,
+      reason: sandboxAvailability.reason
+    })
+  }
+  const sandboxPolicy = sandboxAvailability?.available === true ? resolvedSandbox?.policy : undefined
   const mcpWarm = await mcpWarmPromise
   const needsPrivateSkillPlugin = isExternalCliProvider(provider) || Boolean(builtinRole)
   const localPlugin = (pluginPath: string) => ({ type: 'local' as const, path: pluginPath, skipMcpDiscovery: true })
@@ -211,6 +239,8 @@ export async function buildClaudeCodeSessionSettings(
           ]
         : workspacePlugins
 
+  const { skills, skillRoots } = await buildClaudeSkillScope(agent, cwd, linkedChannelSnapshot !== null)
+
   // 4. Tool permissions — shared emitter holder between settings and
   // `canUseTool` so the language model's stream controller can populate
   // `emit` per-stream (see AgentSessionRuntimeService's stream adapter setup).
@@ -219,26 +249,35 @@ export async function buildClaudeCodeSessionSettings(
   const approvalEmitter = sessionState().getToolApprovalEmitterHolder(session.id)
   // The hooks resolve the approval emitter / steer holder by session id at fire-time, so they are
   // not passed in; the holders above are created here only to expose them on `settings`.
-  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot } = await buildToolPermissions(
-    session,
-    agent,
-    mountedServers,
-    agentDataPath,
-    await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
-    options?.supportsImages !== false
-  )
+  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot, allowedMcpTools, authorizeMcpCall } =
+    await buildToolPermissions(
+      session,
+      agent,
+      builtin,
+      agentDataPath,
+      skillRoots,
+      await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
+      options?.supportsImages !== false,
+      options?.supportsDocuments,
+      sandboxPolicy !== undefined
+    )
 
   // 5. System prompt. The citation guidance is gated on the same resolved scope that decides whether
   // step 6 exposes the kb_* tools — a composer-only selection on an unbound agent still gets them, and
   // without the guidance the model would never emit the `[cite:id]` markers those results need.
-  const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, options?.knowledgeBaseIds)
-  const systemPrompt = await buildSystemPrompt(
+  const { systemPrompt, mcpInstructions, mcpInstructionsByServer } = await buildSystemPrompt(
     agent,
     cwd,
     agentDataPath,
     knowledgeBaseScope,
     disallowedTools,
-    options?.effectiveLanguage
+    options?.effectiveLanguage,
+    options?.promptModelName,
+    linkedChannelSnapshot !== null,
+    skillRoots,
+    sandboxPolicy !== undefined,
+    session.workspace?.type,
+    builtin
   )
 
   // 6. MCP servers (session + built-in)
@@ -250,7 +289,12 @@ export async function buildClaudeCodeSessionSettings(
     linkedChannelSnapshot,
     agentDataPath,
     options?.knowledgeBaseIds,
-    notificationContext
+    notificationContext,
+    effectiveModelId ?? null,
+    mcpInstructions,
+    builtin,
+    authorizeMcpCall,
+    mcpInstructionsByServer
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
@@ -286,15 +330,10 @@ export async function buildClaudeCodeSessionSettings(
   // Newer models omit task tracking from the SDK's default tool surface.
   const finalAllowedTools = [
     ...['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList'].filter((name) => !disallowedTools.includes(name)),
-    ...adjustAllowedToolsForMcp(mountedServers, disallowedTools)
+    ...allowedMcpTools
   ]
 
-  // 9. Skills — pass the SDK skill-name whitelist (managed skills enabled for this
-  // agent + the workspace's own .claude/skills). The CLAUDE_CONFIG_DIR/skills mirror
-  // is maintained by SkillService (install/uninstall/startup), not here.
-  const skills = await buildSkillWhitelist(agent, cwd, linkedChannelSnapshot !== null)
-
-  // 10. Build settings
+  // 9. Build settings
   const declaredContextWindow = options?.contextWindow
   const requestedOutputTokens = resolveRequestedOutputTokens(
     declaredContextWindow,
@@ -303,7 +342,7 @@ export async function buildClaudeCodeSessionSettings(
   )
   const autoCompactWindow = resolveAutoCompactWindow(declaredContextWindow, requestedOutputTokens)
   // Only pin the request when we also budget for it; otherwise the CLI's own default applies.
-  if (autoCompactWindow !== undefined && env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined) {
+  if (autoCompactWindow !== undefined || env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== undefined) {
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(requestedOutputTokens)
   }
   // Undocumented, and the only way to declare a third-party model's window — without it every
@@ -315,26 +354,33 @@ export async function buildClaudeCodeSessionSettings(
   ) {
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
   }
-  // Unconditional: unlike the window, a trigger percentage is meaningful even for models that
-  // declare no usable context window. An explicit agent `env_vars` entry still wins.
-  if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
-    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(AUTO_COMPACT_TRIGGER_PCT)
+  const percent = resolveCompactPercent(
+    declaredContextWindow,
+    requestedOutputTokens,
+    autoCompactWindow,
+    options?.compactionPercent
+  )
+  if (percent !== undefined && env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(percent)
   }
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
   const hideCommitAttribution = application.get('PreferenceService').get('agent.commit_attribution.enabled') === false
+  const personalClaudeConfig = application.getPath('external.claude.config').split(path.sep).join('/')
 
   const settings: ClaudeCodeSettings = {
     cwd,
-    additionalDirectories: [agentDataPath],
+    additionalDirectories: [...new Set([agentDataPath, ...skillRoots])],
     env,
     pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
     systemPrompt,
-    // Sealed agents exclude filesystem settings and native workspace instructions.
-    settingSources: capabilities.environment === 'sealed' ? [] : getSettingSources(provider),
+    settingSources,
+    ...(sandboxPolicy ? { sandbox: toClaudeCodeSandboxSettings(sandboxPolicy, homeDir) } : {}),
     settings: {
       autoCompactEnabled: true,
       cleanupPeriodDays: CLAUDE_SESSION_RETENTION_DAYS,
+      // The project instruction walk can reach the home directory even with an isolated CLAUDE_CONFIG_DIR.
+      claudeMdExcludes: [`${personalClaudeConfig}/CLAUDE.md`, `${personalClaudeConfig}/rules/**`],
       pluginConfigs: {
         'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } }
       },
@@ -360,6 +406,7 @@ export async function buildClaudeCodeSessionSettings(
     hooks,
     approvalEmitter,
     toolPolicySnapshot,
+    assistantFileToolsEnabled: builtin.allowsTool(CHERRY_MCP_SERVER.FILES, READ_FILE_TOOL_NAME),
     warmQueryKey: session.id,
     ...(mcpToolMetadata ? { mcpToolMetadata } : {}),
     ...(mcpServers ? { mcpServers, strictMcpConfig: true } : {}),
@@ -382,7 +429,7 @@ export { getClaudeCodeLoginShellEnvironment, resolveClaudeExecutablePath } from 
 export { buildMcpServers } from './mcpCatalog'
 
 /**
- * Compute the SDK `Options.skills` whitelist for a session.
+ * Compute the SDK skill whitelist and the managed writable roots for a session.
  *
  * Cherry Support is intentionally limited to canonical names from its bundled
  * plugin. Plugin qualification prevents project or managed skills with the
@@ -403,14 +450,15 @@ export { buildMcpServers } from './mcpCatalog'
  * Read-only: the filesystem mirror is maintained at install / uninstall /
  * startup reconcile, never here — so concurrent session builds never race.
  */
-export async function buildSkillWhitelist(
+export async function buildClaudeSkillScope(
   agent: Pick<AgentEntity, 'id' | 'configuration' | 'disabledTools'>,
   cwd: string,
-  channelLinked = false
-): Promise<string[]> {
+  channelLinked: boolean
+): Promise<{ skills: string[]; skillRoots: string[] }> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
-  const bundledNames = builtinRole ? (loadBuiltinAgentDefinition(builtinRole)?.skills ?? []) : []
+  const bundledNames = builtinRole ? enabledRoleSkills(loadBuiltinAgentDefinition(builtinRole)?.skills) : []
   let names = bundledNames.map((skill) => `${BUILTIN_AGENT_PLUGIN_NAME}:${skill}`)
+  let managedSkills: InstalledSkill[] = []
   if (resolveAgentCapabilities(agent).environment !== 'sealed') {
     const [installedSkills, workspaceNames] = await Promise.all([
       skillService.list({ agentId: agent.id }),
@@ -418,17 +466,14 @@ export async function buildSkillWhitelist(
     ])
     const access = resolveAutomationAccess(agent, {
       channelLinked,
-      browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-      computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+      ...automationPreferences()
     })
-    const enabledNames = installedSkills
-      .filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
-      .map((skill) => skill.folderName)
-    names = [...enabledNames, ...workspaceNames, ...bundledNames]
+    managedSkills = installedSkills.filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
+    names = [...managedSkills.map((skill) => skill.folderName), ...workspaceNames, ...bundledNames]
   }
 
   // The SDK validates the entire list before spawning; never rewrite a name into a different skill.
-  return [...new Set(names)].filter((name) => {
+  const skills = [...new Set(names)].filter((name) => {
     const valid =
       name.length > 0 &&
       name === name.trim() &&
@@ -449,6 +494,39 @@ export async function buildSkillWhitelist(
     }
     return valid
   })
+  const allowedNames = new Set(skills)
+  // Keep built-ins and plugin-managed skills discoverable without granting write access to their immutable roots.
+  const writableSkills = managedSkills.filter(
+    ({ folderName, source, sourcePluginId }) =>
+      source !== 'builtin' && source !== 'plugin' && !sourcePluginId && allowedNames.has(folderName)
+  )
+  const skillRoots = await resolveWritableSkillRoots(writableSkills)
+  return { skills, skillRoots }
+}
+
+async function resolveWritableSkillRoots(skills: readonly InstalledSkill[]): Promise<string[]> {
+  if (skills.length === 0) return []
+  // A linked mirror already resolves to the library; detached mirrors are replaced by reconciliation.
+  const library = await existingDirectory(application.getPath('feature.agents.skills'))
+  if (!library) return []
+  const roots = await Promise.all(
+    skills.map(async ({ folderName }) => {
+      if (folderName !== path.basename(folderName) || folderName === '.' || folderName === '..') return undefined
+      return existingDirectory(path.join(library, folderName))
+    })
+  )
+  return [...new Set(roots.filter((root) => root !== undefined))]
+}
+
+async function existingDirectory(directory: string): Promise<string | undefined> {
+  if (!path.isAbsolute(directory)) return undefined
+  try {
+    // Do not grant a folder symlink authority over its target.
+    if ((await fs.promises.lstat(directory)).isDirectory()) return await fs.promises.realpath(directory)
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 async function discoverPlugins(cwd: string, agentId: string): Promise<SdkPluginConfig[] | undefined> {
@@ -476,169 +554,83 @@ async function discoverPlugins(cwd: string, agentId: string): Promise<SdkPluginC
 async function buildToolPermissions(
   session: AgentSessionEntity,
   agent: AgentEntity,
-  mountedServers: ReadonlySet<string>,
+  { mounted: mountedServers, visible }: BuiltinMcpContext,
   agentDataPath: string,
+  skillRoots: readonly string[],
   pluginDirectories: ReadonlyMap<string, string>,
-  supportsImages: boolean
+  supportsImages: boolean,
+  supportsDocuments: boolean | undefined,
+  sandboxed: boolean
 ): Promise<{
   canUseTool: CanUseTool
   hooks: ClaudeCodeSettings['hooks']
   disallowedTools: string[]
+  allowedMcpTools: string[]
   toolPolicySnapshot: ToolPolicySnapshot
+  authorizeMcpCall: McpToolCallAuthorizer
 }> {
   const agentConfig = agent.configuration
   const builtinRole = agentConfig?.builtin_role as string | undefined
 
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
-  const cwd = session.workspace?.path
+  const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
-  const approvalRequiredTools = approvalRequiredRuntimeNames(mountedServers)
+  const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
+  const gate = createClaudeGate(mountedServers)
+  const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
-    // cherry-tools is injected for every session. Auto-allowing these explicit tools (no per-call
-    // approval) is a deliberate decision (matches feat/chat-page): the READ tools have no side
-    // effects in the main process — web_search/web_fetch read the network,
-    // kb_search/kb_read/kb_list read the user's knowledge bases, report_artifacts only records a
-    // declaration. The autonomy tools (cron/notify/config) also stay auto-approved — they were
-    // blanket-allowed as the standalone `cherry` server before the merge. Keep this an explicit
-    // allowlist so a future cherry-tools addition does not become auto-approved by prefix.
-    autoAllowRuntimeNames: listBuiltinToolPolicies({ approval: 'auto', mountedServers }).map(toMcpRuntimeName),
-    // Side-effecting and local-data-reading built-in tools must still prompt for approval.
-    autoAllowRuntimeNameExceptions: approvalRequiredTools,
     conditionContext
   })
-
-  const canUseTool: CanUseTool = async (toolName, input, opts) => {
-    if (opts.signal.aborted) {
-      return { behavior: 'deny', message: 'Tool request was cancelled' }
-    }
-
-    // ExitPlanMode's normalized plan arrives here after the raw streamed `{}` input. Surface it
-    // while the tool row is live, before approval or a headless denial settles the call.
-    surfaceExitPlanModeInput(session.id, toolName, input, opts.toolUseID)
-
-    // Resolve the snapshot by id at fire-time — a warm-pooled query's baked `canUseTool` must read
-    // the live session snapshot, not a per-build instance the running subprocess never sees.
-    const snapshot = sessionState().getToolPolicySnapshot(session.id)
-    if (!snapshot) {
-      logger.warn('canUseTool fired with no live tool-policy snapshot — denying', { toolName })
-      return { behavior: 'deny', message: 'Tool policy not ready' }
-    }
-
-    // Busy-session enqueue/steer cannot rebuild a connection's baked policy, so enforce the per-turn
-    // no-responder denial at fire time too. It mirrors the guard table's headless rules — Full Access
-    // lifts it for `bypassApproval: 'lift'` tools — instead of relying on the SDK skipping
-    // `canUseTool` under bypassPermissions.
-    const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
-    const policy = findBuiltinToolPolicy(toolName, mountedServers)
-    const delegationApproval =
-      policy?.approval === 'delegation'
-        ? resolveDelegationApproval(snapshot.getPermissionMode(), interactionState)
-        : undefined
-    if (delegationApproval === 'deny') {
-      return { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-    }
-    // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
-    // requires a user decision, even when matchedAskRule is absent.
-    const approvalHoldsInThisMode =
-      policy?.approval === 'delegation' ||
-      (policy?.approval === 'required' &&
-        !(snapshot.getPermissionMode() === 'bypassPermissions' && policy.bypassApproval === 'lift'))
-    const requiresInteractiveResponder = claudeToolRequiresUserInteraction(toolName) || approvalHoldsInThisMode
-    if (requiresInteractiveResponder && interactionState.userResponse === 'unavailable') {
-      return { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-    }
-
-    const access = snapshot.resolve(toolName, input)
-    // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
-    // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
-    // bypassPermissions marks every ordinary tool as auto-approved.
-    if (
-      toolName !== ASK_USER_QUESTION_TOOL_NAME &&
-      !approvalHoldsInThisMode &&
-      (policy?.approval === 'auto' || access?.approval === 'auto')
-    ) {
-      return { behavior: 'allow', updatedInput: input }
-    }
-
-    const hasLiveTurnStream = interactionState.userResponse === 'stream'
-    // A headless turn (channel / scheduled) is unattended work with no approval UI, like a sub-agent.
-    // Resolved per turn, so an interactive turn on a channel-linked session still prompts.
-    const isBackgroundAgent =
-      (typeof opts.agentID === 'string' && opts.agentID.length > 0) || interactionState.currentTurn === 'headless'
-    const requiresUserResponse = requiresInteractiveResponder || opts.matchedAskRule !== undefined
-
-    // Background agents do not inherit the parent permission mode. Let ordinary requests proceed
-    // without multiplying approval clicks; explicit PreToolUse deny hooks still run before this
-    // callback and remain authoritative. A user-configured ask rule and tools that need actual
-    // user-authored input stay on the interaction path below.
-    if (isBackgroundAgent && !requiresUserResponse) {
-      return { behavior: 'allow', updatedInput: input }
-    }
-
-    // Interactive background requests are rendered as independent assistant messages. This is
-    // intentionally separate from "has a live turn": the parent turn may be complete while its
-    // background agent is still waiting for the user. Tools needing a user-authored answer stay
-    // fail-closed on channel/scheduled runs — they have no responder.
-    if (
-      (!hasLiveTurnStream && !requiresUserResponse) ||
-      (requiresUserResponse &&
-        (!hasLiveTurnStream || isBackgroundAgent) &&
-        interactionState.userResponse === 'unavailable')
-    ) {
-      logger.warn('Approval requested outside a live interactive turn — denying', {
-        toolName,
-        isBackgroundAgent
-      })
-      return { behavior: 'deny', message: OUT_OF_TURN_APPROVAL_DENIAL }
-    }
-
-    const presentation = !hasLiveTurnStream || isBackgroundAgent ? 'message' : 'stream'
-    const approvalId = randomUUID()
-    const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
-    if (!emit) {
-      logger.warn('Approval requested but no emitter bound — denying', { approvalId, toolName })
-      return { behavior: 'deny', message: 'Approval emitter not ready' }
-    }
-    return new Promise<PermissionResult>((resolve) => {
-      const pending = toolApprovalRegistry.register({
-        approvalId,
-        sessionId: session.id,
-        toolCallId: opts.toolUseID,
-        toolName,
-        originalInput: input,
-        presentation,
-        signal: opts.signal,
-        resolve: (decision) => resolve(decisionToPermissionResult(decision, input))
-      })
-      if (!pending) return
-      emit({
-        approvalId,
-        toolCallId: opts.toolUseID,
-        toolName,
-        input,
-        presentation,
-        providerMetadata: {
-          cherry: { transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport, toolName } satisfies CherryToolMeta
-        }
-      })
-    })
-  }
 
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,
     cwd,
     agentDataPath,
+    skillRoots,
     builtinRole,
     mountedServers,
+    gate,
     pluginDirectories,
-    supportsImages
+    supportsImages,
+    supportsDocuments,
+    sandboxed
+  })
+
+  const canUseTool = gate.createCanUseTool({
+    sessionId: session.id,
+    cwd,
+    agentDataPath,
+    skillRoots,
+    builtinRole,
+    pluginDirectories,
+    sandboxed,
+    rules: CLAUDE_TOOL_GUARD_RULES,
+    fileWriteTools: CLAUDE_FILE_WRITE_TOOLS,
+    reasons: {
+      fileWritePlan: FILE_WRITE_PLAN_DENIAL,
+      shellPlan: SHELL_PLAN_DENIAL,
+      globalInstallPlan: GLOBAL_INSTALL_PLAN_DENIAL,
+      globalInstallUnattended: GLOBAL_INSTALL_UNATTENDED_DENIAL,
+      interactiveUnattended: HEADLESS_INTERACTIVE_TOOL_DENIAL
+    },
+    // ExitPlanMode's normalized plan arrives here after the raw streamed `{}` input.
+    onBeforeCall: (toolName, input, toolCallId) => surfaceExitPlanModeInput(session.id, toolName, input, toolCallId),
+    decisionToPermissionResult,
+    snapshot: () => sessionState().getToolPolicySnapshot(session.id),
+    interaction: () => application.get('AgentSessionRuntimeService').getInteractionState(session.id),
+    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit
   })
 
   return {
+    allowedMcpTools,
+    authorizeMcpCall: gate.consume,
     canUseTool,
     hooks,
-    disallowedTools: resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext),
+    disallowedTools:
+      agentConfig?.permission_mode === 'plan'
+        ? [...new Set([...disallowedTools, ...CLAUDE_FILE_WRITE_TOOLS])]
+        : disallowedTools,
     toolPolicySnapshot
   }
 }
@@ -652,67 +644,129 @@ export async function buildSystemPrompt(
   /** Final SDK visibility after declarative exposure, runtime gates, and dependency propagation. */
   disallowedTools: readonly string[] = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
   /** Materialized effective language; when omitted the preference is read live. */
-  effectiveLanguage?: string | null
-): Promise<ClaudeCodeSettings['systemPrompt']> {
-  const canReadAllKnowledgeBases = resolveAgentCapabilities(agent).allKnowledgeBases
-  const unavailableTools = new Set(disallowedTools)
-  const isLookupEnabled = (toolName: string) => !unavailableTools.has(toCherryBuiltinRuntimeName(toolName))
-  const citationsGuidance = buildCitationsGuidance({
-    web: isLookupEnabled(WEB_SEARCH_TOOL_NAME) || isLookupEnabled(WEB_FETCH_TOOL_NAME),
-    kb:
-      (canReadAllKnowledgeBases || knowledgeBaseIds.length > 0) &&
-      (isLookupEnabled(KB_SEARCH_TOOL_NAME) || isLookupEnabled(KB_READ_TOOL_NAME))
+  effectiveLanguage?: string | null,
+  /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
+  promptModelName?: string | null,
+  channelLinked = false,
+  skillRoots: readonly string[] = [],
+  sandboxed = false,
+  workspaceType?: AgentWorkspaceType,
+  builtin?: BuiltinMcpContext
+): Promise<{
+  systemPrompt: ClaudeCodeSettings['systemPrompt']
+  mcpInstructions: string
+  mcpInstructionsByServer: Record<string, string>
+}> {
+  const prompt = await buildClaudeAgentPrompt({
+    agent,
+    cwd,
+    workspaceType,
+    agentDataPath,
+    knowledgeBaseIds,
+    disallowedTools,
+    effectiveLanguage,
+    promptModelName,
+    channelLinked,
+    nativeMcpInstructions: true,
+    builtin,
+    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference)
   })
+
+  const skillGuidance = skillRoots.length
+    ? [
+        '## Managed Skill Directories',
+        'For the managed skills listed below, use the matching installed directory as the base for file operations and script commands, even if the Skill tool reports a different discovery directory.',
+        ...skillRoots.map((root) => `- ${JSON.stringify(root)}`)
+      ].join('\n')
+    : ''
+  const append = [prompt.append, skillGuidance, sandboxed ? SANDBOX_PROMPT_GUIDANCE : ''].filter(Boolean).join('\n\n')
+
+  // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
+  const { mcpInstructions, mcpInstructionsByServer } = prompt
+  if (prompt.base.kind === 'native') {
+    return {
+      mcpInstructions,
+      mcpInstructionsByServer,
+      systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false }
+    }
+  }
+  return {
+    mcpInstructions,
+    mcpInstructionsByServer,
+    systemPrompt: {
+      type: 'custom',
+      prompt: prompt.base.content ? `${prompt.base.content}\n\n${append}` : append,
+      snapshot: false
+    }
+  }
+}
+
+export function buildClaudeAgentPrompt({
+  agent,
+  cwd,
+  workspaceType,
+  agentDataPath,
+  knowledgeBaseIds = agent.knowledgeBaseIds ?? [],
+  disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
+  effectiveLanguage,
+  promptModelName,
+  channelLinked = false,
+  genUiEnabled = false,
+  builtin,
+  nativeMcpInstructions,
+  instructionsSlot
+}: {
+  agent: Pick<
+    AgentEntity,
+    'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
+  >
+  cwd: string
+  workspaceType?: AgentWorkspaceType
+  agentDataPath: string
+  knowledgeBaseIds?: readonly string[]
+  disallowedTools?: readonly string[]
+  effectiveLanguage?: string | null
+  promptModelName?: string | null
+  channelLinked?: boolean
+  /** The `chat.gen_ui.enabled` switch. */
+  genUiEnabled?: boolean
+  builtin?: BuiltinMcpContext
+  nativeMcpInstructions?: boolean
+  instructionsSlot?: string
+}) {
+  const { allowsTool } = builtin ?? resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
+  const genUiName = buildRawMcpToolName(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME)
   const customBaseContext = [
     '## Current Workspace',
     `Current working directory: ${JSON.stringify(cwd)}`,
     'Use it as the default base for file operations and shell commands; resolve unspecified or relative paths against it.'
   ].join('\n')
-  const prompt = await buildAgentRuntimePrompt({
+  return buildAgentPrompt({
     workspacePath: cwd,
+    workspaceType,
     agentDataPath,
     agent,
-    citationsGuidance,
+    channelLinked,
+    nativeMcpInstructions,
+    memoryAvailable: !isAgentMcpToolDisabled(
+      buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, 'memory'),
+      disallowedTools
+    ),
+    referenceTool(server, tool) {
+      const name = buildRawMcpToolName(server, tool)
+      return allowsTool(server, tool) && !isAgentMcpToolDisabled(name, disallowedTools) ? `\`${name}\`` : undefined
+    },
+    genUiTool:
+      allowsTool(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME) && !isAgentMcpToolDisabled(genUiName, disallowedTools)
+        ? `\`${genUiName}\``
+        : undefined,
+    includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
     customBaseContext,
-    effectiveLanguage
+    nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
+    instructionsSlot,
+    effectiveLanguage,
+    modelName: promptModelName
   })
-
-  // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
-  if (prompt.base.kind === 'native') {
-    return { type: 'preset', preset: 'claude_code', append: prompt.append, snapshot: false }
-  }
-  return {
-    type: 'custom',
-    prompt: prompt.base.content ? `${prompt.base.content}\n\n${prompt.append}` : prompt.append,
-    snapshot: false
-  }
-}
-
-/**
- * Auto-approve allowlist for injected built-in MCP servers, so the
- * cherry-tools/agent-memory/assistant tools pass without per-call approval.
- * The auto-approved cherry-tools and assistant tools are listed explicitly (not a wildcard) so the
- * sensitive tools (mutating kb_manage, local-data-reading diagnose) are excluded from the SDK
- * pre-approval and routed through per-call approval via canUseTool.
- */
-function isToolDisallowed(toolName: string, disallowedTools: readonly string[]): boolean {
-  if (disallowedTools.includes(toolName)) return true
-  if (!toolName.startsWith('mcp__')) return false
-
-  const serverSeparator = toolName.indexOf('__', 'mcp__'.length)
-  if (serverSeparator === -1) return false
-
-  const serverRule = toolName.slice(0, serverSeparator)
-  return disallowedTools.some((rule) => rule === 'mcp__*' || rule === serverRule || rule === `${serverRule}__*`)
-}
-
-export function adjustAllowedToolsForMcp(
-  mountedServers: ReadonlySet<string>,
-  disallowedTools: readonly string[]
-): string[] {
-  return listBuiltinToolPolicies({ approval: 'auto', mountedServers })
-    .map(toMcpRuntimeName)
-    .filter((toolName) => !isToolDisallowed(toolName, disallowedTools))
 }
 
 function getSettingSources(provider: Provider): Array<'user' | 'project' | 'local'> {

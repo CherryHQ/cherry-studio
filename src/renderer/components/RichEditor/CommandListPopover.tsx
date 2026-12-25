@@ -152,6 +152,7 @@ const CommandListPopover = ({
         <div
           key={item.id}
           data-index={index}
+          data-active={index === internalSelectedIndex || undefined}
           style={{
             padding: '10px 16px',
             cursor: 'pointer',

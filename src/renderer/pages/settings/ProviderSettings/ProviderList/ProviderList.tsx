@@ -13,13 +13,13 @@ import {
   matchKeywordsInProvider
 } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
-import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
+import { isProviderSettingsListVisibleProvider, orderProvidersByStatus } from '@renderer/utils/providerSettings'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
 import { canManageProvider } from '@shared/utils/provider'
 
 import { useOvmsSupport } from '../hooks/useOvmsSupport'
 import type { ProviderFilterMode } from './providerFilterMode'
-import { getGroupedPresetIds } from './providerGrouping'
 import ProviderListContent, { type ProviderListContentItemState } from './ProviderListContent'
 import ProviderListHeaderFilterMenu from './ProviderListHeaderFilterMenu'
 import ProviderListItemWithContextMenu from './ProviderListItemWithContextMenu'
@@ -30,6 +30,7 @@ import { type ProviderCreationContext, type SubmitProviderEditorParams, useProvi
 const ProviderEditorDrawer = lazy(() => import('./ProviderEditorDrawer'))
 
 export interface ProviderListProps {
+  hasInstalledLocalModels?: boolean
   selectedProviderId?: string
   filterModeHint?: ProviderFilterMode
   onSelectProvider: (providerId: string) => void
@@ -37,6 +38,7 @@ export interface ProviderListProps {
 }
 
 export default function ProviderList({
+  hasInstalledLocalModels = false,
   selectedProviderId,
   filterModeHint,
   onSelectProvider,
@@ -54,11 +56,6 @@ export default function ProviderList({
   const { models: allModels } = useModels(undefined, { fetchEnabled: Boolean(searchText.trim()) })
   const [dragging, setDragging] = useState(false)
   const [contextProviderId, setContextProviderId] = useState<string | null>(null)
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
-
-  const handleToggleGroup = useCallback((presetProviderId: string) => {
-    setExpandedGroups((prev) => ({ ...prev, [presetProviderId]: !prev[presetProviderId] }))
-  }, [])
 
   const handleProviderCreated = useCallback(
     (providerId: string, context: ProviderCreationContext) => {
@@ -123,14 +120,6 @@ export default function ProviderList({
     [setPersistedFilterMode]
   )
 
-  useEffect(() => {
-    if (!selectedProviderId) return
-    const selected = providers.find((p) => p.id === selectedProviderId)
-    const preset = selected?.presetProviderId
-    if (!preset) return
-    setExpandedGroups((prev) => (prev[preset] ? prev : { ...prev, [preset]: true }))
-  }, [providers, selectedProviderId])
-
   /**
    * Per-provider concatenated model-name/id haystack — folded into the
    * sidebar keyword search so a user can jump to a provider by typing a
@@ -150,8 +139,8 @@ export default function ProviderList({
 
   const filteredProviders = useMemo(() => {
     const keywords = searchText.toLowerCase().split(/\s+/).filter(Boolean)
-    return providers.filter((provider) => {
-      if (!isProviderSettingsListVisibleProvider(provider)) {
+    const matched = providers.filter((provider) => {
+      if (!isProviderSettingsListVisibleProvider(provider, hasInstalledLocalModels)) {
         return false
       }
       if (provider.id === 'ovms' && !isOvmsSupported) {
@@ -165,7 +154,8 @@ export default function ProviderList({
       }
       return matchKeywordsInProvider(keywords, provider, providerModelsIndex?.get(provider.id))
     })
-  }, [filterMode, isOvmsSupported, providers, providerModelsIndex, searchText])
+    return orderProvidersByStatus(matched)
+  }, [filterMode, hasInstalledLocalModels, isOvmsSupported, providers, providerModelsIndex, searchText])
 
   const providerCounts = useMemo(
     () =>
@@ -176,7 +166,6 @@ export default function ProviderList({
     [providers]
   )
 
-  const groupedPresetIds = useMemo(() => getGroupedPresetIds(filteredProviders), [filteredProviders])
   const presetSources = useMemo(
     () =>
       providers.filter(
@@ -296,7 +285,7 @@ export default function ProviderList({
         onEdit={() => openProviderEditorForEdit(provider)}
         onDelete={() => handleDeleteProvider(provider.id)}
         onDuplicate={
-          provider.presetProviderId && !groupedPresetIds.has(provider.presetProviderId)
+          provider.id !== LOCAL_LLM_PROVIDER_ID && provider.presetProviderId
             ? () => openProviderEditorFrom(provider)
             : undefined
         }
@@ -307,7 +296,6 @@ export default function ProviderList({
     )
   }
 
-  const handleAddAnother = openProviderEditorFrom
   const addProviderButton = (
     <button
       type="button"
@@ -339,11 +327,6 @@ export default function ProviderList({
       <ProviderListContent
         providers={providers}
         visibleProviders={filteredProviders}
-        selectedProviderId={selectedProviderId}
-        searchActive={Boolean(searchText)}
-        expandedGroups={expandedGroups}
-        onToggleGroup={handleToggleGroup}
-        onAddAnotherInGroup={handleAddAnother}
         scrollerRef={setScrollerRef}
         onDragStateChange={handleDragStateChange}
         onReorder={applyReorderedList}

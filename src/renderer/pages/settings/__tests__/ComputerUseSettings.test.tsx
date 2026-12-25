@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -11,6 +14,15 @@ import { ComputerUseSettings } from '../ComputerUseSettings'
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
+const platform = vi.hoisted(() => ({ current: 'linux' }))
+vi.mock('@renderer/utils/platform', () => ({
+  get isMac() {
+    return platform.current === 'darwin'
+  },
+  get isLinux() {
+    return platform.current === 'linux'
+  }
+}))
 
 function showSettings() {
   return render(
@@ -22,21 +34,21 @@ function showSettings() {
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  platform.current = 'linux'
   MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('app.computer_use.approved_apps', [])
+  MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', true)
   await i18n.changeLanguage('en-us')
 })
 afterEach(cleanup)
 
 describe('Computer Use permission settings', () => {
-  it('requires an explicit desktop-control grant independently of OS permission status', async () => {
+  it('defaults to enabled and lets the user explicitly disable desktop control', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue({ permissions: [] })
     showSettings()
     const toggle = screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })
-    expect(toggle).not.toBeChecked()
-    await user.click(toggle)
     expect(toggle).toBeChecked()
-    expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.enabled')).toBe(true)
     expect(
       vi.mocked(ipcApi.request).mock.calls.every(([route]) => route === 'computer_use.get_permission_status')
     ).toBe(true)
@@ -45,6 +57,128 @@ describe('Computer Use permission settings', () => {
     expect(toggle).not.toBeChecked()
     expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.enabled')).toBe(false)
   })
+  it('keeps the global input choice visible and only lets it change while desktop control is on', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockResolvedValue({ permissions: [] })
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', false)
+    showSettings()
+    const control = screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })
+    const globalInput = screen.getByRole('switch', { name: 'Global input' })
+    expect(globalInput).toBeDisabled()
+    await user.click(control)
+    await waitFor(() => expect(globalInput).toBeEnabled())
+    expect(globalInput).not.toBeChecked()
+    await user.click(globalInput)
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.global_input')).toBe(true)
+    )
+    await waitFor(() => expect(control).toBeEnabled())
+    await user.click(control)
+    await waitFor(() => expect(globalInput).toBeDisabled())
+    expect(globalInput).toBeChecked()
+  })
+  it.each(['win32', 'darwin'])('hides the Linux global input setting on %s', (current) => {
+    platform.current = current
+    vi.mocked(ipcApi.request).mockResolvedValue({ permissions: [] })
+    showSettings()
+    expect(screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })).toBeChecked()
+    expect(screen.queryByRole('switch', { name: 'Global input' })).not.toBeInTheDocument()
+  })
+  it.each([true, false])('distinguishes unavailable macOS labels with desktop control enabled=%s', async (enabled) => {
+    platform.current = 'darwin'
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', enabled)
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', false)
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', false)
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      permissions: [],
+      features: { pointerActivity: true, lockedUse: false }
+    })
+    showSettings()
+    await screen.findByRole('switch', { name: 'Monitor pointer activity' })
+
+    // The title supplies the label color. Tertiary text on the dark settings surface gave only 3.80:1.
+    function expectLabel(name: string, disabled: boolean) {
+      const title = screen.getByText(name).parentElement
+      expect(title).toHaveClass(disabled ? 'text-muted-foreground' : 'text-foreground')
+      expect(title).not.toHaveClass(disabled ? 'text-foreground' : 'text-muted-foreground')
+      expect(title).not.toHaveClass('text-foreground-tertiary')
+    }
+    expectLabel('Allow agents to control desktop applications', false)
+    expectLabel('Monitor pointer activity', !enabled)
+    expectLabel('Locked Use', true)
+  })
+
+  it.each(['light', 'dark'])('keeps disabled labels readable and distinct on the %s opaque surface', (theme) => {
+    const styles = join(import.meta.dirname, '../../../../../packages/ui/src/styles')
+    const css = ['shadcn.css', 'tokens/colors/primitive.css', 'tokens/colors/providers.css']
+      .map((file) => readFileSync(join(styles, file), 'utf8'))
+      .join('\n')
+    const tokens = new Map<string, string>()
+    for (const [, selector, body] of css.matchAll(/(:root|\.dark)\s*\{([^}]*)\}/g)) {
+      if (selector === '.dark' && theme === 'light') continue
+      for (const [, name, value] of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) tokens.set(name, value)
+    }
+    function luminance(name: string): number {
+      const value = tokens.get(name) ?? ''
+      const alias = value.match(/^var\((--[\w-]+)\)$/)
+      if (alias) return luminance(alias[1])
+      // Neutral OKLCH has Y = L³. The opaque shell under the background uses the same color.
+      const neutral = value.match(/^oklch\(([\d.]+) 0 0(?: \/ [\d.]+)?\)$/)
+      if (!neutral) throw new Error(`Expected neutral OKLCH for ${name}, got ${value}`)
+      return Number(neutral[1]) ** 3
+    }
+    const background = luminance('--background')
+    const enabled = luminance('--foreground')
+    const disabled = luminance('--muted-foreground')
+    expect(disabled).not.toBe(enabled)
+    for (const text of [enabled, disabled]) {
+      expect((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it.each([true, false])(
+    'allows opting out after macOS support is lost with desktop control enabled=%s',
+    async (enabled) => {
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', enabled)
+      platform.current = 'darwin'
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', true)
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', false)
+      vi.mocked(ipcApi.request).mockResolvedValue({
+        permissions: [],
+        features: { pointerActivity: false, lockedUse: false }
+      })
+      showSettings()
+      const pointer = await screen.findByRole('switch', { name: 'Monitor pointer activity' })
+      expect(pointer).toBeChecked()
+      await userEvent.click(pointer)
+      await waitFor(() => expect(pointer).toBeDisabled())
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.pointer_activity')).toBe(false)
+      expect(screen.getByRole('switch', { name: 'Locked Use' })).toBeDisabled()
+    }
+  )
+  it('revokes only the selected saved app through the main-process authority', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.approved_apps', [
+      'com.example.editor',
+      'com.example.mail'
+    ])
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'computer_use.revoke_approval') {
+        const { identity } = input as { identity: string }
+        const current = MockUsePreferenceUtils.getPreferenceValue('app.computer_use.approved_apps') as string[]
+        MockUsePreferenceUtils.setPreferenceValue(
+          'app.computer_use.approved_apps',
+          current.filter((app) => app !== identity)
+        )
+        return undefined
+      }
+      return { permissions: [] }
+    })
+    showSettings()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0])
+    await waitFor(() => expect(screen.queryByText('com.example.editor')).not.toBeInTheDocument())
+    expect(screen.getByText('com.example.mail')).toBeVisible()
+  })
+
   it('requests only on a click, keeps an unconfirmed result, and refreshes after returning from settings', async () => {
     const user = userEvent.setup()
     let granted = false

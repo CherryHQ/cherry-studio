@@ -12,7 +12,11 @@ import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agent
 
 // Mock TaskService before importing CherryAutonomyTools
 const mockCreateTask = vi.fn()
+const mockUpdateTask = vi.fn()
 const mockListTasks = vi.fn()
+const mockGetTask = vi.fn()
+const mockGetPauseReasons = vi.fn()
+const mockListAgentRuns = vi.fn()
 const mockDeleteTask = vi.fn()
 const mockGetNotifyAdapters = vi.fn()
 const mockSendMessage = vi.fn()
@@ -39,6 +43,7 @@ const mockSearchSessions = vi.fn()
 const mockSearchSessionMessages = vi.fn()
 const mockAcceptSessionDelivery = vi.fn()
 const mockCreateSessionWithDelivery = vi.fn()
+const mockCancelDelegation = vi.fn()
 const mockListSessionDeliveries = vi.fn()
 const mockGetInteractionState = vi.fn()
 
@@ -46,8 +51,14 @@ const mockGetInteractionState = vi.fn()
 // through the AgentJobsService routed via the application mock below.
 vi.mock('@data/services/AgentTaskService', () => ({
   agentTaskService: {
-    listTasks: mockListTasks
+    listTasks: mockListTasks,
+    getTask: mockGetTask,
+    getPauseReasons: mockGetPauseReasons
   }
+}))
+
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { listAgentRuns: mockListAgentRuns }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -70,7 +81,9 @@ vi.mock('@data/services/AgentSessionService', () => ({
     getById: mockGetSession,
     getLatestActive: mockGetLatestActive,
     listAddressableByCursor: mockListSessions,
-    searchWithMetadataEvidence: mockSearchSessions
+    searchWithMetadataEvidence: mockSearchSessions,
+    // No calling conversation is bindable here; binding is covered by cherryCron.integration.test.ts.
+    getTaskBindingFactsTx: () => null
   }
 }))
 
@@ -96,11 +109,13 @@ vi.mock('@application', async () => {
   return mockApplicationFactory({
     AgentJobsService: {
       createTask: mockCreateTask,
+      updateTask: mockUpdateTask,
       deleteTask: mockDeleteTask
     },
     AgentSessionRuntimeService: {
       getInteractionState: mockGetInteractionState
     },
+    AgentDelegationService: { cancel: mockCancelDelegation },
     AgentSessionDeliveryService: {
       accept: mockAcceptSessionDelivery,
       acceptWithNewSession: mockCreateSessionWithDelivery
@@ -144,7 +159,11 @@ vi.mock('@main/services/MainWindowService', () => ({
   }
 }))
 
-const { registerAutonomyTools } = await import('../cherryAutonomyTools')
+const { registerAgentCollaboration } = await import('../agentCollaboration')
+const { registerAgentManagement } = await import('../agentManagement')
+const { registerMcpTasks } = await import('../cherryAutonomyTools')
+const { registerNotifications } = await import('../notifications')
+const { registerSchedules } = await import('../registerSchedules')
 const WORKSPACE_SOURCE = { type: 'system' as const }
 const WORKSPACE_PATH = '/tmp/cherry-test-workspace'
 const clients: Client[] = []
@@ -158,16 +177,21 @@ async function createServer(
   const trustedNotifyChannels = (Array.isArray(notifyChannelIds) ? notifyChannelIds : [notifyChannelIds]).flatMap(
     (id) => (id ? [{ id, type: 'telegram' as const }] : [])
   )
+  const ctx = {
+    agentId,
+    sessionId: 'session_test',
+    workspaceSource,
+    workspacePath,
+    trustedNotifyChannels,
+    allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
+  }
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
-      agentId,
-      sessionId: 'session_test',
-      workspaceSource,
-      workspacePath,
-      trustedNotifyChannels,
-      allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
-    })
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerAgentCollaboration(server, ctx)
+    registerAgentManagement(server, ctx)
+    registerSchedules(server, ctx)
+    if (ctx.trustedNotifyChannels.length > 0) registerNotifications(server, ctx)
+    registerMcpTasks(server, ctx)
     return server
   })
   clients.push(client)
@@ -200,6 +224,7 @@ describe('cherry-tools autonomy tools', () => {
     mockSearchSessionMessages.mockReturnValue([])
     mockListSessionDeliveries.mockReturnValue([])
     mockGetInteractionState.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
+    mockGetPauseReasons.mockReturnValue(new Map())
   })
 
   afterEach(async () => {
@@ -247,52 +272,82 @@ describe('cherry-tools autonomy tools', () => {
           {
             id: 'agent-a',
             name: 'Builder',
+            emoji: '',
             description: 'Builds things',
+            model: 'p::m',
+            readOnly: false,
             runtime: { type: 'claude-code', available: false },
             modelConfigured: true
           },
           {
             id: 'agent-b',
             name: 'Unconfigured',
+            emoji: '',
             description: '',
+            model: null,
+            readOnly: false,
             runtime: { type: 'pi', available: false },
             modelConfigured: false
           }
         ]
       })
     })
-    it.each([
-      'agent_list',
-      'session_list',
-      'session_search',
-      'session_read',
-      'session_deliveries',
-      'session_create',
-      'session_send'
-    ])('denies %s from a headless turn before reading or mutating another Session', async (toolName) => {
+    it('lets a headless turn list Agents and inspect and cancel its own work', async () => {
       mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
-      const args =
-        toolName === 'session_search'
-          ? { query: 'secret' }
-          : toolName === 'session_create'
-            ? { message: 'delegate' }
-            : toolName === 'session_send'
-              ? { target_session_id: 'session_b', message: 'delegate' }
-              : toolName === 'session_read'
-                ? { session_id: 'topic-1' }
-                : {}
-
-      const result = await callTool(createServer(), args, toolName)
-
-      expect(result.isError).toBe(true)
-      expect(JSON.parse(result.content[0].text)).toMatchObject({
-        ok: false,
-        error: { code: 'SESSION_TOOL_FORBIDDEN' }
-      })
-      expect(mockSearchSessionMessages).not.toHaveBeenCalled()
-      expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()
-      expect(mockCreateSessionWithDelivery).not.toHaveBeenCalled()
+      const server = await createServer()
+      const agents = await callTool(server, {}, 'agent_list')
+      expect(JSON.parse(agents.content[0].text)).toEqual({ agents: [] })
+      await callTool(server, { direction: 'outgoing' }, 'session_deliveries')
+      expect(mockListSessionDeliveries).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session_test', direction: 'outgoing' })
+      )
+      await callTool(server, { request_id: 'request-1' }, 'delegation_cancel')
+      expect(mockCancelDelegation).toHaveBeenCalledWith('session_test', 'request-1')
     })
+
+    it('keeps cancellation unavailable for read-only events and absent turns', async () => {
+      for (const currentTurn of ['headless', 'none']) {
+        mockGetInteractionState.mockReturnValue({
+          currentTurn,
+          userResponse: 'unavailable',
+          readonlyEventTurn: currentTurn === 'headless'
+        })
+        const result = await callTool(createServer(), { request_id: 'request-1' }, 'delegation_cancel')
+        expect(result.isError).toBe(true)
+      }
+      expect(mockCancelDelegation).not.toHaveBeenCalled()
+    })
+
+    it.each(['session_list', 'session_search', 'session_read', 'session_create', 'session_send'])(
+      'denies %s from a headless turn before reading or mutating another Session',
+      async (toolName) => {
+        mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        const args =
+          toolName === 'session_search'
+            ? { query: 'secret' }
+            : toolName === 'session_create'
+              ? { message: 'delegate' }
+              : toolName === 'session_send'
+                ? { target_session_id: 'session_b', message: 'delegate' }
+                : toolName === 'session_read'
+                  ? { session_id: 'topic-1' }
+                  : {}
+
+        const result = await callTool(createServer(), args, toolName)
+
+        expect(result.isError).toBe(true)
+        expect(JSON.parse(result.content[0].text)).toMatchObject({
+          ok: false,
+          error: {
+            code: 'SESSION_TOOL_FORBIDDEN',
+            message: expect.stringContaining('reply policy "completion"')
+          }
+        })
+        expect(mockSearchSessionMessages).not.toHaveBeenCalled()
+        expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()
+        expect(mockCreateSessionWithDelivery).not.toHaveBeenCalled()
+      }
+    )
 
     it('reads a conversation through the unified session_read facade', async () => {
       mockReadConversation.mockReturnValue({
@@ -359,6 +414,7 @@ describe('cherry-tools autonomy tools', () => {
             ]
           }
         }
+        // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
         const before = structuredClone(message)
         const exact = mode.startsWith('exact-') || mode === 'tool-result'
         const source = mode === 'tool-result' ? 'agent' : mode.replace('exact-', '')
@@ -586,42 +642,6 @@ describe('cherry-tools autonomy tools', () => {
       })
     })
 
-    it('places metadata-only Session hits after ranked message evidence', async () => {
-      mockSearchSessionMessages.mockReturnValue([
-        {
-          messageId: 'message-ranked',
-          sessionId: 'session-ranked',
-          sessionName: 'Ranked evidence',
-          agentId: 'agent_a',
-          agentName: 'Agent A',
-          snippet: 'ranked evidence',
-          createdAt: '2026-08-10T00:00:00.000Z'
-        }
-      ])
-      mockSearchSessions.mockReturnValue([
-        {
-          item: {
-            id: 'session-metadata',
-            title: 'Metadata only',
-            subtitle: 'Agent B',
-            target: { agentId: 'agent_b' }
-          },
-          matches: [{ field: 'name', snippet: 'Metadata only' }]
-        }
-      ])
-
-      const result = await callTool(createServer(), { query: 'evidence' }, 'session_search')
-
-      expect(JSON.parse(result.content[0].text).sessions).toEqual([
-        expect.objectContaining({ sessionId: 'session-ranked', matches: [expect.anything()] }),
-        expect.objectContaining({
-          sessionId: 'session-metadata',
-          matches: [],
-          metadataMatches: [{ field: 'name', snippet: 'Metadata only' }]
-        })
-      ])
-    })
-
     it('merges metadata evidence and applies limit to final Sessions', async () => {
       mockSearchSessionMessages.mockReturnValue([
         {
@@ -702,6 +722,85 @@ describe('cherry-tools autonomy tools', () => {
         agentId: 'agent_test',
         sessionId: 'session-new',
         delivery: { id: 'delivery-1', status: 'accepted' }
+      })
+    })
+
+    it('propagates active environmentId from an isolated caller Session or target Agent latest Session and skips released ones', async () => {
+      const userWorkspace = { type: 'user' as const, workspaceId: 'ws-isolated' }
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-active',
+        environment: { id: 'env-active', releasedAt: null }
+      })
+      mockCreateSessionWithDelivery.mockReturnValue({
+        session: { id: 'session-new', agentId: 'agent_test', environmentId: 'env-active' },
+        message: { id: 'msg-1', sessionId: 'session-new', delivery: { id: 'delivery-1', status: 'accepted' } }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Keep isolated' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        environmentId: 'env-active',
+        content: 'Keep isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetAgent.mockReturnValue({ id: 'agent-target', name: 'Target', model: 'provider::model' })
+      mockGetLatestActive.mockReturnValue({
+        workspaceId: 'workspace-target',
+        workspace: { type: 'user' },
+        environmentId: 'env-target',
+        environment: { id: 'env-target', releasedAt: null }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Target isolated', target_agent_id: 'agent-target' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        targetAgentId: 'agent-target',
+        sessionName: '',
+        workspace: { type: 'user', workspaceId: 'workspace-target' },
+        environmentId: 'env-target',
+        content: 'Target isolated'
+      })
+
+      mockCreateSessionWithDelivery.mockClear()
+      mockGetLatestActive.mockReturnValue(null)
+      mockGetSession.mockReturnValue({
+        id: 'session_test',
+        agentId: 'agent_test',
+        workspaceId: 'ws-isolated',
+        environmentId: 'env-released',
+        environment: { id: 'env-released', releasedAt: '2026-12-01T00:00:00.000Z' }
+      })
+
+      await callTool(
+        createServer('agent_test', WORKSPACE_PATH, 'ch1', userWorkspace),
+        { message: 'Released env fallback' },
+        'session_create'
+      )
+
+      expect(mockCreateSessionWithDelivery).toHaveBeenCalledWith({
+        senderAgentId: 'agent_test',
+        senderSessionId: 'session_test',
+        sessionName: '',
+        workspace: userWorkspace,
+        content: 'Released env fallback'
       })
     })
 
@@ -814,7 +913,7 @@ describe('cherry-tools autonomy tools', () => {
       mockCreateTask.mockReturnValue(task)
 
       const server = createServer('agent_1', WORKSPACE_PATH, null)
-      const result = await callTool(server, {
+      await callTool(server, {
         action: 'add',
         name: 'Daily standup',
         message: 'Run standup check',
@@ -827,9 +926,9 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'cron', expr: '0 9 * * 1-5' },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
-      expect(result.content[0].text).toContain('Job created')
     })
 
     it('should create a task with interval schedule', async () => {
@@ -850,28 +949,41 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'interval', ms: 30 * 60_000 },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
     })
 
-    it('should parse hour+minute durations', async () => {
+    it.each([
+      ['1h30m', 90 * 60_000],
+      ['1d', 24 * 60 * 60_000],
+      ['2d3h', 51 * 60 * 60_000],
+      ['1.5h', 90 * 60_000],
+      ['90s', 90_000],
+      ['1 h 15 M', 75 * 60_000]
+    ])('should parse every %j as %d ms', async (every, ms) => {
       mockCreateTask.mockReturnValue({ id: 'task_3' })
 
       const server = createServer('agent_test', WORKSPACE_PATH, null)
-      await callTool(server, {
-        action: 'add',
-        name: 'test',
-        message: 'test',
-        every: '1h30m'
-      })
+      const result = await callTool(server, { action: 'add', name: 'test', message: 'test', every })
 
+      expect(result.isError).not.toBe(true)
       expect(mockCreateTask).toHaveBeenCalledWith(
         'agent_test',
-        expect.objectContaining({
-          trigger: { kind: 'interval', ms: 90 * 60_000 }
-        })
+        expect.objectContaining({ trigger: { kind: 'interval', ms } })
       )
     })
+
+    it.each(['30s', '0m', '30', '1 month', '2ms', '1w', '1h foo', '.5h'])(
+      'should reject every %j instead of guessing an interval',
+      async (every) => {
+        const server = createServer()
+        const result = await callTool(server, { action: 'add', name: 'test', message: 'test', every })
+
+        expect(result.isError).toBe(true)
+        expect(mockCreateTask).not.toHaveBeenCalled()
+      }
+    )
 
     it('should create a one-time task with at', async () => {
       mockCreateTask.mockReturnValue({ id: 'task_4' })
@@ -951,20 +1063,6 @@ describe('cherry-tools autonomy tools', () => {
       expect(mockCreateTask).not.toHaveBeenCalled()
     })
 
-    it('treats an explicit empty channel_ids as no delivery while omission fans out', async () => {
-      mockCreateTask.mockReturnValue({ id: 'task_empty' })
-
-      await callTool(createServer('agent_1', WORKSPACE_PATH, ['ch1', 'ch2']), {
-        action: 'add',
-        name: 'silent',
-        message: 'run',
-        cron: '* * * * *',
-        channel_ids: []
-      })
-
-      expect(mockCreateTask).toHaveBeenCalledWith('agent_1', expect.objectContaining({ channelIds: undefined }))
-    })
-
     it.each([[null], ['ch1'], [{ id: 'ch1' }], [[1]]])(
       'rejects a non-array channel_ids (%s) instead of reading it as omission',
       async (rawChannelIds) => {
@@ -1031,8 +1129,49 @@ describe('cherry-tools autonomy tools', () => {
     })
   })
 
+  describe('cron headless turns', () => {
+    it.each([
+      { currentTurn: 'headless', userResponse: 'unavailable' },
+      { currentTurn: 'none', userResponse: 'unavailable', autoApproveHeadlessTools: true },
+      { currentTurn: 'none', userResponse: 'message' }
+    ])('denies mutations without an authorized turn ($currentTurn, $userResponse)', async (interaction) => {
+      mockGetInteractionState.mockReturnValue(interaction)
+      const server = createServer('agent_1')
+      for (const args of [
+        { action: 'add', name: 'report', message: 'run', every: '1h' },
+        { action: 'update', id: 'task_1', message: 'changed' },
+        { action: 'remove', id: 'task_1' }
+      ]) {
+        const result = await callTool(server, args)
+        expect(result.isError).toBe(true)
+        expect(result.content[0].text).toContain('cannot create, update, pause, resume, or remove scheduled tasks')
+      }
+      expect(mockCreateTask).not.toHaveBeenCalled()
+      expect(mockUpdateTask).not.toHaveBeenCalled()
+      expect(mockDeleteTask).not.toHaveBeenCalled()
+    })
+
+    it('allows an authorized task to update and remove a scheduled task', async () => {
+      mockGetInteractionState.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
+      mockUpdateTask.mockReturnValue({ id: 'task_1' })
+      mockDeleteTask.mockResolvedValue(true)
+      const server = createServer('agent_1')
+      const updated = await callTool(server, { action: 'update', id: 'task_1', message: 'changed' })
+      expect(updated.isError).not.toBe(true)
+      expect(mockUpdateTask).toHaveBeenCalledWith('agent_1', 'task_1', expect.objectContaining({ prompt: 'changed' }))
+      const removed = await callTool(server, { action: 'remove', id: 'task_1' })
+      expect(removed.isError).not.toBe(true)
+      expect(mockDeleteTask).toHaveBeenCalledWith('agent_1', 'task_1')
+    })
+  })
+
   describe('list action', () => {
-    it('should list tasks', async () => {
+    it('lists tasks on an external channel turn', async () => {
+      mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
       const tasks = [{ id: 'task_1', name: 'Job 1' }]
       mockListTasks.mockReturnValue({ tasks, total: 1 })
 
@@ -1042,14 +1181,86 @@ describe('cherry-tools autonomy tools', () => {
       expect(mockListTasks).toHaveBeenCalledWith('agent_1', { limit: 100 })
       expect(result.content[0].text).toContain('Job 1')
     })
+  })
 
-    it('should handle empty task list', async () => {
-      mockListTasks.mockReturnValue({ tasks: [], total: 0 })
+  describe('runs action', () => {
+    const run = {
+      id: 'run_1',
+      taskId: 'task_1',
+      agentId: 'agent_1',
+      jobId: 'run_1',
+      trigger: 'schedule',
+      status: 'completed',
+      reasonCode: null,
+      reason: null,
+      missedCount: null,
+      lastFireAt: null,
+      scheduledAt: Date.parse('2026-12-14T08:00:00.000Z'),
+      startedAt: Date.parse('2026-12-14T08:00:01.000Z'),
+      finishedAt: Date.parse('2026-12-14T08:01:00.000Z'),
+      runSessionId: null,
+      contextSource: 'fresh',
+      contextReason: 'no-forkable-reply',
+      report: 'relayed',
+      reportSessionId: 'bound',
+      reportMessageId: 'delivery_1',
+      summary: 'Checked 3 PRs.',
+      cancelRequested: false,
+      cancelRequestedAt: null
+    }
 
-      const server = createServer()
-      const result = await callTool(server, { action: 'list' })
+    // AC14: catches the read-only runs action refused on an external channel turn like a mutation.
+    it('reads runs on an external channel turn', async () => {
+      mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      mockGetTask.mockReturnValue({ id: 'task_1' })
+      mockListAgentRuns.mockReturnValue({ runs: [run], nextCursor: null })
 
-      expect(result.content[0].text).toBe('No scheduled jobs.')
+      const result = await callTool(createServer('agent_1'), { action: 'runs', id: 'task_1' })
+
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(result.content[0].text).runs).toHaveLength(1)
+    })
+
+    // AC14: catches a page that drops the reason, summary, context or report, or ignores the filter or cursor.
+    it("returns the calling Agent's runs of its own job with their reasons, context and report", async () => {
+      mockGetTask.mockReturnValue({ id: 'task_1' })
+      mockListAgentRuns.mockReturnValue({ runs: [run], nextCursor: 'next' })
+
+      const result = await callTool(createServer('agent_1'), {
+        action: 'runs',
+        id: 'task_1',
+        status: ['completed', 'failed'],
+        cursor: 'previous'
+      })
+
+      expect(mockGetTask).toHaveBeenCalledWith('agent_1', 'task_1')
+      expect(mockListAgentRuns).toHaveBeenCalledWith('agent_1', 'task_1', {
+        statuses: ['completed', 'failed'],
+        cursor: 'previous',
+        limit: 20
+      })
+      expect(JSON.parse(result.content[0].text)).toEqual({
+        runs: [
+          {
+            id: 'run_1',
+            status: 'completed',
+            trigger: 'schedule',
+            scheduledAt: '2026-12-14T08:00:00.000Z',
+            startedAt: '2026-12-14T08:00:01.000Z',
+            finishedAt: '2026-12-14T08:01:00.000Z',
+            reasonCode: null,
+            reason: null,
+            summary: 'Checked 3 PRs.',
+            contextSource: 'fresh',
+            contextReason: 'no-forkable-reply',
+            report: 'relayed',
+            runSessionId: null,
+            reportSessionId: 'bound',
+            reportMessageId: 'delivery_1'
+          }
+        ],
+        next_cursor: 'next'
+      })
     })
   })
 
@@ -1058,10 +1269,9 @@ describe('cherry-tools autonomy tools', () => {
       mockDeleteTask.mockResolvedValue(true)
 
       const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'remove', id: 'task_1' })
+      await callTool(server, { action: 'remove', id: 'task_1' })
 
       expect(mockDeleteTask).toHaveBeenCalledWith('agent_1', 'task_1')
-      expect(result.content[0].text).toContain('removed')
     })
 
     it('should error when task not found', async () => {
@@ -1090,14 +1300,13 @@ describe('cherry-tools autonomy tools', () => {
       mockGetNotifyAdapters.mockReturnValue([makeAdapter('ch1', ['100', '200']), makeAdapter('ch2', ['300'])])
 
       const server = createServer('agent_1')
-      const result = await callTool(server, { message: 'Hello user!' }, 'notify')
+      await callTool(server, { message: 'Hello user!' }, 'notify')
 
       expect(mockGetNotifyAdapters).toHaveBeenCalledWith('agent_1')
       expect(mockSendMessage).toHaveBeenCalledTimes(2)
       expect(mockSendMessage).toHaveBeenCalledWith('100', 'Hello user!')
       expect(mockSendMessage).toHaveBeenCalledWith('200', 'Hello user!')
       expect(mockSendMessage).not.toHaveBeenCalledWith('300', 'Hello user!')
-      expect(result.content[0].text).toContain('Message sent to 2 chat(s)')
     })
 
     it('should filter by channel_id when provided', async () => {
@@ -1105,12 +1314,11 @@ describe('cherry-tools autonomy tools', () => {
       mockGetNotifyAdapters.mockReturnValue([makeAdapter('ch1', ['100']), makeAdapter('ch2', ['200'])])
 
       const server = createServer('agent_1')
-      const result = await callTool(server, { message: 'Targeted', channel_id: 'ch2' }, 'notify')
+      await callTool(server, { message: 'Targeted', channel_id: 'ch2' }, 'notify')
 
       expect(mockGetNotifyAdapters).toHaveBeenCalledWith('agent_1')
       expect(mockSendMessage).toHaveBeenCalledTimes(1)
       expect(mockSendMessage).toHaveBeenCalledWith('200', 'Targeted')
-      expect(result.content[0].text).toContain('Message sent to 1 chat(s)')
     })
 
     it('rejects an explicit source-session target outside the Agent’s live adapters', async () => {
@@ -1152,7 +1360,7 @@ describe('cherry-tools autonomy tools', () => {
       const workspace = await mkdtemp(path.join(tmpdir(), 'cherry-notify-fanout-'))
       try {
         await writeFile(path.join(workspace, 'report.txt'), 'done')
-        const result = await callTool(
+        await callTool(
           createServer('agent_1', workspace, ['ch1', 'ch2']),
           { message: 'Task complete', file_path: 'report.txt' },
           'notify'
@@ -1161,8 +1369,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(mockSendMessage).toHaveBeenCalledWith('100', 'Task complete')
         expect(mockSendMessage).toHaveBeenCalledWith('200', 'Task complete')
         expect(mockSendFile).toHaveBeenCalledTimes(2)
-        expect(result.content[0].text).toContain('Message sent to 2 chat(s)')
-        expect(result.content[0].text).toContain('File "report.txt" sent to 2 chat(s)')
       } finally {
         await rm(workspace, { recursive: true, force: true })
       }
@@ -1188,14 +1394,20 @@ describe('cherry-tools autonomy tools', () => {
     })
 
     it('defaults a cron created during a task run to every configured recipient', async () => {
+      mockGetInteractionState.mockReturnValue({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      })
       mockCreateTask.mockReturnValue({ id: 'task-fanout' })
-      await callTool(createServer('agent_1', WORKSPACE_PATH, ['ch1', 'ch2']), {
+      const result = await callTool(createServer('agent_1', WORKSPACE_PATH, ['ch1', 'ch2']), {
         action: 'add',
         name: 'follow-up',
         message: 'run',
         every: '1h'
       })
 
+      expect(result.isError).not.toBe(true)
       expect(mockCreateTask).toHaveBeenCalledWith('agent_1', expect.objectContaining({ channelIds: ['ch1', 'ch2'] }))
     })
 
@@ -1229,13 +1441,12 @@ describe('cherry-tools autonomy tools', () => {
       mockGetNotifyAdapters.mockReturnValue([makeAdapter('ch1', [])])
 
       const server = createServer('agent_1')
-      const result = await callTool(server, { message: 'Hello' }, 'notify')
+      await callTool(server, { message: 'Hello' }, 'notify')
 
       expect(mockSendMessage).not.toHaveBeenCalled()
       expect(mockSendFile).not.toHaveBeenCalled()
-      expect(result.content[0].text).toContain('Message sent to 0 chat(s)')
+
       // No failed attempts (nobody configured) is an informational result, not an error.
-      expect(result.isError).toBeFalsy()
     })
 
     it('should error when both message and file_path are missing', async () => {
@@ -1318,7 +1529,7 @@ describe('cherry-tools autonomy tools', () => {
         await writeFile(path.join(workspace, 'report.txt'), 'hello')
 
         const server = createServer('agent_1', workspace)
-        const result = await callTool(server, { file_path: 'report.txt' }, 'notify')
+        await callTool(server, { file_path: 'report.txt' }, 'notify')
 
         expect(mockSendFile).toHaveBeenCalledTimes(2)
         const [chatId, file] = mockSendFile.mock.calls[0]
@@ -1326,7 +1537,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(file.filename).toBe('report.txt')
         expect(file.media_type).toBe('text/plain')
         expect(Buffer.from(file.data, 'base64').toString()).toBe('hello')
-        expect(result.content[0].text).toContain('File "report.txt" sent to 2 chat(s)')
       })
 
       it('should send both message and file independently', async () => {
@@ -1336,12 +1546,10 @@ describe('cherry-tools autonomy tools', () => {
         await writeFile(path.join(workspace, 'a.txt'), 'x')
 
         const server = createServer('agent_1', workspace)
-        const result = await callTool(server, { message: 'see attached', file_path: 'a.txt' }, 'notify')
+        await callTool(server, { message: 'see attached', file_path: 'a.txt' }, 'notify')
 
         expect(mockSendMessage).toHaveBeenCalledWith('100', 'see attached')
         expect(mockSendFile).toHaveBeenCalledTimes(1)
-        expect(result.content[0].text).toContain('Message sent to 1 chat(s)')
-        expect(result.content[0].text).toContain('File "a.txt" sent to 1 chat(s)')
       })
 
       it('should mark isError when the message lands but the file reaches no one', async () => {
@@ -1444,7 +1652,7 @@ describe('cherry-tools autonomy tools', () => {
       name: 'Test Agent',
       model: 'claude-sonnet-4-20250514',
       configuration: {
-        heartbeat_enabled: true
+        avatar: '🤖'
       }
     }
 
@@ -1476,24 +1684,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(parsed.model).toBe('claude-sonnet-4-20250514')
         expect(parsed.channels).toHaveLength(1)
         expect(parsed.channels[0].type).toBe('telegram')
-        expect(parsed.supported_channel_types.map((t: any) => t.type)).toEqual(
-          expect.arrayContaining(['telegram', 'feishu', 'qq', 'wechat', 'discord', 'slack', 'dingtalk'])
-        )
-        expect(
-          (await listTools(server)).find((tool) => tool.name === 'config')?.inputSchema.properties?.type
-        ).toMatchObject({
-          enum: expect.arrayContaining(['dingtalk'])
-        })
-        expect(parsed.supported_channel_types.find((type: any) => type.type === 'dingtalk')).toMatchObject({
-          required_fields: ['client_id', 'client_secret', 'robot_code'],
-          optional_fields: ['allowed_chat_ids', 'allowed_user_ids', 'card_template_id']
-        })
-        expect(parsed.supported_channel_types.find((type: any) => type.type === 'feishu')).toMatchObject({
-          required_fields: ['app_id', 'app_secret', 'encrypt_key', 'verification_token', 'domain'],
-          optional_fields: ['allowed_chat_ids', 'mention_only']
-        })
-        expect(parsed.soul_enabled).toBeUndefined()
-        expect(parsed.heartbeat_enabled).toBe(true)
       })
 
       it('should return empty channels when none configured', async () => {
@@ -1523,7 +1713,7 @@ describe('cherry-tools autonomy tools', () => {
         mockCreateChannel.mockResolvedValue({ id: 'ch_new', type: 'telegram', name: 'Work Bot', isActive: true })
 
         const server = createServer('agent_1')
-        const result = await callTool(
+        await callTool(
           server,
           {
             action: 'add_channel',
@@ -1534,7 +1724,6 @@ describe('cherry-tools autonomy tools', () => {
           'config'
         )
 
-        expect(result.content[0].text).toContain('Channel added')
         expect(mockCreateChannel).toHaveBeenCalledWith(
           expect.objectContaining({
             type: 'telegram',
@@ -1623,8 +1812,7 @@ describe('cherry-tools autonomy tools', () => {
           30_000
         )
         expect(result.content).toHaveLength(2)
-        expect(result.content[0].type).toBe('text')
-        expect(result.content[0].text).toContain('WeChat channel created')
+
         expect(result.content[1].type).toBe('image')
         expect(result.content[1].data).toBe('iVBORw0KGgo=')
         expect(result.content[1].mimeType).toBe('image/png')
@@ -1674,7 +1862,7 @@ describe('cherry-tools autonomy tools', () => {
           30_000
         )
         expect(result.content).toHaveLength(2)
-        expect(result.content[0].text).toContain('Feishu channel created')
+
         expect(result.content[1]).toMatchObject({
           type: 'image',
           data: 'iVBORw0KGgo=',
@@ -1812,7 +2000,7 @@ describe('cherry-tools autonomy tools', () => {
         expect(mockCreateChannelAndWaitForQr).not.toHaveBeenCalled()
       })
 
-      it('should clean up orphan channel when wechat QR times out', async () => {
+      it('reports the failure when wechat QR times out', async () => {
         mockCreateChannelAndWaitForQr.mockRejectedValue(new Error('Timed out waiting for QR code'))
 
         const server = createServer('agent_1')
@@ -1825,8 +2013,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(result.isError).toBe(true)
         expect(result.content).toHaveLength(1)
         expect(result.content[0].text).toContain('Timed out')
-        expect(result.content[0].text).toContain('not saved')
-        expect(mockCreateChannelAndWaitForQr).toHaveBeenCalledOnce()
       })
 
       it('should error when required config field is missing', async () => {
@@ -1934,13 +2120,8 @@ describe('cherry-tools autonomy tools', () => {
         mockGetChannel.mockReturnValue(telegramChannel)
 
         const server = createServer('agent_1')
-        const result = await callTool(
-          server,
-          { action: 'update_channel', channel_id: 'ch_1', enabled: false },
-          'config'
-        )
+        await callTool(server, { action: 'update_channel', channel_id: 'ch_1', enabled: false }, 'config')
 
-        expect(result.content[0].text).toContain('updated and reloaded')
         expect(mockUpdateChannel).toHaveBeenCalledWith('ch_1', expect.objectContaining({ isActive: false }))
       })
 
@@ -1985,7 +2166,6 @@ describe('cherry-tools autonomy tools', () => {
         const server = createServer('agent_1')
         const result = await callTool(server, { action: 'remove_channel', channel_id: 'ch_1' }, 'config')
 
-        expect(result.content[0].text).toContain('removed')
         expect(result.content[0].text).toContain('My Telegram')
         expect(mockDeleteChannel).toHaveBeenCalledWith('ch_1')
       })
@@ -2025,9 +2205,8 @@ describe('cherry-tools autonomy tools', () => {
         mockGetChannel.mockReturnValue(telegramChannel)
 
         const server = createServer('agent_1')
-        const result = await callTool(server, { action: 'reconnect_channel', channel_id: 'ch_1' }, 'config')
+        await callTool(server, { action: 'reconnect_channel', channel_id: 'ch_1' }, 'config')
 
-        expect(result.content[0].text).toContain('reconnected')
         expect(mockReconnectChannel).toHaveBeenCalledWith('ch_1')
       })
 

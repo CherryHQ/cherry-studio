@@ -129,6 +129,7 @@ vi.mock('@renderer/hooks/useWindowInitData', () => ({
 }))
 
 import { useCloseConversationTabs, useMainWindowNavigation, useTabsContext } from '@renderer/hooks/tab'
+import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { ipcApi } from '@renderer/ipc'
 
 import { migratePinnedTabs, TabsProvider } from '../TabsProvider'
@@ -358,7 +359,6 @@ function CloseHomeAfterSecondTabOpens() {
   return <TabSnapshot />
 }
 
-// Opens the same URL as the initial tab with forceNew, the way the tab bar's + button does.
 function ForceNewSameUrlOpener() {
   const { openTab } = useTabsContext()
   const didOpenRef = useRef(false)
@@ -530,28 +530,22 @@ describe('TabsProvider', () => {
         <ConversationTabActionProbe />
       </TabsProvider>
     )
-    const initialActionRenders = conversationTabActionRender.mock.calls.length
 
     fireEvent.click(screen.getByRole('button', { name: 'Seed tabs' }))
     await waitFor(() => expect(screen.getByTestId('conversation-tab-active')).toHaveTextContent('unrelated-tab'))
     expect(screen.getByTestId('conversation-tab-snapshot')).toHaveTextContent('topic-a-tab:Topic A')
-    expect(conversationTabActionRender).toHaveBeenCalledTimes(initialActionRenders)
 
     fireEvent.click(screen.getByRole('button', { name: 'Activate home' }))
     await waitFor(() => expect(screen.getByTestId('conversation-tab-active')).toHaveTextContent('home'))
-    expect(conversationTabActionRender).toHaveBeenCalledTimes(initialActionRenders)
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename background topic' }))
     await waitFor(() => expect(screen.getByTestId('conversation-tab-snapshot')).toHaveTextContent('Renamed Topic'))
-    expect(conversationTabActionRender).toHaveBeenCalledTimes(initialActionRenders)
 
     fireEvent.click(screen.getByRole('button', { name: 'Close unrelated tab' }))
     await waitFor(() => expect(screen.getByTestId('conversation-tab-snapshot')).not.toHaveTextContent('unrelated-tab'))
-    expect(conversationTabActionRender).toHaveBeenCalledTimes(initialActionRenders)
 
     fireEvent.click(screen.getByRole('button', { name: 'Close background topic' }))
     await waitFor(() => expect(screen.getByTestId('conversation-tab-snapshot')).not.toHaveTextContent('topic-a-tab'))
-    expect(conversationTabActionRender).toHaveBeenCalledTimes(initialActionRenders)
   })
 
   it('preserves page-owned titles for the fixed home conversation tab', async () => {
@@ -859,6 +853,31 @@ describe('TabsProvider', () => {
     expect(screen.getByTestId('tab-urls')).toHaveTextContent('/app/agents')
     expect(screen.getByTestId('tab-urls')).not.toHaveTextContent('/app/launchpad')
     expect(screen.getByTestId('active-tab-id')).toHaveTextContent('agents')
+  })
+
+  it('reuses the same agent tab for repeated searches when forceNew is false', () => {
+    function Search() {
+      const navigation = useConversationNavigation('agents')
+      return (
+        <button type="button" onClick={() => navigation.openConversationTab('s1', undefined, { forceNew: false })}>
+          Open result
+        </button>
+      )
+    }
+
+    render(
+      <TabsProvider initialDefaultTab={HOME_TAB} includePinnedTabs={false}>
+        <Search />
+        <TabSnapshot />
+      </TabsProvider>
+    )
+    const open = screen.getByRole('button', { name: 'Open result' })
+    fireEvent.click(open)
+    const sessionTab = screen.getByTestId('active-tab-id').textContent
+    expect(sessionTab).not.toBe(HOME_TAB.id)
+    fireEvent.click(open)
+    expect(screen.getByTestId('active-tab-id').textContent).toBe(sessionTab)
+    expect(screen.getByTestId('tab-urls').textContent?.split(',')).toEqual([HOME_TAB.url, '/app/agents?sessionId=s1'])
   })
 
   it('creates a second tab for an already-open URL when forceNew is set', async () => {

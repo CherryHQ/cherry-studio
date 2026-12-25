@@ -11,6 +11,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import webSearchTool from '../../definitions/webSearchTool'
 import WebSearchButton from '../WebSearchButton'
 
 const mocks = vi.hoisted(() => ({
@@ -142,13 +143,7 @@ vi.mock('@renderer/utils/model', () => {
   return {
     canModelUseAssistantWebSearch,
     hasModelBuiltinWebSearch,
-    isFunctionCallingModel,
-    isGemini3Model: () => false,
-    isGeminiModel: () => false,
-    isGPT5SeriesReasoningModel: () => false,
     isOpenAIWebSearchModel: () => false,
-    isSupportedReasoningEffortModel: () => false,
-    isSupportedThinkingTokenModel: () => false,
     isServerToolModelEligible
   }
 })
@@ -217,16 +212,33 @@ describe('WebSearchButton', () => {
     })
   })
 
-  it('reads only the current model provider', () => {
-    const view = render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
+  it.each([true, false])('uses submitted search eligibility when Astra is selected = %s', (selected) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
+    const unsupported = mocks.model!
+    const astra: Model = {
+      ...unsupported,
+      id: 'openai::gpt-6.3-astra',
+      providerId: 'openai',
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.model = selected ? unsupported : astra
+    const model = selected ? astra : unsupported
+    const Runtime = webSearchTool.composer!.runtime!
+    const context = { assistant: mocks.assistant, model, launcher: launcherApi } as React.ComponentProps<
+      typeof Runtime
+    >['context']
+    render(<Runtime context={context} />)
 
-    expect(mocks.providerLookupId).toBe('anthropic')
-
-    mocks.model = undefined
-    view.unmount()
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    expect(mocks.providerLookupId).toBeUndefined()
+    const [launcher] = vi.mocked(launcherApi.registerLaunchers).mock.lastCall![0]
+    expect(launcher.disabled).toBe(!selected)
+    expect(mocks.providerLookupId).toBe(model.providerId)
+    if (selected) {
+      launcher.action?.({ source: 'popover', quickPanel: {} as never })
+      expect(mocks.updateAssistant).toHaveBeenCalledWith({ settings: { enableWebSearch: true } })
+    } else {
+      expect(launcher.disabledReason).toBe('chat.input.web_search.builtin.disabled_content')
+    }
   })
 
   it('opens web search settings and restores trigger focus when external providers are missing', () => {
@@ -408,34 +420,9 @@ describe('WebSearchButton', () => {
 
   // Both routes render the same globe, and the preference that picks between them lives in settings,
   // so the tooltip is the only place the user can see which side will serve the request.
-  it('names the serving side in the tooltip', () => {
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
-    mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
-
-    const { unmount } = render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.client')
-    unmount()
-
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.model_tools_preferred', true)
-    mocks.provider = { id: 'gemini', serverTools: [{ id: 'web-search', modelScope: 'model-dependent' }] }
-    mocks.model = { ...mocks.model, providerId: 'gemini', apiModelId: 'gemini-2.5-pro' }
-
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-    expect(screen.getByTestId('tooltip')).toHaveAttribute('data-content', 'chat.input.web_search.route.builtin')
-  })
 
   // The pinned toolbar renders the registered launcher, not the button, and falls back to `label`
   // when the launcher carries no tooltip — which is how the globe kept showing the plain label.
-  it('carries the serving side on the registered launcher too', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
-    mocks.model = { ...mocks.model!, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] }
-
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    await waitFor(() => expect(launcherApi.registerLaunchers).toHaveBeenCalled())
-    const [webSearchLauncher] = vi.mocked(launcherApi.registerLaunchers).mock.calls.at(-1)![0]
-    expect(webSearchLauncher.tooltip).toBe('chat.input.web_search.route.client')
-  })
 
   it('uses the shared provider presentation with a lighter toolbar footprint', async () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.web_search.default_search_keywords_provider', 'exa-mcp')
@@ -448,18 +435,6 @@ describe('WebSearchButton', () => {
     expect(providerAvatar).toHaveAttribute('data-size', '18')
     expect(providerAvatar).toHaveAttribute('data-artwork-size', '14')
     expect(providerAvatar).toHaveAttribute('data-display-context', 'toolbar')
-  })
-
-  it('registers web search only for the plus menu', async () => {
-    render(<WebSearchButton assistantId="assistant-1" launcher={launcherApi} />)
-
-    await waitFor(() => expect(launcherApi.registerLaunchers).toHaveBeenCalled())
-
-    const [webSearchLauncher] = vi.mocked(launcherApi.registerLaunchers).mock.calls[0][0]
-    expect(webSearchLauncher).toMatchObject({
-      id: 'web-search',
-      sources: ['popover']
-    })
   })
 
   it('restores composer focus after the missing-provider confirmation closes from the tool menu', async () => {

@@ -82,7 +82,7 @@ export async function miniAppPinning(app: RegressionApp, initialPage: Page, test
     await openLaunchpad(page)
     await expect(gridEntry()).toHaveCount(0)
     await expect(sidebarEntry()).toHaveCount(0)
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await expect(gridEntry()).toBeVisible()
 
     await gridEntry().click({ button: 'right' })
@@ -93,7 +93,7 @@ export async function miniAppPinning(app: RegressionApp, initialPage: Page, test
     await assertOpened()
     await screenshot('MP-103 sidebar entry opens mini app')
 
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await gridEntry().click({ button: 'right' })
     await menuItem('Add to Launchpad').click()
     await openLaunchpad(page)
@@ -134,7 +134,7 @@ export async function miniAppPinning(app: RegressionApp, initialPage: Page, test
     await expect(sidebarEntry()).toHaveCount(0)
     await expect(gridEntry()).toHaveCount(0)
     expect(await readApp()).toMatchObject({ appId, name, url, status: 'enabled' })
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await expect(gridEntry()).toHaveCount(1)
     await gridEntry().click()
     await assertOpened()

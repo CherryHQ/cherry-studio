@@ -85,7 +85,8 @@
  *   `@main/utils/file/fs` (reached through a `FilePathHandle`), which is an
  *   explicit user-facing operation not tied to any entry id.
  * - User-facing removal goes through `batchRemoveFromLibrary`, which also
- *   verifies external origin and persistent-reference absence in the delete tx.
+ *   verifies external origin and protects persistent refs in the delete tx,
+ *   except optional source refs to missing translation originals.
  *
  * **External entries cannot be trashed.** Their lifecycle is monotonic:
  * created by `ensureExternalEntry` (pure upsert keyed by path — see below),
@@ -124,22 +125,19 @@ import type { Readable, Writable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 
-import * as z from 'zod'
-
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { fileRefService } from '@data/services/FileRefService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { stat as fsStat } from '@main/utils/file'
+import { logFailure } from '@main/core/logger/logFailure'
+import { getPathStatus, stat as fsStat } from '@main/utils/file'
 import type { ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
-import { CleanupPolicySchema, FileEntryIdSchema } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
-import { type CreateInternalEntryInput, createInternalEntryInputSchema } from '@shared/ipc/schemas/file'
+import type { CreateInternalEntryInput } from '@shared/ipc/schemas/file'
 import type { FileEditRead } from '@shared/ipc/schemas/fileEdit'
-import { IpcChannel } from '@shared/IpcChannel'
 import type {
   AbsoluteFilePath,
   BatchCreateResult,
@@ -153,6 +151,7 @@ import { KeyedMutex } from '@shared/utils/async'
 import { canonicalizeFilePath } from '@shared/utils/file'
 
 import { danglingCache } from './danglingCache'
+import { classifyFileFailure } from './failureFacts'
 import { hash as internalHash } from './internal/content/hash'
 import { read as internalRead, readChunk as internalReadChunk } from './internal/content/read'
 import {
@@ -195,7 +194,7 @@ import {
 import { showInFolder as internalShellShowInFolder } from './internal/system/shell'
 import { withTempCopy as internalWithTempCopy } from './internal/system/tempCopy'
 import { runPathMutationExclusive } from './pathMutationLock'
-import { safeOpen } from './system'
+import { copyFileToClipboard, type DefaultOpenContext, safeOpen } from './system'
 import { createContentHashBackfillJobHandler } from './tasks/contentHashBackfillJobHandler'
 import { ensureContentMetadataGeneration } from './tasks/contentMetadataGeneration'
 import { readEditSnapshot as readEditingSnapshot } from './utils/editSnapshot'
@@ -267,18 +266,6 @@ function sweepConsumedItsWindow(report: FileSweepReport): boolean {
 // implementation cannot drift into accepting renderer-supplied metadata.
 export type CreateInternalEntryParams = CreateInternalEntryInput
 export type EnsureExternalEntryParams = EnsureExternalEntryIpcParams
-
-// ─── File IPC input schemas ───
-
-// Phase 2 schemas — reuse the canonical essential.ts validators so the IPC
-// boundary is the gate (path-traversal / null bytes / whitespace-only names
-// rejected here, before downstream factories see them).
-export const EnsureExternalEntryIpcSchema = z.strictObject({
-  externalPath: AbsoluteFilePathSchema,
-  cleanupPolicy: CleanupPolicySchema
-})
-
-export const GetPhysicalPathIpcSchema = z.strictObject({ id: FileEntryIdSchema })
 
 // ─── Version types ───
 
@@ -626,7 +613,7 @@ export interface IFileManager {
   batchRestore(ids: FileEntryId[]): Promise<BatchMutationResult>
   /** Permanently delete unreferenced internal entries that are currently in Trash. */
   batchPermanentDeleteFromTrash(ids: FileEntryId[]): Promise<BatchMutationResult>
-  /** Remove unreferenced external entries from the library without modifying user files. */
+  /** Remove external entries with no protected refs from the library without modifying user files. */
   batchRemoveFromLibrary(ids: FileEntryId[]): Promise<BatchMutationResult>
 
   // ─── Stream ───
@@ -651,7 +638,7 @@ export interface IFileManager {
 
   // ─── Dangling state ───
 
-  /** Resolve the current `DanglingState` for an entry. Hot path; see `DanglingCache.check`. */
+  /** Resolve presence using `DanglingCache` for external entries and a live probe for internal entries. */
   getDanglingState(params: { id: FileEntryId }): Promise<DanglingState>
 
   /** Batch form of `getDanglingState` keyed by id. */
@@ -682,8 +669,7 @@ export interface IFileManager {
    * failed run as a healthy zero; the cleanup pass's own outcome rides in
    * `entryCleanup` without affecting the umbrella `outcome`.
    *
-   * Caller-initiated maintenance via IPC (`File_RunSweep`), which no renderer
-   * code calls today. Reclamation does not depend on it: the entry pass and the
+   * Caller-initiated maintenance with no renderer surface. Reclamation does not depend on it: the entry pass and the
    * FS sweep both run unattended from the idle tick (`entryCleanupTick` /
    * `fileSweepTick`). This method stays the on-demand "report everything"
    * entry point. See architecture §10 for the sweep mechanics.
@@ -702,10 +688,13 @@ export interface IFileManager {
   // ─── System ───
 
   /** Open with the system default application. Unsafe executable/script types are blocked. */
-  open(id: FileEntryId): Promise<void>
+  open(id: FileEntryId, context?: DefaultOpenContext): Promise<void>
 
   /** Reveal in the system file manager. */
   showInFolder(id: FileEntryId): Promise<void>
+
+  /** Copy the entry's physical file while retaining its storage origin for failure reporting. */
+  copyToClipboard(id: FileEntryId): Promise<void>
 }
 
 // ─── Runtime ───
@@ -776,7 +765,6 @@ export class FileManager extends BaseService implements IFileManager {
       fileManagerLogger.info('content metadata generation applied', { invalidated: generation.invalidated })
     }
     await this.deps.danglingCache.initFromDb()
-    this.registerIpcHandlers()
     application.get('JobManager').registerHandler('file.contenthash-backfill', this.contentHashBackfillJobHandler)
 
     // Previous-session backlog (crashed sends, pre-upgrade leaks) — ungated.
@@ -851,9 +839,7 @@ export class FileManager extends BaseService implements IFileManager {
    *
    * The cleanup pass above *manufactures* this class of orphan on every run, so
    * without a scheduled sweep those blobs leak permanently: `runSweep()` is the
-   * only other caller and it is reachable solely through the `File_RunSweep`
-   * IPC, which is exposed on preload but invoked by no renderer code and never
-   * runs at startup.
+   * only other caller, it has no renderer surface, and it never runs at startup.
    *
    * Rides the cleanup tick's idle gate rather than owning a timer, then applies
    * its own weekly floor. `lastFileSweepAt` starts at 0 so the first idle tick of
@@ -916,36 +902,6 @@ export class FileManager extends BaseService implements IFileManager {
     this.temporaryReferences.clear()
   }
 
-  /**
-   * Register legacy File_* IPC handlers that are still consumed through
-   * `window.api.file.*`. Files-page batch operations have moved to IpcApi
-   * (`src/main/ipc/handlers/file.ts`) and must not be re-registered here.
-   *
-   * Every handler Zod-parses its `params` before delegating, matching the
-   * DataApi handler discipline (`b8709c964` / `2437c1104`).
-   */
-  private registerIpcHandlers(): void {
-    // Handlers are async so a synchronous `Schema.parse` throw becomes a
-    // Promise rejection at the IPC boundary (matching Electron's contract
-    // for `ipcMain.handle` listeners).
-    // Phase 2 channels.
-    //
-    // Zod outputs structural strings while the TS-side param types use template
-    // literal brands (`AbsoluteFilePath`) that Zod cannot reproduce without a
-    // `.transform()` per field. The cast at this single boundary keeps the
-    // brand-as-doc convention intact while runtime validation remains the gate.
-    this.ipcHandle(IpcChannel.File_CreateInternalEntry, async (_e, params: unknown) =>
-      this.createInternalEntry(createInternalEntryInputSchema.parse(params))
-    )
-    this.ipcHandle(IpcChannel.File_EnsureExternalEntry, async (_e, params: unknown) =>
-      this.ensureExternalEntry(EnsureExternalEntryIpcSchema.parse(params))
-    )
-    this.ipcHandle(IpcChannel.File_GetPhysicalPath, async (_e, params: unknown) =>
-      this.getPhysicalPath(GetPhysicalPathIpcSchema.parse(params).id)
-    )
-    this.ipcHandle(IpcChannel.File_RunSweep, async () => this.runSweep())
-  }
-
   inspectOrphanFiles(options?: FileSweepOptions): Promise<FileSweepReport> {
     return inspectFileSweep({ fileEntryService: this.deps.fileEntryService, intakeProtection: this.intakes }, options)
   }
@@ -962,8 +918,7 @@ export class FileManager extends BaseService implements IFileManager {
    * The DB pass only *reports*; it prunes nothing. Running the cleanup pass
    * first means the DB sweep's
    * zero-ref report doesn't re-report entries the pass just reclaimed.
-   * Caller-initiated via the `File_RunSweep` IPC channel, which has no renderer
-   * caller today; the FS half also runs unattended on the weekly floor in
+   * Caller-initiated from main only (no renderer surface); the FS half also runs unattended on the weekly floor in
    * `fileSweepTick`, which is what actually reclaims orphan blobs in production.
    * This method stays the on-demand "report everything" entry point. The cleanup
    * pass's own outcome
@@ -1131,9 +1086,21 @@ export class FileManager extends BaseService implements IFileManager {
    */
   async getMetadata(id: FileEntryId): Promise<PhysicalFileMetadata> {
     const entry = this.deps.fileEntryService.getById(id)
-    const physicalPath = resolvePhysicalPath(entry)
-    const s = await observeExternalAccess(this.deps, entry, physicalPath, () => fsStat(physicalPath))
-    return buildPhysicalFileMetadata(physicalPath, s)
+    try {
+      const physicalPath = resolvePhysicalPath(entry)
+      const s = await observeExternalAccess(this.deps, entry, physicalPath, () => fsStat(physicalPath))
+      return buildPhysicalFileMetadata(physicalPath, s)
+    } catch (error) {
+      logFailure(
+        fileManagerLogger,
+        'File metadata unavailable',
+        error,
+        'file.get_metadata',
+        classifyFileFailure(error, entry.origin === 'external'),
+        'warn'
+      )
+      throw error
+    }
   }
 
   async getVersion(id: FileEntryId): Promise<FileVersion> {
@@ -1326,9 +1293,9 @@ export class FileManager extends BaseService implements IFileManager {
     return internalWithTempCopy(this.deps, id, fn)
   }
 
-  async open(id: FileEntryId): Promise<void> {
+  async open(id: FileEntryId, context?: DefaultOpenContext): Promise<void> {
     const entry = this.deps.fileEntryService.getById(id)
-    return safeOpen(resolvePhysicalPath(entry))
+    return safeOpen(resolvePhysicalPath(entry), context)
   }
 
   async showInFolder(id: FileEntryId): Promise<void> {
@@ -1336,17 +1303,28 @@ export class FileManager extends BaseService implements IFileManager {
     return internalShellShowInFolder(resolvePhysicalPath(entry))
   }
 
+  async copyToClipboard(id: FileEntryId): Promise<void> {
+    const entry = this.deps.fileEntryService.getById(id)
+    return copyFileToClipboard(resolvePhysicalPath(entry), entry.origin === 'external')
+  }
+
   // ─── Dangling state ───
 
   /**
-   * Resolve the current `DanglingState` for an entry. Hot path: `'present'`
-   * for any internal entry; cache hit for external; cold-stat fallback on
-   * miss. Unknown ids resolve to `'unknown'`.
+   * Resolve presence using `DanglingCache` for external entries and a live path
+   * probe for internal entries. Unknown ids and inaccessible paths resolve to `'unknown'`.
    */
   async getDanglingState(params: { id: FileEntryId }): Promise<DanglingState> {
     const entry = this.deps.fileEntryService.findById(params.id)
     if (!entry) return 'unknown'
-    return this.deps.danglingCache.check(entry)
+    if (entry.origin === 'external') return this.deps.danglingCache.check(entry)
+
+    const status = await getPathStatus(resolvePhysicalPath(entry))
+    if (status.ok) return 'present'
+    if (status.reason === 'missing') return 'missing'
+
+    fileManagerLogger.warn('Managed file path is inaccessible', { id: entry.id, code: status.code ?? 'UNKNOWN' })
+    return 'unknown'
   }
 
   /**
@@ -1363,19 +1341,11 @@ export class FileManager extends BaseService implements IFileManager {
   }
 
   /**
-   * Batch form of `getDanglingState`. Each requested id appears in the result;
-   * unknown ids map to `'unknown'`. Cache-hit entries return synchronously
-   * (microtask); cache-miss external entries run a single parallel `fs.stat`.
+   * Resolve presence in parallel using `DanglingCache` for external entries and live probes
+   * for internal entries. Each requested id appears in the result, including unknown ids.
    */
   async batchGetDanglingStates(params: { ids: FileEntryId[] }): Promise<Record<FileEntryId, DanglingState>> {
-    const entries = params.ids.map((id) => this.deps.fileEntryService.findById(id))
-    const pairs = await Promise.all(
-      entries.map(async (entry, index) => {
-        const id = params.ids[index]
-        const state: DanglingState = entry ? await this.deps.danglingCache.check(entry) : 'unknown'
-        return [id, state] as const
-      })
-    )
+    const pairs = await Promise.all(params.ids.map(async (id) => [id, await this.getDanglingState({ id })] as const))
     return Object.fromEntries(pairs)
   }
 }

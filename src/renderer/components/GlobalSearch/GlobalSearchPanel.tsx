@@ -1,5 +1,5 @@
 import { ChevronDown, Clock3, CornerDownLeft, Search, X } from 'lucide-react'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -31,10 +31,13 @@ import {
 } from '@renderer/components/VirtualList'
 import { useTabs } from '@renderer/hooks/tab'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { mapApiTopicToRendererTopic } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
+import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
+import { findMinimalFeatureTab, getMinimalFeatureKey } from '@renderer/utils/minimalNavigation'
 import { cn } from '@renderer/utils/style'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
@@ -51,10 +54,7 @@ import {
   type GlobalSearchPanelGroupFooter,
   sanitizeGlobalSearchRecentEntries
 } from './globalSearchGroups'
-import {
-  GlobalSearchMessagePreviewPanel,
-  type GlobalSearchMessagePreviewTarget
-} from './GlobalSearchMessagePreviewPanel'
+import type { GlobalSearchMessagePreviewTarget } from './GlobalSearchMessagePreviewPanel'
 import {
   GlobalMessageSearchGroupHeader,
   GlobalMessageSearchRow,
@@ -84,6 +84,12 @@ import {
 } from './useGlobalSearchPanelData'
 import { GLOBAL_SEARCH_QUERY_DEBOUNCE_MS, useImeAwareDebouncedValue } from './useImeAwareDebouncedValue'
 
+const LazyGlobalSearchMessagePreviewPanel = lazy(() =>
+  import('./GlobalSearchMessagePreviewPanel').then((module) => ({
+    default: module.GlobalSearchMessagePreviewPanel
+  }))
+)
+
 type GlobalSearchPanelProps = {
   onClose: () => void
 }
@@ -95,6 +101,7 @@ type GlobalSearchScope = 'all' | 'messages'
 const GLOBAL_SEARCH_LISTBOX_ID = 'global-search-listbox'
 
 const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['topic', 'session', 'assistant', 'agent', 'knowledge']
+const MINIMAL_SEARCH_FILTERS = SEARCH_FILTERS.filter((filter) => filter !== 'assistant' && filter !== 'topic')
 const MESSAGE_SOURCE_FILTER_BUTTONS: Exclude<GlobalMessageSearchSourceFilter, 'all'>[] = ['topic', 'session']
 const SEARCH_SCOPE_CONTROL_CLASS_NAME =
   'h-7 shrink-0 border-border-subtle bg-muted/40 p-0.5 [&_[role=radio]]:h-6 [&_[role=radio]]:px-2 [&_[role=radio]]:text-xs [&_[role=radio]]:leading-none'
@@ -123,8 +130,8 @@ const TIME_FILTER_LABEL_KEYS: Record<GlobalSearchTimeFilter, string> = {
   quarter: 'globalSearch.timeFilters.quarter'
 }
 
-function getFilterLabelKey(filter: GlobalSearchFilter) {
-  return FILTER_LABEL_KEYS[filter]
+function getFilterLabelKey(filter: GlobalSearchFilter, minimal: boolean) {
+  return minimal && filter === 'session' ? 'globalSearch.filters.conversation' : FILTER_LABEL_KEYS[filter]
 }
 
 function getTimeFilterLabelKey(filter: GlobalSearchTimeFilter) {
@@ -281,20 +288,20 @@ function TimeFilterDropdown({
         <Button
           type="button"
           variant="ghost"
-          className="h-7 gap-1.5 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground"
+          className="h-7 gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground"
           aria-label={`${t(getTimeFilterAriaLabelKey(panelMode))}: ${t(getTimeFilterLabelKey(timeFilter))}`}>
           <Clock3 className="size-3.5" />
           <span>{t(getTimeFilterLabelKey(timeFilter))}</span>
           <ChevronDown className="size-3.5" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="z-[90] min-w-[132px] rounded-[10px] p-1">
+      <DropdownMenuContent align="start" className="z-[90] min-w-[132px]">
         <DropdownMenuRadioGroup value={timeFilter} onValueChange={(value) => onSelect(value as GlobalSearchTimeFilter)}>
           {TIME_FILTERS.map((filterOption) => (
             <DropdownMenuRadioItem
               key={filterOption}
               value={filterOption}
-              className="h-8 rounded-[7px] font-medium text-xs data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
+              className="h-8 rounded-[7px] text-xs font-medium data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground">
               {t(getTimeFilterLabelKey(filterOption))}
             </DropdownMenuRadioItem>
           ))}
@@ -306,7 +313,7 @@ function TimeFilterDropdown({
 
 export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const { t, i18n } = useTranslation()
-  const { openTab } = useTabs()
+  const { activeTab, openTab, setActiveTab, tabs, updateTab } = useTabs()
   const chatNav = useConversationNavigation('assistants')
   const agentNav = useConversationNavigation('agents')
   const invalidateCache = useInvalidateCache()
@@ -337,6 +344,17 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const deferredQuery = useDeferredValue(debouncedQuery)
   const [recentItems, setRecentItems] = usePersistCache('ui.global_search.recent_items')
   const sanitizedRecentItems = useMemo(() => sanitizeGlobalSearchRecentEntries(recentItems ?? []), [recentItems])
+  const minimal = useMinimalModePreference()
+  const placeholder = t(minimal ? 'common.search' : 'globalSearch.placeholder')
+  const searchFilters = (minimal ? MINIMAL_SEARCH_FILTERS : SEARCH_FILTERS).map((filter) => ({
+    filter,
+    label: t(getFilterLabelKey(filter, minimal))
+  }))
+  const recentHint = minimal ? searchFilters.map(({ label }) => label).join(' · ') : t('globalSearch.recent_hint')
+  const displayedRecentItems = useMemo(
+    () => (minimal ? sanitizedRecentItems.filter((entry) => entry.kind === 'session') : sanitizedRecentItems),
+    [minimal, sanitizedRecentItems]
+  )
   const [userName] = usePreference('app.user.name')
   const {
     error,
@@ -360,10 +378,11 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     deferredQuery,
     expandedMessageParentIds,
     expandedSearchGroupIds,
-    filter,
-    messageSourceFilter,
+    filter: minimal && (filter === 'topic' || filter === 'assistant') ? 'all' : filter,
+    messageSourceFilter: minimal ? 'session' : messageSourceFilter,
+    minimal,
     panelMode,
-    recentItems: sanitizedRecentItems,
+    recentItems: displayedRecentItems,
     timeFilter
   })
   const { activeItemId, keyboardItems, messageSelectableItems, moveActiveItem, selectableItems, setActiveItemId } =
@@ -389,7 +408,10 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   }, [hasMoreMessageResults, messageVirtualGroups])
 
   useEffect(() => {
-    inputRef.current?.focus({ preventScroll: true })
+    const frameId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [])
 
   useEffect(() => {
@@ -405,7 +427,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   // (deps intentionally empty); the functional setRecentItems updater reads the
   // latest snapshot when the fetch resolves, so the effect doesn't re-run.
   useEffect(() => {
-    const display = getDisplayGlobalSearchRecentEntries(sanitizedRecentItems)
+    const display = getDisplayGlobalSearchRecentEntries(displayedRecentItems)
     type Refreshable = Extract<GlobalSearchRecentEntry, { kind: 'topic' | 'session' }>
     const refreshable: Refreshable[] = display.flatMap((entry): Refreshable[] => {
       if (entry.kind === 'route') return []
@@ -470,7 +492,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     return () => {
       cancelled = true
     }
-    // Mount-only: sanitizedRecentItems is read once (closure-captured at mount)
+    // Mount-only: displayedRecentItems is read once (closure-captured at mount)
     // and updates flow through the functional setRecentItems updater.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -516,9 +538,20 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     [onClose, chatNav]
   )
 
+  const getSessionTargetTabId = useCallback(
+    (sessionId: string) => {
+      // Let the mounted agent page handle selection through its unsaved-file guard.
+      if (minimal && activeTab?.type === 'route' && getMinimalFeatureKey(activeTab.url) === '/app/agents') {
+        return activeTab.id
+      }
+      return agentNav.openConversationTab(sessionId, undefined, { forceNew: !minimal })
+    },
+    [activeTab, agentNav, minimal]
+  )
+
   const openSession = useCallback(
     (sessionId: string) => {
-      const targetTabId = agentNav.openConversationTab(sessionId)
+      const targetTabId = getSessionTargetTabId(sessionId)
       if (!targetTabId) {
         logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, sessionId })
         onClose()
@@ -541,7 +574,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [onClose, agentNav]
+    [onClose, getSessionTargetTabId]
   )
 
   const openTopicMessageById = useCallback(
@@ -559,7 +592,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         activeNodeId
       }
 
-      await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
+      if (apiTopic.activeNodeId !== activeNodeId) {
+        await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
+      }
       await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
       const targetTabId = chatNav.openConversationTab(topic.id)
       if (!targetTabId) {
@@ -592,7 +627,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         `/agent-sessions/${sessionId}`,
         `/agent-sessions/${sessionId}/messages`
       ])
-      const targetTabId = agentNav.openConversationTab(sessionId)
+      const targetTabId = getSessionTargetTabId(sessionId)
       if (!targetTabId) {
         logMissingSelectionTarget({
           eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
@@ -617,11 +652,21 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [invalidateCache, onClose, agentNav]
+    [invalidateCache, onClose, getSessionTargetTabId]
   )
 
   const openKnowledgeBase = useCallback(
     (knowledgeBaseId: string) => {
+      if (minimal) {
+        const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
+        const existing = findMinimalFeatureTab(tabs, url)
+        if (existing) {
+          updateTab(existing.id, { url })
+          setActiveTab(existing.id)
+        } else openTab(url)
+        onClose()
+        return
+      }
       openTab('/app/knowledge')
       window.requestAnimationFrame(() => {
         emitGlobalSearchSelection(EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE, knowledgeBaseId, {
@@ -631,7 +676,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [onClose, openTab]
+    [minimal, onClose, openTab, setActiveTab, tabs, updateTab]
   )
 
   const jumpToMessage = useCallback(
@@ -768,6 +813,15 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           case 'agent': {
             const agentId = getAgentTargetId(result.target)
             if (!agentId) return
+            if (minimal) {
+              const sessionId = await resolveAgentEntrySessionIdForAgent(agentId)
+              if (sessionId) openSession(sessionId)
+              else {
+                openTab(`/app/agents?agentId=${encodeURIComponent(agentId)}`)
+                onClose()
+              }
+              return
+            }
             setEditDialogTarget({ kind: 'agent', id: agentId })
             return
           }
@@ -797,7 +851,17 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         toast.error(t('globalSearch.open_failed'))
       }
     },
-    [onClose, openGlobalSearchFooter, openKnowledgeBase, openMessagePanelItem, openSession, openTab, openTopic, t]
+    [
+      minimal,
+      onClose,
+      openGlobalSearchFooter,
+      openKnowledgeBase,
+      openMessagePanelItem,
+      openSession,
+      openTab,
+      openTopic,
+      t
+    ]
   )
 
   const handleInputKeyDown = useCallback(
@@ -950,13 +1014,13 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               return 44
             }}
             estimateGroupFooterSize={() => 48}
-            className="pt-2 pb-2"
-            renderGroupHeader={(group) => <GlobalMessageSearchGroupHeader group={group} />}
+            contentProps={{ className: 'pt-2 pb-2' }}
+            renderGroupHeader={(group) => <GlobalMessageSearchGroupHeader minimal={minimal} group={group} />}
             renderGroupFooter={() => {
               const active = activeItemId === GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID
 
               return (
-                <div className="h-12 px-5 pt-2">
+                <div className="h-12 px-4 pt-2">
                   <Button
                     type="button"
                     id={getGlobalSearchOptionDomId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID)}
@@ -968,8 +1032,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                     onMouseEnter={() => setActiveItemId(GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID)}
                     onClick={handleLoadMoreMessageResults}
                     className={cn(
-                      'h-8 w-full rounded-[8px] font-medium text-xs hover:bg-muted/50 hover:text-foreground',
-                      active ? 'bg-muted/60 text-accent-foreground' : 'text-muted-foreground'
+                      'h-8 w-full rounded-[8px] text-xs font-medium hover:bg-muted/50 hover:text-foreground',
+                      // The input keeps focus and forced colors drop the background, so outline the active row there.
+                      active ? 'bg-muted/60 text-accent-foreground forced-colors:outline-2' : 'text-muted-foreground'
                     )}>
                     {isLoadingMoreMessageResults
                       ? t('common.loading')
@@ -996,18 +1061,18 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="shrink-0 px-5 pt-4 pb-2">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 px-4 pt-4 pb-2">
         <div className="relative">
-          <Search className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-4 size-5 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={inputRef}
             value={query}
             {...searchInputCompositionHandlers}
             onChange={(event) => commitQueryValue(event.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder={t('globalSearch.placeholder')}
-            aria-label={t('globalSearch.placeholder')}
+            placeholder={placeholder}
+            aria-label={placeholder}
             role="combobox"
             aria-expanded={isListboxVisible}
             aria-controls={isListboxVisible ? GLOBAL_SEARCH_LISTBOX_ID : undefined}
@@ -1015,7 +1080,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               isListboxVisible && activeItemId ? getGlobalSearchOptionDomId(activeItemId) : undefined
             }
             spellCheck={false}
-            className="h-11 rounded-[22px] border-border-subtle bg-muted/20 pr-12 pl-12 text-[15px] shadow-none placeholder:text-muted-foreground"
+            className="h-10 rounded-xl border-border bg-background-subtle px-10 text-sm shadow-none placeholder:text-muted-foreground focus-visible:border-border-strong dark:bg-background-subtle"
           />
           {query && (
             <button
@@ -1027,14 +1092,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 setMessagePreviewTarget(null)
                 inputRef.current?.focus({ preventScroll: true })
               }}
-              className="-translate-y-1/2 absolute top-1/2 right-3 flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+              className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <X className="size-4" />
             </button>
           )}
         </div>
 
         {showSearchControls && (
-          <div className="mt-3 flex h-7 items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <SegmentedControl<GlobalSearchScope>
               size="sm"
               aria-label={t('globalSearch.filters.label')}
@@ -1048,40 +1113,41 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             />
             {isMessageSearchMode ? (
               <>
-                {MESSAGE_SOURCE_FILTER_BUTTONS.map((filterOption) => (
-                  <Button
-                    key={filterOption}
-                    type="button"
-                    variant="ghost"
-                    aria-label={`${t('globalSearch.messageSearch.sourceLabel')}: ${t(
-                      getMessageSourceFilterLabelKey(filterOption)
-                    )}`}
-                    aria-pressed={messageSourceFilter === filterOption}
-                    onClick={() => handleMessageSourceFilterSelect(filterOption)}
-                    className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
-                      messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
-                    )}>
-                    {t(getMessageSourceFilterLabelKey(filterOption))}
-                  </Button>
-                ))}
+                {!minimal &&
+                  MESSAGE_SOURCE_FILTER_BUTTONS.map((filterOption) => (
+                    <Button
+                      key={filterOption}
+                      type="button"
+                      variant="ghost"
+                      aria-label={`${t('globalSearch.messageSearch.sourceLabel')}: ${t(
+                        getMessageSourceFilterLabelKey(filterOption)
+                      )}`}
+                      aria-pressed={messageSourceFilter === filterOption}
+                      onClick={() => handleMessageSourceFilterSelect(filterOption)}
+                      className={cn(
+                        'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                        messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
+                      )}>
+                      {t(getMessageSourceFilterLabelKey(filterOption))}
+                    </Button>
+                  ))}
                 <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
               </>
             ) : (
               <>
-                {SEARCH_FILTERS.map((filterOption) => (
+                {searchFilters.map(({ filter: filterOption, label }) => (
                   <Button
                     key={filterOption}
                     type="button"
                     variant="ghost"
-                    aria-label={`${t('globalSearch.filters.label')}: ${t(getFilterLabelKey(filterOption))}`}
+                    aria-label={`${t('globalSearch.filters.label')}: ${label}`}
                     aria-pressed={filter === filterOption}
                     onClick={() => handleFilterSelect(filterOption)}
                     className={cn(
-                      'h-7 rounded-[8px] px-2 font-medium text-muted-foreground text-xs hover:bg-muted/50 hover:text-foreground',
+                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       filter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
-                    {t(getFilterLabelKey(filterOption))}
+                    {label}
                   </Button>
                 ))}
                 <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
@@ -1091,16 +1157,19 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         )}
       </div>
 
-      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-border-subtle border-t')}>
+      <div className={cn('min-h-0 flex-1', showSearchControls && 'border-t border-border-subtle')}>
         {isMessageSearchMode ? (
           messagePreviewTarget ? (
-            <GlobalSearchMessagePreviewPanel
-              className="h-full min-w-0"
-              searchQuery={deferredQuery}
-              target={messagePreviewTarget}
-              onClose={() => setMessagePreviewTarget(null)}
-              onOpenMessage={openMessagePreviewMessage}
-            />
+            <Suspense fallback={null}>
+              <LazyGlobalSearchMessagePreviewPanel
+                minimal={minimal}
+                className="h-full min-w-0"
+                searchQuery={deferredQuery}
+                target={messagePreviewTarget}
+                onClose={() => setMessagePreviewTarget(null)}
+                onOpenMessage={openMessagePreviewMessage}
+              />
+            </Suspense>
           ) : (
             messageResultsContent
           )
@@ -1109,7 +1178,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         ) : error ? (
           <GlobalSearchState label={t('globalSearch.error')} />
         ) : showEmptyState ? (
-          <GlobalSearchState label={hasQuery ? t('common.no_results') : t('globalSearch.recent_hint')} />
+          <GlobalSearchState label={hasQuery ? t('common.no_results') : recentHint} />
         ) : (
           <div className="relative h-full">
             <GroupedVirtualList
@@ -1124,8 +1193,8 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
                 return 52
               }}
               estimateGroupFooterSize={() => 36}
-              className="pt-1 pb-2"
-              renderGroupHeader={(group) => <GlobalSearchGroupHeader group={group} />}
+              contentProps={{ className: 'pt-1 pb-2' }}
+              renderGroupHeader={(group) => <GlobalSearchGroupHeader minimal={minimal} group={group} />}
               renderGroupFooter={(footer, group) => {
                 const footerId = getGlobalSearchFooterItemId(group.id, footer)
                 return (
@@ -1140,7 +1209,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               }}
               renderItem={(item) =>
                 item.kind === 'message-parent' ? (
-                  <GlobalMessageSearchGroupHeader group={item.group} inset="nested" />
+                  <GlobalMessageSearchGroupHeader minimal={minimal} group={item.group} inset="nested" />
                 ) : item.kind === 'message' ? (
                   <GlobalMessageSearchRow
                     item={item}
@@ -1166,17 +1235,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               }
             />
             {shouldShowRecentHint && (
-              <GlobalSearchRecentHint
-                label={t('globalSearch.recent_hint')}
-                offset={4 + 28 + selectableItems.length * 52 + 8}
-              />
+              <GlobalSearchRecentHint label={recentHint} offset={4 + 28 + selectableItems.length * 52 + 8} />
             )}
           </div>
         )}
       </div>
 
       {showSearchControls && (
-        <div className="flex h-10 shrink-0 items-center gap-4 border-border-subtle border-t bg-background/95 px-5 text-muted-foreground text-xs">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle px-4 py-2 text-xs text-muted-foreground">
           <KbdGroup>
             <Kbd className="bg-muted text-muted-foreground shadow-none">↑↓</Kbd>
             <span>{t('globalSearch.keyboard.select')}</span>
@@ -1193,12 +1259,14 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           </KbdGroup>
         </div>
       )}
-      <ResourceEditDialogHost
-        target={editDialogTarget}
-        onOpenChange={(open) => {
-          if (!open) setEditDialogTarget(null)
-        }}
-      />
+      {editDialogTarget ? (
+        <ResourceEditDialogHost
+          target={editDialogTarget}
+          onOpenChange={(open) => {
+            if (!open) setEditDialogTarget(null)
+          }}
+        />
+      ) : null}
     </div>
   )
 }

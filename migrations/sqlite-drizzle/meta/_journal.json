@@ -252,6 +252,223 @@
       "when": 1794176949635,
       "tag": "0035_agent_session_task_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1794385320323,
+      "tag": "0036_assistant_avatar",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1794385698412,
+      "tag": "0037_agent_avatar",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1794411221036,
+      "tag": "0038_clammy_jigsaw",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1794662249449,
+      "tag": "0039_agent_session_tree_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1794662254214,
+      "tag": "0040_agent_session_tree_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1795002061126,
+      "tag": "0041_agent_session_reply_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1795662594367,
+      "tag": "0042_agent_history_artifacts_and_mcp",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1795691699090,
+      "tag": "0043_agent_session_head_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1795780867972,
+      "tag": "0044_agent_provider_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1796196532609,
+      "tag": "0045_jittery_ego",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1796273463857,
+      "tag": "0046_awesome_fenris",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796297531666,
+      "tag": "0047_agent_thread_harness_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1796366473873,
+      "tag": "0048_green_phalanx",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796369027913,
+      "tag": "0049_remove_legacy_pi_runtime_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796409107004,
+      "tag": "0050_model_custom_parameters",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796612468409,
+      "tag": "0051_slim_blade",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1796739756981,
+      "tag": "0052_silky_nighthawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796987349040,
+      "tag": "0053_plugin_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797009971779,
+      "tag": "0054_plugin_package_installation",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797071594775,
+      "tag": "0055_plugin_component",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797105784850,
+      "tag": "0056_agent_workspace_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797337667258,
+      "tag": "0057_painting_requested_size",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797370544647,
+      "tag": "0058_agent_task_run",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797370594179,
+      "tag": "0059_agent_session_workspace_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797461183844,
+      "tag": "0060_absent_boom_boom",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797507362871,
+      "tag": "0061_agent_task_conversation",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797520329987,
+      "tag": "0062_slow_query_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797535634204,
+      "tag": "0063_complete_baron_strucker",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797721450004,
+      "tag": "0064_agent_session_completed_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797854273681,
+      "tag": "0065_plugin_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1798105414017,
+      "tag": "0066_agent_session_message_pos_index",
+      "breakpoints": true
     }
   ],
   "version": "7"

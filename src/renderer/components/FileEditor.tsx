@@ -1,30 +1,23 @@
 import type { FileContents, FileOptions, LineAnnotation, SelectedLineRange } from '@pierre/diffs'
-import { Virtualizer } from '@pierre/diffs'
+import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFile, Virtualizer } from '@pierre/diffs'
 import type * as PierreEdit from '@pierre/diffs/edit'
 import type { EditorFactory, EditorOptions } from '@pierre/diffs/edit'
-import { EditProvider, File, useWorkerPool, VirtualizerContext, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { EditProvider, File, VirtualizerContext } from '@pierre/diffs/react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { PierreWorkerPoolProvider } from '@renderer/components/diff/PierreWorkerPoolProvider'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import { CHERRY_EDITOR_CSS } from '@renderer/utils/pierreCodeTheme'
+import type { FileLocation } from '@renderer/types/fileLocation'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@renderer/utils/pierreCodeTheme'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
 import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('FileEditor')
-const poolOptions = {
-  workerFactory: () => new Worker(new URL('../workers/fileEditor.worker.ts', import.meta.url), { type: 'module' }),
-  poolSize: 1,
-  onWorkerError: (event: Event) => {
-    event.preventDefault()
-    logger.error('File highlighting worker failed', event)
-  }
-}
-const highlighterOptions = { preferredHighlighter: 'highlights', useTokenTransformer: true } as const
 
 // Pierre (patched) tags whitespace-only token spans with data-ws and leading ones with data-indent.
 const INDENT_GUIDE = 'linear-gradient(to right, var(--border) 0 1px, transparent 1px)'
@@ -32,17 +25,6 @@ const WHITESPACE_DOT =
   'radial-gradient(circle, color-mix(in oklch, var(--muted-foreground) 55%, transparent) 1px, transparent 1.5px)'
 const WHITESPACE_TAB =
   'linear-gradient(to bottom, transparent calc(50% - 0.5px), color-mix(in oklch, var(--muted-foreground) 55%, transparent) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px))'
-
-// A neutral chip centred between line number and code, not Pierre's filled block that spills into the code
-// (and draws "+" in the background colour the Cherry theme makes transparent).
-const COMMENT_BUTTON_CSS =
-  '[data-utility-button]{background-color:color-mix(in oklch,var(--foreground) 10%,transparent);color:var(--foreground);width:14px;height:calc(1lh - 4px);margin-block:2px;margin-right:-8px;border-radius:4px}' +
-  '[data-utility-button]:hover{background-color:color-mix(in oklch,var(--foreground) 20%,transparent)}' +
-  '[data-utility-button] [data-icon]{width:12px;height:12px}' +
-  // Without line numbers, reserve a margin so the button is clear of the code and the pane's resize edge.
-  '[data-disable-line-numbers] [data-column-number]{min-width:24px}' +
-  '[data-disable-line-numbers] [data-gutter-utility-slot]{left:10px}' +
-  '[data-disable-line-numbers] [data-utility-button]{margin-right:0}'
 
 function whitespaceCss(indentGuides: boolean, showWhitespace: boolean): string {
   const guideSize = 'calc(var(--diffs-tab-size, 2) * 1ch) 100%'
@@ -70,15 +52,6 @@ function whitespaceCss(indentGuides: boolean, showWhitespace: boolean): string {
   return rules.join('')
 }
 
-function FileEditorTheme({ theme }: { theme: string }) {
-  const pool = useWorkerPool()
-  useEffect(() => {
-    void pool?.setRenderOptions({ theme }).catch((error) => logger.error('Failed to update file theme', error))
-  }, [pool, theme])
-  return null
-}
-
-/** A comment written on lines of the file, with those lines as they read when it was submitted. */
 export interface LineComment {
   /** One-based and inclusive. */
   startLine: number
@@ -88,6 +61,7 @@ export interface LineComment {
 }
 
 interface Props {
+  location?: FileLocation
   fileName: string
   value: string
   sessionKey?: string
@@ -96,6 +70,7 @@ interface Props {
   wrapLines?: boolean
   expanded?: boolean
   className?: string
+  scrollViewportLabel?: string
   /** Columns per tab stop. */
   tabSize?: number
   /** When false, Tab and Shift+Tab move focus instead of indenting. */
@@ -117,12 +92,14 @@ export default function FileEditor({
   wrapLines = false,
   expanded = false,
   className,
+  scrollViewportLabel,
   tabSize = 2,
   tabIndent = true,
   indentGuides = false,
   showWhitespace = false,
   scrollPastEnd = false,
-  onLineComment
+  onLineComment,
+  location
 }: Props) {
   const { t } = useTranslation()
   const [messageFontSize] = usePreference('chat.message.font_size')
@@ -130,8 +107,8 @@ export default function FileEditor({
   const fontSize = messageFontSize - 1
   // Pierre places the caret at a row's integer offsetTop, so fractional rows leave it poking past the line highlight.
   const lineHeight = Math.round(fontSize * 1.6)
+  const metrics = useMemo(() => ({ ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight }), [lineHeight])
   const { activeCodeTheme: theme, isCodeThemeDark } = useCodeStyle()
-  const runtimeOptions = useMemo(() => ({ ...highlighterOptions, theme }), [theme])
   const editable = !readOnly && onChange !== undefined
   const [editorModule, setEditorModule] = useState<typeof PierreEdit>()
   const [loadFailed, setLoadFailed] = useState(false)
@@ -177,9 +154,64 @@ export default function FileEditor({
   }, [])
   // Wrapping a multi-megabyte line (minified bundles, source maps) freezes layout for seconds.
   const canWrap = useMemo(() => !hasUnwrappableLine(value), [value])
+  const revealedLocation = useRef<FileLocation | undefined>(undefined)
+  const hasLocationHighlight = useRef(false)
+  const navigationFrame = useRef<number | undefined>(undefined)
+  const lastNavigationTop = useRef<number | undefined>(undefined)
+  const requestedLocation = useRef<FileLocation | undefined>(undefined)
+  const navigateToLocation = useCallback<NonNullable<FileOptions<undefined, undefined>['onPostRender']>>(
+    (node, instance, phase) => {
+      if (phase === 'unmount') {
+        revealedLocation.current = undefined
+        lastNavigationTop.current = undefined
+        hasLocationHighlight.current = false
+        cancelAnimationFrame(navigationFrame.current ?? 0)
+        return
+      }
+      if (requestedLocation.current !== location) {
+        requestedLocation.current = location
+        lastNavigationTop.current = undefined
+        cancelAnimationFrame(navigationFrame.current ?? 0)
+      }
+      if (!location) {
+        if (hasLocationHighlight.current) instance.setSelectedLines(null)
+        hasLocationHighlight.current = false
+        revealedLocation.current = undefined
+        return
+      }
+      if (revealedLocation.current === location || !(instance instanceof VirtualizedFile)) return
+      cancelAnimationFrame(navigationFrame.current ?? 0)
+      navigationFrame.current = requestAnimationFrame(function revealLocation() {
+        const viewport = virtualizer.getRoot()
+        if (!node.isConnected || !viewport) return
+        const lineCount = Math.max(1, liveContents.current.split(/\r\n|\r|\n/).length)
+        const start = Math.min(location.line, lineCount)
+        const end = Math.min(location.endLine ?? location.line, lineCount)
+        const position = instance.getLinePosition(start)
+        if (!position) return
+        const top = virtualizer.getOffsetInScrollContainer(node) + position.top
+        instance.setSelectedLines({ start, end })
+        hasLocationHighlight.current = true
+        const scrollTop = viewport instanceof Document ? window.scrollY : viewport.scrollTop
+        const viewportHeight = viewport instanceof Document ? window.innerHeight : viewport.clientHeight
+        if (viewportHeight === 0) return
+        if (lastNavigationTop.current === top && top >= scrollTop && top < scrollTop + viewportHeight) {
+          revealedLocation.current = location
+          return
+        }
+        lastNavigationTop.current = top
+        virtualizer.markDOMDirty()
+        virtualizer.scrollTo({ top, behavior: 'instant' })
+        navigationFrame.current = requestAnimationFrame(revealLocation)
+      })
+    },
+    [location, virtualizer]
+  )
+
   const options = useMemo<FileOptions<undefined, undefined>>(
     () => ({
       disableFileHeader: true,
+      onPostRender: navigateToLocation,
       preferredHighlighter: 'highlights',
       useTokenTransformer: true,
       theme,
@@ -201,7 +233,8 @@ export default function FileEditor({
       indentGuides,
       showWhitespace,
       commentable,
-      openCommentDraft
+      openCommentDraft,
+      navigateToLocation
     ]
   )
   const editorOptions = useMemo<EditorOptions<'file', undefined, undefined>>(
@@ -270,42 +303,55 @@ export default function FileEditor({
     },
     [expanded, virtualizer]
   )
+  const file = (
+    <File
+      file={input.file}
+      metrics={metrics}
+      options={options}
+      edit={createEditor !== undefined}
+      editorOptions={editorOptions}
+      editStateKey={sessionKey}
+      onEditChange={editable ? handleChange : undefined}
+      onEditComplete={() => 'accept'}
+      lineAnnotations={commentAnnotations}
+      // The gutter click selects lines; clear it so the box sits on the editor's own background.
+      selectedLines={commentable && !location ? null : undefined}
+      renderAnnotation={
+        commentable
+          ? () => (
+              // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
+              <FileCommentBox
+                className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
+                onSubmit={submitComment}
+                onCancel={closeCommentDraft}
+              />
+            )
+          : undefined
+      }
+      style={
+        {
+          '--diffs-font-family': 'var(--code-font-family)',
+          '--diffs-font-size': `${fontSize}px`,
+          '--diffs-line-height': `${lineHeight}px`,
+          '--diffs-tab-size': tabSize
+        } as CSSProperties
+      }
+    />
+  )
   const surface = (
     <div
       ref={attachViewport}
-      className={cn('pb-[var(--chat-composer-inset,0px)]', expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto')}>
-      <File
-        file={input.file}
-        options={options}
-        edit={createEditor !== undefined}
-        editorOptions={editorOptions}
-        editStateKey={sessionKey}
-        onEditChange={editable ? handleChange : undefined}
-        onEditComplete={() => 'accept'}
-        lineAnnotations={commentAnnotations}
-        // The gutter click selects lines; clear it so the box sits on the editor's own background.
-        selectedLines={commentable ? null : undefined}
-        renderAnnotation={
-          commentable
-            ? () => (
-                // Unwrapped rows are as wide as the longest line; size to the visible editor and stay in view.
-                <FileCommentBox
-                  className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
-                  onSubmit={submitComment}
-                  onCancel={closeCommentDraft}
-                />
-              )
-            : undefined
-        }
-        style={
-          {
-            '--diffs-font-family': 'var(--code-font-family)',
-            '--diffs-font-size': `${fontSize}px`,
-            '--diffs-line-height': `${lineHeight}px`,
-            '--diffs-tab-size': tabSize
-          } as CSSProperties
-        }
-      />
+      role={scrollViewportLabel && !expanded ? 'region' : undefined}
+      aria-label={!expanded ? scrollViewportLabel : undefined}
+      tabIndex={scrollViewportLabel && !expanded ? 0 : undefined}
+      className={cn(
+        'pb-[var(--chat-composer-inset,0px)]',
+        expanded ? 'min-h-full' : 'h-full min-h-0 overflow-auto',
+        scrollViewportLabel &&
+          !expanded &&
+          'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+      )}>
+      {createEditor ? <EditProvider createEditor={createEditor}>{file}</EditProvider> : file}
       {scrollPastEnd && !expanded ? <div aria-hidden style={{ height: `calc(100% - ${lineHeight}px)` }} /> : null}
     </div>
   )
@@ -331,12 +377,9 @@ export default function FileEditor({
             }
       }>
       {loadFailed ? <p role="alert">{t('file_preview.load_error.description')}</p> : null}
-      <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={runtimeOptions}>
-        <FileEditorTheme theme={theme} />
-        <VirtualizerContext value={virtualizer}>
-          {createEditor ? <EditProvider createEditor={createEditor}>{surface}</EditProvider> : surface}
-        </VirtualizerContext>
-      </WorkerPoolContextProvider>
+      <PierreWorkerPoolProvider>
+        <VirtualizerContext value={virtualizer}>{surface}</VirtualizerContext>
+      </PierreWorkerPoolProvider>
     </div>
   )
 }

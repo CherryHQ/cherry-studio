@@ -1,10 +1,16 @@
 import { cacheService } from '@data/CacheService'
-import { isComposerClipboardTokenKind, isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import {
+  isComposerClipboardTokenKind,
+  isComposerInputTokenKind,
+  isComposerSkillCommandToken
+} from '@renderer/utils/composerTokenPolicy'
+import { parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { CacheAgentComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import type { ConversationDraft } from '@shared/types/navigation'
 import type { LocalSkill } from '@shared/types/skill'
 
 import type { ComposerSerializedDraft, ComposerSerializedToken } from '../../tokens'
+import { agentDraftRevisionManager } from './AgentDraftRevisionManager'
 
 const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
@@ -30,6 +36,10 @@ const EMPTY_DRAFT_CACHE: AgentComposerDraftCache = {
   knowledgeBaseIds: [],
   workspaceKey: '',
   agentId: ''
+}
+
+export function getAgentDraftCacheRevision(cacheKey: AgentComposerDraftCacheKey): number {
+  return agentDraftRevisionManager.current(cacheKey)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,7 +70,7 @@ export function getSkillFromCachedToken(token: ComposerSerializedToken): LocalSk
 }
 
 export function getCachedSkillTokens(tokens: readonly ComposerSerializedToken[]) {
-  return tokens.filter((token) => token.kind === 'skill')
+  return tokens.filter((token) => token.kind === 'skill' && !isComposerSkillCommandToken(token))
 }
 
 export function getAgentDraftTokens(tokens: readonly ComposerSerializedToken[]) {
@@ -89,14 +99,7 @@ export function readAgentDraftCache(
   }
 
   const cachedAgentId = typeof cached.agentId === 'string' ? cached.agentId : ''
-  if (cachedAgentId && cachedAgentId !== scope.agentId) {
-    return {
-      ...EMPTY_DRAFT_CACHE,
-      workspaceKey: scope.workspaceKey,
-      agentId: scope.agentId,
-      shouldValidateSkills: false
-    }
-  }
+  const agentMatches = cachedAgentId === '' || cachedAgentId === scope.agentId
 
   const draft = getCacheableAgentDraft({
     text: typeof cached.text === 'string' ? cached.text : '',
@@ -105,10 +108,26 @@ export function readAgentDraftCache(
   const cachedWorkspaceKey = typeof cached.workspaceKey === 'string' ? cached.workspaceKey : ''
   const workspaceMatches = cachedWorkspaceKey === '' || cachedWorkspaceKey === scope.workspaceKey
   const shouldValidateSkills =
-    (cached.shouldValidateSkills === true || !workspaceMatches) && getCachedSkillTokens(draft.tokens).length > 0
+    (cached.shouldValidateSkills === true || !workspaceMatches || !agentMatches) &&
+    getCachedSkillTokens(draft.tokens).length > 0
+
+  const intent = cached.commandIntent
+  const commandIntent =
+    agentMatches &&
+    isRecord(intent) &&
+    typeof intent.name === 'string' &&
+    typeof intent.textName === 'string' &&
+    parseAgentSlashCommand(draft.text)?.name === intent.textName
+      ? {
+          name: intent.name,
+          textName: intent.textName,
+          ...(typeof intent.generation === 'string' && { generation: intent.generation })
+        }
+      : undefined
 
   return {
     ...draft,
+    ...(commandIntent && { commandIntent }),
     files: Array.isArray(cached.files) ? cached.files : [],
     knowledgeBaseIds: Array.isArray(cached.knowledgeBaseIds)
       ? cached.knowledgeBaseIds.filter((id): id is string => typeof id === 'string')
@@ -119,12 +138,17 @@ export function readAgentDraftCache(
   }
 }
 
-export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft: AgentComposerDraftCache) {
+export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft: AgentComposerDraftCache): number {
+  const revision = agentDraftRevisionManager.advance(cacheKey)
   const cacheableDraft = getCacheableAgentDraft({ text: draft.text, tokens: [...draft.tokens] })
   cacheService.set(
     cacheKey,
     {
       ...cacheableDraft,
+      ...(draft.commandIntent &&
+        parseAgentSlashCommand(draft.text)?.name === draft.commandIntent.textName && {
+          commandIntent: draft.commandIntent
+        }),
       files: [...draft.files],
       knowledgeBaseIds: [...draft.knowledgeBaseIds],
       workspaceKey: draft.workspaceKey,
@@ -133,6 +157,17 @@ export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft
     },
     DRAFT_CACHE_TTL
   )
+  return revision
+}
+
+/** Writes only while no other composer has persisted this session since expectedRevision. */
+export function writeAgentDraftCacheIfCurrent(
+  cacheKey: AgentComposerDraftCacheKey,
+  draft: AgentComposerDraftCache,
+  expectedRevision: number
+): number | null {
+  if (getAgentDraftCacheRevision(cacheKey) !== expectedRevision) return null
+  return writeAgentDraftCache(cacheKey, draft)
 }
 
 /** Serializes a draft for another window; IPC carries in-memory attachments as bytes. */

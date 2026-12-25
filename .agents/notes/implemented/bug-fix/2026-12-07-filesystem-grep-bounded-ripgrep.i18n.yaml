@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-filesystem-grep-bounded-ripgrep.md
+2026-12-07-filesystem-grep-bounded-ripgrep.md: b5cf7700da75ba988ecfa2f6a32e6207ba08f773
+2026-12-07-filesystem-grep-bounded-ripgrep.zh.md: f79d3f33bb8b3c749af8931ff6a9d0a451501192

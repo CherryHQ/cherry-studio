@@ -1,85 +1,31 @@
-import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { type ButtonHTMLAttributes, type MouseEvent, type ReactNode, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type * as CherryUi from '@cherrystudio/ui'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Model, MODEL_CAPABILITY, type ServiceTierSelection } from '@shared/data/types/model'
 
-import { ModelSpeedControl, resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '../ModelSpeedControl'
+import {
+  getModelSpeedSummary,
+  ModelSpeedControl,
+  ModelSpeedControlPanel,
+  ReasoningEffortControl,
+  ReasoningEffortPanel,
+  resolveSupportedReasoningEffort,
+  resolveSupportedServiceTier
+} from '../ModelSpeedControl'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: (props: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => {
-    const buttonProps = { ...props }
-    delete buttonProps.variant
-    delete buttonProps.size
-    return <button type="button" {...buttonProps} />
-  },
+vi.mock('@cherrystudio/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof CherryUi>()),
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  RadioGroup: ({
-    children,
-    value,
-    onValueChange,
-    ...props
-  }: {
-    children: ReactNode
-    value?: string
-    onValueChange: (value: string) => void
-    'aria-label'?: string
-  }) => (
-    <div
-      role="radiogroup"
-      aria-label={props['aria-label']}
-      data-testid="reasoning-menu"
-      data-value={value}
-      onClick={(event: MouseEvent<HTMLDivElement>) => {
-        const item = (event.target as HTMLElement).closest<HTMLElement>('[data-reasoning-value]')
-        const nextValue = item?.dataset.reasoningValue
-        if (nextValue) onValueChange(nextValue)
-      }}>
-      {children}
-    </div>
-  ),
-  RadioGroupItem: ({ value, ...props }: { value: string; size?: string; 'aria-label'?: string }) => (
-    <button type="button" role="radio" aria-label={props['aria-label']} data-reasoning-value={value} />
-  ),
-  Slider: ({
-    max,
-    value,
-    className,
-    getThumbAriaLabel,
-    getThumbAriaValueText,
-    onValueChange
-  }: {
-    max: number
-    value: number[]
-    className?: string
-    getThumbAriaLabel?: (index: number) => string
-    getThumbAriaValueText?: (value: number, index: number) => string
-    onValueChange: (value: number[]) => void
-  }) => (
-    <div
-      role="slider"
-      aria-label={getThumbAriaLabel?.(0)}
-      aria-valuetext={getThumbAriaValueText?.(value[0], 0)}
-      data-testid="reasoning-slider"
-      className={className}
-      data-max={max}
-      data-value={value[0]}>
-      <button type="button" data-testid="select-slider-min" onClick={() => onValueChange([0])}>
-        select minimum
-      </button>
-      <button type="button" data-testid="select-slider-max" onClick={() => onValueChange([max])}>
-        select maximum
-      </button>
-    </div>
-  )
+  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 
 const codexModel = {
@@ -130,11 +76,11 @@ function ControlledServiceTier({ model, initialTier }: { model: Model; initialTi
 }
 
 describe('ModelSpeedControl UI', () => {
-  it('preserves a stored Default for a multi-tier slider model', () => {
+  it('preserves a stored Default for a multi-tier model', () => {
     expect(resolveSupportedReasoningEffort(codexModel, 'default')).toBe('default')
   })
 
-  it('preserves Default for a menu-only reasoning model', () => {
+  it('preserves Default for a toggle-only reasoning model', () => {
     expect(
       resolveSupportedReasoningEffort(
         {
@@ -149,270 +95,108 @@ describe('ModelSpeedControl UI', () => {
     ).toBe('default')
   })
 
-  it('uses a slider for GPT-5.6, with Off first and Default as a separate choice', () => {
-    const { container } = render(<ControlledSpeedControl model={codexModel} initialEffort="high" />)
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.high'
-    )
-    const slider = screen.getByTestId('reasoning-slider')
-    expect(slider).toHaveAttribute('data-max', '5')
-    expect(slider).toHaveAttribute('data-value', '3')
-    expect(container.querySelectorAll('[data-slot="model-speed-effort-step"]')).toHaveLength(5)
-    expect(container.querySelector('[data-slot="model-speed-effort-step"][data-index="3"]')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('reasoning-menu')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.default' })).toHaveAttribute(
-      'aria-pressed',
-      'false'
-    )
-    fireEvent.click(screen.getByTestId('select-slider-min'))
-    expect(container.querySelectorAll('[data-slot="model-speed-effort-step"]')).toHaveLength(5)
-    expect(container.querySelector('[data-slot="model-speed-effort-step"][data-index="0"]')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.off'
-    )
-
-    fireEvent.click(screen.getByTestId('select-slider-max'))
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.max'
-    )
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('assistants.settings.reasoning_effort.max')
-  })
-
-  it('offers an explicit Off shortcut when the model can disable thinking', () => {
-    render(<ControlledSpeedControl model={codexModel} initialEffort="high" />)
-
-    const offButton = screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.off' })
-    expect(offButton).toHaveAttribute('aria-pressed', 'false')
-
-    fireEvent.click(offButton)
-
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('assistants.settings.reasoning_effort.off')
-  })
-
-  it('offers Ultra as the highest reasoning level for GPT-6 Astra', async () => {
-    render(
-      <ControlledSpeedControl
-        model={{
-          ...codexModel,
-          id: 'openai-codex::gpt-6-astra',
-          apiModelId: 'gpt-6-astra',
-          name: 'GPT-6 Astra',
-          reasoning: {
-            controls: [
-              {
-                default: 'low',
-                kind: 'effort',
-                values: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-              }
-            ],
-            defaultEffort: 'low',
-            selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
-          }
-        }}
-        initialEffort="max"
-      />
-    )
-
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-max', '5')
-    await userEvent.click(screen.getByTestId('select-slider-max'))
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent(
-      'assistants.settings.reasoning_effort.ultra'
-    )
-  })
-
-  it("displays a stored Default at the model's declared default without changing its submitted value", () => {
-    render(<ControlledSpeedControl model={codexModel} initialEffort="default" />)
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.default'
-    )
-    expect(screen.queryByTestId('reasoning-menu')).not.toBeInTheDocument()
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-value', '5')
-    expect(
-      screen.queryByRole('button', { name: 'assistants.settings.reasoning_effort.default' })
-    ).not.toBeInTheDocument()
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent(
-      'assistants.settings.reasoning_effort.default'
-    )
-    expect(screen.getByRole('slider', { name: 'agent.speed.effort' })).toHaveAttribute(
-      'aria-valuetext',
-      'assistants.settings.reasoning_effort.default'
-    )
-  })
-
-  it('uses a regular option menu for a toggle-only model', async () => {
-    render(
-      <ControlledSpeedControl
-        model={{
-          ...codexModel,
-          id: 'longcat::longcat-2-0',
-          providerId: 'longcat',
-          apiModelId: 'LongCat-2.0',
-          supportsFastMode: false,
-          reasoning: {
-            controls: [{ kind: 'toggle' }],
-            selectableEfforts: ['none', 'auto']
-          }
-        }}
-        initialEffort="default"
-      />
-    )
-
-    expect(screen.queryByTestId('reasoning-slider')).not.toBeInTheDocument()
-    expect(screen.getByTestId('reasoning-menu')).toHaveAttribute('data-value', 'default')
-    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.default' })).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.off' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.auto' }))
-
-    expect(screen.getByTestId('reasoning-menu')).toHaveAttribute('data-value', 'auto')
-    expect(screen.queryByRole('button', { name: 'common.reset' })).not.toBeInTheDocument()
-    await waitFor(() =>
-      expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent(
-        'assistants.settings.reasoning_effort.auto'
-      )
-    )
-  })
-
-  it('uses a single slider for DeepSeek V4 and keeps Off as the first level', () => {
-    render(
-      <ControlledSpeedControl
-        model={{
-          ...codexModel,
-          id: 'deepseek::deepseek-v4-pro',
-          providerId: 'deepseek',
-          apiModelId: 'deepseek-v4-pro',
-          supportsFastMode: false,
-          reasoning: {
-            controls: [{ kind: 'effort', values: ['none', 'high', 'max'], default: 'high' }],
-            defaultEffort: 'high',
-            selectableEfforts: ['high', 'max', 'none']
-          }
-        }}
-        initialEffort="default"
-      />
-    )
-
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-max', '2')
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-value', '1')
-    expect(screen.queryByTestId('reasoning-menu')).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'assistants.settings.reasoning_effort.default' })
-    ).not.toBeInTheDocument()
-  })
-
-  it('restores provider Default after selecting an explicit slider tier', async () => {
+  it('keeps Default, Off and High independently selectable without a declared default', async () => {
     const user = userEvent.setup()
-    render(<ControlledSpeedControl model={codexModel} initialEffort="default" />)
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.default'
-    )
-    await user.click(screen.getByTestId('select-slider-max'))
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.max'
-    )
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-value', '5')
-
-    await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.default' }))
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
-      'assistants.settings.reasoning_effort.default'
-    )
-    expect(screen.getByTestId('reasoning-slider')).toHaveAttribute('data-value', '5')
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent(
-      'assistants.settings.reasoning_effort.default'
-    )
-  })
-
-  it('changes one effort level per wheel step without scrolling the page', () => {
-    const outerWheel = vi.fn()
     render(
-      <div onWheel={outerWheel}>
-        <ControlledSpeedControl model={codexModel} initialEffort="high" />
-      </div>
+      <ControlledSpeedControl
+        model={{ ...codexModel, reasoning: { selectableEfforts: ['none', 'high'] } }}
+        initialEffort="default"
+      />
     )
-
-    const slider = screen.getByRole('slider', { name: 'agent.speed.effort' })
-    const firstWheel = createEvent.wheel(slider, { deltaY: -15, cancelable: true })
-    fireEvent(slider, firstWheel)
-    expect(firstWheel.defaultPrevented).toBe(true)
-    fireEvent.wheel(slider, { deltaY: -15 })
-    expect(slider).toHaveAttribute('data-value', '3')
-
-    fireEvent.wheel(slider, { deltaY: -15 })
-    expect(slider).toHaveAttribute('data-value', '4')
-
-    fireEvent.wheel(slider, { deltaY: -100 })
-    expect(slider).toHaveAttribute('data-value', '5')
-
-    fireEvent.wheel(slider, { deltaY: -100 })
-    expect(slider).toHaveAttribute('data-value', '5')
-
-    fireEvent.wheel(slider, { deltaY: 100 })
-    expect(slider).toHaveAttribute('data-value', '4')
-    expect(outerWheel).toHaveBeenCalledTimes(1)
+    const radio = (tier: string) => screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.' + tier })
+    expect(radio('default')).toBeChecked()
+    await user.click(radio('high'))
+    expect(radio('high')).toBeChecked()
+    await user.click(radio('off'))
+    expect(radio('off')).toBeChecked()
+    await user.click(radio('default'))
+    expect(radio('default')).toBeChecked()
   })
 
-  it('treats line and page wheel events as one effort step each', () => {
-    render(<ControlledSpeedControl model={codexModel} initialEffort="high" />)
-
-    const slider = screen.getByRole('slider', { name: 'agent.speed.effort' })
-    fireEvent.wheel(slider, { deltaMode: WheelEvent.DOM_DELTA_LINE, deltaY: -1 })
-    expect(slider).toHaveAttribute('data-value', '4')
-
-    fireEvent.wheel(slider, { deltaMode: WheelEvent.DOM_DELTA_PAGE, deltaY: -1 })
-    expect(slider).toHaveAttribute('data-value', '5')
+  it('keeps explicit Ultra distinct from the provider default even when they resolve to the same tier', async () => {
+    const onChange = vi.fn()
+    render(
+      <ModelSpeedControlPanel
+        model={{ ...codexModel, reasoning: { selectableEfforts: ['low', 'high', 'ultra'], defaultEffort: 'ultra' } }}
+        reasoningEffort="default"
+        onReasoningEffortChange={onChange}
+      />
+    )
+    expect(screen.getByRole('radio', { name: /reasoning_effort.default/ })).toBeChecked()
+    await userEvent.click(screen.getByRole('radio', { name: /reasoning_effort.ultra/ }))
+    expect(onChange).toHaveBeenCalledWith('ultra')
   })
 
-  it('resets an incomplete wheel step when the wheel target ref is rebound', () => {
-    const { rerender } = render(<ControlledSpeedControl model={codexModel} initialEffort="high" />)
+  it('omits unavailable grades without overwriting the saved selection', () => {
+    const onChange = vi.fn()
+    const model: Model = { ...codexModel, reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] } }
+    const panel = (unavailableReasoningEfforts: ThinkingOption[]) => (
+      <ModelSpeedControlPanel
+        model={model}
+        reasoningEffort="minimal"
+        unavailableReasoningEfforts={unavailableReasoningEfforts}
+        onReasoningEffortChange={onChange}
+      />
+    )
+    const { rerender } = render(panel(['minimal']))
+    expect(screen.queryByRole('radio', { name: /reasoning_effort.minimal/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /reasoning_effort.medium/ })).toBeChecked()
+    rerender(panel([]))
+    expect(screen.getByRole('radio', { name: /reasoning_effort.minimal/ })).toBeChecked()
+    expect(onChange).not.toHaveBeenCalled()
+  })
 
-    let slider = screen.getByRole('slider', { name: 'agent.speed.effort' })
-    fireEvent.wheel(slider, { deltaY: -20 })
+  it('preserves runtime values and accepts nonstandard levels alongside Default', async () => {
+    const onChange = vi.fn()
+    render(
+      <ReasoningEffortPanel
+        options={[
+          { value: 'inherit', tier: 'default', label: 'Default' },
+          { value: 'opaque', tier: 'ultra', label: 'Deep' },
+          { value: 'persistent', label: 'Persistent' }
+        ]}
+        currentValue="opaque"
+        onChange={onChange}
+      />
+    )
+    expect(screen.getByRole('radio', { name: 'Deep' })).toBeChecked()
+    await userEvent.click(screen.getByRole('radio', { name: 'Persistent' }))
+    expect(onChange).toHaveBeenLastCalledWith('persistent')
+    await userEvent.click(screen.getByRole('radio', { name: 'Default' }))
+    expect(onChange).toHaveBeenLastCalledWith('inherit')
+  })
 
-    rerender(<ControlledSpeedControl model={codexModel} initialEffort="high" />)
-    slider = screen.getByRole('slider', { name: 'agent.speed.effort' })
-    fireEvent.wheel(slider, { deltaY: -20 })
-    expect(slider).toHaveAttribute('data-value', '3')
-
-    fireEvent.wheel(slider, { deltaY: -20 })
-    expect(slider).toHaveAttribute('data-value', '4')
+  it('keeps Auto selectable for toggle-only models', async () => {
+    render(
+      <ControlledSpeedControl
+        model={{ ...codexModel, reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] } }}
+        initialEffort="default"
+      />
+    )
+    await userEvent.click(screen.getByRole('radio', { name: /reasoning_effort.auto/ }))
+    expect(screen.getByRole('radio', { name: /reasoning_effort.auto/ })).toBeChecked()
   })
 
   it('toggles Fast only for a capable provider-model pair', () => {
     const { rerender } = render(<ControlledSpeedControl model={codexModel} initialEffort="max" />)
 
-    const fastButton = screen.getByRole('button', { name: 'agent.speed.fast' })
-    expect(fastButton).toHaveAttribute('aria-pressed', 'false')
+    const fastButton = screen.getByRole('radio', { name: 'agent.speed.fast' })
+    expect(fastButton).not.toBeChecked()
     fireEvent.click(fastButton)
-    expect(fastButton).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent('agent.speed.fast')
+    expect(fastButton).toBeChecked()
+    expect(screen.getByRole('radio', { name: /reasoning_effort.max/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' }))
+    expect(fastButton).not.toBeChecked()
 
     rerender(<ControlledSpeedControl model={{ ...codexModel, supportsFastMode: false }} initialEffort="max" />)
-    expect(screen.queryByRole('button', { name: 'agent.speed.fast' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'agent.speed.fast' })).not.toBeInTheDocument()
   })
 
   it('hides Fast when the caller has nowhere to persist it', () => {
     render(<ModelSpeedControl model={codexModel} reasoningEffort="max" onReasoningEffortChange={vi.fn()} />)
 
-    expect(screen.queryByRole('button', { name: 'agent.speed.fast' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('reasoning-slider')).toBeInTheDocument()
-  })
-
-  it('renders Fast without requiring reasoning options', () => {
-    render(
-      <ControlledSpeedControl
-        model={{ ...codexModel, capabilities: [], reasoning: undefined }}
-        initialEffort="default"
-      />
-    )
-
-    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent('agent.speed.label')
-    expect(screen.getByRole('button', { name: 'agent.speed.fast' })).toBeInTheDocument()
-    expect(screen.queryByTestId('reasoning-slider')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'agent.speed.fast' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radiogroup')).toBeInTheDocument()
   })
 })
 
@@ -441,36 +225,7 @@ describe('ModelSpeedControl summary verbosity', () => {
     expect(onReasoningSummaryChange).toHaveBeenCalledWith('detailed')
   })
 
-  it('defaults to auto when nothing is stored', () => {
-    render(
-      <ModelSpeedControl
-        model={summaryModel}
-        reasoningEffort="default"
-        fastMode={false}
-        onReasoningEffortChange={vi.fn()}
-        onReasoningSummaryChange={vi.fn()}
-        onFastModeChange={vi.fn()}
-      />
-    )
-
-    expect(screen.getByRole('button', { name: 'agent.speed.summary.auto' })).toHaveAttribute('aria-pressed', 'true')
-  })
-
   // Endpoints without a summary knob (every third-party Responses host) must show nothing.
-  it('hides the row when the endpoint carries no summary knob', () => {
-    render(
-      <ModelSpeedControl
-        model={codexModel}
-        reasoningEffort="default"
-        fastMode={false}
-        onReasoningEffortChange={vi.fn()}
-        onReasoningSummaryChange={vi.fn()}
-        onFastModeChange={vi.fn()}
-      />
-    )
-
-    expect(screen.queryByRole('button', { name: 'agent.speed.summary.auto' })).toBeNull()
-  })
 })
 
 describe('ModelSpeedControl service tiers', () => {
@@ -487,50 +242,41 @@ describe('ModelSpeedControl service tiers', () => {
     }
   }
 
-  it('stays hidden when the model declares no speed control', () => {
-    render(
-      <ControlledServiceTier
-        model={{
-          ...groqModel,
-          requestControls: undefined
-        }}
-        initialTier="standard"
-      />
-    )
-
-    expect(screen.queryByRole('button', { name: 'agent.speed.title' })).not.toBeInTheDocument()
-  })
-
   it('renders the four Groq tiers as an accessible vertical radio group and persists a selection', async () => {
     render(<ControlledServiceTier model={groqModel} initialTier="auto" />)
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.response_speed' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'agent.speed.service_tier.label' })).not.toBeInTheDocument()
 
-    const group = screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })
-    expect(group).toHaveAttribute('data-value', 'auto')
-    expect(screen.getAllByRole('radio')).toHaveLength(4)
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })).toBeChecked()
+
     await userEvent.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' }))
-    expect(group).toHaveAttribute('data-value', 'fast')
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' })).toBeChecked()
   })
 
-  it('renders only the three OpenRouter tiers', () => {
+  it('releases Fast when returning to a saved tier without rewriting that tier', async () => {
+    const onFastModeChange = vi.fn()
+    const onServiceTierChange = vi.fn()
     render(
-      <ControlledServiceTier
+      <ModelSpeedControlPanel
         model={{
-          ...groqModel,
-          id: 'openrouter::openai/gpt-5.4',
-          providerId: 'openrouter',
-          requestControls: {
-            serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
-          }
+          ...codexModel,
+          requestControls: { serviceTier: { default: 'standard', options: ['standard', 'flex'] } }
         }}
-        initialTier="standard"
+        reasoningEffort="high"
+        serviceTier="flex"
+        fastMode
+        onReasoningEffortChange={vi.fn()}
+        onFastModeChange={onFastModeChange}
+        onServiceTierChange={onServiceTierChange}
       />
     )
-
-    expect(screen.getAllByRole('radio')).toHaveLength(3)
-    expect(screen.queryByRole('radio', { name: 'agent.speed.service_tier.auto' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'agent.speed.fast' })).toBeChecked()
+    await userEvent.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onFastModeChange).toHaveBeenCalledWith(false)
+    expect(onServiceTierChange).not.toHaveBeenCalled()
   })
 
-  it('temporarily resolves an unsupported saved tier to Standard without changing the saved value', () => {
+  it('keeps an unsupported saved tier as a disabled selection with the effective tier explained', () => {
     const openRouterModel: Model = {
       ...groqModel,
       providerId: 'openrouter',
@@ -539,9 +285,254 @@ describe('ModelSpeedControl service tiers', () => {
     expect(resolveSupportedServiceTier(openRouterModel, 'auto')).toBe('standard')
 
     render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
-    expect(screen.getByRole('radiogroup', { name: 'agent.speed.service_tier.label' })).toHaveAttribute(
-      'data-value',
-      'standard'
+
+    // The saved choice stays selected (and unwritten) even though it cannot be used here.
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })).toBeChecked()
+    const savedRadio = screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })
+    expect(savedRadio).toBeDisabled()
+    expect(savedRadio).toHaveAccessibleDescription('agent.speed.service_tier.unsupported')
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.response_speed' })).toHaveTextContent(
+      'agent.speed.service_tier.auto → agent.speed.service_tier.standard'
     )
+    // The three declared tiers plus the disabled saved tier render; nothing else.
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' })).toBeInTheDocument()
+    expect(screen.getAllByRole('radio')).toHaveLength(4)
+  })
+
+  it('shows both the saved and effective tier in the trigger while they differ', () => {
+    const openRouterModel: Model = {
+      ...groqModel,
+      providerId: 'openrouter',
+      requestControls: { serviceTier: { default: 'standard' as const, options: ['standard', 'fast', 'flex'] } }
+    }
+    render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
+
+    expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
+      'agent.speed.service_tier.auto → agent.speed.service_tier.standard'
+    )
+  })
+
+  it('persists a supported pick over an unsupported saved tier', async () => {
+    const openRouterModel: Model = {
+      ...groqModel,
+      providerId: 'openrouter',
+      requestControls: { serviceTier: { default: 'standard' as const, options: ['standard', 'fast', 'flex'] } }
+    }
+    render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
+
+    await userEvent.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' }))
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' })).toBeChecked()
+    expect(screen.queryByText('agent.speed.service_tier.unsupported')).not.toBeInTheDocument()
+  })
+
+  it('keeps Standard as the default for a model that declares no tiers', () => {
+    const noControlModel: Model = { ...groqModel, requestControls: undefined }
+    expect(resolveSupportedServiceTier(noControlModel, 'flex')).toBe('standard')
+  })
+
+  it('keeps Default selected when requests resolve it to the application middle tier', async () => {
+    const model: Model = { ...codexModel, reasoning: { selectableEfforts: ['none', 'low', 'medium', 'high'] } }
+    expect(resolveSupportedReasoningEffort(model, 'default')).toBe('medium')
+    expect(resolveSupportedReasoningEffort(model, 'ultra')).toBe('medium')
+    render(<ControlledSpeedControl model={model} initialEffort="high" />)
+    await userEvent.click(screen.getByRole('radio', { name: /reasoning_effort.default/ }))
+    expect(screen.getByRole('radio', { name: /reasoning_effort.default/ })).toBeChecked()
+  })
+
+  it('summarizes non-default service tier in compactLabel and exposes fastActive separately from label text', () => {
+    const t = (key: string) => key
+    const tierModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: { serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] } }
+    }
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'standard',
+          fastMode: true,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: true,
+      compactLabel: 'assistants.settings.reasoning_effort.high',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.fast'
+    })
+
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierModel,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: false,
+          onServiceTierChange: vi.fn(),
+          onFastModeChange: vi.fn()
+        },
+        t as never
+      )
+    ).toMatchObject({
+      fastActive: false,
+      compactLabel: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex',
+      label: 'assistants.settings.reasoning_effort.high · agent.speed.service_tier.flex'
+    })
+
+    const tierOnlyModel: Model = {
+      ...tierModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: false
+    }
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'standard',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('agent.speed.service_tier.standard')
+    expect(
+      getModelSpeedSummary(
+        {
+          model: tierOnlyModel,
+          reasoningEffort: 'default',
+          serviceTier: 'flex',
+          onServiceTierChange: vi.fn()
+        },
+        t as never
+      ).compactLabel
+    ).toBe('agent.speed.service_tier.flex')
+  })
+
+  it('renders compact ModelSpeedControl trigger and opens unified effort/serviceTier/fast popover', async () => {
+    const user = userEvent.setup()
+    const onEffortChange = vi.fn()
+    const onServiceTierChange = vi.fn()
+    const onFastModeChange = vi.fn()
+    const fullModel: Model = {
+      ...codexModel,
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: {
+          default: 'standard',
+          options: ['standard', 'fast', 'flex']
+        }
+      }
+    }
+
+    const { rerender } = render(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="standard"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('model-speed-trigger')
+    expect(trigger).toHaveTextContent('assistants.settings.reasoning_effort.high')
+    expect(screen.queryByTestId('model-speed-trigger-fast')).not.toBeInTheDocument()
+
+    await user.click(trigger)
+    expect(screen.getByRole('radiogroup', { name: 'assistants.settings.reasoning_effort.label' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'agent.speed.response_speed' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(onServiceTierChange).toHaveBeenCalledWith('flex')
+
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(2)
+    expect(screen.queryByRole('radio', { name: 'agent.speed.fast' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' }))
+    expect(onServiceTierChange).toHaveBeenLastCalledWith('fast')
+    expect(onFastModeChange).not.toHaveBeenCalled()
+
+    rerender(
+      <ModelSpeedControl
+        model={fullModel}
+        reasoningEffort="high"
+        serviceTier="flex"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onServiceTierChange={onServiceTierChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+
+    expect(trigger).not.toHaveTextContent('agent.speed.service_tier.flex')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' }))
+    expect(onFastModeChange).toHaveBeenLastCalledWith(false)
+    expect(onServiceTierChange).toHaveBeenLastCalledWith('standard')
+
+    // Fast-only model displays speed/fast label cleanly
+    const fastOnlyModel: Model = {
+      ...codexModel,
+      capabilities: [],
+      reasoning: undefined,
+      supportsFastMode: true,
+      requestControls: undefined
+    }
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode={false}
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.label')
+
+    rerender(
+      <ModelSpeedControl
+        model={fastOnlyModel}
+        reasoningEffort="default"
+        fastMode
+        compact
+        onReasoningEffortChange={onEffortChange}
+        onFastModeChange={onFastModeChange}
+      />
+    )
+    expect(screen.getByTestId('model-speed-trigger')).toHaveTextContent('agent.speed.fast')
+    expect(screen.getByTestId('model-speed-trigger-fast')).toBeInTheDocument()
+  })
+
+  it('renders compact ReasoningEffortControl trigger and selects a native runtime effort from the list', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    render(
+      <ReasoningEffortControl
+        options={[
+          { value: 'low', label: 'Low' },
+          { value: 'high', label: 'High' }
+        ]}
+        currentValue="low"
+        compact
+        onChange={onChange}
+      />
+    )
+
+    const trigger = screen.getByTestId('reasoning-effort-trigger')
+    expect(trigger).toHaveTextContent('Low')
+    await user.click(trigger)
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    expect(onChange).toHaveBeenCalledWith('high')
   })
 })

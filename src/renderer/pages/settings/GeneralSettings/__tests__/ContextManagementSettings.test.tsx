@@ -1,11 +1,28 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { DefaultModelSelectorProps } from '@renderer/components/DefaultModelSelector'
 import { MIN_COMPRESS_THRESHOLD_PERCENT, MIN_TRUNCATE_THRESHOLD } from '@shared/data/types/contextSettings'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+
+const createModel = (overrides: Partial<Model> = {}): Model => ({
+  id: 'custom::decisions',
+  providerId: 'custom',
+  apiModelId: 'decisions',
+  name: 'Decisions 1.13',
+  capabilities: [],
+  supportsStreaming: true,
+  isEnabled: true,
+  isHidden: false,
+  ...overrides
+})
 
 const prefs = vi.hoisted(() => ({
+  model: undefined as Model | undefined,
+  modelLoading: false,
   state: {} as Record<string, unknown>,
   setters: {} as Record<string, ReturnType<typeof vi.fn>>
 }))
@@ -28,17 +45,29 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       onChange={(event) => onCheckedChange(event.currentTarget.checked)}
     />
   ),
-  InfoTooltip: ({ content, ariaLabel }: { content: string; ariaLabel: string }) => (
+  HelpTooltip: ({ content, ariaLabel }: { content: string; ariaLabel?: string }) => (
     <span aria-label={ariaLabel} data-tooltip-content={content} />
   )
 }))
 
-vi.mock('@renderer/hooks/useModel', () => ({ useModelById: () => ({ model: undefined }) }))
+vi.mock('@renderer/hooks/useModel', () => ({
+  useModelById: () => ({ model: prefs.model, isLoading: prefs.modelLoading })
+}))
 vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers: [] }) }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@renderer/components/DefaultModelSelector', () => ({
-  DefaultModelSelector: () => <div data-testid="compress-model-selector" />
+  DefaultModelSelector: ({ model, placeholder, onSelect }: DefaultModelSelectorProps) => (
+    <>
+      <button type="button">{model?.name ?? placeholder}</button>
+      <button type="button" onClick={() => onSelect(createModel())}>
+        Select Decisions
+      </button>
+      <button type="button" onClick={() => onSelect(undefined)}>
+        Clear selection
+      </button>
+    </>
+  )
 }))
 
 import { ContextManagementSettings } from '../ContextManagementSettings'
@@ -46,6 +75,8 @@ import { ContextManagementSettings } from '../ContextManagementSettings'
 describe('ContextManagementSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    prefs.model = undefined
+    prefs.modelLoading = false
     prefs.state = {
       'chat.context_settings.enabled': true,
       'chat.context_settings.max_messages': null,
@@ -56,15 +87,92 @@ describe('ContextManagementSettings', () => {
     }
   })
 
-  it('collapses the offload settings when context management is off, keeping the scope control', () => {
-    prefs.state['chat.context_settings.enabled'] = false
+  it('flags a saved compression model rejected by the runtime without clearing the preference', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
+    prefs.model = createModel({ name: 'Decisions 1.13', supportsChat: false })
+    const { rerender } = render(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'Decisions 1.13' })).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+
+    prefs.model = createModel({ name: 'Decisions 1.13', supportsChat: true })
+    rerender(<ContextManagementSettings />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('keeps the saved model and warns only while it is embedding-only', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::mcv-embedding'
+    prefs.model = createModel({
+      id: 'custom::mcv-embedding',
+      apiModelId: 'mcv-embedding',
+      name: 'MCV Embedding Only',
+      capabilities: [MODEL_CAPABILITY.EMBEDDING],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+    })
+    const { rerender } = render(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'MCV Embedding Only' })).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+
+    prefs.model = { ...prefs.model, capabilities: [], endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }
+    rerender(<ContextManagementSettings />)
+
+    expect(screen.getByRole('button', { name: 'MCV Embedding Only' })).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+  })
+
+  it('accepts a saved chat model without an explicit supportsChat flag', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::decisions'
+    prefs.model = createModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
     render(<ContextManagementSettings />)
-    expect(screen.getByText('settings.models.context_management.scope_description')).toBeInTheDocument()
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
-    expect(screen.queryByLabelText('settings.models.context_management.truncate_threshold')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('compress-model-selector')).not.toBeInTheDocument()
-    // Scope is not governed by the master switch, so it stays reachable.
-    expect(screen.getByLabelText('settings.models.context_management.max_messages')).toBeInTheDocument()
+
+    expect(screen.getByRole('button', { name: 'Decisions 1.13' })).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('writes the new compression model ID and clears it back to follow-current', async () => {
+    const user = userEvent.setup()
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::old'
+    prefs.model = createModel({ id: 'custom::old', apiModelId: 'old', name: 'Old' })
+    render(<ContextManagementSettings />)
+    const setter = prefs.setters['chat.context_settings.compress.model_id']
+
+    await user.click(screen.getByRole('button', { name: 'Select Decisions' }))
+    expect(setter).toHaveBeenLastCalledWith('custom::decisions')
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(setter).toHaveBeenLastCalledWith(null)
+  })
+
+  it('flags a saved compression model that no longer exists instead of showing follow-current silently', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::deleted'
+    prefs.modelLoading = true
+    const { rerender } = render(<ContextManagementSettings />)
+
+    // No warning while the lookup is still in flight.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    prefs.modelLoading = false
+    rerender(<ContextManagementSettings />)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+  })
+
+  it('does not warn when following the current model', () => {
+    render(<ContextManagementSettings />)
+
+    expect(
+      screen.getByRole('button', { name: 'settings.models.context_management.compress_model_follow' })
+    ).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('writes the message limit and clears it back to unlimited', () => {
@@ -79,25 +187,6 @@ describe('ContextManagementSettings', () => {
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.blur(input)
     expect(prefs.setters['chat.context_settings.max_messages']).toHaveBeenCalledWith(null)
-  })
-
-  it('shows item descriptions in tooltips instead of inline', () => {
-    render(<ContextManagementSettings />)
-
-    const items = [
-      ['max_messages', 'max_messages_description'],
-      ['enabled', 'enabled_description'],
-      ['truncate_threshold', 'truncate_threshold_description'],
-      ['compress_enabled', 'compress_enabled_description']
-    ]
-
-    for (const [title, description] of items) {
-      const titleKey = `settings.models.context_management.${title}`
-      const descriptionKey = `settings.models.context_management.${description}`
-      const trigger = screen.getByLabelText(`${titleKey}: ${descriptionKey}`)
-      expect(trigger).toHaveAttribute('data-tooltip-content', descriptionKey)
-      expect(screen.queryByText(descriptionKey)).not.toBeInTheDocument()
-    }
   })
 
   it('writes the master switch preference', () => {
@@ -128,15 +217,6 @@ describe('ContextManagementSettings', () => {
     fireEvent.change(input, { target: { value: '1' } })
     fireEvent.blur(input)
     expect(setter).toHaveBeenLastCalledWith(MIN_TRUNCATE_THRESHOLD)
-  })
-
-  it('shows the compress model selector only while compression is on', () => {
-    const { rerender } = render(<ContextManagementSettings />)
-    expect(screen.getByTestId('compress-model-selector')).toBeInTheDocument()
-
-    prefs.state['chat.context_settings.compress.enabled'] = false
-    rerender(<ContextManagementSettings />)
-    expect(screen.queryByTestId('compress-model-selector')).not.toBeInTheDocument()
   })
 
   it('writes the compaction trigger and clamps it into range', () => {

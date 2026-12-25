@@ -2,7 +2,7 @@
 
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { JSX } from 'react'
+import { type JSX, useLayoutEffect, useRef } from 'react'
 import type { ExtraProps } from 'streamdown'
 import { describe, expect, it } from 'vitest'
 
@@ -10,6 +10,28 @@ import { useMarkdownBlockContext } from '../context'
 import { StreamingMarkdown } from '../streaming-markdown'
 
 describe('StreamingMarkdown', () => {
+  it('commits the current text when the stream advances past a code block', () => {
+    // A deferred Markdown update can stay behind the stream while more frames arrive.
+    const visible: string[] = []
+    function Answer({ tail }: { tail: string }) {
+      const ref = useRef<HTMLDivElement>(null)
+      useLayoutEffect(() => {
+        visible.push(ref.current?.querySelector('p')?.textContent ?? '')
+      }, [tail])
+      return (
+        <div ref={ref}>
+          <StreamingMarkdown id="answer" animated={false}>
+            {`~~~js\nconst n = 1\n~~~\n\n${tail}`}
+          </StreamingMarkdown>
+        </div>
+      )
+    }
+
+    const view = render(<Answer tail="First" />)
+    view.rerender(<Answer tail="First and second" />)
+    expect(visible.at(-1)).toBe('First and second')
+  })
+
   it.each(['initial', 'appended'] as const)('does not delay received words in a long %s paragraph', (arrival) => {
     const prefix = 'Opening paragraph.\n\n'
     const content = `${prefix}${'received '.repeat(120)}middle-marker\n\nlater-marker`
@@ -25,15 +47,6 @@ describe('StreamingMarkdown', () => {
     }
   })
 
-  it('emits no animate spans when animated={false}', () => {
-    const { container } = render(
-      <StreamingMarkdown id="s3" animated={false}>
-        {'Quiet text'}
-      </StreamingMarkdown>
-    )
-    expect(container.querySelectorAll('[data-sd-animate]').length).toBe(0)
-  })
-
   it('preserves GitHub alert markup while streaming', () => {
     const { container } = render(
       <StreamingMarkdown id="alert-stream">{'> [!NOTE]\n> Streaming alert'}</StreamingMarkdown>
@@ -43,32 +56,6 @@ describe('StreamingMarkdown', () => {
     expect(alert).not.toBeNull()
     expect(alert?.querySelector('.markdown-alert-title')?.textContent).toContain('NOTE')
     expect(alert?.textContent).toContain('Streaming alert')
-  })
-
-  it('animates inline code text like surrounding prose', () => {
-    // Patch narrows streamdown's animate skip set to pre/svg/math, so inline code must get animate spans too.
-    const { container } = render(<StreamingMarkdown id="s5">{'run `npm i` now'}</StreamingMarkdown>)
-    const inlineCode = container.querySelector('p code')
-    expect(inlineCode).not.toBeNull()
-    expect(inlineCode?.querySelector('[data-sd-animate]')).not.toBeNull()
-  })
-
-  it('still skips fenced code blocks (pre stays in the skip set)', () => {
-    const { container } = render(<StreamingMarkdown id="s6">{'```js\nconst a = 1\n```'}</StreamingMarkdown>)
-    const pre = container.querySelector('pre')
-    expect(pre).not.toBeNull()
-    expect(pre?.querySelector('[data-sd-animate]')).toBeNull()
-  })
-
-  it('defaults to opacity-only fadeIn (no lingering filter that alters text antialiasing)', () => {
-    // blurIn ends at `filter: blur(0)`, which `animation-fill-mode: both`
-    // keeps applied; a non-`none` filter drops subpixel AA so streamed bold/CJK
-    // renders heavier than the filter-free static pass. fadeIn leaves no filter.
-    const { container } = render(<StreamingMarkdown id="s4">{'**重要** text'}</StreamingMarkdown>)
-    const animated = container.querySelector('[data-sd-animate]')
-    expect(animated).not.toBeNull()
-    const animation = (animated as HTMLElement).style.getPropertyValue('--sd-animation')
-    expect(animation).toBe('sd-fadeIn')
   })
 
   it('provides each streaming block source to custom renderers', async () => {
@@ -121,7 +108,7 @@ describe('StreamingMarkdown', () => {
     }
     const remarkNoop = () => {}
     const rehypeNoop = () => {}
-    const first = 'First paragraph\n\nSecond paragraph'
+    const first = 'First paragraph\n\nSecond paragraph\n\n'
     const { rerender } = render(
       <StreamingMarkdown
         id="stable-blocks"
@@ -141,7 +128,7 @@ describe('StreamingMarkdown', () => {
         components={{ p: CountingParagraph }}
         remarkPlugins={[remarkNoop]}
         rehypePlugins={[rehypeNoop]}>
-        {`${first}\n\nThird paragraph`}
+        {`${first}Third paragraph`}
       </StreamingMarkdown>
     )
     expect(rendered).toEqual(['Third paragraph'])

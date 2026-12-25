@@ -62,6 +62,15 @@ describe('HtmlArtifactsCard', () => {
     })
   })
 
+  it('copies the untrimmed document without opening the popup', async () => {
+    const user = userEvent.setup()
+    const source = '  ' + html + '\n'
+    render(<HtmlArtifactsCard html={source} />)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(source)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('opens the generated HTML file through the file API', async () => {
     const user = userEvent.setup()
     render(<HtmlArtifactsCard html={html} />)
@@ -125,12 +134,5 @@ describe('HtmlArtifactsCard', () => {
       'title',
       'common.html_preview'
     )
-  })
-
-  it('keeps the selector that isolates the card from Markdown code styling', () => {
-    const { container } = render(<HtmlArtifactsCard html={html} />)
-
-    // `markdown.css` treats this maintained selector as a semantic boundary.
-    expect(container.firstElementChild).toHaveClass('special-preview', 'font-[var(--font-family-body)]')
   })
 })

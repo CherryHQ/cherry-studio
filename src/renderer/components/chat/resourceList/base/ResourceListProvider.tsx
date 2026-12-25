@@ -334,10 +334,12 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   getItemLabel?: (item: T) => string
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
-  getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
+  hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
+  getGroupHeaderMenu?: ResourceListMeta<T>['getGroupHeaderMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
   isGroupHeaderIconVisible?: ResourceListMeta<T>['isGroupHeaderIconVisible']
+  getGroupHeaderLabelSuffix?: ResourceListMeta<T>['getGroupHeaderLabelSuffix']
   getGroupHeaderTooltip?: ResourceListMeta<T>['getGroupHeaderTooltip']
   groupHeaderClickBehavior?: ResourceListGroupHeaderClickBehaviorResolver
   getGroupHeaderKind?: (group: ResourceListGroup) => ResourceListGroupHeaderKind
@@ -556,10 +558,12 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   getItemLabel = getDefaultItemLabel,
   getSectionHeaderAction,
   getGroupHeaderAction,
-  getGroupHeaderContextMenu,
+  hasGroupHeaderContextMenu,
+  getGroupHeaderMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
   isGroupHeaderIconVisible,
+  getGroupHeaderLabelSuffix,
   getGroupHeaderTooltip,
   groupHeaderClickBehavior = 'toggle',
   getGroupHeaderKind,
@@ -944,10 +948,12 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       sections: viewSections.map((section) => section.section),
       getSectionHeaderAction,
       getGroupHeaderAction,
-      getGroupHeaderContextMenu,
+      hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
       isGroupHeaderIconVisible,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       getGroupHeaderClickBehavior,
       getGroupHeaderKind,
@@ -990,9 +996,11 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getGroupHeaderKind,
       onGroupHeaderDeletePermanently,
       isGroupHeaderPermanentDeleteEligible,
-      getGroupHeaderContextMenu,
+      hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       isGroupHeaderIconVisible,
       getItemId,

@@ -18,10 +18,13 @@ import {
   InputNumber,
   Label,
   SegmentedControl,
-  Switch
+  Switch,
+  HelpTooltip
 } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { showErrorDetailPopup } from '@renderer/components/ErrorDetailModal'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
@@ -89,9 +92,9 @@ function renderModelOptionContent(model: Model, description?: string) {
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <ModelOptionIcon model={model} />
       <div className="min-w-0 flex-1">
-        <div className="truncate" title={model.name}>
-          {model.name}
-        </div>
+        <OverflowTitle title={model.name}>
+          <div className="truncate">{model.name}</div>
+        </OverflowTitle>
         {description ? <div className="truncate text-muted-foreground text-xs">{description}</div> : null}
       </div>
     </div>
@@ -236,7 +239,15 @@ export default function ModelCheckDialog() {
   const [timeoutSeconds, setTimeoutSeconds] = useState(15)
   const [isStarting, setIsStarting] = useState(false)
   const effectiveAllKeySelection = getEffectiveKeySelection(allKeySelection, health.apiKeyEntries)
-  const sortedModels = useMemo(() => sortBy(health.models, 'name'), [health.models])
+  // Disabled models are never offered: the check only covers models the user enabled.
+  const sortedModels = useMemo(
+    () =>
+      sortBy(
+        health.models.filter((model) => model.isEnabled),
+        'name'
+      ),
+    [health.models]
+  )
   const checkableModels = useMemo(
     () => sortedModels.filter((model) => !getModelHealthCheckSkipReason(model)),
     [sortedModels]
@@ -334,17 +345,17 @@ export default function ModelCheckDialog() {
   return (
     <Dialog open={health.modelCheckOpen} onOpenChange={(open) => !open && health.closeModelCheck()}>
       <DialogContent
-        className={
-          view === 'single' ? 'gap-4 sm:max-w-[520px]' : 'flex max-h-[calc(100vh-2rem)] flex-col gap-4 sm:max-w-145'
-        }>
-        <DialogHeader className={view === 'all' ? 'shrink-0' : undefined}>
-          <DialogTitle className={view === 'single' ? 'text-base leading-5' : undefined}>
+        className={cn(
+          'flex max-h-[calc(100dvh-2rem)] flex-col',
+          view === 'single' ? 'sm:max-w-[520px]' : 'sm:max-w-145'
+        )}>
+        <DialogHeader>
+          <DialogTitle>
             {t(view === 'single' ? 'message.api.check.model.title' : 'settings.models.check.title')}
           </DialogTitle>
         </DialogHeader>
-
         {view === 'single' ? (
-          <div className="space-y-4">
+          <div className="-m-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
             <div className="space-y-3">
               <div>
                 <Label id={modelLabelId} className="mb-2.5 block text-[13px] text-foreground">
@@ -387,7 +398,6 @@ export default function ModelCheckDialog() {
                   <div className={drawerClasses.emptyInline}>{t('settings.provider.no_models_for_check')}</div>
                 )}
               </div>
-
               {health.canSelectApiKey ? (
                 <SingleApiKeyField
                   entries={enabledApiKeyEntries}
@@ -400,12 +410,11 @@ export default function ModelCheckDialog() {
                 />
               ) : null}
             </div>
-
             {singleErrorText ? (
               <button
                 type="button"
                 aria-label={`${t('message.api.connection.failed')}: ${singleErrorText}. ${t('common.detail')}`}
-                className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-all duration-200 focus-visible:border-ring focus-visible:bg-accent/30 focus-visible:outline-none"
+                className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-all duration-200 focus-visible:border-ring focus-visible:bg-accent/30"
                 onClick={handleShowConnectionErrorDetail}>
                 <div className="mb-1.5 flex items-center gap-2">
                   <div className="flex shrink-0 items-center justify-center text-error">
@@ -444,7 +453,7 @@ export default function ModelCheckDialog() {
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <Label htmlFor="model-check-concurrent">{t('settings.models.check.enable_concurrent')}</Label>
-                  <p className="mt-1 text-muted-foreground text-xs">{t('settings.models.check.concurrent_hint')}</p>
+                  <HelpTooltip content={t('settings.models.check.concurrent_hint')} />
                 </div>
                 <Switch id="model-check-concurrent" checked={isConcurrent} onCheckedChange={setIsConcurrent} />
               </div>

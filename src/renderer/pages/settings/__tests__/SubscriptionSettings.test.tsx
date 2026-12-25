@@ -15,7 +15,9 @@ const { requestMock, session, receiptFixture } = vi.hoisted(() => ({
   requestMock: vi.fn(),
   receiptFixture: {
     initialFact: undefined as CherryCloudEndpointFact<CherryCloudAccountPlans> | undefined,
-    refresh: undefined as (() => Promise<unknown>) | undefined
+    refresh: undefined as (() => Promise<unknown>) | undefined,
+    /** Refreshes that Main abandons, publishing no fact, before the next ones read plans. */
+    interrupted: 0
   },
   session: {
     status: null as CherryCloudStatus | null,
@@ -50,6 +52,10 @@ vi.mock('@renderer/hooks/useCherryCloudReceipt', async () => {
       )
       const { mutate } = query
       const refresh = useCallback(async () => {
+        if (receiptFixture.interrupted > 0) {
+          receiptFixture.interrupted--
+          return { outcome: 'aborted' }
+        }
         try {
           const value = await requestMock('test.fixture.plans')
           await mutate({ freshness: 'fresh', value, observedRevision: 1 }, { revalidate: false })
@@ -138,7 +144,7 @@ vi.mock('@renderer/ipc', () => ({
     }
   }
 }))
-vi.mock('@renderer/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
+vi.mock('@renderer/hooks/useAppEdition', () => ({ useAppEdition: () => 'global' }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, string | number>) => {
@@ -155,6 +161,7 @@ afterEach(() => {
   session.loadState = 'ready'
   receiptFixture.initialFact = undefined
   receiptFixture.refresh = undefined
+  receiptFixture.interrupted = 0
   vi.clearAllMocks()
   vi.unstubAllEnvs()
 })
@@ -182,29 +189,10 @@ describe('SubscriptionSettings', () => {
 
       expect(requestMock).toHaveBeenCalledWith(
         'system.shell.open_external_website',
-        'https://cloud.cherryai.com.cn/account/faq?entry=desktop'
+        'https://cloud.cherryai.com.cn/account/faq'
       )
     }
   )
-
-  it('reports the usage view, Manage subscription, and FAQ clicks of a subscribed account', async () => {
-    requestMock.mockImplementation((route: string) => {
-      if (route === 'test.fixture.plans') return Promise.resolve(paidPlans('Plus'))
-      if (route === 'cherry_cloud.account_origin.get') return Promise.resolve('https://cloud.cherryai.com.cn')
-      return Promise.resolve()
-    })
-    renderSettings()
-
-    await userEvent.click(await screen.findByRole('button', { name: /settings.subscription.manage/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'settings.subscription.faq' }))
-
-    const tracked = requestMock.mock.calls.filter(([route]) => route === 'cherry_cloud.analytics.track')
-    expect(tracked.map(([, envelope]) => envelope.payload)).toEqual([
-      { event: 'subscription_usage_view', subscribed: true },
-      { event: 'subscription_manage_click' },
-      { event: 'subscription_faq_click', subscribed: true }
-    ])
-  })
 
   it('delegates an unsubscribed account to the Main subscription command', async () => {
     vi.stubEnv('DEV', false)
@@ -222,10 +210,7 @@ describe('SubscriptionSettings', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'settings.subscription.subscribe' }))
 
-    expect(requestMock).toHaveBeenCalledWith(
-      'cherry_cloud.subscription.start',
-      expect.objectContaining({ source: 'settings', flowId: expect.any(String) })
-    )
+    expect(requestMock).toHaveBeenCalledWith('cherry_cloud.subscription.start')
   })
 
   it('labels a 30-day rolling window by its length, as the web account page does, without backend pool names', async () => {
@@ -275,7 +260,7 @@ describe('SubscriptionSettings', () => {
 
     expect(await screen.findByText('30-day limit')).toBeInTheDocument()
     expect(screen.queryByText('Flash quota')).not.toBeInTheDocument()
-    expect(screen.getByText('100.00% remaining')).toBeInTheDocument()
+    expect(screen.getByText('100% remaining')).toBeInTheDocument()
     expect(screen.getByText('settings.subscription.next_recovery')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: '30-day limit' })).toHaveAttribute('aria-valuenow', '100')
     expect(screen.queryByText('US$8.00')).not.toBeInTheDocument()
@@ -289,6 +274,45 @@ describe('SubscriptionSettings', () => {
     expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.no_plan')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
+  })
+
+  describe('when Main abandons the first refresh', () => {
+    const renderRetrying = (errorRetryInterval: number) =>
+      render(
+        <SWRConfig value={{ provider: () => new Map(), errorRetryInterval }}>
+          <SubscriptionSettings />
+        </SWRConfig>
+      )
+
+    it('offers a retry instead of loading forever', async () => {
+      receiptFixture.interrupted = 2
+
+      renderRetrying(10)
+
+      expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.loading')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /common.retry/ })).toBeEnabled()
+
+      requestMock.mockImplementation((route: string) =>
+        route === 'test.fixture.plans' ? Promise.resolve(paidPlans('Cherry Plus')) : Promise.resolve()
+      )
+      await userEvent.click(screen.getByRole('button', { name: /common.retry/ }))
+
+      expect(await screen.findByText('Cherry Plus')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.load_failed')).not.toBeInTheDocument()
+    })
+
+    it('loads the plans by retrying once on its own', async () => {
+      receiptFixture.interrupted = 1
+      requestMock.mockImplementation((route: string) =>
+        route === 'test.fixture.plans' ? Promise.resolve(paidPlans('Cherry Plus')) : Promise.resolve()
+      )
+
+      renderRetrying(10)
+
+      expect(await screen.findByText('Cherry Plus')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.load_failed')).not.toBeInTheDocument()
+    })
   })
 
   it('does not offer sign-in before the session status is known', () => {
@@ -331,9 +355,9 @@ describe('SubscriptionSettings', () => {
             window_type: 'subscription_month',
             duration_seconds: 2_678_400,
             limit_units: 100,
-            used_units: 25,
+            used_units: 43,
             active_reserved_units: 0,
-            remaining_units: 75,
+            remaining_units: 57,
             period_start: '2026-10-28T07:25:26Z',
             period_end: '2026-11-28T07:25:26Z'
           }
@@ -346,7 +370,8 @@ describe('SubscriptionSettings', () => {
 
     expect(
       await screen.findByRole('progressbar', { name: 'settings.subscription.limit_subscription_month' })
-    ).toHaveAttribute('aria-valuenow', '75')
+    ).toHaveAttribute('aria-valuenow', '57')
+    expect(screen.getByText('57% remaining')).toBeInTheDocument()
     expect(screen.getByText('settings.subscription.subscription_month_ends')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.next_recovery')).not.toBeInTheDocument()
   })
@@ -387,33 +412,33 @@ describe('SubscriptionSettings', () => {
       expect(screen.getByText('Cherry Plus')).toBeInTheDocument()
       expect(screen.getByText('settings.subscription.load_failed')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
-      await userEvent.click(screen.getByRole('button', { name: 'settings.subscription.faq' }))
-      expect(requestMock.mock.calls.filter(([route]) => route === 'cherry_cloud.analytics.track')).toEqual([])
       await userEvent.click(screen.getByRole('button', { name: 'settings.subscription.manage' }))
       expect(requestMock).toHaveBeenCalledWith(
         'cherry_cloud.account_portal.open',
-        expect.objectContaining({ scopeId: 'account-1', entrySource: 'manage' })
+        expect.objectContaining({ scopeId: 'account-1' })
       )
     }
   )
 
-  it.each(['paid', 'unpaid'] as const)('does not report or market a stale %s snapshot on mount', async (state) => {
-    const plans = paidPlans('Cherry Plus')
-    if (state === 'unpaid') plans.entitlements = []
-    receiptFixture.initialFact = { freshness: 'stale', value: plans, observedRevision: 1, error: '503' }
-    requestMock.mockRejectedValue(new Error('503'))
+  it.each(['paid', 'unpaid'] as const)(
+    'does not offer a subscription from a stale %s snapshot on mount',
+    async (state) => {
+      const plans = paidPlans('Cherry Plus')
+      if (state === 'unpaid') plans.entitlements = []
+      receiptFixture.initialFact = { freshness: 'stale', value: plans, observedRevision: 1, error: '503' }
+      requestMock.mockRejectedValue(new Error('503'))
 
-    renderSettings()
+      renderSettings()
 
-    expect(await screen.findByRole('button', { name: /common.retry/ })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
-    expect(screen.queryByText('settings.subscription.subscribe_hint')).not.toBeInTheDocument()
-    expect(requestMock.mock.calls.filter(([route]) => route === 'cherry_cloud.analytics.track')).toEqual([])
-    if (state === 'paid') {
-      expect(screen.getByText('Cherry Plus')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'settings.subscription.manage' })).toBeEnabled()
+      expect(await screen.findByRole('button', { name: /common.retry/ })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.subscribe_hint')).not.toBeInTheDocument()
+      if (state === 'paid') {
+        expect(screen.getByText('Cherry Plus')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'settings.subscription.manage' })).toBeEnabled()
+      }
     }
-  })
+  )
 
   it('shows the backend plan name without a price or renewal interval', async () => {
     requestMock.mockResolvedValue(paidPlans('Plus'))

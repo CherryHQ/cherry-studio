@@ -35,7 +35,7 @@ describe('Sentry production build', () => {
   it('keeps source-map upload opt-in in ordinary build commands', () => {
     const { scripts } = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
 
-    for (const command of ['build', 'build:cn']) {
+    for (const command of ['build', 'build:release']) {
       expect(scripts[command]).not.toContain('SENTRY_SOURCE_MAP_UPLOAD')
     }
   })

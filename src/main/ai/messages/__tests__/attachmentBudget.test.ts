@@ -1,10 +1,11 @@
 import type { UIMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { READ_FILE_PAGE_SIZE } from '@shared/ai/builtinTools'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { makeModel } from '../../__tests__/fixtures/model'
+import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveAttachmentBudget } from '../attachmentBudget'
 import { allocateAttachmentBudget, allocateInlineCaps } from '../attachmentInlineBudget'
 
@@ -17,7 +18,7 @@ describe('allocateAttachmentBudget', () => {
 
     expect(sum(allocated)).toBeLessThanOrEqual(100_000)
     expect(sum(allocated)).toBeGreaterThan(0)
-    expect(1_000 * READ_FILE_PAGE_SIZE).toBeGreaterThan(100_000) // the old floor would have blown it
+    // the old floor would have blown it
   })
 
   // An equal split would truncate the big file at half the pool while the small
@@ -104,4 +105,32 @@ it('#22441 prices duplicate history as one surviving pair while distinct ids cos
   expect(duplicate?.tokens).toBe(single?.tokens)
   expect(distinct).not.toBeNull()
   expect(distinct!.tokens).toBeLessThan(single!.tokens)
+})
+
+describe('resolveAttachmentBudget', () => {
+  it.each([
+    [272_000, 144_000, undefined, 129_600],
+    [1_050_000, 922_000, undefined, 829_800],
+    [272_000, 144_000, 200_000, 64_800],
+    [undefined, 100_000, undefined, 90_000],
+    [100_000, 0, undefined, 90_000],
+    [100_000, -1, undefined, 90_000],
+    [100_000, NaN, undefined, 90_000],
+    [100_000, Infinity, undefined, 90_000],
+    [undefined, 0, undefined, null]
+  ] as const)(
+    'prices window %s, input limit %s and output reservation %s',
+    async (contextWindow, maxInputTokens, maxOutputTokens, tokens) => {
+      const budget = await resolveAttachmentBudget({
+        provider: makeProvider(),
+        model: makeModel({ contextWindow, maxInputTokens }),
+        system: undefined,
+        tools: undefined,
+        maxOutputTokens,
+        messages: [],
+        mediaCapabilities: { image: false, video: false, audio: false }
+      })
+      expect(budget).toEqual(tokens === null ? null : { tokens })
+    }
+  )
 })

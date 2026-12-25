@@ -2,14 +2,17 @@ import type { TFunction } from 'i18next'
 import { Bot, Check } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import type { CherryIpState } from '@cherrystudio/cherry-avatar'
 import { EmojiIcon } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 
 import { buildResolvedResourceEntityMenuAction } from './resourceEntityActions'
 
@@ -32,8 +35,8 @@ function buildModelAvatarModel(uniqueModelId: unknown, modelName: string | null 
   }
 }
 
-const RESOURCE_ICON_SIZE = 24
-const RESOURCE_GLYPH_SIZE = 14
+const RESOURCE_ICON_SIZE = 28
+const RESOURCE_GLYPH_SIZE = 16
 
 function renderFallbackAssistantIcon(emoji: string | null | undefined, size: number, glyphSize: number) {
   return emoji ? (
@@ -52,7 +55,7 @@ function renderFallbackAssistantIcon(emoji: string | null | undefined, size: num
  */
 export function renderAssistantEntityIcon(
   iconType: AssistantIconType,
-  assistant: { emoji?: string | null; modelId?: string | null; modelName?: string | null },
+  assistant: { emoji?: string | null; avatarSrc?: string; modelId?: string | null; modelName?: string | null },
   fallbackModelId?: string | null,
   size: number = RESOURCE_ICON_SIZE,
   fallbackGlyphSize: number = RESOURCE_GLYPH_SIZE
@@ -64,7 +67,43 @@ export function renderAssistantEntityIcon(
     return <ModelAvatar model={modelAvatarModel} size={size} className="border border-border-subtle" />
   }
 
-  return renderFallbackAssistantIcon(assistant.emoji, size, fallbackGlyphSize)
+  return (
+    <AssistantAvatarImage
+      src={assistant.avatarSrc}
+      alt=""
+      size={size}
+      animated={false}
+      className="rounded-full object-cover"
+      fallback={renderFallbackAssistantIcon(assistant.emoji, size, fallbackGlyphSize)}
+    />
+  )
+}
+
+type AgentEntityIconAgent =
+  | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {
+      model?: string | null
+    })
+  | undefined
+
+export interface AgentEntityIconOptions {
+  cherryState?: CherryIpState
+  animated?: boolean
+}
+
+/** Whether the resolved trailing icon is a Cherry IP avatar that can render state animation. */
+export function supportsAgentAvatarState(
+  iconType: AssistantIconType,
+  agent: AgentEntityIconAgent,
+  fallbackModelId?: string | null
+) {
+  if (iconType === 'none' || !agent || agent.localRuntime) return false
+
+  const modelAvatarModel = buildModelAvatarModel(agent.model ?? fallbackModelId, agent.modelName)
+  if (iconType === 'model' && modelAvatarModel) return false
+
+  if (agent.avatarSrc) return Boolean(parseCherryIpAvatarSpec(agent.avatarSrc))
+  const agentEmoji = getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)
+  return Boolean(parseCherryIpAvatarSpec(agentEmoji))
 }
 
 /**
@@ -72,17 +111,30 @@ export function renderAssistantEntityIcon(
  */
 export function renderAgentEntityIcon(
   iconType: AssistantIconType,
-  agent: { configuration?: AgentConfiguration; model?: string | null; modelName?: string | null } | undefined,
+  agent: AgentEntityIconAgent,
   fallbackModelId?: string | null,
-  size: number = RESOURCE_ICON_SIZE
+  size: number = RESOURCE_ICON_SIZE,
+  options?: AgentEntityIconOptions
 ) {
   if (iconType === 'none') return undefined
+
+  if (agent?.localRuntime) return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
 
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />
 
+  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
+
   return (
-    <EmojiIcon emoji={getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI} size={size} />
+    <AssistantAvatarImage
+      src={agent?.avatarSrc}
+      alt=""
+      size={size}
+      cherryState={options?.cherryState}
+      animated={options?.animated ?? false}
+      className="rounded-full object-cover"
+      fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
+    />
   )
 }
 
@@ -104,7 +156,7 @@ export function buildResolvedIconTypeActions(
 
 export function buildResolvedIconTypeMenuAction(
   parentActionId: string,
-  label: ReactNode,
+  label: string,
   icon: ReactNode,
   order: number,
   currentIconType: AssistantIconType,

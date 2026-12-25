@@ -8,6 +8,12 @@ export const route = '/settings/general'
 
 export const entries: SettingsSearchEntry[] = [
   {
+    anchorId: 'display-language',
+    titleKey: 'settings.general.interface_language',
+    groupKey: 'common.language',
+    aliases: ['language', '语言']
+  },
+  {
     anchorId: 'launch-onboot',
     titleKey: 'settings.launch.onboot',
     groupKey: 'settings.general.sections.startup',
@@ -51,6 +57,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['gpu']
   },
   {
+    anchorId: 'prompt-prediction',
+    titleKey: 'agent.input.suggestions.label',
+    groupKey: 'settings.general.sections.agent',
+    descriptionKey: 'agent.input.suggestions.hint',
+    aliases: ['prompt suggestions', '下一问建议', 'Tab']
+  },
+  {
     anchorId: 'commit-attribution',
     titleKey: 'settings.general.commit_attribution.title',
     groupKey: 'settings.general.sections.agent',
@@ -60,6 +73,11 @@ export const entries: SettingsSearchEntry[] = [
   {
     anchorId: 'enable-developer-mode',
     titleKey: 'settings.developer.enable_developer_mode',
+    groupKey: 'settings.general.sections.developer'
+  },
+  {
+    anchorId: 'debug-tools',
+    titleKey: 'settings.about.debug.title',
     groupKey: 'settings.general.sections.developer'
   },
   {

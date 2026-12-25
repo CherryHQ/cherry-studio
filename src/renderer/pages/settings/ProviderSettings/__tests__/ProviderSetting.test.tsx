@@ -63,7 +63,8 @@ vi.mock('../ModelList', async () => {
   }
 
   return {
-    ModelList: ModelListMock,
+    ModelList: ({ providerId }: { providerId: string }) =>
+      providerId === 'local-llm' ? <div>installed-model-list</div> : <ModelListMock providerId={providerId} />,
     ModelListHealthProvider: ({ children }: any) => <>{children}</>
   }
 })
@@ -96,15 +97,13 @@ describe('ProviderSetting', () => {
     expect(providerApiSetupModuleState.loaded).toBe(true)
   })
 
-  it('shares one API-key draft between authentication and model settings', () => {
-    render(<ProviderSetting providerId="openai" />)
-
-    expect(screen.getByTestId('provider-detail-shell')).toBeInTheDocument()
-    expect(screen.getByText('provider-header-openai')).toBeInTheDocument()
-    expect(screen.getByText('authentication-section-openai-shared-draft-key')).toBeInTheDocument()
-    expect(screen.getByText('model-list-openai-shared-draft-key')).toBeInTheDocument()
-    expect(useProviderApiKeyMock).toHaveBeenCalledTimes(1)
-    expect(useProviderApiKeyMock).toHaveBeenCalledWith('openai')
+  it('shows the shared header and installed models without mounting API setup for the local provider', () => {
+    useProviderMock.mockReturnValue({ provider: { id: 'local-llm', name: 'Local Models', isEnabled: true } })
+    render(<ProviderSetting providerId="local-llm" initialApiSetupStep="api-key" />)
+    expect(screen.getByText('provider-header-local-llm')).toBeInTheDocument()
+    expect(screen.getByText('installed-model-list')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(useProviderApiKeyMock).not.toHaveBeenCalled()
   })
 
   it('opens the requested setup step when a newly created provider is selected', () => {

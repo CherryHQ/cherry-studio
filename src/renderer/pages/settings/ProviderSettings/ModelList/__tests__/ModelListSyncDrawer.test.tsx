@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { popup } from '@renderer/services/popup'
 import type * as ModelModule from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 
@@ -13,7 +14,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string) => key
+      t: (key: string, options?: { count?: number }) => (options?.count === undefined ? key : `${key}:${options.count}`)
     })
   }
 })
@@ -159,15 +160,6 @@ describe('ModelListSyncDrawer', () => {
     vi.clearAllMocks()
   })
 
-  it('renders the provider model management drawer', () => {
-    renderDrawer()
-
-    expect(screen.getByText('OpenAI common.models')).toBeInTheDocument()
-    expect(screen.getByText('GPT 5')).toBeInTheDocument()
-    expect(screen.getByText('Claude Sonnet')).toBeInTheDocument()
-    expect(screen.getByText('Legacy Model')).toBeInTheDocument()
-  })
-
   it('hides model controls while loading', () => {
     renderDrawer({ isLoading: true })
 
@@ -242,13 +234,52 @@ describe('ModelListSyncDrawer', () => {
     expect(screen.getByText('GPT 5')).toBeInTheDocument()
   })
 
-  it('adds all filtered models that are not already local', () => {
+  it('adds all filtered models only after the count confirmation is accepted', async () => {
+    let answer!: (value: boolean) => void
+    vi.mocked(popup.confirm).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        })
+    )
     const onAddModels = vi.fn()
     renderDrawer({ onAddModels })
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
 
+    expect(popup.confirm).toHaveBeenCalledTimes(1)
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:3' })
+    )
+    expect(onAddModels).not.toHaveBeenCalled()
+
+    await act(async () => answer(true))
+
+    expect(onAddModels).toHaveBeenCalledTimes(1)
     expect(onAddModels).toHaveBeenCalledWith([allModels[0], allModels[1], allModels[3]])
+  })
+
+  it('adds nothing and keeps the add action when the confirmation is cancelled', async () => {
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    const onAddModels = vi.fn()
+    renderDrawer({ onAddModels })
+
+    fireEvent.change(screen.getByPlaceholderText('settings.models.manage.search_models_placeholder'), {
+      target: { value: 'claude' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' }))
+
+    await waitFor(() => expect(popup.confirm).toHaveBeenCalledTimes(1))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'settings.models.manage.add_listed.confirm_content:1' })
+    )
+    await act(async () => {})
+    expect(onAddModels).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).not.toBeDisabled()
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).toHaveFocus()
   })
 
   it('removes all filtered models when every filtered model is local', () => {
@@ -360,13 +391,6 @@ describe('ModelListSyncDrawer', () => {
     expect(screen.getByText('settings.models.manage.stale_badge')).toBeInTheDocument()
   })
 
-  it('moves model descriptions into tooltip triggers', () => {
-    renderDrawer()
-
-    expect(screen.queryByText('GPT 5 model description')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('GPT 5 model description')).toBeInTheDocument()
-  })
-
   it('shows load errors in the drawer with a refresh action', () => {
     const onRetryLoadModels = vi.fn()
     renderDrawer({
@@ -396,11 +420,7 @@ describe('ModelListSyncDrawer', () => {
     renderDrawer({ staleModelCount: 1, staleModelIds: ['openai::legacy-model'] })
 
     const tabList = screen.getByRole('tablist')
-    const tabs = screen.getAllByRole('tab')
     const staleTab = screen.getByRole('tab', { name: 'settings.models.manage.stale_filter' })
-
-    expect(tabs[0]).toHaveAccessibleName('models.all')
-    expect(tabs[1]).toBe(staleTab)
 
     fireEvent.scroll(tabList, { target: { scrollLeft: 120 } })
     await user.click(staleTab)

@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { loggerService } from '@logger'
+import { markdownNoteExtensions } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('UseNotesFileUpload')
 
@@ -100,7 +101,7 @@ export const useNotesFileUpload = ({ onUploadFiles, setIsDragOverSidebar }: UseN
     const fileInput = document.createElement('input')
     fileInput.type = 'file'
     fileInput.multiple = true
-    fileInput.accept = '.md,.markdown'
+    fileInput.accept = markdownNoteExtensions.join(',')
     fileInput.webkitdirectory = false
 
     fileInput.onchange = (e) => {

@@ -6,6 +6,8 @@ icon: message
 
 对话界面是 Cherry Studio 最常用的页面，但其结构包含 **两个层次**：助手 → 对话。理解这一结构有助于更高效地使用各类对话功能。
 
+无论侧边栏是否可见，都可以在顶部标签栏切换已打开的页面。侧边栏可见时，点击侧边栏的 `+` 打开[启动台](launchpad.md)。隐藏侧边栏后，点击标签栏的 `+` 即可在新标签页打开启动台。
+
 {% hint style="info" %}
 如果还分不清助手、智能体、技能等概念，可以先看下方的 [助手库](chat.md#助手库) 小节与 [智能体](../../advanced-basic/agent.md) 页面。
 {% endhint %}
@@ -261,7 +263,7 @@ icon: message
 
 #### <mark style="color:blue;">**`开启消息长度限制 (MaxToken)`**</mark>
 
-单次回答最大 [Token](https://docs.cherry-ai.com/question-contact/knowledge#shen-me-shi-tokens) 数，在大语言模型中，max token（最大令牌数）是一个关键参数，它直接影响模型生成回答的质量和长度。
+单次回答最大 [Token](https://cherryai.com.cn/docs/zh-cn/question-contact/knowledge/#token-yu-shang-xia-wen-chuang-kou) 数，在大语言模型中，max token（最大令牌数）是一个关键参数，它直接影响模型生成回答的质量和长度。
 
 > 如:在 CherryStudio 当中填写好 key 后测试模型是否连通时，只需要知道模型是否有正确返回消息而不需特定内容,这种情况下设置 MaxToken 为 1 即可。
 

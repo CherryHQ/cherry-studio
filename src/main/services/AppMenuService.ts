@@ -4,7 +4,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Conditional, Injectable, onPlatform, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
-import { t } from '@main/i18n'
+import { getAppLanguage, t } from '@main/i18n'
 import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
 import type { NativeCommandMenuItem, NativeMenuItem } from '@main/services/menu/adapters/nativeMenuAdapter'
 import { toElectronMenuTemplate } from '@main/services/menu/adapters/nativeMenuAdapter'
@@ -15,16 +15,18 @@ import {
   evaluateContextExpr,
   findCommandDefinition,
   findKeybindingRule,
-  resolveCommandKeybinding,
-  resolveMenu
+  resolveCommandKeybinding
 } from '@shared/utils/command'
 import { doctorSettingsPath } from '@shared/utils/doctor'
 
 const logger = loggerService.withContext('AppMenuService')
 
-const appMenuCommands: CommandId[] = ['app.settings.open', 'app.zoom.in', 'app.zoom.out', 'app.zoom.reset']
-
-const appMenuShortcutCommands = new Set(appMenuCommands)
+const appMenuCommands = {
+  'app.settings.open': () => t('settings.title'),
+  'app.zoom.reset': () => t('appMenu.resetZoom'),
+  'app.zoom.in': () => t('appMenu.zoomIn'),
+  'app.zoom.out': () => t('appMenu.zoomOut')
+} as const satisfies Partial<Record<CommandId, () => string>>
 
 const getShortcutAccelerator = (command: CommandId): string | undefined => {
   const commandDefinition = findCommandDefinition(command)
@@ -53,7 +55,7 @@ export class AppMenuService extends BaseService {
     const preferenceService = application.get('PreferenceService')
     this.registerDisposable(preferenceService.subscribeChange('app.language', () => this.setupApplicationMenu()))
 
-    for (const command of appMenuCommands) {
+    for (const command of Object.keys(appMenuCommands) as Array<keyof typeof appMenuCommands>) {
       const rule = findKeybindingRule(command)
       if (rule) {
         this.registerDisposable(
@@ -76,6 +78,7 @@ export class AppMenuService extends BaseService {
   }
 
   private setupApplicationMenu(focusedWindow = BrowserWindow.getFocusedWindow() ?? undefined): void {
+    const websiteUrl = getAppLanguage().startsWith('zh') ? 'https://cherryai.com.cn' : 'https://cherryai.com'
     // WindowManager keys its registry by managed UUID, not Electron's numeric window ID.
     const windowManager = application.get('WindowManager')
     const focusedType = focusedWindow
@@ -85,19 +88,14 @@ export class AppMenuService extends BaseService {
       focusedWindow && focusedType !== WindowType.Main && focusedType !== WindowType.SubWindow
         ? 'CommandOrControl+W'
         : getShortcutAccelerator('app.window.close')
-    const commandItems = this.resolveAppMenuCommandItems({
-      'app.settings.open': t('settings.title'),
-      'app.zoom.reset': t('appMenu.resetZoom'),
-      'app.zoom.in': t('appMenu.zoomIn'),
-      'app.zoom.out': t('appMenu.zoomOut')
+    const getCommandItem = (command: keyof typeof appMenuCommands): NativeCommandMenuItem => ({
+      type: 'command',
+      command,
+      label: appMenuCommands[command](),
+      enabled: true,
+      shortcutLabel: '',
+      accelerator: getShortcutAccelerator(command)
     })
-    const getCommandItem = (command: CommandId): NativeCommandMenuItem => {
-      const item = commandItems.get(command)
-      if (!item) {
-        throw new Error(`Missing app menu command contribution: ${command}`)
-      }
-      return item
-    }
 
     const items: NativeMenuItem[] = [
       {
@@ -185,7 +183,7 @@ export class AppMenuService extends BaseService {
             click: () => {
               void application
                 .get('MainWindowService')
-                .openWebsite('https://cherry-ai.com')
+                .openWebsite(websiteUrl)
                 .catch((error) => logger.warn('Failed to open website', { error }))
             }
           },
@@ -195,7 +193,7 @@ export class AppMenuService extends BaseService {
             click: () => {
               void application
                 .get('MainWindowService')
-                .openWebsite('https://cherry-ai.com/docs')
+                .openWebsite(`${websiteUrl}/docs`)
                 .catch((error) => logger.warn('Failed to open website', { error }))
             }
           },
@@ -237,30 +235,5 @@ export class AppMenuService extends BaseService {
     })
     const menu = Menu.buildFromTemplate(template)
     Menu.setApplicationMenu(menu)
-  }
-
-  private resolveAppMenuCommandItems(
-    labels: Partial<Record<CommandId, string>>
-  ): Map<CommandId, NativeCommandMenuItem> {
-    const model = resolveMenu({
-      location: 'app.menu',
-      context: { platform: process.platform },
-      getCommandState: (command) => {
-        return {
-          label: labels[command] ?? command,
-          enabled: true,
-          shortcutLabel: '',
-          accelerator: appMenuShortcutCommands.has(command) ? getShortcutAccelerator(command) : undefined
-        }
-      }
-    })
-
-    const commandItems = new Map<CommandId, NativeCommandMenuItem>()
-    for (const item of model.items) {
-      if (item.type === 'command') {
-        commandItems.set(item.command, item)
-      }
-    }
-    return commandItems
   }
 }

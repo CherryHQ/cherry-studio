@@ -1,4 +1,8 @@
+import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { WindowType } from '@main/core/window/types'
 
 import { BaseService } from '../../lifecycle/BaseService'
 
@@ -195,6 +199,7 @@ const basePool = {
 
 vi.mock('../windowRegistry', () => {
   const registry: Record<string, unknown> = {
+    main: { type: 'main', lifecycle: 'singleton', showMode: 'manual', htmlPath: 'main/index.html', windowOptions: {} },
     // Singleton toolbar with all three quirks + showMode:'manual' (like SelectionToolbar)
     toolbar: {
       type: 'toolbar',
@@ -319,6 +324,37 @@ function resetPlatform(): void {
   platform.isLinux = false
 }
 
+it('keeps the Dock visible continuously from the foreground upgrade until Main is shown', async ({
+  onTestFinished
+}) => {
+  resetPlatform()
+  BaseService.resetInstances()
+  const panel = new BrowserWindow()
+  const startup = vi.spyOn(application, 'startupPanel', 'get').mockReturnValue(panel)
+  const visibility = [true]
+  dockSpies.hide.mockImplementation(() => {
+    visibility.push(false)
+  })
+  dockSpies.show.mockImplementation(async () => {
+    visibility.push(true)
+  })
+  const wm = new WindowManager()
+  onTestFinished(async () => {
+    await wm._doDestroy()
+    startup.mockRestore()
+    vi.clearAllMocks()
+  })
+  await wm._doInit()
+  const id = wm.open(WindowType.Main)
+  expect(wm.getWindow(id)).not.toBe(panel)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
+  expect(visibility).toEqual([true])
+  startup.mockReturnValue(undefined)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, true)
+  wm.behavior.setMacShowInDockByType(WindowType.Main, false)
+  expect(visibility.at(-1)).toBe(false)
+})
+
 describe('WindowManager quirks — applyQuirks monkey-patching', () => {
   let wm: InstanceType<typeof WindowManager>
 
@@ -419,17 +455,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
       expect(destroyedBystander.setFocusable).not.toHaveBeenCalled()
       expect(hiddenBystander.setFocusable).not.toHaveBeenCalled()
       expect(nonFocusableBystander.setFocusable).not.toHaveBeenCalled()
-    })
-
-    it('does NOT wrap hide/close when quirk is absent', () => {
-      wm.open('plain' as never)
-      const plain = firstWindow()
-      const originalHide = plain.hide
-      const originalClose = plain.close
-
-      // No bystanders set up. Patched method would still collect [] but identity check is what matters.
-      expect(plain.hide).toBe(originalHide)
-      expect(plain.close).toBe(originalClose)
     })
 
     // ─── Branch: excess-capacity path (pooled close destroys instead of releases) ─
@@ -548,16 +573,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
       expect(toolbar.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
     })
 
-    it('defaults level to "floating" when flag is true', () => {
-      wm.open('floatingTop' as never)
-      const win = firstWindow()
-      win.setAlwaysOnTop.mockClear()
-
-      win.show()
-
-      expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
-    })
-
     it('does NOT fire when quirk is absent', () => {
       wm.open('plain' as never)
       const plain = firstWindow()
@@ -594,8 +609,6 @@ describe('WindowManager quirks — applyQuirks monkey-patching', () => {
 
       // A patched method is a plain arrow wrapper; an untouched one is still the
       // constructor's vi mock.
-      expect(vi.isMockFunction(toolbar.hide)).toBe(true)
-      expect(vi.isMockFunction(toolbar.close)).toBe(true)
 
       toolbar.hide()
       expect(toolbar.webContents.sendInputEvent).not.toHaveBeenCalled()

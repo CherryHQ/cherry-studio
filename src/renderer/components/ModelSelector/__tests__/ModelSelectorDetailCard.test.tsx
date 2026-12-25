@@ -1,12 +1,13 @@
-import { act, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as I18nLabelModule from '@renderer/i18n/label'
-import type { Model } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, SERVER_TOOL, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { ModelSelectorDetailCard } from '../ModelSelectorDetailCard'
+import { ModelSelectorDetailCard, ModelSelectorDetailCardContent } from '../ModelSelectorDetailCard'
 import type { ModelSelectorModelItem } from '../types'
 
 const { mockHoverCardContentProps, mockHoverCardProps, mockHoverCardOpenChange } = vi.hoisted(() => ({
@@ -37,8 +38,13 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => {
       const labels: Record<string, string> = {
         'assistants.settings.reasoning_effort.default': 'Default',
+        'assistants.settings.reasoning_effort.high': 'High',
         'assistants.settings.reasoning_effort.label': 'Reasoning Effort',
+        'assistants.settings.reasoning_effort.low': 'Low',
         'assistants.settings.reasoning_effort.max': 'Max',
+        'assistants.settings.reasoning_effort.medium': 'Medium',
+        'assistants.settings.reasoning_effort.minimal': 'Minimal',
+        'assistants.settings.reasoning_effort.off': 'Off',
         'assistants.settings.reasoning_effort.ultra': 'Ultra',
         'assistants.settings.reasoning_effort.xhigh': 'Extra High',
         'models.detail.context_window': 'Context window',
@@ -50,6 +56,10 @@ vi.mock('react-i18next', () => ({
       return labels[key] ?? key
     }
   })
+}))
+
+vi.mock('@renderer/services/mainWindowNavigation', () => ({
+  openSettingsTab: vi.fn()
 }))
 
 vi.mock('@renderer/components/tags/Model', () => ({
@@ -157,22 +167,6 @@ describe('ModelSelectorDetailCard', () => {
     mockHoverCardOpenChange.current = undefined
   })
 
-  it('renders provider and model id as separate detail rows', () => {
-    const model = makeModel()
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    expect(screen.getByText('Provider')).toBeInTheDocument()
-    expect(screen.getByText('OpenAI')).toBeInTheDocument()
-    expect(screen.getByText('Model ID')).toBeInTheDocument()
-    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
-    expect(screen.queryByText('/')).not.toBeInTheDocument()
-  })
-
   it('renders a caller-provided model description', () => {
     const model = makeModel()
 
@@ -200,112 +194,6 @@ describe('ModelSelectorDetailCard', () => {
     expect(screen.getByText('0')).toBeInTheDocument()
   })
 
-  it('constrains the hover card to Radix available space', () => {
-    const model = makeModel()
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'right',
-      align: 'start',
-      collisionPadding: 12
-    })
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
-    expect(mockHoverCardContentProps.at(-1)?.className).toContain('max-w-(--radix-hover-card-content-available-width)')
-    expect(mockHoverCardProps.at(-1)).toMatchObject({
-      openDelay: 1500,
-      closeDelay: 100
-    })
-  })
-
-  it('keeps the hover card on the wider horizontal side when neither side fully fits', () => {
-    const model = makeModel()
-
-    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(280)
-    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(700)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 100,
-      y: 100,
-      width: 100,
-      height: 36,
-      top: 100,
-      right: 200,
-      bottom: 136,
-      left: 100,
-      toJSON: () => {}
-    })
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    act(() => mockHoverCardOpenChange.current?.(true))
-
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'left',
-      align: 'start'
-    })
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
-  })
-
-  it('keeps a narrow portal container for ownership without using it as the collision boundary', () => {
-    const model = makeModel()
-    const portalContainer = document.createElement('div')
-    portalContainer.dataset.testPortal = 'true'
-
-    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1200)
-    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(700)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement): DOMRect {
-      if (this.dataset.testPortal === 'true') {
-        return {
-          x: 180,
-          y: 120,
-          width: 280,
-          height: 420,
-          top: 120,
-          right: 460,
-          bottom: 540,
-          left: 180,
-          toJSON: () => {}
-        }
-      }
-
-      return {
-        x: 320,
-        y: 180,
-        width: 120,
-        height: 36,
-        top: 180,
-        right: 440,
-        bottom: 216,
-        left: 320,
-        toJSON: () => {}
-      }
-    })
-
-    render(
-      <ModelSelectorDetailCard item={makeItem(model)} provider={provider} portalContainer={portalContainer}>
-        <button type="button">GPT-4o mini</button>
-      </ModelSelectorDetailCard>
-    )
-
-    act(() => mockHoverCardOpenChange.current?.(true))
-
-    expect(mockHoverCardContentProps.at(-1)).toMatchObject({
-      side: 'right',
-      align: 'start',
-      portalContainer
-    })
-    expect(mockHoverCardContentProps.at(-1)?.collisionBoundary).toBeUndefined()
-    expect(mockHoverCardContentProps.at(-1)?.avoidCollisions).toBeUndefined()
-  })
-
   it('renders reasoning options derived from the descriptor', () => {
     const model = makeModel({
       id: 'openai::gpt-5-codex-max',
@@ -326,6 +214,29 @@ describe('ModelSelectorDetailCard', () => {
     // filtered out of the display; 'max' renders its i18n label).
     expect(screen.getByText('Reasoning Effort')).toBeInTheDocument()
     expect(screen.getByText('Max')).toBeInTheDocument()
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  })
+
+  it('wraps all seven reasoning efforts so Extra High and Max remain readable', () => {
+    const model = makeModel({
+      reasoning: { selectableEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name="Inkling 2 Small"
+        modelIdentifier="inkling-2-small"
+        providerName="AiHubMix"
+        tags={[]}
+        model={model}
+      />
+    )
+
+    const efforts = screen.getByText('Off, Minimal, Low, Medium, High, Extra High, Max', { selector: 'dd' })
+    expect(efforts).toHaveClass('whitespace-normal', 'break-words')
+    expect(efforts).not.toHaveClass('truncate')
+    expect(screen.getByText('AiHubMix', { selector: 'dd' })).toHaveClass('truncate')
+    expect(screen.getByText('inkling-2-small')).toHaveAttribute('title', 'inkling-2-small')
   })
 
   it('renders the localized Ultra effort for GPT-6 Astra', () => {
@@ -344,5 +255,193 @@ describe('ModelSelectorDetailCard', () => {
     )
 
     expect(screen.getByText('Ultra')).toBeInTheDocument()
+  })
+
+  it('displays read-only service tier and fast mode capability metadata on the detail card', () => {
+    const model = makeModel({
+      supportsFastMode: true,
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+      />
+    )
+
+    expect(screen.getByText('agent.speed.service_tier.label')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'agent.speed.service_tier.standard, agent.speed.service_tier.fast, agent.speed.service_tier.flex'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.label')).toBeInTheDocument()
+    expect(screen.getByText('agent.speed.fast')).toBeInTheDocument()
+  })
+
+  it('allows all four service tiers to wrap while keeping ordinary detail values single-line', () => {
+    const model = makeModel({
+      requestControls: {
+        serviceTier: { default: 'standard', options: ['standard', 'auto', 'fast', 'flex'] }
+      }
+    })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="openai/gpt-oss-120b"
+        providerName="Groq"
+        tags={[]}
+        model={model}
+      />
+    )
+
+    const tiers = screen.getByText(
+      'agent.speed.service_tier.standard, agent.speed.service_tier.auto, agent.speed.service_tier.fast, agent.speed.service_tier.flex',
+      { selector: 'dd' }
+    )
+    // Issue #27717: Single-line truncation hid the last Russian tier names in the detail panel.
+    expect(tiers).toHaveClass('whitespace-normal', 'break-words')
+    expect(tiers).not.toHaveClass('truncate')
+    expect(screen.getByText('Groq', { selector: 'dd' })).toHaveClass('truncate')
+    expect(screen.getByText('openai/gpt-oss-120b')).toHaveAttribute('title', 'openai/gpt-oss-120b')
+  })
+})
+
+describe('web search capability state (#19633)', () => {
+  function makeNativeProvider(id: string, presetProviderId?: string): Provider {
+    return {
+      ...provider,
+      id,
+      ...(presetProviderId ? { presetProviderId } : {}),
+      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent', vendors: ['zhipu'] }]
+    }
+  }
+
+  function makeGlmModel(apiModelId: string, name: string): Model {
+    return makeModel({
+      id: `zhipu::${apiModelId}`,
+      providerId: 'zhipu',
+      apiModelId,
+      name,
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+  }
+
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 text on %s', (providerId) => {
+    const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
+    const model = makeGlmModel('glm-5-3', 'GLM-5.3')
+
+    render(
+      <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
+        <button type="button">GLM-5.3</button>
+      </ModelSelectorDetailCard>
+    )
+
+    expect(screen.getByText('models.detail.web_search')).toBeInTheDocument()
+    expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
+    expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it.each(['zhipu', 'zai'])('renders native built-in search for GLM-5.3 Flash/FlashX on %s', (providerId) => {
+    const host = makeNativeProvider(providerId, providerId === 'zai' ? 'zhipu' : undefined)
+    for (const [apiModelId, name] of [
+      ['glm-5-3-flash', 'GLM-5.3-Flash'],
+      ['glm-5-3-flashx', 'GLM-5.3-FlashX'],
+      ['glm-5-4', 'GLM-5.4']
+    ] as const) {
+      const model = makeGlmModel(apiModelId, name)
+      const { unmount } = render(
+        <ModelSelectorDetailCard item={{ ...makeItem(model), provider: host }} provider={host}>
+          <button type="button">{name}</button>
+        </ModelSelectorDetailCard>
+      )
+      // Z.AI's unified Chat Completions schema admits `web_search` alongside
+      // function tools for the Flash family and GLM-5.4 — the picker shows native.
+      expect(screen.getByText('models.detail.web_search_native')).toBeInTheDocument()
+      expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+      unmount()
+      cleanup()
+    }
+  })
+
+  it('renders the external-provider path with a settings link when no native tool is declared', async () => {
+    const user = userEvent.setup()
+    const onNavigateToWebSearchSettings = vi.fn()
+    const model = makeModel({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+
+    render(
+      <ModelSelectorDetailCardContent
+        name={model.name}
+        modelIdentifier="gpt-4o-mini"
+        providerName="OpenAI"
+        tags={[]}
+        model={model}
+        webSearchState="external"
+        onNavigateToWebSearchSettings={onNavigateToWebSearchSettings}
+      />
+    )
+
+    expect(screen.getByText('models.detail.web_search_external')).toBeInTheDocument()
+    expect(screen.getByText('models.detail.web_search_external_hint')).toBeInTheDocument()
+    await user.click(screen.getByText('models.detail.web_search_open_settings'))
+    expect(onNavigateToWebSearchSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders an unsupported reason instead of silently omitting web search', () => {
+    const model = makeModel()
+
+    render(
+      <ModelSelectorDetailCard item={makeItem(model)} provider={provider}>
+        <button type="button">GPT-4o mini</button>
+      </ModelSelectorDetailCard>
+    )
+
+    expect(screen.getByText('models.detail.web_search_unsupported')).toBeInTheDocument()
+    expect(screen.queryByText('models.detail.web_search_open_settings')).not.toBeInTheDocument()
+  })
+
+  it('omits the web search section when capability state is unknown', () => {
+    render(
+      <ModelSelectorDetailCardContent
+        name="offer"
+        modelIdentifier="offer-1"
+        providerName="CherryAI"
+        tags={[]}
+        description="row"
+      />
+    )
+
+    expect(screen.queryByText('models.detail.web_search')).not.toBeInTheDocument()
+  })
+})
+
+describe('resolveWebSearchCapabilityState (picker-local presentation)', () => {
+  // Lives beside the picker (see webSearchCapability.ts) — shared layer only
+  // provides isBuiltinWebSearchAvailable / isFunctionCallingModel primitives.
+  it('reports external when the provider declares no native tool but the model can call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const glmFlash = makeModel({
+      id: 'custom::glm-5-3-flash',
+      apiModelId: 'glm-5-3-flash',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(glmFlash, custom)).toBe('external')
+    expect(resolveWebSearchCapabilityState(glmFlash, undefined)).toBe('external')
+  })
+
+  it('reports unsupported when the model can neither use native search nor call tools', async () => {
+    const { resolveWebSearchCapabilityState } = await import('../webSearchCapability')
+    const withoutTools = makeModel({ id: 'custom::glm-5-3-flash', apiModelId: 'glm-5-3-flash' })
+    const custom = { ...provider, id: 'custom', serverTools: [] }
+    expect(resolveWebSearchCapabilityState(withoutTools, custom)).toBe('unsupported')
+    expect(resolveWebSearchCapabilityState(makeModel(), custom)).toBe('unsupported')
   })
 })

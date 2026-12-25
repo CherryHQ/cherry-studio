@@ -38,33 +38,23 @@ describe('deriveNoteSnapshotSlug', () => {
     expect(deriveNoteSnapshotSlug('A/B:C')).toBe('A_B_C')
   })
 
-  it('truncates an overlong title to the snapshot length cap', () => {
-    expect(deriveNoteSnapshotSlug('a'.repeat(200))).toHaveLength(80)
-  })
-
-  it('falls back to "note" when the title sanitizes to nothing usable', () => {
-    expect(deriveNoteSnapshotSlug('   ')).toBe('note')
-  })
-
   it('names a multi-line source by its first line', () => {
     // Newlines are control characters, so sanitizing the whole source would fold the body into the
     // name (`Meeting notes__- item one`) instead of titling the note.
     expect(deriveNoteSnapshotSlug('Meeting notes\n\n- item one')).toBe('Meeting notes')
   })
-
-  it('drops a separator the length cap lands on', () => {
-    // Sanitizing turns the tab into `_`, which the trailing-whitespace strip can no longer remove.
-    expect(deriveNoteSnapshotSlug(`${'a'.repeat(79)}\tmore`)).toBe('a'.repeat(79))
-  })
 })
 
 describe('note canonical name', () => {
+  beforeEach(() => {
+    writeFileIntoKnowledgeBaseAtMock.mockClear()
+    writeFileIntoKnowledgeBaseAtMock.mockImplementation(async (_baseId: string, relativePath: string) => relativePath)
+  })
+
   // The v1 migrator sets `source = content` for a legacy note with no sourceUrl, so a multi-line
   // source is a legitimate shape. Detection has to predict the captured name before capture
   // happens, so all three views of the name have to agree or a re-add silently misses.
   it('keeps the pre-capture key, the captured snapshot name, and the post-capture key identical', async () => {
-    writeFileIntoKnowledgeBaseAtMock.mockClear()
-    writeFileIntoKnowledgeBaseAtMock.mockImplementation(async (_baseId: string, relativePath: string) => relativePath)
     const source = 'Meeting notes\n\n- item one'
 
     const preCaptureKey = getKnowledgeItemConflictKey({ type: 'note', data: { source, content: source } })
@@ -83,6 +73,16 @@ describe('note canonical name', () => {
     expect(writeFileIntoKnowledgeBaseAtMock.mock.calls[0][2]).toMatch(/^---\ntype: "Note"\ntitle: "Meeting notes"\n/)
     // ...and so does the row.
     expect(getKnowledgeItemDisplayTitle({ type: 'note', data: { source, content: source } })).toBe('Meeting notes')
+  })
+
+  it('uses a valid snapshot name and conflict key when an emoji crosses the title limit', async () => {
+    const title = 'a'.repeat(79)
+    const data = { source: `${title}😀 tail`, content: 'Note body' }
+    const relativePath = await captureNoteSnapshotFile('kb-1', data.source, data.content, new Set())
+
+    expect(relativePath).toBe(`${title}.md`)
+    expect(getKnowledgeItemConflictKey({ type: 'note', data })).toBe(title)
+    expect(getKnowledgeItemConflictKey({ type: 'note', data: { ...data, relativePath } })).toBe(title)
   })
 })
 

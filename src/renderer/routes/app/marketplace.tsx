@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import MarketplacePage from '@renderer/pages/marketplace/MarketplacePage'
+import { ExtensionsLayout } from '@renderer/pages/extensions/ExtensionsLayout'
 
 export const Route = createFileRoute('/app/marketplace')({
-  component: MarketplacePage
+  component: ExtensionsLayout
 })

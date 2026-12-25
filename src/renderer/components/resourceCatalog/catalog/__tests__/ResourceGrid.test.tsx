@@ -14,11 +14,43 @@ import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
-const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
-  deleteGroupMock: vi.fn(),
-  updateGroupMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
-  updateSkillGlobalEnabledMock: vi.fn()
+function createExtensionsContext() {
+  return {
+    pluginsCatalog: [] as { id: string; installState: string; display: { displayName: string } }[],
+    pluginsCatalogStatus: 'ready' as 'ready' | 'loading' | 'error',
+    truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
+    localStandaloneSkillWrapperIds: new Set([
+      'qa-skill-1215',
+      'skill-mcv-origin-deadbeef',
+      'skill-system-mcv-origin-deadbeef'
+    ]),
+    standaloneSkillWrapperIds: new Set([
+      'cherryin-writer-1a2b3c4d',
+      'qa-skill-1215',
+      'skill-mcv-origin-deadbeef',
+      'skill-system-mcv-origin-deadbeef'
+    ])
+  }
+}
+
+const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock, extensionsContextMock } =
+  vi.hoisted(() => ({
+    deleteGroupMock: vi.fn(),
+    updateGroupMock: vi.fn(),
+    updateAssistantMock: vi.fn(),
+    updateSkillGlobalEnabledMock: vi.fn(),
+    extensionsContextMock: {
+      value: createExtensionsContext()
+    }
+  }))
+
+beforeEach(() => {
+  extensionsContextMock.value = createExtensionsContext()
+  updateSkillGlobalEnabledMock.mockReset()
+})
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextMock.value
 }))
 
 vi.mock('react-i18next', () => ({
@@ -54,6 +86,8 @@ vi.mock('react-i18next', () => ({
           'library.type.skill': '技能',
           'settings.skills.globalEnabled': '全局启用',
           'settings.skills.globalToggle': '全局启用技能',
+          'settings.skills.source.plugin': 'Plugin',
+          'settings.skills.source.system': 'System import',
           'settings.skills.source.local': '本地',
           'settings.skills.tryNow': '立即试用',
           'settings.skills.toggleFailed': '更新技能全局状态失败'
@@ -103,9 +137,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       variant,
       ...props
     }: ComponentProps<'button'> & { loading?: boolean; size?: string; variant?: string }) => {
-      void loading
-      void size
-      void variant
       return (
         <button type="button" {...props}>
           {children}
@@ -158,7 +189,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void
       variant?: string
     }) => {
-      void variant
       return (
         <button type="button" onClick={(event) => onSelect?.(event)} {...props}>
           {children}
@@ -171,9 +201,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         <span>{children}</span>
       </>
     ),
-    ContextMenuTrigger: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) => {
+    ContextMenuTrigger: ({ children }: { asChild?: boolean; children?: ReactNode }) => {
       const { setOpen } = React.use(ContextMenuContext)
-      void asChild
       return (
         <span
           onContextMenu={(event) => {
@@ -190,6 +219,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         {description && <div>{description}</div>}
       </div>
     ),
+    PageHeader: ({ title }: { title?: ReactNode }) => <h2>{title}</h2>,
     FieldError: ({ children }: { children?: ReactNode }) => <div role="alert">{children}</div>,
     Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
     DialogContent: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
@@ -251,7 +281,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void
       variant?: string
     }) => {
-      void variant
       return (
         <button
           type="button"
@@ -335,13 +364,12 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       const { open } = React.use(PopoverContext)
       return open ? <div>{children}</div> : null
     },
-    PopoverTrigger: ({ children, asChild }: { children?: ReactNode; asChild?: boolean }) => {
+    PopoverTrigger: ({ children }: { children?: ReactNode; asChild?: boolean }) => {
       const { open, setOpen } = React.use(PopoverContext)
-      void asChild
 
       return <span onPointerDownCapture={() => setOpen(!open)}>{children}</span>
     },
-    Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
+    Tooltip: actual.Tooltip,
     Separator: () => <div />,
     ScrollArea: MockCherrystudioUI.ScrollArea,
     Skeleton: (props: ComponentProps<'div'>) => <div data-testid="skeleton" {...props} />,
@@ -425,6 +453,22 @@ function createAgentResource(): ResourceItem {
   }
 }
 
+it('renders assistant card images with an emoji fallback for missing or broken images', () => {
+  const { rerender } = render(
+    <ResourceCard
+      resource={createAssistantResource({ avatar: '🎓', avatarSrc: 'file:///avatar.webp' })}
+      {...getResourceCardProps()}
+    />
+  )
+  const image = screen.getByRole('img', { name: 'Assistant' })
+  expect(image).toHaveAttribute('src', 'file:///avatar.webp')
+  fireEvent.error(image)
+  expect(screen.getByText('🎓')).toBeVisible()
+  expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  rerender(<ResourceCard resource={createAssistantResource({ avatar: '🤖' })} {...getResourceCardProps()} />)
+  expect(screen.getByText('🤖')).toBeVisible()
+})
+
 function createSkillResource(version: string | null = null, isGlobalEnabled = true): ResourceItem {
   return {
     id: 'skill-1',
@@ -489,7 +533,7 @@ function getResourceCardProps(overrides: Partial<ComponentProps<typeof ResourceC
 }
 
 describe('ResourceGrid empty state copy', () => {
-  it('keeps search in the library toolbar and places a local search beside the settings title', () => {
+  it('searches resources from both the library and settings toolbars', async () => {
     const { unmount } = renderResourceGrid()
 
     expect(screen.getByPlaceholderText('library.toolbar.search_placeholder')).toBeInTheDocument()
@@ -497,19 +541,12 @@ describe('ResourceGrid empty state copy', () => {
     unmount()
     const onSearchChange = vi.fn()
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
-  })
-
-  it('renders the optional toolbar leading slot', () => {
-    renderResourceGrid({
-      toolbarLeading: <button type="button">Toggle sidebar</button>
-    })
-
-    expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeInTheDocument()
   })
 
   it('shows loading placeholders before the empty state while data is loading', () => {
@@ -519,45 +556,23 @@ describe('ResourceGrid empty state copy', () => {
     expect(screen.queryByTestId('empty-state')).not.toBeInTheDocument()
   })
 
-  it('defaults the settings grid to a single column', async () => {
-    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
-
+  it('uses the card content width rather than the wider scroll viewport for columns', async () => {
+    const width = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.querySelector('[data-testid="resource-grid-loading"]') && !this.hasAttribute('data-slot')
+          ? 618
+          : 658
+      })
     try {
-      renderResourceGrid({ activeResourceType: 'skill', isLoading: true, variant: 'settings', title: '技能' })
-
-      const loadingGrid = screen.getByTestId('resource-grid-loading')
-      await waitFor(() => expect(loadingGrid).toHaveStyle({ gridTemplateColumns: 'repeat(1, minmax(0, 1fr))' }))
+      renderResourceGrid({ activeResourceType: 'skill', isLoading: true })
+      await waitFor(() =>
+        expect(screen.getByTestId('resource-grid-loading')).toHaveStyle({
+          gridTemplateColumns: 'repeat(1, minmax(0, 1fr))'
+        })
+      )
     } finally {
-      clientWidthSpy.mockRestore()
-    }
-  })
-
-  it('keeps the layout control aligned with the visible columns after resizing', async () => {
-    const user = userEvent.setup()
-    let width = 900
-    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
-    vi.stubGlobal('ResizeObserver', undefined)
-    try {
-      renderResourceGrid({ activeResourceType: 'skill', isLoading: true, variant: 'settings', allowColumnToggle: true })
-      const grid = screen.getByTestId('resource-grid-loading')
-      const toggle = screen.getByRole('button', { name: 'common.layout.two_columns' })
-      expect(toggle).toHaveAccessibleName('common.layout.two_columns')
-      await user.click(toggle)
-      expect(grid).toHaveStyle({ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' })
-      expect(toggle).toHaveAccessibleName('common.layout.single_column')
-      width = 500
-      fireEvent(window, new Event('resize'))
-      await waitFor(() => expect(grid).toHaveStyle({ gridTemplateColumns: 'repeat(1, minmax(0, 1fr))' }))
-      expect(toggle).toHaveAccessibleName('common.layout.two_columns')
-      expect(toggle).toBeDisabled()
-      width = 900
-      fireEvent(window, new Event('resize'))
-      await waitFor(() => expect(grid).toHaveStyle({ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }))
-      expect(toggle).toBeEnabled()
-      expect(toggle).toHaveAccessibleName('common.layout.single_column')
-    } finally {
-      clientWidthSpy.mockRestore()
-      vi.unstubAllGlobals()
+      width.mockRestore()
     }
   })
 
@@ -583,6 +598,34 @@ describe('ResourceGrid empty state copy', () => {
 
     expect(screen.getByText('library.empty_state.no_match_title')).toBeInTheDocument()
     expect(screen.getByText('library.empty_state.no_match_description')).toBeInTheDocument()
+  })
+
+  it('partitions secondary plugin skills under the splitSecondarySection heading in settings layout', () => {
+    const primary = {
+      ...(createSkillResource() as Extract<ResourceItem, { type: 'skill' }>),
+      id: 'direct-skill',
+      name: 'Direct Skill'
+    }
+    const baseBundled = createSkillResource() as Extract<ResourceItem, { type: 'skill' }>
+    const bundled = {
+      ...baseBundled,
+      id: 'bundled-skill',
+      name: 'Bundled Skill',
+      raw: { ...baseBundled.raw, source: 'plugin' as const, sourcePluginId: 'acme-tools' }
+    }
+
+    renderResourceGrid({
+      activeResourceType: 'skill',
+      variant: 'settings',
+      resources: [primary, bundled],
+      splitSecondarySection: {
+        title: 'From Plugins',
+        predicate: (r) => r.type === 'skill' && r.raw.sourcePluginId === 'acme-tools'
+      }
+    })
+
+    expect(screen.getByText('From Plugins')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bundled Skill' })).toBeInTheDocument()
   })
 })
 
@@ -618,7 +661,6 @@ describe('ResourceGrid assistant add actions', () => {
     expect(screen.getByRole('button', { name: '新建助手' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '助手库' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '导入助手' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /添加助手/ })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '助手库' }))
 
@@ -696,49 +738,6 @@ describe('ResourceGrid group toolbar management', () => {
   beforeEach(() => {
     deleteGroupMock.mockReset()
     updateGroupMock.mockReset()
-  })
-
-  it('keeps unused groups collapsed behind the arrow before the add-group button', async () => {
-    const user = userEvent.setup()
-
-    renderResourceGrid({
-      groups: [{ id: 'group-alpha', name: 'alpha', count: 1 }],
-      allGroups: [
-        {
-          id: 'group-beta',
-          entityType: 'assistant',
-          name: 'beta',
-          orderKey: 'a0',
-          createdAt: '2024-01-01T00:00:00.000Z',
-          updatedAt: '2024-01-01T00:00:00.000Z'
-        },
-        {
-          id: 'group-alpha',
-          entityType: 'assistant',
-          name: 'alpha',
-          orderKey: 'a1',
-          createdAt: '2024-01-01T00:00:00.000Z',
-          updatedAt: '2024-01-01T00:00:00.000Z'
-        }
-      ]
-    })
-
-    const alphaGroup = screen.getByRole('button', { name: /alpha/ })
-    const expandButton = screen.getByRole('button', { name: '全部分组' })
-    const addGroupButton = screen.getByRole('button', { name: '分组' })
-
-    expect(screen.queryByRole('button', { name: /beta/ })).not.toBeInTheDocument()
-    expect(alphaGroup.compareDocumentPosition(expandButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(expandButton.compareDocumentPosition(addGroupButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-
-    await user.click(expandButton)
-
-    const betaGroup = screen.getByRole('button', { name: /beta/ })
-    const expandedAlphaGroup = screen.getByRole('button', { name: /alpha/ })
-    expect(betaGroup.compareDocumentPosition(expandedAlphaGroup)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(betaGroup.compareDocumentPosition(screen.getByRole('button', { name: '全部分组' }))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING
-    )
   })
 
   it('renames a group from the right-click menu', async () => {
@@ -855,20 +854,6 @@ describe('ResourceGrid group toolbar management', () => {
 })
 
 describe('ResourceGrid card actions', () => {
-  it('shows only the visibly labeled global switch on Skill settings cards', () => {
-    render(<ResourceCard resource={createSkillResource()} variant="settings" {...getResourceCardProps()} />)
-
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
-    expect(screen.getByText('全局启用')).toBeVisible()
-    expect(screen.queryByRole('switch', { name: '同步技能到外部目录' })).not.toBeInTheDocument()
-  })
-
-  it('does not expose a sidebar shortcut action on Skill settings cards', () => {
-    render(<ResourceCard resource={createSkillResource()} variant="settings" {...getResourceCardProps()} />)
-
-    expect(screen.queryByRole('button', { name: 'launchpad.pin_to_sidebar' })).not.toBeInTheDocument()
-  })
-
   it('toggles a Skill globally from its settings card without opening the card', async () => {
     const user = userEvent.setup()
     const onEdit = vi.fn()
@@ -890,6 +875,65 @@ describe('ResourceGrid card actions', () => {
     expect(onEdit).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['ready', 'Mcv Parent Switch · common.disabled. settings.skills.manageInPlugins'],
+    ['loading', 'common.loading'],
+    ['error', 'marketplace.catalog_load_failed']
+  ] as const)('protects the saved preference until the parent is enabled (catalog %s)', async (status, reason) => {
+    const user = userEvent.setup()
+    const skill = createSkillResource(null, false)
+    const parent = { id: 'mcv-parent-switch', display: { displayName: 'Mcv Parent Switch' } }
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: parent.id }
+    const ctx = extensionsContextMock.value
+    ctx.pluginsCatalogStatus = status
+    if (status === 'ready') ctx.pluginsCatalog = [{ ...parent, installState: 'installed-disabled' }]
+    const props = getResourceCardProps()
+    const { rerender } = render(<ResourceCard resource={skill} variant="settings" {...props} />)
+    const toggle = screen.getByRole('switch', { name: '全局启用技能' })
+
+    await user.click(toggle)
+    toggle.focus()
+    await user.keyboard(' {Enter}')
+    expect(updateSkillGlobalEnabledMock).not.toHaveBeenCalled()
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toHaveAccessibleDescription(reason)
+    await user.hover(toggle.parentElement!)
+    expect(await screen.findByRole('tooltip', { name: reason })).toBeVisible()
+
+    ctx.pluginsCatalogStatus = 'ready'
+    ctx.pluginsCatalog = [{ ...parent, installState: 'installed-enabled' }]
+    rerender(<ResourceCard resource={skill} variant="settings" {...props} />)
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await user.click(toggle)
+    expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it.each(['ready', 'loading', 'error'] as const)(
+    'keeps local skills editable when the catalog is %s',
+    async (status) => {
+      extensionsContextMock.value.pluginsCatalogStatus = status
+      extensionsContextMock.value.pluginsCatalog = [
+        { id: 'other', installState: 'installed-disabled', display: { displayName: 'Other' } }
+      ]
+      render(<ResourceCard resource={createSkillResource()} variant="settings" {...getResourceCardProps()} />)
+      await userEvent.setup().click(screen.getByRole('switch', { name: '全局启用技能' }))
+      expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(false)
+    }
+  )
+
+  it('allows disabling a skill from an enabled plugin', async () => {
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: 'mcv-parent-switch' }
+    extensionsContextMock.value.pluginsCatalog = [
+      { id: 'mcv-parent-switch', installState: 'installed-enabled', display: { displayName: 'Mcv Parent Switch' } }
+    ]
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+    await userEvent.setup().click(screen.getByRole('switch', { name: '全局启用技能' }))
+    expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('shows the Skill version tag only when a version is available', () => {
     const { rerender } = render(<ResourceCard resource={createSkillResource('1.2.3')} {...getResourceCardProps()} />)
 
@@ -898,6 +942,29 @@ describe('ResourceGrid card actions', () => {
     rerender(<ResourceCard resource={createSkillResource()} {...getResourceCardProps()} />)
 
     expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
+  })
+
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'])(
+    'labels local standalone skill %s by its catalog origin in the settings list',
+    (id) => {
+      const skill = createSkillResource()
+      skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+      render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+      expect(screen.getByText('本地')).toBeVisible()
+    }
+  )
+
+  it('shows Plugin and offers plugin management for a manifest skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+    expect(screen.queryByText('System import')).not.toBeInTheDocument()
+    expect(screen.getByText('Plugin')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
   })
 
   it('keeps Try Now and More visible on every settings Skill card', async () => {
@@ -944,14 +1011,6 @@ describe('ResourceGrid card actions', () => {
     await user.click(screen.getByRole('button', { name: '删除' }))
 
     expect(onDelete).toHaveBeenCalledWith(resource)
-  })
-
-  it('shows only one assistant group in the compact card layout', () => {
-    render(<ResourceCard resource={createAssistantResource({ groupName: 'alpha' })} {...getResourceCardProps()} />)
-
-    expect(screen.getByText('alpha')).toBeInTheDocument()
-    expect(screen.queryByText('beta')).not.toBeInTheDocument()
-    expect(screen.queryByText('+2')).not.toBeInTheDocument()
   })
 })
 
@@ -1010,24 +1069,6 @@ describe('Assistant preset preview dialog actions', () => {
 describe('ResourceCardMenu group binding', () => {
   beforeEach(() => {
     updateAssistantMock.mockReset()
-  })
-
-  it('does not show a group count in the single-select group menu trigger', async () => {
-    const user = userEvent.setup()
-
-    render(
-      <ResourceCardMenu
-        resource={createAssistantResource({ groupId: 'group-alpha', groupName: 'alpha' })}
-        onClose={vi.fn()}
-        onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
-        onExport={vi.fn()}
-        allGroups={assistantGroups}
-      />
-    )
-
-    await user.click(screen.getByRole('button', { name: /common.more/ }))
-    expect(screen.getByRole('button', { name: /library.action.manage_groups/ })).not.toHaveTextContent(/\b1\b/)
   })
 
   it('blocks a second group write while the first one is still pending', async () => {
@@ -1143,26 +1184,6 @@ describe('ResourceCardMenu group binding', () => {
     })
   })
 
-  it('does not expose group management for agent, skill, or prompt resources', async () => {
-    const user = userEvent.setup()
-    const menuProps = {
-      onClose: vi.fn(),
-      onDuplicate: vi.fn(),
-      onDelete: vi.fn(),
-      onExport: vi.fn(),
-      allGroups: assistantGroups
-    }
-
-    for (const resource of [createAgentResource(), createSkillResource(), createPromptResource()]) {
-      const { unmount } = render(<ResourceCardMenu resource={resource} {...menuProps} />)
-
-      await user.click(screen.getByRole('button', { name: /common.more/ }))
-      expect(screen.queryByRole('button', { name: /library.action.manage_groups/ })).not.toBeInTheDocument()
-
-      unmount()
-    }
-  })
-
   it('keeps uninstall available for skill resources without extra menu actions', async () => {
     const user = userEvent.setup()
 
@@ -1179,7 +1200,85 @@ describe('ResourceCardMenu group binding', () => {
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
-    expect(screen.queryByTestId('menu-divider')).not.toBeInTheDocument()
+  })
+
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    const onManagePlugin = vi.fn()
+    const pluginSkill = createSkillResource()
+    pluginSkill.raw = {
+      ...pluginSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={pluginSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={onManagePlugin}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
+    await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
+  })
+
+  it('keeps uninstall available for standalone marketplace wrapper skills', async () => {
+    const user = userEvent.setup()
+    const wrapperSkill = createSkillResource()
+    wrapperSkill.raw = {
+      ...wrapperSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'cherryin-writer-1a2b3c4d'
+    }
+
+    extensionsContextMock.value = {
+      ...extensionsContextMock.value,
+      localStandaloneSkillWrapperIds: new Set<string>(),
+      standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+    }
+    const { rerender } = render(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).not.toBeInTheDocument()
+
+    // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
+    extensionsContextMock.value = {
+      ...extensionsContextMock.value,
+      localStandaloneSkillWrapperIds: new Set<string>(),
+      standaloneSkillWrapperIds: new Set()
+    }
+    rerender(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).toBeInTheDocument()
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {

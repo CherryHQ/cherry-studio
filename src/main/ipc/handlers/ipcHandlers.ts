@@ -1,10 +1,13 @@
 import type { IpcRequestSchemas } from '@shared/ipc/schemas/ipcSchemas'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
+import { aesHandlers } from './aes'
 import { agentHandlers } from './agent'
 import { aiHandlers } from './ai'
+import { analyticsHandlers } from './analytics'
 import { apiGatewayHandlers } from './apiGateway'
 import { appHandlers } from './app'
+import { assistantHandlers } from './assistant'
 import { backupHandlers } from './backup'
 import { binaryHandlers } from './binary'
 import { browserHandlers } from './browser'
@@ -13,7 +16,10 @@ import { cherryCloudHandlers } from './cherryCloud'
 import { cherryinHandlers } from './cherryin'
 import { citationHandlers } from './citation'
 import { codeCliHandlers } from './codeCli'
+import { commandHandlers } from './command'
 import { computerUseHandlers } from './computerUse'
+import { conversationImportHandlers } from './conversationImport'
+import { copilotHandlers } from './copilot'
 import { deepSeekHarnessHandlers } from './deepSeekHarness'
 import { diagnosticsHandlers } from './diagnostics'
 import { doctorHandlers } from './doctor'
@@ -21,6 +27,7 @@ import { doctorAgentHandlers } from './doctorAgent'
 import { exportHandlers } from './export'
 import { externalAppHandlers } from './externalApp'
 import { fileHandlers } from './file'
+import { fileObservationHandlers } from './fileObservation'
 import { fileProcessingHandlers } from './fileProcessing'
 import { hermesDashboardHandlers } from './hermesDashboard'
 import { knowledgeHandlers } from './knowledge'
@@ -29,10 +36,12 @@ import { mcpHandlers } from './mcp'
 import { miniAppHandlers } from './miniApp'
 import { navigationHandlers } from './navigation'
 import { notificationHandlers } from './notification'
+import { nutstoreHandlers } from './nutstore'
 import { oauthHandlers } from './oauth'
 import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
 import { pdfjsHandlers } from './pdfjs'
+import { pluginHandlers } from './plugin'
 import { printHandlers } from './print'
 import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
@@ -44,7 +53,9 @@ import { selectionHandlers } from './selection'
 import { skillHandlers } from './skill'
 import { systemHandlers } from './system'
 import { tabHandlers } from './tab'
+import { terminalHandlers } from './terminal'
 import { toolResultHandlers } from './toolResult'
+import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
 import { trashHandlers } from './trash'
 import { voiceHandlers } from './voice'
@@ -62,10 +73,12 @@ import { windowHandlers } from './window'
  * exposure surface.
  */
 export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
+  ...aesHandlers,
   ...aiHandlers,
   ...agentHandlers,
   ...voiceHandlers,
   ...apiGatewayHandlers,
+  ...analyticsHandlers,
   ...appHandlers,
   ...backupHandlers,
   ...binaryHandlers,
@@ -75,7 +88,10 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...cherryCloudHandlers,
   ...citationHandlers,
   ...codeCliHandlers,
+  ...commandHandlers,
+  ...conversationImportHandlers,
   ...computerUseHandlers,
+  ...copilotHandlers,
   ...deepSeekHarnessHandlers,
   ...diagnosticsHandlers,
   ...doctorHandlers,
@@ -83,6 +99,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...exportHandlers,
   ...externalAppHandlers,
   ...fileHandlers,
+  ...fileObservationHandlers,
   ...fileProcessingHandlers,
   ...hermesDashboardHandlers,
   ...knowledgeHandlers,
@@ -91,11 +108,14 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...miniAppHandlers,
   ...navigationHandlers,
   ...notificationHandlers,
+  ...nutstoreHandlers,
   ...oauthHandlers,
   ...openclawHandlers,
   ...ovmsHandlers,
   ...pdfjsHandlers,
+  ...pluginHandlers,
   ...printHandlers,
+  ...assistantHandlers,
   ...profileHandlers,
   ...proxyHandlers,
   ...providerHandlers,
@@ -105,9 +125,11 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...selectionHandlers,
   ...skillHandlers,
   ...systemHandlers,
+  ...terminalHandlers,
   ...tabHandlers,
   ...translateHandlers,
   ...toolResultHandlers,
+  ...traceHandlers,
   ...trashHandlers,
   ...webSearchHandlers,
   ...webviewHandlers,

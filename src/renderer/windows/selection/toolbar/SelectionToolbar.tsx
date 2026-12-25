@@ -179,7 +179,7 @@ const SelectionToolbar: FC = () => {
    */
   const handleQuote = (action: SelectionAction) => {
     if (action.selectedText) {
-      void window.api?.quoteToMainWindow(action.selectedText)
+      void ipcApi.request('window.main.quote', action.selectedText)
       void ipcApi.request('selection.hide_toolbar')
     }
   }

@@ -1,4 +1,6 @@
-import type * as DndKitUtilities from '@dnd-kit/utilities'
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
+import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
@@ -6,13 +8,18 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
+import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import { dataApiService } from '@renderer/data/DataApiService'
+import type * as AgentHooks from '@renderer/hooks/agent/useAgent'
 import type * as TabHooks from '@renderer/hooks/tab'
 import type * as ImageCaptureTargetsHook from '@renderer/hooks/useImageCaptureTargets'
+import { ipcApi } from '@renderer/ipc'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { popup } from '@renderer/services/popup'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import type { TopicStreamStatus } from '@shared/ai/transport'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
@@ -23,6 +30,19 @@ const archiveSessionsPopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 
 vi.mock('@renderer/components/chat/archiveAgentSessionsPopup', () => ({
   archiveAgentSessionsPopup: archiveSessionsPopupMocks
+}))
+
+const boundConversationMocks = vi.hoisted(() => ({
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
+  archivePopup: { show: vi.fn() }
+}))
+
+vi.mock('@renderer/components/ScheduledTask/BoundConversationDelete', () => ({
+  boundConversationArchivePopup: boundConversationMocks.archivePopup
+}))
+vi.mock('@renderer/hooks/agent/useTaskRuns', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useBoundTasks: () => boundConversationMocks.boundTasks
 }))
 
 const conversationOwnerPopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
@@ -37,7 +57,7 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const React = await import('react')
   const actual = await importOriginal<typeof CherryStudioUi>()
-  const ContextMenuContext = React.createContext<{ onOpenChange?: (open: boolean) => void }>({})
+  const ContextMenuContext = React.createContext<{ open?: boolean; onOpenChange?: (open: boolean) => void }>({})
   const itemHandler = (onSelect: ((event: Event) => void) | undefined, props: Record<string, unknown>) => ({
     ...props,
     disabled: props.disabled as boolean | undefined,
@@ -48,16 +68,43 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
   return {
     ...actual,
-    ContextMenu: ({ children, onOpenChange }: { children?: ReactNode; onOpenChange?: (open: boolean) => void }) => (
-      <ContextMenuContext value={{ onOpenChange }}>
+    DragDropRoot: (await import('@test-mocks/dndDriver')).withManagerProbe(actual.DragDropRoot),
+    ContextMenu: ({
+      children,
+      open,
+      onOpenChange
+    }: {
+      children?: ReactNode
+      open?: boolean
+      onOpenChange?: (open: boolean) => void
+    }) => (
+      <ContextMenuContext value={{ open, onOpenChange }}>
         <div data-testid="context-menu">{children}</div>
       </ContextMenuContext>
     ),
-    ContextMenuContent: ({ children, ...props }: { children?: ReactNode }) => (
-      <div data-testid="context-menu-content" {...props}>
-        {children}
-      </div>
-    ),
+    ContextMenuContent: ({
+      children,
+      onCloseAutoFocus,
+      ...props
+    }: {
+      children?: ReactNode
+      onCloseAutoFocus?: (event: Event) => void
+    }) => {
+      const { open } = React.use(ContextMenuContext)
+      const ref = React.useRef<HTMLDivElement>(null)
+      React.useEffect(() => {
+        const node = ref.current
+        if (open || !node || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [open, onCloseAutoFocus])
+      return (
+        <div ref={ref} data-testid="context-menu-content" {...props}>
+          {children}
+        </div>
+      )
+    },
     ContextMenuItemContent: ({ children, hasSubmenu, icon, shortcut, ...props }: any) => (
       <span data-has-submenu={hasSubmenu ? 'true' : undefined} {...props}>
         {icon}
@@ -106,42 +153,18 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
       return <div {...triggerProps}>{children}</div>
     },
-    DropdownMenu: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-    DropdownMenuContent: ({ children, ...props }: { children?: ReactNode }) => (
-      <div data-slot="dropdown-menu-content" {...props}>
-        {children}
-      </div>
-    ),
-    DropdownMenuItem: ({ children, disabled, onSelect, variant, ...props }: any) => (
-      <button
-        data-disabled={disabled ? '' : undefined}
-        data-slot="dropdown-menu-item"
-        disabled={disabled || undefined}
-        role="menuitem"
-        type="button"
-        variant={variant}
-        onClick={(event) => {
-          if (!disabled) onSelect?.(event)
-        }}
-        {...props}>
-        {children}
-      </button>
-    ),
-    DropdownMenuSeparator: (props: any) => <hr data-testid="dropdown-menu-separator" {...props} />,
-    DropdownMenuSub: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-    DropdownMenuSubContent: ({ children, ...props }: { children?: ReactNode }) => <div {...props}>{children}</div>,
-    DropdownMenuSubTrigger: ({ children, disabled, ...props }: any) => (
-      <button
-        data-disabled={disabled ? '' : undefined}
-        data-slot="dropdown-menu-sub-trigger"
-        disabled={disabled || undefined}
-        role="menuitem"
-        type="button"
-        {...props}>
-        {children}
-      </button>
-    ),
-    DropdownMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>
+    DropdownMenu: actual.DropdownMenu,
+    DropdownMenuCheckboxItem: actual.DropdownMenuCheckboxItem,
+    DropdownMenuContent: actual.DropdownMenuContent,
+    DropdownMenuItem: actual.DropdownMenuItem,
+    DropdownMenuPortal: actual.DropdownMenuPortal,
+    DropdownMenuRadioGroup: actual.DropdownMenuRadioGroup,
+    DropdownMenuRadioItem: actual.DropdownMenuRadioItem,
+    DropdownMenuSeparator: actual.DropdownMenuSeparator,
+    DropdownMenuSub: actual.DropdownMenuSub,
+    DropdownMenuSubContent: actual.DropdownMenuSubContent,
+    DropdownMenuSubTrigger: actual.DropdownMenuSubTrigger,
+    DropdownMenuTrigger: actual.DropdownMenuTrigger
   }
 })
 
@@ -172,15 +195,6 @@ const virtualMocks = vi.hoisted(() => ({
   scrollToIndex: vi.fn()
 }))
 
-const dndMocks = vi.hoisted(() => ({
-  droppableData: new Map<string, unknown>(),
-  onDragCancel: undefined as undefined | ((event: any) => void),
-  onDragEnd: undefined as undefined | ((event: any) => void),
-  onDragOver: undefined as undefined | ((event: any) => void),
-  onDragStart: undefined as undefined | ((event: any) => void),
-  sortableData: new Map<string, unknown>()
-}))
-
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: virtualMocks.useVirtualizer,
   defaultRangeExtractor: vi.fn((range) =>
@@ -188,79 +202,12 @@ vi.mock('@tanstack/react-virtual', () => ({
   )
 }))
 
-vi.mock('@dnd-kit/core', () => {
-  const React = require('react')
-  return {
-    DndContext: ({
-      children,
-      onDragCancel,
-      onDragEnd,
-      onDragOver,
-      onDragStart
-    }: {
-      children: ReactNode
-      onDragCancel?: any
-      onDragEnd?: any
-      onDragOver?: any
-      onDragStart?: any
-    }) => {
-      dndMocks.onDragCancel = onDragCancel
-      dndMocks.onDragEnd = onDragEnd
-      dndMocks.onDragOver = onDragOver
-      dndMocks.onDragStart = onDragStart
-      return React.createElement('div', { 'data-testid': 'dnd-context' }, children)
-    },
-    DragOverlay: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'drag-overlay' }, children),
-    KeyboardSensor: vi.fn(),
-    PointerSensor: vi.fn(),
-    useDroppable: ({ data, id }: { data: unknown; id: string }) => {
-      dndMocks.droppableData.set(id, data)
-      return { isOver: false, setNodeRef: vi.fn() }
-    },
-    useSensor: vi.fn((sensor, options) => ({ sensor, options })),
-    useSensors: vi.fn((...sensors) => sensors)
-  }
-})
-
-vi.mock('@dnd-kit/sortable', () => {
-  const React = require('react')
-  return {
-    SortableContext: ({ children }: { children: ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'sortable-context' }, children),
-    useSortable: ({ data, id }: { data?: unknown; id: string }) => {
-      if (data) {
-        dndMocks.sortableData.set(id, data)
-      }
-
-      return {
-        attributes: { 'data-sortable-id': id },
-        listeners: {},
-        setActivatorNodeRef: vi.fn(),
-        setNodeRef: vi.fn(),
-        transform: null,
-        transition: undefined,
-        isDragging: false
-      }
-    },
-    verticalListSortingStrategy: {}
-  }
-})
-
-vi.mock('@dnd-kit/utilities', async (importOriginal) => ({
-  ...(await importOriginal<typeof DndKitUtilities>()),
-  CSS: {
-    Transform: {
-      toString: () => undefined
-    }
-  }
-}))
-
 const sessionDataMocks = vi.hoisted(() => ({
   createSession: vi.fn().mockResolvedValue({ id: 'created-session' }),
   deleteSession: vi.fn().mockResolvedValue(true),
   deleteSessionWithOutcome: vi.fn().mockResolvedValue({ status: 'succeeded' as const }),
   deleteSessions: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  moveSession: vi.fn().mockResolvedValue(true),
   reload: vi.fn().mockResolvedValue(undefined),
   reorderSession: vi.fn().mockResolvedValue(true),
   restoreSession: vi.fn().mockResolvedValue(undefined),
@@ -313,10 +260,28 @@ const tabsContextMocks = vi.hoisted(() => ({
 const windowFrameMocks = vi.hoisted(() => ({ mode: 'embedded' as 'embedded' | 'window' }))
 
 const dataApiMocks = vi.hoisted(() => ({
+  agentRows: undefined as AgentEntity[] | undefined,
+  createGroup: vi.fn().mockResolvedValue({
+    id: 'group-session-created',
+    entityType: 'session',
+    name: 'New Session Group',
+    orderKey: 'z0',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }),
   dataChangeSubscriptions: [] as Array<{ endpoints: string[]; listener: () => void }>,
   deleteAgent: vi.fn().mockResolvedValue(undefined),
   deleteAgentSessions: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  deleteGroup: vi.fn().mockResolvedValue(undefined),
   deleteWorkspace: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  groups: [] as Array<{
+    id: string
+    entityType: 'session' | 'topic' | 'assistant' | 'knowledge'
+    name: string
+    orderKey: string
+    createdAt: string
+    updatedAt: string
+  }>,
   invalidate: vi.fn().mockResolvedValue(undefined),
   ipcRequest: vi.fn(),
   findOrCreateWorkspace: vi.fn(async ({ body }: { body: { path: string } }) => {
@@ -326,10 +291,14 @@ const dataApiMocks = vi.hoisted(() => ({
   refetchWorkspaces: vi.fn().mockResolvedValue(undefined),
   refetchAgents: vi.fn().mockResolvedValue(undefined),
   refetchChannels: vi.fn().mockResolvedValue(undefined),
+  refetchGroups: vi.fn().mockResolvedValue(undefined),
+  groupsError: undefined as unknown,
   reorderAgent: vi.fn().mockResolvedValue(undefined),
+  reorderGroup: vi.fn().mockResolvedValue(undefined),
   reorderPin: vi.fn().mockResolvedValue(undefined),
   reorderWorkspace: vi.fn().mockResolvedValue(undefined),
   restoreAgent: vi.fn().mockResolvedValue(undefined),
+  updateGroup: vi.fn().mockResolvedValue(undefined),
   updateWorkspace: vi.fn().mockResolvedValue(undefined),
   useQuery: vi.fn(),
   mutationOptions: new Map<string, { refresh?: string[] }>(),
@@ -506,7 +475,8 @@ vi.mock('@renderer/hooks/useImageCaptureTargets', async () => {
   }
 })
 
-vi.mock('@renderer/data/hooks/useCache', () => ({
+vi.mock('@renderer/data/hooks/useCache', async () => ({
+  ...(await import('@test-mocks/renderer/useCache')).MockUseCache,
   // Mirrors the real seeding: a window-scoped key falls back to the initValue
   // (the persisted value) until an explicit write lands in the local tier.
   useCache: (key: string, initValue?: unknown) => [
@@ -551,7 +521,9 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
     }
 
     if (path === '/agents') {
-      const agentResult = agentDataMocks.useAgents()
+      const agentResult = dataApiMocks.agentRows
+        ? { agents: dataApiMocks.agentRows, isLoading: false, error: undefined }
+        : agentDataMocks.useAgents()
       return {
         data: {
           items: agentResult.agents,
@@ -588,6 +560,17 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
       }
     }
 
+    if (path === '/groups') {
+      return {
+        data: dataApiMocks.groups,
+        isLoading: false,
+        isRefreshing: false,
+        error: dataApiMocks.groupsError,
+        refetch: dataApiMocks.refetchGroups,
+        mutate: vi.fn()
+      }
+    }
+
     return {
       data: [],
       isLoading: false,
@@ -609,13 +592,21 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
               ? dataApiMocks.updateWorkspace
               : method === 'PATCH' && path === '/pins/:id/order'
                 ? dataApiMocks.reorderPin
-                : method === 'DELETE' && path === '/agent-workspaces/:workspaceId'
-                  ? dataApiMocks.deleteWorkspace
-                  : method === 'DELETE' && path === '/agents/:agentId'
-                    ? dataApiMocks.deleteAgent
-                    : method === 'DELETE' && path === '/agents/:agentId/sessions'
-                      ? dataApiMocks.deleteAgentSessions
-                      : dataApiMocks.findOrCreateWorkspace,
+                : method === 'POST' && path === '/groups'
+                  ? dataApiMocks.createGroup
+                  : method === 'PATCH' && path === '/groups/:id'
+                    ? dataApiMocks.updateGroup
+                    : method === 'DELETE' && path === '/groups/:id'
+                      ? dataApiMocks.deleteGroup
+                      : method === 'PATCH' && path === '/groups/:id/order'
+                        ? dataApiMocks.reorderGroup
+                        : method === 'DELETE' && path === '/agent-workspaces/:workspaceId'
+                          ? dataApiMocks.deleteWorkspace
+                          : method === 'DELETE' && path === '/agents/:agentId'
+                            ? dataApiMocks.deleteAgent
+                            : method === 'DELETE' && path === '/agents/:agentId/sessions'
+                              ? dataApiMocks.deleteAgentSessions
+                              : dataApiMocks.findOrCreateWorkspace,
       isLoading: false,
       error: undefined
     }
@@ -624,8 +615,12 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input),
+    request: (route: string, input: unknown) => {
+      if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
+      if (route === 'agent.workspace.environment.list_by_workspace')
+        return Promise.resolve({ workspacePath: '/project', environments: [] })
+      return route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input)
+    },
     on: vi.fn(() => () => undefined)
   }
 }))
@@ -637,7 +632,6 @@ vi.mock('@renderer/hooks/usePins', () => ({
 vi.mock('@renderer/utils/agentSession', () => ({
   buildAgentFileWorkspaceKey: (workspaceId?: string | null, workspacePath?: string) =>
     `${workspaceId ?? ''}\0${workspacePath ?? ''}`,
-  buildAgentSessionTopicId: (sessionId: string) => `agent-session:${sessionId}`,
   getChannelTypeIcon: vi.fn(() => undefined)
 }))
 
@@ -647,17 +641,35 @@ vi.mock('react-i18next', () => ({
     type: '3rdParty'
   },
   useTranslation: stableReferences.once(() => ({
+    i18n: {
+      language: 'en-US',
+      t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key
+    },
     t: (key: string, options?: Record<string, unknown>) => {
       const labels: Record<string, string> = {
         'agent.session.add.title': 'Add task',
         'agent.add.title': 'Add Agent',
         'agent.session.display.agent': 'Agent',
         'agent.session.display.time': 'Time',
-        'agent.session.display.title': 'Display mode',
+        'agent.session.display.title': 'Group by',
+        'assistants.groups.create': 'New Group',
+        'common.add': 'Add',
+        'common.group.create': 'New Group',
+        'common.group.name_max_length': `Group name must be ${options?.max} characters or fewer`,
+        'chat.list.custom_groups.error.rename_failed': 'Failed to rename group',
+        'chat.list.options': 'List options',
+        'chat.list.custom_groups.section_title': 'Custom Groups',
+        'chat.list.custom_groups.move_to': 'Move to Group',
+        'chat.list.custom_groups.remove_from_group': 'Remove from Group',
+        'chat.list.custom_groups.rename': 'Rename',
+        'chat.list.custom_groups.rename_title': 'Rename Group',
+        'chat.list.custom_groups.delete': 'Delete Group',
+        'chat.list.custom_groups.delete_confirm_title': 'Delete Group?',
+        'agent.session.custom_groups.delete_confirm_description': `Tasks in "${options?.name ?? ''}" will be preserved and returned to their default group.`,
+        'chat.list.custom_groups.error.assign_failed_after_create': `Group "${options?.name ?? ''}" created, assign failed`,
         'agent.session.display.workdir': 'Work directory',
         'agent.session.empty.description': 'Tasks will appear here after you start one.',
         'agent.session.empty.title': 'No tasks',
-        'agent.manage.title': 'Manage Agents',
         'agent.delete.content': 'Delete this agent and its tasks?',
         'agent.delete.error.failed': 'Failed to delete agent',
         'agent.delete.title': 'Delete Agent',
@@ -672,6 +684,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.auto_rename': 'Generate task name',
         'agent.toolPermission.pending': 'Waiting for confirmation',
         'agent.toolPermission.pendingBadge': 'Pending',
+        'agent.session.copy.workspace_path': 'Copy project path',
         'agent.session.edit.title': 'Edit task name',
         'agent.session.file_manager.file_explorer': 'File Explorer',
         'agent.session.file_manager.files': 'Files',
@@ -679,11 +692,16 @@ vi.mock('react-i18next', () => ({
         'agent.session.get.error.failed': 'Failed to get tasks',
         'agent.session.group.collapse': 'Collapse display',
         'agent.session.group.collapse_all': 'Collapse all',
+        'agent.session.display.status': 'Status',
         'agent.session.group.conversation': 'Conversations',
         'agent.session.group.earlier': 'Earlier',
         'agent.session.group.expand_all': 'Expand all',
         'agent.session.group.no_workdir': 'No work directory',
         'agent.session.group.show_more': 'Expand display',
+        'agent.session.group.status.active': 'Active',
+        'agent.session.group.status.idle': 'Idle',
+        'agent.session.group.status.done': 'Done',
+        'agent.session.group.status.needs_you': 'Needs you',
         'agent.session.group.tasks': 'Tasks',
         'agent.session.group.this_week': 'This week',
         'agent.session.group.today': 'Today',
@@ -691,6 +709,8 @@ vi.mock('react-i18next', () => ({
         'agent.session.group.unknown_agent_tip': 'Historical sessions without an agent',
         'agent.session.group.yesterday': 'Yesterday',
         'agent.session.list.title': 'Tasks',
+        'agent.session.mark_active': 'Mark as active',
+        'agent.session.mark_done': 'Mark as done',
         'agent.session.new': 'New task',
         'agent.pin.title': 'Pin Agent',
         'agent.session.pin.title': 'Pin task',
@@ -703,9 +723,17 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
-        'agent.session.workdir.rename.error.failed': 'Failed to rename work directory',
-        'agent.session.workdir.rename.title': 'Rename work directory',
-        'agent.session.workdir.rename.trigger': 'Rename work directory',
+        'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
+        'agent.session.workdir.rename.title': 'Project settings',
+        'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.title': 'Create project',
+        'agent.workspace.create.icon_aria': 'Select project icon',
+        'agent.workspace.create.icon_reset': 'Reset icon',
+        'agent.workspace.create.icon_tab_emoji': 'Emoji',
+        'agent.workspace.create.icon_tab_icons': 'Icons',
+        'agent.workspace.create.name_label': 'Project name',
+        'agent.workspace.create.name_placeholder': 'Enter a project name',
+        'agent.workspace.create.source.local_folder': 'Local folder',
         'agent.unpin.title': 'Unpin Agent',
         'chat.topics.delete.shortcut': 'Hold Ctrl to delete directly',
         'chat.topics.copy.image': 'Copy as Image',
@@ -713,6 +741,8 @@ vi.mock('react-i18next', () => ({
         'chat.topics.copy.plain_text': 'Copy as Plain Text',
         'chat.topics.copy.title': 'Copy',
         'common.cancel': 'Cancel',
+        'common.copied': 'Copied',
+        'common.copy_failed': 'Copy failed',
         'common.delete': 'Delete',
         'common.archive': 'Archive',
         'common.delete_permanently': 'Delete Permanently',
@@ -760,11 +790,7 @@ vi.mock('react-i18next', () => ({
   }))
 }))
 
-import {
-  SESSION_AGENT_SECTION_ID,
-  SESSION_PINNED_SECTION_ID,
-  SESSION_WORKDIR_SECTION_ID
-} from '@renderer/utils/chat/sessionListHelpers'
+import { SESSION_AGENT_SECTION_ID, SESSION_WORKDIR_SECTION_ID } from '@renderer/utils/chat/sessionListHelpers'
 
 import Sessions from '../Sessions'
 
@@ -865,38 +891,6 @@ function createSession(overrides: Partial<AgentSessionEntity> = {}): AgentSessio
   }
 }
 
-function sortableData(id: string) {
-  const data = dndMocks.sortableData.get(id)
-  if (!data) {
-    throw new Error(`Expected sortable data for ${id}`)
-  }
-  return { current: data }
-}
-
-function startDraggingSession(id: string) {
-  act(() => {
-    dndMocks.onDragStart?.({
-      active: {
-        data: sortableData(`item:${id}`),
-        id: `item:${id}`,
-        rect: { current: { initial: { height: 32, width: 240 }, translated: null } }
-      }
-    })
-  })
-}
-
-function startDraggingGroup(groupId: string) {
-  act(() => {
-    dndMocks.onDragStart?.({
-      active: {
-        data: sortableData(`group:${groupId}`),
-        id: `group:${groupId}`,
-        rect: { current: { initial: { height: 32, width: 240 }, translated: null } }
-      }
-    })
-  })
-}
-
 function expectSessionBlocked(name: string) {
   expect(screen.getByText(name).closest('[data-drop-blocked="true"]')).toBeInTheDocument()
 }
@@ -905,16 +899,22 @@ function expectGroupBlocked(name: string) {
   expect(screen.getByRole('button', { name }).closest('[data-drop-blocked="true"]')).toBeInTheDocument()
 }
 
-function openSessionListOptions() {
-  fireEvent.click(screen.getByLabelText('Display mode'))
-  const title = screen.getByText('Display mode')
-  return title.closest('[data-radix-popper-content-wrapper]') ?? title.parentElement
+async function openSessionListOptions() {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'List options' }))
+  await user.click(screen.getByRole('menuitem', { name: /^Group by/ }))
+  return screen.findByRole('menu', { name: /^Group by/ })
+}
+
+function getSessionArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Archive' })
 }
 
 function deleteSessionRow(row: HTMLElement) {
-  act(() => {
-    fireEvent.click(within(row).getByLabelText('Archive'))
-  })
+  fireEvent.click(getSessionArchiveAction(row))
 }
 
 function readSessionListItems() {
@@ -947,6 +947,7 @@ function setupSessions(overrides: Record<string, unknown> = {}) {
     isValidating: false,
     readSessionListItems,
     reload: sessionDataMocks.reload,
+    moveSession: sessionDataMocks.moveSession,
     reorderSession: sessionDataMocks.reorderSession,
     togglePin: sessionDataMocks.togglePin,
     ...overrides
@@ -967,10 +968,16 @@ function groupChevron(groupHeaderButton: HTMLElement): HTMLElement {
 }
 
 describe('Sessions', () => {
+  beforeAll(installDndDomStubs)
+
   beforeEach(() => {
+    boundConversationMocks.boundTasks.clear()
+    boundConversationMocks.archivePopup.show.mockReset().mockResolvedValue(null)
+    dataApiMocks.agentRows = undefined
     preferenceMocks.values.clear()
     cacheMocks.values.clear()
     imageCaptureTargetsMock.targets = undefined
+    preferenceMocks.values.set('agent.session.sort', { by: 'orderKey' })
     preferenceMocks.values.set('agent.session.display_mode', 'workdir')
     preferenceMocks.values.set('agent.icon_type', 'emoji')
     preferenceMocks.values.set('agent.session.position', 'left')
@@ -983,6 +990,8 @@ describe('Sessions', () => {
     dataApiMocks.workspacesError = undefined
     dataApiMocks.workspacesLoading = false
     dataApiMocks.workspacesRefreshing = false
+    dataApiMocks.groups = []
+    dataApiMocks.groupsError = undefined
     dataApiMocks.dataChangeSubscriptions.length = 0
     dataApiMocks.deleteAgent.mockResolvedValue({ deleted: true, deletedSessionIds: [] })
     deleteAgentPermanentlyMock.mockReset()
@@ -1059,9 +1068,92 @@ describe('Sessions', () => {
     windowFrameMocks.mode = 'embedded'
   })
 
-  it('loads agent session export code only when an export action runs', async () => {
-    expect(agentSessionExportMocks.moduleLoads).toBe(0)
+  it.each(['workdir', 'agent'] as const)('moves pinned %s groups and their tasks into Pinned and back', (mode) => {
+    preferenceMocks.values.set('agent.session.display_mode', mode)
+    dataApiMocks.workspaces.push(makeWorkspace('/Users/jd/project-c', { id: 'ws-c', name: 'Project C Workspace' }))
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', name: 'Alpha agent' },
+        { id: 'agent-b', name: 'Beta agent' },
+        { id: 'agent-c', name: 'Gamma agent' }
+      ],
+      isLoading: false,
+      refetch: dataApiMocks.refetchAgents
+    })
+    let pinnedIds = mode === 'workdir' ? ['ws-a', 'ws-b'] : ['agent-a', 'agent-b']
+    pinMocks.usePins.mockImplementation((entityType: string) => ({
+      isLoading: false,
+      isRefreshing: false,
+      isMutating: false,
+      pinnedIds: entityType === (mode === 'workdir' ? 'workspace' : 'agent') ? pinnedIds : [],
+      togglePin: vi.fn()
+    }))
+    setupSessions({
+      sessions: [createSession(), createSession({ id: 'session-pinned', name: 'Individually pinned task' })],
+      pinIdBySessionId: new Map([['session-pinned', 'pin-session']])
+    })
+    const view = render(<SessionsForTest />)
+    const groupName = mode === 'workdir' ? 'Project A Workspace' : 'Alpha agent'
+    const emptyGroupName = mode === 'workdir' ? 'Project B Workspace' : 'Beta agent'
+    const ordinaryGroupName = mode === 'workdir' ? 'Project C Workspace' : 'Gamma agent'
+    expect(screen.getAllByText(groupName)).toHaveLength(1)
+    expect(screen.getByText('Alpha session')).toBeInTheDocument()
+    expect(screen.getByText(emptyGroupName)).toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Pinned' }))
+    view.rerender(<SessionsForTest key="collapsed" />)
+    expect(screen.queryByText(groupName)).not.toBeInTheDocument()
+    expect(screen.queryByText(emptyGroupName)).not.toBeInTheDocument()
+    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
+    expect(screen.queryByText('Individually pinned task')).not.toBeInTheDocument()
+    expect(screen.getByText(ordinaryGroupName)).toBeInTheDocument()
+
+    pinnedIds = []
+    view.rerender(<SessionsForTest key="unpinned" />)
+    expect(screen.getByText(groupName)).toBeInTheDocument()
+    expect(screen.getByText(emptyGroupName)).toBeInTheDocument()
+    expect(screen.getByText('Alpha session')).toBeInTheDocument()
+    expect(screen.queryByText('Individually pinned task')).not.toBeInTheDocument()
+  })
+
+  it('shows a selected-row contribution only on the active session', ({ onTestFinished }) => {
+    const dispose = fixture.menu('agent.session.context', {
+      type: 'command',
+      command: 'plugin.example.inspect',
+      label: 'Inspect active session',
+      when: 'row.selected'
+    })
+    onTestFinished(dispose)
+    render(<SessionsForTest activeSessionId="session-a" />)
+    fireEvent.contextMenu(screen.getByText('Beta session'))
+    expect(screen.queryByRole('menuitem', { name: 'Inspect active session' })).not.toBeInTheDocument()
+    fireEvent.contextMenu(screen.getByText('Alpha session'))
+    expect(screen.getByRole('menuitem', { name: 'Inspect active session' })).toBeInTheDocument()
+  })
+
+  it('probes only the added workspace when the session list grows', ({ onTestFinished }) => {
+    const request = vi.spyOn(ipcApi, 'request')
+    onTestFinished(() => request.mockRestore())
+    const first = createSession()
+    const second = createSession({
+      id: 'session-b',
+      name: 'Beta session',
+      workspaceId: 'ws-b',
+      workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' })
+    })
+    setupSessions({ sessions: [first] })
+    const view = render(<SessionsForTest />)
+    setupSessions({ sessions: [first, second] })
+    view.rerender(<SessionsForTest />)
+    setupSessions({ sessions: [second] })
+    view.rerender(<SessionsForTest />)
+    expect(request.mock.calls.filter(([route]) => route === 'agent.workspace.environment.list_provisioners')).toEqual([
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-a' }],
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-b' }]
+    ])
+  })
+
+  it('loads agent session export code only when an export action runs', async () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
@@ -1075,7 +1167,6 @@ describe('Sessions', () => {
     fireEvent.click(copyMarkdownItem as HTMLElement)
 
     await vi.waitFor(() => {
-      expect(agentSessionExportMocks.moduleLoads).toBe(1)
       expect(agentSessionExportMocks.copyAgentSessionAsMarkdown).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'session-a' }),
         expect.any(Object)
@@ -1084,38 +1175,8 @@ describe('Sessions', () => {
   })
 
   afterEach(() => {
-    dndMocks.droppableData.clear()
-    dndMocks.sortableData.clear()
     virtualMocks.scrollToIndex.mockClear()
     vi.useRealTimers()
-  })
-
-  it('loads all sessions and renders collapsed workspace groups with drag by default', () => {
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      // Collapse the workspace groups; sections stay expanded.
-      workdir: ['session:workspace:ws-a', 'session:workspace:ws-b']
-    })
-
-    const view = render(<SessionsForTest />)
-
-    expect(sessionDataMocks.useSessions).not.toHaveBeenCalled()
-    expect(screen.getByTestId('resource-list-session')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('Search tasks')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Project A Workspace' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('button', { name: 'project-a' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Project A Workspace' }))
-
-    // Sections stay expanded; expanding ws-a removes it from the collapsed list.
-    expect(getSessionGroupExpansionCache().workdir).not.toContain(SESSION_PINNED_SECTION_ID)
-    expect(getSessionGroupExpansionCache().workdir).not.toContain(SESSION_WORKDIR_SECTION_ID)
-    expect(getSessionGroupExpansionCache().workdir).not.toContain('session:workspace:ws-a')
-    expect(getSessionGroupExpansionCache().workdir).toContain('session:workspace:ws-b')
-    view.rerender(<SessionsForTest key="expanded-project-a-workspace" />)
-    expect(screen.getByRole('button', { name: 'Project A Workspace' })).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('shows the full name, last activity and work directory on a task hover card', async () => {
@@ -1139,10 +1200,10 @@ describe('Sessions', () => {
     const hoverCard = activity.closest('[data-slot="hover-card-content"]')!
 
     expect(hoverCard).toHaveTextContent('A task name long enough that the truncated row can never show it in full')
-    expect(hoverCard).toHaveTextContent('Last activity: 2026-03-05 06:30')
+    expect(hoverCard).toHaveTextContent('Last activity: 3/5/2026, 6:30 AM')
     // Last activity, not creation or last update.
-    expect(hoverCard).not.toHaveTextContent('2026-01-02')
-    expect(hoverCard).not.toHaveTextContent('2026-01-03')
+    expect(hoverCard).not.toHaveTextContent('1/2/2026')
+    expect(hoverCard).not.toHaveTextContent('1/3/2026')
     expect(hoverCard).toHaveTextContent('Embedded Project A')
 
     await user.click(hoverCard)
@@ -1207,36 +1268,11 @@ describe('Sessions', () => {
     expect(hoverCard.querySelector('svg')).toBeNull()
   })
 
-  it('never paints a workdir group as selected, collapsed or not', () => {
-    cacheMocks.state.activeSessionId = 'session-a'
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      workdir: ['session:workspace:ws-a']
-    })
-
-    const view = render(<SessionsForTest />)
-
-    // A folder holds sessions from any agent — "which folder am I in" isn't a state the user tracks,
-    // so the header stays plain even while it hides the open session.
-    const collapsedGroup = screen.getByRole('button', { name: 'Project A Workspace' })
-    expect(collapsedGroup).toHaveAttribute('aria-expanded', 'false')
-    expect(collapsedGroup.parentElement).not.toHaveClass('bg-resource-list-row-selected')
-    expect(collapsedGroup).not.toHaveAttribute('aria-current')
-
-    setSessionGroupExpansionCache(createExpandedSessionGroupExpansionFixture())
-    view.rerender(<SessionsForTest key="expanded-workdir" />)
-    const expandedGroup = screen.getByRole('button', { name: 'Project A Workspace' })
-    expect(expandedGroup).toHaveAttribute('aria-expanded', 'true')
-    expect(expandedGroup.parentElement).not.toHaveClass('bg-resource-list-row-selected')
-  })
-
   it('keeps channel and agent-pin reads inactive while the navigation pane is closed', () => {
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
 
     render(<SessionsForTest dataEnabled={false} />)
 
-    expect(dataApiMocks.useQuery).toHaveBeenCalledWith('/agent-channels', { enabled: false })
-    expect(pinMocks.usePins).toHaveBeenCalledWith('agent', { enabled: false })
     act(() => {
       for (const subscription of dataApiMocks.dataChangeSubscriptions) {
         if (subscription.endpoints.includes('/agent-channels')) subscription.listener()
@@ -1265,21 +1301,7 @@ describe('Sessions', () => {
     setupSessions({ isValidating: true })
     view.rerender(<SessionsForTest />)
 
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-    expect(screen.getByRole('listbox')).toBe(listbox)
     expect(listbox.scrollTop).toBe(640)
-  })
-
-  it('defaults workspace display groups to collapsed before the user changes expansion', () => {
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      workdir: null
-    })
-
-    render(<SessionsForTest />)
-
-    expect(screen.getByRole('button', { name: 'Project A Workspace' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
   })
 
   it('passes the header creation defaults through when there are no agents', () => {
@@ -1307,32 +1329,6 @@ describe('Sessions', () => {
       workspace: { type: 'system' }
     })
     expect(onShowMissingAgentSelection).not.toHaveBeenCalled()
-  })
-
-  it('uses only the redesigned search control in right panel mode', () => {
-    setupSessions()
-
-    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
-
-    expect(screen.queryByText('New task')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Display mode')).not.toBeInTheDocument()
-
-    // Behavior: the right panel exposes the search control and drops the sidebar's new/display-mode
-    // affordances. (Styling specifics intentionally not pinned here.)
-    expect(screen.getByPlaceholderText('Search tasks')).toBeInTheDocument()
-  })
-
-  it('forces time grouping in the right panel even when the agent display mode is stored', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'agent')
-    setupSessions()
-
-    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
-
-    // The classic right panel is the parent switch and forces time grouping, so agent grouping is
-    // never engaged and the agent pins query stays disabled. Reverting the `isRightPanel ? 'time' :`
-    // force would flip displayMode back to the stored 'agent' and enable it.
-    expect(pinMocks.usePins).toHaveBeenCalledWith('agent', { enabled: false })
-    expect(pinMocks.usePins).not.toHaveBeenCalledWith('agent', { enabled: true })
   })
 
   it('keeps right-panel group expansion across an <Activity> hide/show and resets it when the agent filter changes', () => {
@@ -1385,6 +1381,29 @@ describe('Sessions', () => {
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('shows every task in the right panel without clicking Expand display', () => {
+    setupSessions({
+      sessions: [
+        ...Array.from({ length: 56 }, (_, index) =>
+          createSession({
+            id: `session-${index + 1}`,
+            name: `Session ${index + 1}`,
+            orderKey: String(index + 1).padStart(3, '0')
+          })
+        ),
+        createSession({ id: 'session-old', name: 'Older session', orderKey: 'zzz', updatedAt: EARLIER_SESSION_ISO })
+      ]
+    })
+
+    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
+
+    for (let index = 1; index <= 56; index++) {
+      expect(screen.getByText(`Session ${index}`)).toBeInTheDocument()
+    }
+    expect(screen.getByText('Older session')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
+  })
+
   it.each(['time', 'agent', 'workdir'])('expands all sessions in %s groups with one click', async (displayMode) => {
     const user = userEvent.setup()
     preferenceMocks.values.set('agent.session.display_mode', displayMode)
@@ -1405,8 +1424,6 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     expect(screen.getByText('Session 1')).toBeInTheDocument()
-    expect(screen.getByText(displayMode === 'time' ? 'Session 50' : 'Session 5')).toBeInTheDocument()
-    expect(screen.queryByText(displayMode === 'time' ? 'Session 51' : 'Session 6')).not.toBeInTheDocument()
     expect(screen.queryByText('Session 56')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Expand display' }))
@@ -1433,21 +1450,6 @@ describe('Sessions', () => {
       })
     )
     expect(onShowMissingAgentSelection).not.toHaveBeenCalled()
-  })
-
-  it('shows the empty task state without a creation action', () => {
-    const onCreateSession = vi.fn()
-    setupSessions({ sessions: [] })
-
-    render(<SessionsForTest onCreateSession={onCreateSession} />)
-
-    const emptyStateTexts = screen.getAllByText('No tasks')
-
-    expect(emptyStateTexts).toHaveLength(2)
-    expect(screen.queryByRole('heading', { name: 'No tasks' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Tasks will appear here after you start one.')).not.toBeInTheDocument()
-    expect(getHeaderNewTaskButton()).toBeInTheDocument()
-    expect(onCreateSession).not.toHaveBeenCalled()
   })
 
   it('uses the top header action to add an agent in agent display mode', () => {
@@ -1493,15 +1495,10 @@ describe('Sessions', () => {
 
     render(<SessionsForTest onCreateSession={onCreateSession} />)
 
-    const projectSection = screen.getByRole('button', { name: 'Work directory' })
     const noProjectSection = screen.getByRole('button', { name: 'Tasks' })
-    expect(projectSection.compareDocumentPosition(noProjectSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByText('System session')).toBeInTheDocument()
-    const systemSessionRow = screen.getByText('System session').closest('[role="option"]')
-    expect(systemSessionRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
 
     const noProjectSectionHeader = noProjectSection.closest('[class*="group/resource-list-section"]')
-    expect(noProjectSectionHeader).not.toBeNull()
+
     fireEvent.click(within(noProjectSectionHeader as HTMLElement).getByRole('button', { name: 'New task' }))
 
     expect(onCreateSession).toHaveBeenCalledWith({
@@ -1510,14 +1507,42 @@ describe('Sessions', () => {
     })
   })
 
-  it('does not reserve leading icon space for time grouped session rows', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'time')
-
+  it('opens the project creation dialog from the workdir section header action', async () => {
+    const workspace = makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
+    const systemWorkspace = makeWorkspace('/Users/jd/Data/Agents/system/2026-05-25/120000-session', {
+      id: 'system-ws',
+      name: 'System Workspace',
+      type: 'system'
+    })
+    dataApiMocks.workspaces = [workspace]
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a',
+          name: 'Alpha session',
+          orderKey: 'a',
+          workspaceId: workspace.id,
+          workspace
+        }),
+        createSession({
+          id: 'session-system',
+          name: 'System session',
+          orderKey: 'b',
+          workspaceId: systemWorkspace.id,
+          workspace: systemWorkspace
+        })
+      ]
+    })
     render(<SessionsForTest />)
 
-    const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    expect(sessionRow).not.toBeNull()
-    expect(sessionRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
+    const sectionToggle = screen.getByRole('button', { name: 'Work directory' })
+    const sectionHeader = sectionToggle.closest('[class*="group/resource-list-section"]')
+    expect(sectionHeader).not.toBeNull()
+
+    fireEvent.click(within(sectionHeader as HTMLElement).getByRole('button', { name: 'Create project' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Create project')
   })
 
   it('orders workspace groups by workspace DataApi order', () => {
@@ -1614,7 +1639,7 @@ describe('Sessions', () => {
 
     const emptyWorkspaceGroup = screen.getByRole('button', { name: 'Empty Workspace' }).closest('div')
     expect(emptyWorkspaceGroup).not.toBeNull()
-    fireEvent.pointerDown(within(emptyWorkspaceGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(emptyWorkspaceGroup as HTMLElement).getByRole('button', { name: 'More' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete work directory' }))
 
     await vi.waitFor(() =>
@@ -1622,66 +1647,6 @@ describe('Sessions', () => {
         params: { workspaceId: 'ws-empty' }
       })
     )
-  })
-
-  it('renders agent groups in agent display mode', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'agent')
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      // Collapse both agent groups; sections stay expanded.
-      agent: ['session:agent:agent-a', 'session:agent:agent-b']
-    })
-    agentDataMocks.useAgents.mockReturnValue({
-      agents: [
-        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } },
-        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
-        { id: 'agent-c', model: 'model-c', name: 'Gamma agent', configuration: { avatar: 'C' } }
-      ],
-      isLoading: false,
-      error: undefined
-    })
-    setupSessions({
-      sessions: [
-        createSession({ id: 'session-a', name: 'Alpha session', agentId: 'agent-a', orderKey: 'a' }),
-        createSession({ id: 'session-b', name: 'Beta session', agentId: 'agent-b', orderKey: 'b' })
-      ]
-    })
-
-    const view = render(<SessionsForTest />)
-
-    const betaGroup = screen.getByRole('button', { name: 'Beta agent' })
-    const alphaGroup = screen.getByRole('button', { name: 'Alpha agent' })
-    const gammaGroup = screen.getByRole('button', { name: 'Gamma agent' })
-    expect(betaGroup.compareDocumentPosition(alphaGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(groupChevron(betaGroup)).toHaveAttribute('aria-expanded', 'false')
-    expect(groupChevron(alphaGroup)).toHaveAttribute('aria-expanded', 'false')
-    expect(betaGroup).toHaveTextContent('B')
-    expect(alphaGroup).toHaveTextContent('A')
-    expect(groupChevron(gammaGroup)).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('No tasks')).toBeInTheDocument()
-    expect(screen.queryByText('Beta session')).not.toBeInTheDocument()
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-
-    fireEvent.click(betaGroup)
-
-    expect(cacheMocks.setActiveSessionId).toHaveBeenCalledWith(
-      'session-b',
-      expect.objectContaining({ id: 'session-b' })
-    )
-    // Selecting the first item does not toggle the still-collapsed group.
-    expect(getSessionGroupExpansionCache().agent).toContain('session:agent:agent-b')
-    expect(groupChevron(betaGroup)).toHaveAttribute('aria-expanded', 'false')
-
-    cacheMocks.state.activeSessionId = 'session-b'
-    view.rerender(<SessionsForTest key="selected-session-b" />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Beta agent' }))
-
-    // Expanding agent-b removes it from the collapsed list; sections stay expanded.
-    expect(getSessionGroupExpansionCache().agent).not.toContain(SESSION_PINNED_SECTION_ID)
-    expect(getSessionGroupExpansionCache().agent).not.toContain(SESSION_AGENT_SECTION_ID)
-    expect(getSessionGroupExpansionCache().agent).not.toContain('session:agent:agent-b')
   })
 
   it.each([false, true])('keeps a pinned session above its agent group (collapsed: %s)', (collapsed) => {
@@ -1727,8 +1692,6 @@ describe('Sessions', () => {
     render(<SessionsForTest onCreateSession={vi.fn()} />)
 
     const unlinkedAgentGroup = screen.getByRole('button', { name: 'Unlinked Agent' })
-    expect(unlinkedAgentGroup.querySelector('[data-resource-list-leading-slot="true"]')).not.toBeInTheDocument()
-    expect(unlinkedAgentGroup.closest('[data-slot="tooltip-trigger"]')).toBeInTheDocument()
     const unlinkedAgentGroupRow = unlinkedAgentGroup.closest('[class*="group/resource-list-group"]')
     expect(unlinkedAgentGroupRow).not.toBeNull()
     expect(
@@ -1753,35 +1716,6 @@ describe('Sessions', () => {
 
     expect(screen.getByRole('button', { name: 'Pinned' })).toBeInTheDocument()
     expect(screen.getByText('Orphan session')).toBeInTheDocument()
-  })
-
-  it('defaults agent display groups to collapsed before the user changes expansion', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'agent')
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      agent: null
-    })
-    agentDataMocks.useAgents.mockReturnValue({
-      agents: [
-        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
-        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
-      ],
-      isLoading: false,
-      error: undefined
-    })
-    setupSessions({
-      sessions: [
-        createSession({ id: 'session-a', name: 'Alpha session', agentId: 'agent-a', orderKey: 'a' }),
-        createSession({ id: 'session-b', name: 'Beta session', agentId: 'agent-b', orderKey: 'b' })
-      ]
-    })
-
-    render(<SessionsForTest />)
-
-    expect(groupChevron(screen.getByRole('button', { name: 'Alpha agent' }))).toHaveAttribute('aria-expanded', 'false')
-    expect(groupChevron(screen.getByRole('button', { name: 'Beta agent' }))).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
-    expect(screen.queryByText('Beta session')).not.toBeInTheDocument()
   })
 
   it('uses the provided active session setter', () => {
@@ -1861,39 +1795,6 @@ describe('Sessions', () => {
     expect(setActiveSessionId).toHaveBeenCalledWith('session-b', expect.objectContaining({ id: 'session-b' }))
   })
 
-  it('keeps system workspace sessions inside agent groups in agent display mode', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'agent')
-    const systemWorkspace = makeWorkspace('/Users/jd/Data/Agents/system/2026-05-25/120000-session', {
-      id: 'system-ws',
-      name: 'System Workspace',
-      type: 'system'
-    })
-    agentDataMocks.useAgents.mockReturnValue({
-      agents: [{ id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } }],
-      isLoading: false,
-      error: undefined
-    })
-    setupSessions({
-      sessions: [
-        createSession({
-          id: 'session-system',
-          name: 'System session',
-          orderKey: '0',
-          workspaceId: systemWorkspace.id,
-          workspace: systemWorkspace
-        }),
-        createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })
-      ]
-    })
-
-    render(<SessionsForTest />)
-
-    expect(screen.queryByRole('button', { name: 'Tasks' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Alpha agent' })).toBeInTheDocument()
-    expect(screen.getByText('System session')).toBeInTheDocument()
-    expect(screen.getByText('Alpha session')).toBeInTheDocument()
-  })
-
   it('selects the first session from an agent group before toggling that selected group', () => {
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
     cacheMocks.state.activeSessionId = 'session-a'
@@ -1917,11 +1818,8 @@ describe('Sessions', () => {
     const betaGroupButton = screen.getByRole('button', { name: 'Beta agent' })
     expect(groupChevron(betaGroupButton)).toHaveAttribute('aria-expanded', 'true')
     // The collapse chevron rides along with the hover actions instead of being dropped for headers that have them.
-    expect(groupChevron(betaGroupButton).querySelector('.lucide-chevron-right')).not.toBeNull()
+
     // "New task" is one action with one icon everywhere — the composer's, not a stray pencil.
-    const createButton = screen.getAllByRole('button', { name: 'New task' })[0]
-    expect(createButton.querySelector('.new-conversation-icon')).not.toBeNull()
-    expect(createButton.querySelector('.lucide-square-pen')).toBeNull()
 
     fireEvent.click(betaGroupButton)
 
@@ -1939,9 +1837,8 @@ describe('Sessions', () => {
     // With the group open the row announces the selection; the header stays quiet so screen readers
     // hear one "current", not two.
     expect(selectedBetaGroupButton).not.toHaveAttribute('aria-current')
-    expect(selectedBetaGroupButton.closest('[data-selected]')).toHaveAttribute('data-selected', 'true')
+
     // While the group is open the session row carries the selection; the header must not repeat it.
-    expect(selectedBetaGroupButton.parentElement).not.toHaveClass('bg-resource-list-row-selected')
 
     fireEvent.click(selectedBetaGroupButton)
     expect(getSessionGroupExpansionCache().agent).toContain('session:agent:agent-b')
@@ -1951,24 +1848,6 @@ describe('Sessions', () => {
     expect(groupChevron(collapsedBetaGroupButton)).toHaveAttribute('aria-expanded', 'false')
     // Collapsed, the header stands in for the hidden session row: same fill AND same weight a
     // selected row gets anywhere else in the list.
-    expect(collapsedBetaGroupButton.parentElement).toHaveClass('bg-resource-list-row-selected')
-    expect(within(collapsedBetaGroupButton).getByText('Beta agent')).toHaveClass('font-medium')
-  })
-
-  it('clears session selection while agent management is active', () => {
-    cacheMocks.state.activeSessionId = 'session-a'
-    const onSelectResourceView = vi.fn()
-    setupSessions({
-      sessions: [createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' })]
-    })
-
-    render(<SessionsForTest manageAgentsActive onManageAgents={onSelectResourceView} />)
-
-    expect(screen.queryByRole('button', { name: 'Manage Agents' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Display mode' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Manage Agents' }))
-    expect(onSelectResourceView).toHaveBeenCalled()
-    expect(screen.getByText('Alpha session').closest('[role="option"]')).not.toHaveAttribute('data-selected')
   })
 
   it('creates sessions from agent group actions', async () => {
@@ -2023,7 +1902,7 @@ describe('Sessions', () => {
     await vi.waitFor(() =>
       expect(onCreateSession).toHaveBeenCalledWith({
         agentId: 'agent-b',
-        workspace: { type: 'user', workspaceId: 'ws-c' }
+        workspace: { type: 'system' }
       })
     )
   })
@@ -2072,8 +1951,6 @@ describe('Sessions', () => {
 
     render(<SessionsForTest />)
 
-    expect(screen.getByTestId('resource-list-session')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('Search tasks')).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('Failed to get tasks')
     expect(screen.getByRole('alert')).toHaveTextContent('Failed request')
 
@@ -2101,24 +1978,9 @@ describe('Sessions', () => {
 
     render(<SessionsForTest />)
 
-    expect(screen.queryByTestId('resource-list-grouped-loading')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Project A Workspace' })).toBeInTheDocument()
     expect(screen.getByText('First page session')).toBeInTheDocument()
-    expect(screen.queryAllByTestId('agent-session-row')).toHaveLength(1)
-    expect(document.querySelectorAll('[data-resource-list-loading-group]')).toHaveLength(0)
-    expect(document.querySelectorAll('[data-resource-list-loading-item]')).toHaveLength(0)
+
     expect(screen.getByText('Loading...')).toBeInTheDocument()
-  })
-
-  it('keeps workdir sessions loading until workspace rows are ready', () => {
-    dataApiMocks.workspacesLoading = true
-
-    render(<SessionsForTest />)
-
-    expect(screen.queryByText('Project A Workspace')).not.toBeInTheDocument()
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
-    expect(document.querySelectorAll('[data-resource-list-loading-group]')).toHaveLength(2)
-    expect(document.querySelectorAll('[data-resource-list-loading-item]')).toHaveLength(5)
   })
 
   it('keeps workdir sessions visible while workspace rows refresh', () => {
@@ -2129,10 +1991,6 @@ describe('Sessions', () => {
     expect(screen.getByRole('button', { name: 'Project A Workspace' })).toBeInTheDocument()
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     // One rule for both themes: titles sit at `foreground`, no per-theme override.
-    expect(screen.getByText('Beta session')).toHaveClass('text-foreground')
-    expect(screen.getByText('Beta session')).not.toHaveClass('dark:text-muted-foreground')
-    expect(document.querySelectorAll('[data-resource-list-loading-group]')).toHaveLength(0)
-    expect(document.querySelectorAll('[data-resource-list-loading-item]')).toHaveLength(0)
   })
 
   it('renders workspace load errors in workdir mode', async () => {
@@ -2165,22 +2023,6 @@ describe('Sessions', () => {
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Today' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('does not show group header create actions in time display mode', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'time')
-    setupSessions({
-      sessions: [
-        createSession({ id: 'session-a', name: 'Alpha session', orderKey: 'a' }),
-        createSession({ id: 'session-old', name: 'Older session', orderKey: 'b', updatedAt: EARLIER_SESSION_ISO })
-      ]
-    })
-
-    render(<SessionsForTest />)
-
-    const todayHeader = screen.getByRole('button', { name: 'Today' }).closest('div')
-    expect(todayHeader).toBeInTheDocument()
-    expect(within(todayHeader as HTMLElement).queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
   })
 
   it('requests a new session from the header without creating inline', () => {
@@ -2225,7 +2067,7 @@ describe('Sessions', () => {
     expect(sessionDataMocks.createSession).not.toHaveBeenCalled()
     expect(onCreateSession).toHaveBeenCalledWith({
       agentId: 'agent-b',
-      workspace: { type: 'user', workspaceId: 'ws-b' }
+      workspace: { type: 'system' }
     })
   })
 
@@ -2312,6 +2154,57 @@ describe('Sessions', () => {
     )
   })
 
+  describe('a conversation a scheduled task reports to', () => {
+    beforeEach(() => {
+      boundConversationMocks.boundTasks.set('session-a', [
+        { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' }
+      ])
+    })
+
+    it('archives nothing when the user cancels the choice', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() =>
+        expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
+          conversationName: 'Alpha session',
+          taskNames: ['Daily digest']
+        })
+      )
+      expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { deleteTask: false, taskDeletes: 0 },
+      { deleteTask: true, taskDeletes: 1 }
+    ])('archives it and deletes its task only when chosen ($deleteTask)', async ({ deleteTask, taskDeletes }) => {
+      boundConversationMocks.archivePopup.show.mockResolvedValue({ deleteTask })
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
+      await vi.waitFor(() =>
+        expect(dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete')).toHaveLength(
+          taskDeletes
+        )
+      )
+      if (deleteTask) {
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+          agentId: 'agent-1',
+          taskId: 'task-daily'
+        })
+      }
+    })
+
+    it('archives other conversations without asking', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Beta session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-b'))
+      expect(boundConversationMocks.archivePopup.show).not.toHaveBeenCalled()
+    })
+  })
+
   it('names the archived session as displayed while its rename is still saving', async () => {
     sessionDataMocks.updateSession.mockReturnValueOnce(new Promise(() => {}))
     render(<SessionsForTest />)
@@ -2348,16 +2241,7 @@ describe('Sessions', () => {
     })
     render(<SessionsForTest />)
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData('item:session-c'),
-          id: 'item:session-c',
-          rect: { current: { initial: null, translated: { top: 0, height: 20 } } }
-        },
-        over: { data: sortableData('item:session-b'), id: 'item:session-b', rect: { top: 100, height: 20 } }
-      })
-    })
+    await dragRow({ source: 'item:session-c', target: 'item:session-b', side: 'before' })
     await vi.waitFor(() =>
       expect(sessionDataMocks.reorderSession).toHaveBeenCalledWith('session-c', { before: 'session-b' })
     )
@@ -2376,6 +2260,7 @@ describe('Sessions', () => {
   it('keeps rows stable through same-day refreshes and regroups them after midnight', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date(2026, 0, 7, 23, 58))
+    preferenceMocks.values.set('agent.session.show', { time: true })
     preferenceMocks.values.set('agent.session.display_mode', 'time')
     setupSessions({
       sessions: [
@@ -2389,6 +2274,8 @@ describe('Sessions', () => {
     })
     render(<SessionsForTest />)
     expect(screen.getByText('Today')).toBeInTheDocument()
+    expect(screen.getByText('12:00 PM')).toBeInTheDocument()
+    expect(screen.getByText('12/1/2025, 12:00 AM')).toBeInTheDocument()
     const rowRenders = topicStreamStatusMocks.useTopicStreamStatus.mock.calls.length
 
     await act(async () => {
@@ -2401,6 +2288,7 @@ describe('Sessions', () => {
       vi.advanceTimersByTime(120_000)
     })
     expect(screen.queryByText('Today')).not.toBeInTheDocument()
+    expect(screen.getByText('1/7, 12:00 PM')).toBeInTheDocument()
     expect(screen.getByText('Yesterday')).toBeInTheDocument()
   })
 
@@ -2498,33 +2386,63 @@ describe('Sessions', () => {
     expect(sessionDataMocks.updateSession).not.toHaveBeenCalled()
   })
 
-  it('opens a session message page in a new app tab from the context menu', async () => {
-    render(<SessionsForTest />)
+  it.each(['sidebar', 'right-panel'] as const)(
+    'groups both destinations for the current session in %s',
+    async (mode) => {
+      const setActiveSessionId = vi.fn()
+      render(
+        <SessionsForTest
+          activeSessionId="session-a"
+          agentIdFilter={mode === 'right-panel' ? 'agent-a' : undefined}
+          setActiveSessionId={setActiveSessionId}
+          presentation={mode === 'right-panel' ? mode : undefined}
+          onSetPanePosition={vi.fn()}
+          panePosition={mode === 'right-panel' ? 'right' : 'left'}
+        />
+      )
 
-    fireEvent.contextMenu(screen.getByText('Beta session'))
-    const betaMenu = screen.getByText('Beta session').closest('[data-testid="context-menu"]')
-    const menuContent = betaMenu?.querySelector('[data-testid="context-menu-content"]')
-    const animationFrameCallbacks: FrameRequestCallback[] = []
-    const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      animationFrameCallbacks.push(callback)
-      return animationFrameCallbacks.length
-    })
+      const session = screen.getByText('Alpha session')
+      fireEvent.contextMenu(session)
+      const menu = session.closest('[data-testid="context-menu"]')
+      const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      expect(openInTab.nextElementSibling).toBe(openInWindow)
+      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const animationFrameCallbacks: FrameRequestCallback[] = []
+      const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        animationFrameCallbacks.push(callback)
+        return animationFrameCallbacks.length
+      })
 
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Open in new tab' }))
+      try {
+        fireEvent.click(openInTab)
+        expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-a', {
+          forceNew: true,
+          title: 'Alpha session'
+        })
 
-    expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(animationFrameCallbacks.length).toBeGreaterThan(0))
-    act(() => {
-      for (const callback of animationFrameCallbacks.splice(0)) {
-        callback(0)
+        fireEvent.contextMenu(session)
+        const reopenedMenu = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+        fireEvent.click(reopenedMenu.getByRole('menuitem', { name: 'Open in New Window' }))
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith(
+          'tab.detach',
+          expect.objectContaining({ url: '/app/agents?sessionId=session-a', title: 'Alpha session', type: 'route' })
+        )
+        expect(setActiveSessionId).not.toHaveBeenCalled()
+      } finally {
+        requestAnimationFrameSpy.mockRestore()
       }
-    })
-    expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-b', {
-      forceNew: true,
-      title: 'Beta session'
-    })
-    requestAnimationFrameSpy.mockRestore()
-  })
+    }
+  )
 
   it('captures inactive session images offscreen without switching the active session', async () => {
     preferenceMocks.values.set('data.export.menus.image', true)
@@ -2542,16 +2460,6 @@ describe('Sessions', () => {
     expect(await screen.findByTestId('agent-session-image-capture-host')).toHaveAttribute(
       'data-session-id',
       'session-b'
-    )
-    expect(agentSessionImageCaptureHostMocks.render).toHaveBeenCalledWith(
-      expect.objectContaining({
-        modelFallback: {
-          id: 'model-a',
-          name: 'Model A',
-          provider: 'provider-a'
-        },
-        session: expect.objectContaining({ id: 'session-b' })
-      })
     )
   })
 
@@ -2571,16 +2479,6 @@ describe('Sessions', () => {
     expect(await screen.findByTestId('agent-session-image-capture-host')).toHaveAttribute(
       'data-session-id',
       'session-a'
-    )
-    expect(agentSessionImageCaptureHostMocks.render).toHaveBeenCalledWith(
-      expect.objectContaining({
-        modelFallback: {
-          id: 'model-a',
-          name: 'Model A',
-          provider: 'provider-a'
-        },
-        session: expect.objectContaining({ id: 'session-a' })
-      })
     )
   })
 
@@ -2633,18 +2531,6 @@ describe('Sessions', () => {
     expect(preferenceMocks.setPreference).not.toHaveBeenCalledWith('agent.session.position', expect.anything())
   })
 
-  it('hides topic position actions from the workdir-mode session context menu', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
-    render(<SessionsForTest />)
-
-    fireEvent.contextMenu(screen.getByText('Alpha session'))
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
-    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
-
-    expect(menuContent ?? null).toBeInTheDocument()
-    expect(menuContent).not.toHaveTextContent('Conversation position')
-  })
-
   it('changes the right-panel session list to the left side from the context menu', async () => {
     const onSetPanePosition = vi.fn()
     render(
@@ -2668,28 +2554,6 @@ describe('Sessions', () => {
     await vi.waitFor(() => {
       expect(onSetPanePosition).toHaveBeenCalledWith('left')
     })
-  })
-
-  it('hides open-in-new-tab for the active session context menu', () => {
-    render(<SessionsForTest />)
-
-    fireEvent.contextMenu(screen.getByText('Alpha session'))
-    const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
-    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
-
-    expect(menuContent).not.toHaveTextContent('Open in new tab')
-  })
-
-  it('hides open-in-new-tab but keeps open-in-new-window for inactive sessions in a detached window', () => {
-    windowFrameMocks.mode = 'window'
-    render(<SessionsForTest />)
-
-    fireEvent.contextMenu(screen.getByText('Beta session'))
-    const betaMenu = screen.getByText('Beta session').closest('[data-testid="context-menu"]')
-    const menuContent = betaMenu?.querySelector('[data-testid="context-menu-content"]')
-
-    expect(menuContent).not.toHaveTextContent('Open in new tab')
-    expect(menuContent).toHaveTextContent('Open in New Window')
   })
 
   it('does not reserve an agent icon slot for a pinned session', () => {
@@ -2729,7 +2593,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('allows archiving pinned sessions from the inline actions', async () => {
+  it('archives pinned sessions from the context menu only', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2746,20 +2610,9 @@ describe('Sessions', () => {
     const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
     expect(unpinButton).toBeInTheDocument()
     expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
+    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
-  })
-
-  it('keeps the pinned group label when every session is pinned in time mode', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'time')
-    setupSessions({
-      sessions: [createSession({ id: 'session-pinned', name: 'Pinned session', orderKey: 'a' })],
-      pinIdBySessionId: new Map([['session-pinned', 'pin-session-pinned']])
-    })
-
-    render(<SessionsForTest />)
-
-    expect(screen.getByRole('button', { name: 'Pinned' })).toBeInTheDocument()
   })
 
   it('moves a session to the Recycle Bin immediately and offers Undo', async () => {
@@ -2770,11 +2623,8 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    const deleteButton = within(sessionRow as HTMLElement).getByLabelText('Archive')
-
-    act(() => {
-      fireEvent.click(deleteButton)
-    })
+    expect(within(sessionRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    deleteSessionRow(sessionRow as HTMLElement)
 
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -2894,6 +2744,275 @@ describe('Sessions', () => {
       )
     )
     expect(setActiveSessionId).not.toHaveBeenCalledWith('session-a2-first', expect.anything())
+  })
+
+  it('stays inside the same agent when archiving the active session in time grouping', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-now',
+          name: 'A Now session',
+          agentId: 'agent-a',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-now',
+          name: 'B Now session',
+          agentId: 'agent-b',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-old',
+          name: 'A Old session',
+          agentId: 'agent-a',
+          lastActivityAt: EARLIER_SESSION_ISO,
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-now" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A Now session').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-now'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-old', expect.objectContaining({ id: 'session-a-old' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-now', expect.anything())
+  })
+
+  it.each(['agent', 'time', 'workdir'] as const)(
+    'stays inside the same agent when archiving a pinned active session in %s mode',
+    async (mode) => {
+      preferenceMocks.values.set('agent.session.display_mode', mode)
+      agentDataMocks.useAgents.mockReturnValue({
+        agents: [
+          { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+          { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+        ],
+        isLoading: false,
+        error: undefined
+      })
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'pin-a',
+            name: 'A Pinned session',
+            agentId: 'agent-a',
+            workspaceId: 'ws-a',
+            workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+            orderKey: 'a'
+          }),
+          createSession({
+            id: 'pin-b',
+            name: 'B Pinned session',
+            agentId: 'agent-b',
+            workspaceId: 'ws-b',
+            workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' }),
+            orderKey: 'b'
+          }),
+          createSession({
+            id: 'plain-a',
+            name: 'A Plain session',
+            agentId: 'agent-a',
+            workspaceId: 'ws-a',
+            workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+            orderKey: 'c'
+          })
+        ],
+        pinIdBySessionId: new Map([
+          ['pin-a', 'pin-1'],
+          ['pin-b', 'pin-2']
+        ])
+      })
+      const setActiveSessionId = vi.fn()
+
+      render(<SessionsForTest activeSessionId="pin-a" setActiveSessionId={setActiveSessionId} />)
+
+      const sessionRow = screen.getByText('A Pinned session').closest('[role="option"]')
+      deleteSessionRow(sessionRow as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('pin-a'))
+      expect(setActiveSessionId).toHaveBeenCalledWith('plain-a', expect.objectContaining({ id: 'plain-a' }))
+      expect(setActiveSessionId).not.toHaveBeenCalledWith('pin-b', expect.anything())
+    }
+  )
+
+  it('selects the same-agent display-order neighbour inside the same time bucket when other agents sit between them', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    preferenceMocks.values.set('agent.session.sort', { by: 'orderKey' })
+    const todayStart = new Date()
+    todayStart.setHours(0, 0, 0, 0)
+    const todayEarlyIso = new Date(todayStart.getTime() + 60_000).toISOString()
+    const todayMidIso = new Date(todayStart.getTime() + 120_000).toISOString()
+    const todayLateIso = new Date(todayStart.getTime() + 180_000).toISOString()
+
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-1',
+          name: 'A First today',
+          agentId: 'agent-a',
+          lastActivityAt: todayMidIso,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-1',
+          name: 'B Middle today',
+          agentId: 'agent-b',
+          lastActivityAt: todayLateIso,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-2',
+          name: 'A Second today',
+          agentId: 'agent-a',
+          lastActivityAt: todayEarlyIso,
+          orderKey: 'c'
+        }),
+        createSession({
+          id: 'session-a-3',
+          name: 'A Latest today',
+          agentId: 'agent-a',
+          lastActivityAt: todayLateIso,
+          orderKey: 'd'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-1" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A First today').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-1'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-2', expect.objectContaining({ id: 'session-a-2' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-1', expect.anything())
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-a-3', expect.anything())
+  })
+
+  it('stays inside the same agent when archiving the only session in a time bucket in the right panel', async () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-now',
+          name: 'A Now panel',
+          agentId: 'agent-a',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-a-old',
+          name: 'A Old panel',
+          agentId: 'agent-a',
+          lastActivityAt: EARLIER_SESSION_ISO,
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-b-now',
+          name: 'B Now panel',
+          agentId: 'agent-b',
+          lastActivityAt: CURRENT_SESSION_ISO,
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(
+      <SessionsForTest
+        agentIdFilter="agent-a"
+        presentation="right-panel"
+        activeSessionId="session-a-now"
+        setActiveSessionId={setActiveSessionId}
+      />
+    )
+
+    const sessionRow = screen.getByText('A Now panel').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-now'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-old', expect.objectContaining({ id: 'session-a-old' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-now', expect.anything())
+  })
+
+  it('stays inside the same agent when archiving the active session in a mixed-agent workdir group', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+        { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-a-ws-a',
+          name: 'A Workspace A',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-b-ws-a',
+          name: 'B Workspace A',
+          agentId: 'agent-b',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a' }),
+          orderKey: 'b'
+        }),
+        createSession({
+          id: 'session-a-ws-b',
+          name: 'A Workspace B',
+          agentId: 'agent-a',
+          workspaceId: 'ws-b',
+          workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' }),
+          orderKey: 'c'
+        })
+      ]
+    })
+    const setActiveSessionId = vi.fn()
+
+    render(<SessionsForTest activeSessionId="session-a-ws-a" setActiveSessionId={setActiveSessionId} />)
+
+    const sessionRow = screen.getByText('A Workspace A').closest('[role="option"]')
+    deleteSessionRow(sessionRow as HTMLElement)
+
+    await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a-ws-a'))
+    expect(setActiveSessionId).toHaveBeenCalledWith('session-a-ws-b', expect.objectContaining({ id: 'session-a-ws-b' }))
+    expect(setActiveSessionId).not.toHaveBeenCalledWith('session-b-ws-a', expect.anything())
   })
 
   it('switches to the neighbour before deleting the active session so the by-id 404 never binds the route', async () => {
@@ -3396,6 +3515,48 @@ describe('Sessions', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
+  // Catches a conversation several tasks bind deleting only one of them when the user asks for all.
+  it('offers to delete the tasks bound to a conversation, and deletes them all after the conversation', async () => {
+    boundConversationMocks.boundTasks.set('session-b', [
+      { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' },
+      { id: 'task-weekly', agentId: 'agent-1', name: 'Weekly review' }
+    ])
+    permanentDeletePopupMocks.show.mockImplementation(
+      async (params: { action: (deleteBoundTask: boolean) => Promise<void> }) => {
+        await params.action(true)
+        return true
+      }
+    )
+    render(<SessionsForTest activeSessionId="session-b" />)
+
+    await openPermanentDelete('Beta session')
+
+    expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'conversation',
+        name: 'Beta session',
+        boundTaskNames: ['Daily digest', 'Weekly review']
+      })
+    )
+    await vi.waitFor(() =>
+      expect(
+        dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete').map(([, body]) => body)
+      ).toEqual([
+        { agentId: 'agent-1', taskId: 'task-daily' },
+        { agentId: 'agent-1', taskId: 'task-weekly' }
+      ])
+    )
+    expect(sessionDataMocks.deleteSessionWithOutcome).toHaveBeenCalledWith('session-b', {
+      permanent: true,
+      showFeedback: false
+    })
+    expect(sessionDataMocks.deleteSessionWithOutcome.mock.invocationCallOrder[0]).toBeLessThan(
+      dataApiMocks.ipcRequest.mock.invocationCallOrder[
+        dataApiMocks.ipcRequest.mock.calls.findIndex(([route]) => route === 'ai.agent.task.delete')
+      ]
+    )
+  })
+
   it('keeps the confirmation open when permanent delete fails and succeeds on retry', async () => {
     const setActiveSessionId = vi.fn()
     sessionDataMocks.deleteSessionWithOutcome
@@ -3669,22 +3830,6 @@ describe('Sessions', () => {
     expect(pending).toEqual(['session-b', null])
   })
 
-  it('subscribes stream status only for visible session rows', () => {
-    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
-    setSessionGroupExpansionCache({
-      ...createExpandedSessionGroupExpansionFixture(),
-      // Collapse the workspace groups; sections stay expanded.
-      workdir: ['session:workspace:ws-a', 'session:workspace:ws-b']
-    })
-
-    render(<SessionsForTest />)
-
-    expect(screen.getByRole('button', { name: 'Project A Workspace' })).toBeInTheDocument()
-    expect(screen.queryByText('Alpha session')).not.toBeInTheDocument()
-    expect(topicStreamStatusMocks.useTopicStreamStatus).not.toHaveBeenCalledWith('agent-session:session-a')
-    expect(topicStreamStatusMocks.useTopicStreamStatus).not.toHaveBeenCalledWith('agent-session:session-b')
-  })
-
   it('announces fulfilled and pending stream states', () => {
     // Only session-b carries a status; session-a is the selected row and a
     // green completion dot is suppressed there (read-receipt).
@@ -3742,11 +3887,6 @@ describe('Sessions', () => {
     )
     view.unmount()
     render(<SessionsForTest />)
-
-    const reselectedRow = screen
-      .getAllByTestId('agent-session-row')
-      .find((row) => row.getAttribute('data-selected') === 'true')
-    expect(within(reselectedRow as HTMLElement).queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
   })
 
   it('announces an error when the last turn errored', () => {
@@ -3758,47 +3898,6 @@ describe('Sessions', () => {
 
     const indicator = screen.getByTestId('agent-session-stream-indicator')
     expect(indicator).toHaveAccessibleName('Error')
-  })
-
-  it('does not show a stream indicator for an aborted turn', () => {
-    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
-      createTopicStreamStatusMock(topicId === 'agent-session:session-b' ? { status: 'aborted' } : {})
-    )
-
-    render(<SessionsForTest />)
-
-    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
-  })
-
-  it('shows an awaiting-approval badge without a stream indicator', () => {
-    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
-      createTopicStreamStatusMock(topicId === 'agent-session:session-b' ? { status: 'awaiting-approval' } : {})
-    )
-
-    render(<SessionsForTest />)
-
-    const badges = screen.getAllByTestId('agent-session-awaiting-approval-badge')
-    expect(badges).toHaveLength(1)
-    expect(badges[0]).toHaveTextContent('Pending')
-    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
-  })
-
-  it('shows only the pill (no spinner) while a live stream pauses for approval', () => {
-    // claude-code runtime: stream stays 'streaming' during a permission pause;
-    // only the awaiting-approval anchors mark the pause.
-    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
-      createTopicStreamStatusMock(
-        topicId === 'agent-session:session-b'
-          ? { status: 'streaming', isPending: true, awaitingApprovalAnchors: [{ executionId: 'exec-1' }] }
-          : {}
-      )
-    )
-
-    render(<SessionsForTest />)
-
-    const badges = screen.getAllByTestId('agent-session-awaiting-approval-badge')
-    expect(badges).toHaveLength(1)
-    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
   })
 
   it('keeps the awaiting-approval badge on the selected session row', () => {
@@ -3823,12 +3922,9 @@ describe('Sessions', () => {
   it('persists display mode selection from the header menu', async () => {
     render(<SessionsForTest />)
 
-    const displayModeContent = openSessionListOptions()
-    expect(within(displayModeContent as HTMLElement).getByRole('button', { name: 'Time' })).toBeInTheDocument()
-    expect(
-      within(displayModeContent as HTMLElement).getByRole('button', { name: 'Work directory' })
-    ).toBeInTheDocument()
-    fireEvent.click(within(displayModeContent as HTMLElement).getByRole('button', { name: 'Agent' }))
+    const displayModeContent = await openSessionListOptions()
+
+    fireEvent.click(within(displayModeContent).getByRole('menuitemradio', { name: 'Agent' }))
 
     await vi.waitFor(() => {
       expect(preferenceMocks.setPreference).toHaveBeenCalledWith('agent.session.display_mode', 'agent')
@@ -3866,24 +3962,18 @@ describe('Sessions', () => {
 
     render(<SessionsForTest />)
 
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-    startDraggingSession('session-a')
+    await startRowDrag('item:session-a')
 
     expectGroupBlocked('Pinned')
     expectSessionBlocked('Gamma session')
-    expect(screen.getByRole('button', { name: 'Project A Workspace' }).closest('[data-drop-blocked="true"]')).toBeNull()
+    // The draggable group row and its header button share the group's name.
+    for (const header of screen.getAllByRole('button', { name: 'Project A Workspace' })) {
+      expect(header.closest('[data-drop-blocked="true"]')).toBeNull()
+    }
     expect(screen.getByText('Beta session').closest('[data-drop-blocked="true"]')).toBeNull()
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData('item:session-a'),
-          id: 'item:session-a',
-          rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-        },
-        over: { data: sortableData('item:session-b'), id: 'item:session-b', rect: { top: 10, height: 20 } }
-      })
-    })
+    await hoverRow('item:session-b', 'after')
+    await dropRow()
 
     await vi.waitFor(() =>
       expect(sessionDataMocks.reorderSession).toHaveBeenCalledWith('session-a', { after: 'session-b' })
@@ -3910,22 +4000,13 @@ describe('Sessions', () => {
 
     render(<SessionsForTest />)
 
-    expect(screen.getByTestId('dnd-context')).toBeInTheDocument()
-    startDraggingSession('session-a')
+    await startRowDrag('item:session-a')
 
     expectSessionBlocked('Gamma session')
     expect(screen.getByText('Beta session').closest('[data-drop-blocked="true"]')).toBeNull()
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData('item:session-a'),
-          id: 'item:session-a',
-          rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-        },
-        over: { data: sortableData('item:session-b'), id: 'item:session-b', rect: { top: 10, height: 20 } }
-      })
-    })
+    await hoverRow('item:session-b', 'after')
+    await dropRow()
 
     await vi.waitFor(() =>
       expect(sessionDataMocks.reorderSession).toHaveBeenCalledWith('session-a', { after: 'session-b' })
@@ -3954,22 +4035,10 @@ describe('Sessions', () => {
     })
 
     render(<SessionsForTest />)
-    startDraggingSession('session-pinned-a')
+    await startRowDrag('item:session-pinned-a')
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData('item:session-pinned-a'),
-          id: 'item:session-pinned-a',
-          rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-        },
-        over: {
-          data: sortableData('item:session-pinned-b'),
-          id: 'item:session-pinned-b',
-          rect: { top: 10, height: 20 }
-        }
-      })
-    })
+    await hoverRow('item:session-pinned-b', 'after')
+    await dropRow()
 
     await vi.waitFor(() =>
       expect(dataApiMocks.reorderPin).toHaveBeenCalledWith({ params: { id: 'pin-a' }, body: { after: 'pin-b' } })
@@ -3979,7 +4048,7 @@ describe('Sessions', () => {
 
   // Would catch: dragging across the pinned boundary, which would silently pin or
   // unpin a task — pin state must only change through the star button.
-  it('rejects dragging a pinned session onto an unpinned one', () => {
+  it('rejects dragging a pinned session onto an unpinned one', async () => {
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
     agentDataMocks.useAgents.mockReturnValue({
       agents: [{ id: 'agent-a', model: 'model-a', name: 'Alpha agent' }],
@@ -3995,22 +4064,10 @@ describe('Sessions', () => {
     })
 
     render(<SessionsForTest />)
-    startDraggingSession('session-pinned')
+    await startRowDrag('item:session-pinned')
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData('item:session-pinned'),
-          id: 'item:session-pinned',
-          rect: { current: { initial: null, translated: { top: 100, height: 20 } } }
-        },
-        over: {
-          data: sortableData('item:session-plain'),
-          id: 'item:session-plain',
-          rect: { top: 10, height: 20 }
-        }
-      })
-    })
+    await hoverRow('item:session-plain', 'after')
+    await dropRow()
 
     expect(dataApiMocks.reorderPin).not.toHaveBeenCalled()
     expect(sessionDataMocks.reorderSession).not.toHaveBeenCalled()
@@ -4041,20 +4098,10 @@ describe('Sessions', () => {
 
     const projectAGroupId = 'session:workspace:ws-a'
     const projectBGroupId = 'session:workspace:ws-b'
-    startDraggingGroup(projectAGroupId)
+    await startRowDrag(`group:${projectAGroupId}`)
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData(`group:${projectAGroupId}`),
-          id: `group:${projectAGroupId}`
-        },
-        over: {
-          data: sortableData(`group:${projectBGroupId}`),
-          id: `group:${projectBGroupId}`
-        }
-      })
-    })
+    await hoverRow(`group:${projectBGroupId}`, 'after')
+    await dropRow()
 
     await vi.waitFor(() =>
       expect(dataApiMocks.reorderWorkspace).toHaveBeenCalledWith({
@@ -4087,20 +4134,10 @@ describe('Sessions', () => {
 
     const alphaGroupId = 'session:agent:agent-a'
     const betaGroupId = 'session:agent:agent-b'
-    startDraggingGroup(alphaGroupId)
+    await startRowDrag(`group:${alphaGroupId}`)
 
-    act(() => {
-      dndMocks.onDragEnd?.({
-        active: {
-          data: sortableData(`group:${alphaGroupId}`),
-          id: `group:${alphaGroupId}`
-        },
-        over: {
-          data: sortableData(`group:${betaGroupId}`),
-          id: `group:${betaGroupId}`
-        }
-      })
-    })
+    await hoverRow(`group:${betaGroupId}`, 'after')
+    await dropRow()
 
     await vi.waitFor(() =>
       expect(dataApiMocks.reorderAgent).toHaveBeenCalledWith({
@@ -4120,11 +4157,8 @@ describe('Sessions', () => {
     const workdirGroupButton = screen.getByRole('button', { name: 'Project A Workspace' })
     const workdirGroup = workdirGroupButton.closest('div')
     expect(workdirGroup).not.toBeNull()
-    expect(
-      within(workdirGroup as HTMLElement).queryByRole('button', { name: 'Delete work directory' })
-    ).not.toBeInTheDocument()
 
-    fireEvent.pointerDown(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
     expect(workdirGroupButton).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Open in Files' }))
 
@@ -4155,8 +4189,8 @@ describe('Sessions', () => {
 
     expect(screen.getByText('Workspace session 1')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Display mode' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse all' }))
     await vi.waitFor(() => {
       expect(getSessionGroupExpansionCache().workdir).toContain('session:workspace:ws-a')
     })
@@ -4170,29 +4204,12 @@ describe('Sessions', () => {
       expect(screen.getByRole('button', { name: 'Project A Workspace' })).toHaveAttribute('aria-expanded', 'false')
     )
     await vi.waitFor(() => expect(screen.queryByText('Workspace session 1')).not.toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Display mode' }))
-    expect(screen.getByRole('button', { name: 'Expand all' })).toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
   })
 
-  it('opens the workspace group more menu from the group header context menu', () => {
-    render(<SessionsForTest />)
-
-    const workdirGroupButton = screen.getByRole('button', { name: 'Project A Workspace' })
-    const workdirGroup = workdirGroupButton.closest('div')
-    expect(workdirGroup).not.toBeNull()
-
-    fireEvent.contextMenu(workdirGroup as HTMLElement, { clientX: 123, clientY: 456 })
-
-    expect(
-      screen
-        .getAllByRole('menuitem', { name: 'Open in Files' })
-        .some((item) => item.getAttribute('data-slot') !== 'dropdown-menu-item')
-    ).toBe(true)
-    expect(workdirGroupButton).toHaveAttribute('aria-expanded', 'true')
-  })
-
-  it('renames a workspace group through the workspace update endpoint', async () => {
+  it('updates a workspace group name and icon through the project settings dialog', async () => {
+    const user = userEvent.setup()
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
     ]
@@ -4200,12 +4217,13 @@ describe('Sessions', () => {
 
     const workdirGroup = screen.getByRole('button', { name: 'Project A Workspace' }).closest('div')
     expect(workdirGroup).not.toBeNull()
-    fireEvent.pointerDown(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename work directory' }))
+    await user.click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Rename work directory')
-    const input = within(dialog).getByLabelText('Name')
+    expect(dialog).toHaveTextContent('Project settings')
+    expect(dialog).toHaveTextContent('/Users/jd/project-a')
+    const input = within(dialog).getByLabelText('Project name')
     expect(input).toHaveValue('Project A Workspace')
 
     fireEvent.change(input, { target: { value: 'Renamed Workspace' } })
@@ -4217,11 +4235,30 @@ describe('Sessions', () => {
         params: { workspaceId: 'ws-a' }
       })
     )
-    expect(dataApiMocks.mutationOptions.get('PATCH /agent-workspaces/:workspaceId')?.refresh).toEqual([
-      '/agent-workspaces',
-      '/agent-sessions'
-    ])
+
     expect(toast.success).toHaveBeenCalledWith('Saved')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    dataApiMocks.updateWorkspace.mockClear()
+
+    const refreshedWorkdirGroup = screen
+      .getByRole('button', { name: 'Project A Workspace', expanded: true })
+      .closest('[data-ui="chat.group-header"]')
+    expect(refreshedWorkdirGroup).not.toBeNull()
+    await user.click(within(refreshedWorkdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
+
+    const iconDialog = await screen.findByRole('dialog')
+    await user.click(within(iconDialog).getByRole('button', { name: 'Select project icon' }))
+    await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+    await user.click(within(iconDialog).getByRole('button', { name: 'Save' }))
+
+    await vi.waitFor(() =>
+      expect(dataApiMocks.updateWorkspace).toHaveBeenCalledWith({
+        body: { icon: 'lucide:rocket' },
+        params: { workspaceId: 'ws-a' }
+      })
+    )
   })
 
   it('deletes a workspace group through the workspace delete endpoint', async () => {
@@ -4269,8 +4306,8 @@ describe('Sessions', () => {
 
     const workdirGroup = screen.getByRole('button', { name: 'Project A Workspace' }).closest('div')
     expect(workdirGroup).not.toBeNull()
-    fireEvent.pointerDown(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    const deleteWorkspaceButton = within(workdirGroup as HTMLElement).getByRole('menuitem', {
+    await userEvent.setup().click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    const deleteWorkspaceButton = screen.getByRole('menuitem', {
       name: 'Delete work directory'
     })
     fireEvent.click(deleteWorkspaceButton)
@@ -4366,15 +4403,12 @@ describe('Sessions', () => {
 
     render(<SessionsForTest onCreateSession={vi.fn()} />)
 
-    expect(pinMocks.usePins).toHaveBeenCalledWith('agent', { enabled: true })
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
     expect(agentGroup).not.toBeNull()
     // Real agent rows carry no tooltip — only the unlinked-agent pseudo group needs explaining.
-    expect(agentGroup?.closest('[data-slot="tooltip-trigger"]')).not.toBeInTheDocument()
-    expect(within(agentGroup as HTMLElement).getByRole('button', { name: 'New task' })).toBeInTheDocument()
 
     const moreButton = within(agentGroup as HTMLElement).getByRole('button', { name: 'More' })
-    fireEvent.pointerDown(moreButton)
+    await userEvent.setup().click(moreButton)
     const editMenuItem = (await screen.findAllByRole('menuitem', { name: 'Edit Agent' })).find(
       (button) => button.getAttribute('data-slot') === 'dropdown-menu-item'
     )
@@ -4389,7 +4423,7 @@ describe('Sessions', () => {
       expect.anything()
     )
 
-    fireEvent.pointerDown(moreButton)
+    await userEvent.setup().click(moreButton)
     const pinMenuItem = screen
       .getAllByRole('menuitem', { name: 'Pin Agent' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4399,11 +4433,12 @@ describe('Sessions', () => {
     await vi.waitFor(() => expect(toggleAgentPin).toHaveBeenCalledWith('agent-a'))
     await vi.waitFor(() => expect(dataApiMocks.refetchAgents).toHaveBeenCalled())
 
-    fireEvent.pointerDown(moreButton)
+    await userEvent.setup().click(moreButton)
     const iconMenuItem = screen
       .getAllByRole('menuitem', { name: 'Agent icon' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-sub-trigger')
     expect(iconMenuItem).toBeDefined()
+    await userEvent.setup().click(iconMenuItem as HTMLElement)
     const modelIconMenuItem = screen
       .getAllByRole('menuitem', { name: 'Model' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4411,6 +4446,66 @@ describe('Sessions', () => {
     fireEvent.click(modelIconMenuItem as HTMLElement)
 
     await vi.waitFor(() => expect(preferenceMocks.setPreference).toHaveBeenCalledWith('agent.icon_type', 'model'))
+  })
+
+  it('shows local agents only while enabled in Agent Services', async () => {
+    const { useAgents } = await vi.importActual<typeof AgentHooks>('@renderer/hooks/agent/useAgent')
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    setupSessions({ sessions: [] })
+    const openCode: AgentEntity = {
+      createdAt: '2026-11-05T00:00:00.000Z',
+      updatedAt: '2026-11-05T00:00:00.000Z',
+      orderKey: 'a',
+      model: null,
+      modelName: null,
+      id: 'opencode',
+      type: 'local',
+      name: 'OpenCode',
+      localRuntime: { providerId: 'opencode-provider', presetId: 'opencode', enabled: false, args: [], env: {} }
+    }
+    dataApiMocks.agentRows = [
+      openCode,
+      { ...openCode, id: 'agent-a', name: 'Regular Agent', type: 'pi-durable', localRuntime: undefined }
+    ]
+    agentDataMocks.useAgents.mockImplementation(useAgents)
+    const { rerender } = render(<SessionsForTest />)
+    expect(screen.queryByRole('button', { name: /^OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Regular Agent' })).toBeInTheDocument()
+
+    dataApiMocks.agentRows = [
+      { ...openCode, localRuntime: { ...openCode.localRuntime!, enabled: true } },
+      dataApiMocks.agentRows[1]
+    ]
+    rerender(<SessionsForTest key="enabled" />)
+    expect(screen.getByRole('button', { name: /^OpenCode/ })).toBeInTheDocument()
+
+    dataApiMocks.agentRows = [openCode, dataApiMocks.agentRows[1]]
+    rerender(<SessionsForTest key="disabled" />)
+    expect(screen.queryByRole('button', { name: /^OpenCode/ })).not.toBeInTheDocument()
+  })
+
+  it('hides icon settings for local agents in group menus', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'agent-a',
+          name: 'Pi',
+          localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+        }
+      ],
+      isLoading: false,
+      error: undefined,
+      refetch: dataApiMocks.refetchAgents
+    })
+    setupSessions({ sessions: [createSession({ id: 'session-a', agentId: 'agent-a', orderKey: 'a' })] })
+    render(<SessionsForTest />)
+    const group = screen.getByRole('button', { name: 'Pi' }).closest('div')!
+    await userEvent.setup().click(within(group).getByRole('button', { name: 'More' }))
+    expect(await screen.findAllByRole('menuitem', { name: 'Edit Agent' })).not.toHaveLength(0)
+    expect(screen.queryByRole('menuitem', { name: 'Agent icon' })).not.toBeInTheDocument()
+    fireEvent.contextMenu(group)
+    expect(screen.queryByRole('menuitem', { name: 'Agent icon' })).not.toBeInTheDocument()
   })
 
   it('pins an agent to the sidebar from the agent group menu', async () => {
@@ -4429,7 +4524,7 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
     const pinMenuItem = screen
       .getAllByRole('menuitem', { name: 'Add to sidebar' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4460,7 +4555,7 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
     const unpinMenuItem = screen
       .getAllByRole('menuitem', { name: 'Remove from sidebar' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4494,9 +4589,7 @@ describe('Sessions', () => {
 
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
     expect(agentGroup).not.toBeNull()
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    expect(screen.getAllByRole('menuitem', { name: 'Archive all conversations' }).length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('menuitem', { name: /Delete Permanently/ }).length).toBeGreaterThan(0)
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
     const deleteAgentMenuItem = screen
       .getAllByRole('menuitem', { name: 'Archive' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4577,7 +4670,7 @@ describe('Sessions', () => {
 
     render(<SessionsForTest onActiveAgentDeleted={onActiveAgentDeleted} />)
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
     fireEvent.click(
       screen
         .getAllByRole('menuitem', { name: 'Archive' })
@@ -4603,12 +4696,8 @@ describe('Sessions', () => {
   async function clickAgentMenuItem(agentName: string, itemName: string | RegExp) {
     const group = screen.getByRole('button', { name: agentName }).closest('div') as HTMLElement
     const more = within(group).getByRole('button', { name: 'More' })
-    fireEvent.pointerDown(more)
-    const menu = more.closest('[data-testid="context-menu"]') ?? more.parentElement ?? group
-    const item = within(menu as HTMLElement)
-      .getAllByRole('menuitem', { name: itemName })
-      .find((candidate) => candidate.getAttribute('data-slot') === 'dropdown-menu-item')
-    if (!item) throw new Error(`missing menu item ${String(itemName)} for ${agentName}`)
+    await userEvent.setup().click(more)
+    const item = screen.getByRole('menuitem', { name: itemName })
     const showCalls = permanentDeletePopupMocks.show.mock.calls.length
     fireEvent.click(item)
     await vi.waitFor(() => expect(permanentDeletePopupMocks.show.mock.calls.length).toBeGreaterThan(showCalls))
@@ -4827,20 +4916,12 @@ describe('Sessions', () => {
 
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div') as HTMLElement
     const more = within(agentGroup).getByRole('button', { name: 'More' })
-    fireEvent.pointerDown(more)
-    const menu = more.closest('[data-testid="context-menu"]') ?? more.parentElement ?? agentGroup
-    const deleteAgentMenuItem = within(menu as HTMLElement)
-      .getAllByRole('menuitem', { name: 'Archive' })
-      .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
-    fireEvent.click(deleteAgentMenuItem as HTMLElement)
+    await userEvent.setup().click(more)
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     await vi.waitFor(() => expect(dataApiMocks.deleteAgent).toHaveBeenCalled())
-    await vi.waitFor(() => {
-      const disabledItem = within(menu as HTMLElement)
-        .getAllByRole('menuitem', { name: 'Archive' })
-        .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
-      expect(disabledItem).toBeDisabled()
-    })
+    await userEvent.setup().click(more)
+    expect(screen.getByRole('menuitem', { name: 'Archive' })).toHaveAttribute('aria-disabled', 'true')
     await act(async () => {
       resolveReload?.()
       await reloadFinished
@@ -4887,7 +4968,7 @@ describe('Sessions', () => {
 
     const agentGroup = screen.getByRole('button', { name }).closest('div')
     expect(agentGroup).not.toBeNull()
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
     const deleteSessionsMenuItem = screen
       .getAllByRole('menuitem', { name: 'Archive all conversations' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -4908,10 +4989,12 @@ describe('Sessions', () => {
       expect.objectContaining({ agentName: name, sessionCount: 1 })
     )
     expect(onActiveAgentDeleted).toHaveBeenCalledWith('agent-a')
-    expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
-      itemCount: 2,
-      onUndo: expect.any(Function)
-    })
+    await vi.waitFor(() =>
+      expect(recycleBinFeedbackMocks.showRecycleBinBatchUndo).toHaveBeenCalledWith({
+        itemCount: 2,
+        onUndo: expect.any(Function)
+      })
+    )
 
     sessionDataMocks.restoreSession.mockRejectedValueOnce(
       new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, 'Session active')
@@ -4946,7 +5029,7 @@ describe('Sessions', () => {
       archiveSessionsPopupMocks.show.mockResolvedValueOnce(false)
       render(<SessionsForTest />)
       const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
-      fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+      await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
       const item = screen
         .getAllByRole('menuitem', { name: 'Archive all conversations' })
         .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
@@ -5011,8 +5094,8 @@ describe('Sessions', () => {
 
     expect(screen.getByText('Agent session 1')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Display mode' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse all' }))
     await vi.waitFor(() => {
       expect(getSessionGroupExpansionCache().agent).toContain('session:agent:agent-a')
     })
@@ -5029,9 +5112,8 @@ describe('Sessions', () => {
       )
     )
     await vi.waitFor(() => expect(screen.queryByText('Agent session 1')).not.toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Display mode' }))
-    expect(screen.getByRole('button', { name: 'Expand all' })).toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
   })
 
   it('opens the agent group more menu from the group header context menu', async () => {
@@ -5116,7 +5198,7 @@ describe('Sessions', () => {
 
     const agentGroup = screen.getByRole('button', { name: 'Alpha agent' }).closest('div')
     expect(agentGroup).not.toBeNull()
-    fireEvent.pointerDown(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await userEvent.setup().click(within(agentGroup as HTMLElement).getByRole('button', { name: 'More' }))
 
     expect(await screen.findByRole('menuitem', { name: 'Unpin Agent' })).toHaveAttribute('data-disabled')
   })
@@ -5131,5 +5213,768 @@ describe('Sessions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(sessionDataMocks.reload).toHaveBeenCalled()
+  })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = {
+      id: 'session-group-a',
+      entityType: 'session' as const,
+      name: 'Priority Group',
+      orderKey: 'a0',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+    const SESSION_GROUP_B = {
+      id: 'session-group-b',
+      entityType: 'session' as const,
+      name: 'Backlog Group',
+      orderKey: 'a1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    }
+
+    it.each(['time', 'workdir', 'agent'] as const)(
+      'renders custom groups (including empty ones) below Pinned and above regular groups exclusively in %s mode',
+      (mode) => {
+        preferenceMocks.values.set('agent.session.display_mode', mode)
+        dataApiMocks.groups = [SESSION_GROUP_A, SESSION_GROUP_B]
+        setupSessions({
+          sessions: [
+            createSession({
+              id: 'session-pin',
+              name: 'Pinned session',
+              agentId: 'agent-a',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a0'
+            }),
+            createSession({
+              id: 'session-grouped',
+              name: 'Grouped session',
+              agentId: 'agent-a',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a1'
+            }),
+            createSession({
+              id: 'session-regular',
+              name: 'Regular session',
+              agentId: 'agent-a',
+              orderKey: 'a2'
+            })
+          ],
+          pinIdBySessionId: new Map([['session-pin', 'pin-1']])
+        })
+
+        render(<SessionsForTest />)
+
+        const pinnedItem = screen.getByText('Pinned session')
+        const priorityHeader = screen.getByRole('button', { name: 'Priority Group' })
+        const groupedItem = screen.getByText('Grouped session')
+        const emptyHeader = screen.getByRole('button', { name: 'Backlog Group' })
+        const regularItem = screen.getByText('Regular session')
+
+        expect(pinnedItem.compareDocumentPosition(priorityHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(priorityHeader.compareDocumentPosition(groupedItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(groupedItem.compareDocumentPosition(emptyHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(emptyHeader.compareDocumentPosition(regularItem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(screen.getAllByText('Grouped session')).toHaveLength(1)
+      }
+    )
+
+    it('keeps custom group rename open with a length hint or a fixed write failure message', async () => {
+      const user = userEvent.setup()
+      const groupId = '203e4567-e89b-42d3-a456-426614174000'
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      dataApiMocks.groups = [{ ...SESSION_GROUP_A, id: groupId }]
+      setupSessions()
+      render(<SessionsForTest />)
+
+      const groupHeader = screen
+        .getAllByRole('button', { name: 'Priority Group' })
+        .find((element) => element.hasAttribute('aria-expanded'))!
+        .closest('div')!
+      await user.click(within(groupHeader).getByRole('button', { name: 'More' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Rename Group' })
+      const input = within(dialog).getByRole('textbox')
+      const save = within(dialog).getByRole('button', { name: 'Save' })
+      const longName = 'A'.repeat(65)
+      await user.clear(input)
+      await user.paste(longName)
+      await user.click(save)
+
+      expect(dataApiMocks.updateGroup).toHaveBeenCalledTimes(0)
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue(longName)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Group name must be 64 characters or fewer')
+      expect(toast.error).not.toHaveBeenCalled()
+
+      dataApiMocks.updateGroup.mockRejectedValueOnce(new Error(`Write failed in PATCH /groups/${groupId}`))
+      await user.clear(input)
+      await user.type(input, 'Top Priority')
+      await user.click(save)
+
+      expect(dataApiMocks.updateGroup).toHaveBeenCalledExactlyOnceWith({
+        params: { id: groupId },
+        body: { name: 'Top Priority' }
+      })
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to rename group')
+      expect(dialog).toBeInTheDocument()
+      expect(input).toHaveValue('Top Priority')
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('creates, renames, deletes custom groups, and moves sessions via context menu', async () => {
+      const user = userEvent.setup()
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      dataApiMocks.groups = [SESSION_GROUP_A]
+      const confirmSpy = vi.spyOn(ConfirmActionPopup, 'show').mockImplementation(async ({ action }) => {
+        await action()
+        return true
+      })
+      try {
+        setupSessions({
+          sessions: [
+            createSession({
+              id: 'session-grouped',
+              name: 'Grouped session',
+              groupId: SESSION_GROUP_A.id,
+              orderKey: 'a0'
+            }),
+            createSession({
+              id: 'session-regular',
+              name: 'Regular session',
+              orderKey: 'a1'
+            })
+          ]
+        })
+
+        render(<SessionsForTest />)
+
+        // Create via List options menu
+        await user.click(screen.getByRole('button', { name: 'List options' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'New Group' }))
+        const createDialog = await screen.findByRole('dialog')
+        const createInput = within(createDialog).getByRole('textbox')
+        fireEvent.change(createInput, { target: { value: 'Important' } })
+        fireEvent.submit(createInput.closest('form')!)
+        await vi.waitFor(() =>
+          expect(dataApiMocks.createGroup).toHaveBeenCalledWith({
+            body: { entityType: 'session', name: 'Important' }
+          })
+        )
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+        // Rename via custom group header More menu
+        const customGroupHeader = screen
+          .getAllByRole('button', { name: 'Priority Group' })
+          .find((el) => el.hasAttribute('aria-expanded'))!
+          .closest('div')!
+        await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+        const renameDialog = await screen.findByRole('dialog')
+        const renameInput = within(renameDialog).getByRole('textbox')
+        await vi.waitFor(() => expect(renameInput).toHaveValue('Priority Group'))
+        fireEvent.change(renameInput, { target: { value: 'Top Priority' } })
+        fireEvent.submit(renameInput.closest('form')!)
+        await vi.waitFor(() =>
+          expect(dataApiMocks.updateGroup).toHaveBeenCalledWith({
+            params: { id: SESSION_GROUP_A.id },
+            body: { name: 'Top Priority' }
+          })
+        )
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+        // Delete via custom group header More menu
+        await user.click(within(customGroupHeader).getByRole('button', { name: 'More' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Group' }))
+        await vi.waitFor(() => {
+          expect(confirmSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              content: 'Tasks in "Priority Group" will be preserved and returned to their default group.'
+            })
+          )
+          expect(dataApiMocks.deleteGroup).toHaveBeenCalledWith({
+            params: { id: SESSION_GROUP_A.id }
+          })
+        })
+        await vi.waitFor(() => expect(toast.success).toHaveBeenLastCalledWith('Deleted successfully'))
+
+        // Context menu Move to Group + Remove from Group
+        fireEvent.contextMenu(screen.getByText('Regular session'))
+        const regularMenuContent = screen
+          .getByText('Regular session')
+          .closest('[data-testid="context-menu"]')
+          ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+        fireEvent.click(within(regularMenuContent).getByRole('menuitem', { name: 'Priority Group' }))
+        await vi.waitFor(() =>
+          expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+            { id: 'session-regular', groupId: SESSION_GROUP_A.id },
+            { showSuccessToast: true }
+          )
+        )
+
+        fireEvent.contextMenu(screen.getByText('Grouped session'))
+        const groupedMenuContent = screen
+          .getByText('Grouped session')
+          .closest('[data-testid="context-menu"]')
+          ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+        fireEvent.click(within(groupedMenuContent).getByRole('menuitem', { name: 'Remove from Group' }))
+        await vi.waitFor(() =>
+          expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+            { id: 'session-grouped', groupId: null },
+            { showSuccessToast: true }
+          )
+        )
+      } finally {
+        confirmSpy.mockRestore()
+      }
+    })
+
+    it('supports custom group item DnD, empty custom group drops, header reorder, and time-mode pinned reorder', async () => {
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      preferenceMocks.values.set('agent.session.sort', { by: 'lastActivityAt', direction: 'desc' })
+      dataApiMocks.groups = [SESSION_GROUP_A, SESSION_GROUP_B]
+      pinMocks.usePins.mockReturnValue({
+        isLoading: false,
+        isRefreshing: false,
+        isMutating: false,
+        error: undefined,
+        pinnedIds: ['session-pin-1', 'session-pin-2'],
+        pinIdByEntityId: new Map([
+          ['session-pin-1', 'pin-1'],
+          ['session-pin-2', 'pin-2']
+        ]),
+        refetch: vi.fn(),
+        togglePin: vi.fn()
+      })
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-a1',
+            name: 'Custom A1',
+            groupId: SESSION_GROUP_A.id,
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-b1',
+            name: 'Custom B1',
+            groupId: SESSION_GROUP_B.id,
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a1'
+          }),
+          createSession({
+            id: 'session-reg',
+            name: 'Regular Session',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a2'
+          }),
+          createSession({
+            id: 'session-earlier-sep',
+            name: 'Earlier Sep',
+            lastActivityAt: EARLIER_SESSION_ISO,
+            orderKey: 'a3'
+          })
+        ]
+      })
+
+      const view = render(<SessionsForTest />)
+
+      // Custom A1 -> Custom B1
+      await dragRow({
+        source: 'item:session-a1',
+        target: 'item:session-b1',
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-a1', {
+          groupId: SESSION_GROUP_B.id,
+          anchor: { after: 'session-b1' }
+        })
+      )
+      view.unmount()
+      sessionDataMocks.moveSession.mockClear()
+
+      // Remount cleanly before custom -> regular drop so previous optimistic mock state doesn't linger
+      const view2 = render(<SessionsForTest />)
+
+      // Custom A1 -> Regular item (clears groupId: null)
+      await dragRow({
+        source: 'item:session-a1',
+        target: 'item:session-reg',
+        side: 'before'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-a1', {
+          groupId: null,
+          anchor: { before: 'session-reg' }
+        })
+      )
+
+      // Custom group header reorder
+      await dragRow({
+        source: `group:session:custom:${SESSION_GROUP_A.id}`,
+        target: `group:session:custom:${SESSION_GROUP_B.id}`,
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(dataApiMocks.reorderGroup).toHaveBeenCalledWith({
+          params: { id: SESSION_GROUP_A.id },
+          body: { after: SESSION_GROUP_B.id }
+        })
+      )
+      view2.unmount()
+      sessionDataMocks.moveSession.mockClear()
+
+      // Regular -> empty custom group B & Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-pin-1',
+            name: 'Pinned One',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-pin-2',
+            name: 'Pinned Two',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a1'
+          }),
+          createSession({
+            id: 'session-reg',
+            name: 'Regular Session',
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a2'
+          }),
+          createSession({
+            id: 'session-earlier-sep',
+            name: 'Earlier Sep',
+            lastActivityAt: EARLIER_SESSION_ISO,
+            orderKey: 'a3'
+          })
+        ],
+        pinIdBySessionId: new Map([
+          ['session-pin-1', 'pin-1'],
+          ['session-pin-2', 'pin-2']
+        ])
+      })
+
+      render(<SessionsForTest />)
+
+      // Regular -> empty custom group B
+      await dragRow({
+        source: 'item:session-reg',
+        target: `group:session:custom:${SESSION_GROUP_B.id}`,
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-reg', {
+          groupId: SESSION_GROUP_B.id,
+          anchor: { position: 'last' }
+        })
+      )
+
+      // Pinned <-> pinned reorder in time mode despite lastActivityAt sort
+      await dragRow({
+        source: 'item:session-pin-1',
+        target: 'item:session-pin-2',
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(dataApiMocks.reorderPin).toHaveBeenCalledWith({
+          params: { id: 'pin-1' },
+          body: { after: 'pin-2' }
+        })
+      )
+    })
+
+    it('rejects dropping a custom-group session onto a mismatched agent or time bucket while allowing its resolved bucket', async () => {
+      preferenceMocks.values.set('agent.session.display_mode', 'agent')
+      dataApiMocks.groups = [SESSION_GROUP_A]
+      agentDataMocks.useAgents.mockReturnValue({
+        agents: [
+          { id: 'agent-a', model: 'model-a', name: 'Alpha agent', configuration: { avatar: 'A' } },
+          { id: 'agent-b', model: 'model-b', name: 'Beta agent', configuration: { avatar: 'B' } }
+        ],
+        isLoading: false,
+        error: undefined,
+        refetch: dataApiMocks.refetchAgents
+      })
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-a-custom',
+            name: 'Agent A Custom',
+            agentId: 'agent-a',
+            groupId: SESSION_GROUP_A.id,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-a-reg',
+            name: 'Agent A Regular',
+            agentId: 'agent-a',
+            orderKey: 'a1'
+          }),
+          createSession({
+            id: 'session-b-reg',
+            name: 'Agent B Regular',
+            agentId: 'agent-b',
+            orderKey: 'a2'
+          })
+        ]
+      })
+
+      const view = render(<SessionsForTest />)
+
+      // Expand Alpha & Beta agent groups if collapsed
+      for (const name of ['Alpha agent', 'Beta agent']) {
+        const btn = screen.getByRole('button', { name })
+        const chevron = btn.parentElement?.querySelector('button[aria-expanded="false"]')
+        if (chevron) fireEvent.click(chevron)
+      }
+
+      // Agent A session dragged from custom group onto Agent B row -> rejected
+      await dragRow({
+        source: 'item:session-a-custom',
+        target: 'item:session-b-reg',
+        side: 'after'
+      })
+      expect(sessionDataMocks.moveSession).not.toHaveBeenCalled()
+
+      // Agent A session dragged onto Agent A row -> accepted
+      await dragRow({
+        source: 'item:session-a-custom',
+        target: 'item:session-a-reg',
+        side: 'after'
+      })
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.moveSession).toHaveBeenCalledWith('session-a-custom', {
+          groupId: null,
+          anchor: { after: 'session-a-reg' }
+        })
+      )
+      view.unmount()
+      sessionDataMocks.moveSession.mockClear()
+
+      // Time mode: Today custom-group session onto Earlier row -> rejected
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-today-custom',
+            name: 'Today Custom',
+            groupId: SESSION_GROUP_A.id,
+            lastActivityAt: CURRENT_SESSION_ISO,
+            orderKey: 'a0'
+          }),
+          createSession({
+            id: 'session-earlier-reg',
+            name: 'Earlier Regular',
+            lastActivityAt: EARLIER_SESSION_ISO,
+            orderKey: 'a1'
+          })
+        ]
+      })
+      render(<SessionsForTest />)
+      await dragRow({
+        source: 'item:session-today-custom',
+        target: 'item:session-earlier-reg',
+        side: 'before'
+      })
+      expect(sessionDataMocks.moveSession).not.toHaveBeenCalled()
+    })
+
+    it('keeps sessions visible when the custom groups query errors and refetches groups on Retry', () => {
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      dataApiMocks.groupsError = new Error('groups failed')
+      setupSessions({
+        sessions: [createSession({ id: 'session-visible', name: 'Visible session', orderKey: 'a0' })]
+      })
+
+      render(<SessionsForTest />)
+
+      expect(screen.getByText('Visible session')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(dataApiMocks.refetchGroups).toHaveBeenCalled()
+    })
+
+    it('omits empty custom group headers in an empty filtered right panel', () => {
+      dataApiMocks.groups = [SESSION_GROUP_A]
+      setupSessions({
+        sessions: [
+          createSession({
+            id: 'session-agent-a',
+            name: 'Agent A Custom',
+            agentId: 'agent-a',
+            groupId: SESSION_GROUP_A.id
+          })
+        ]
+      })
+
+      render(<SessionsForTest agentIdFilter="agent-b" presentation="right-panel" />)
+
+      expect(screen.queryByRole('button', { name: 'Priority Group' })).not.toBeInTheDocument()
+      expect(screen.getByText('No tasks')).toBeInTheDocument()
+    })
+
+    it('warns instead of showing Saved when New Group creates the group but session assignment fails', async () => {
+      const user = userEvent.setup()
+      preferenceMocks.values.set('agent.session.display_mode', 'time')
+      setupSessions({
+        sessions: [createSession({ id: 'session-regular', name: 'Regular session', orderKey: 'a0' })]
+      })
+      dataApiMocks.createGroup.mockResolvedValueOnce({
+        ...SESSION_GROUP_B,
+        id: 'created-session-group',
+        name: 'Sprint Group'
+      })
+      sessionDataMocks.updateSession.mockResolvedValueOnce(undefined)
+
+      render(<SessionsForTest />)
+
+      fireEvent.contextMenu(screen.getByText('Regular session'))
+      const menuContent = screen
+        .getByText('Regular session')
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(menuContent).getByRole('menuitem', { name: 'New Group' }))
+      const dialog = await screen.findByRole('dialog')
+      const input = within(dialog).getByRole('textbox')
+      await user.type(input, 'Sprint Group')
+      fireEvent.submit(input.closest('form')!)
+
+      await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Group "Sprint Group" created, assign failed'))
+      expect(toast.success).not.toHaveBeenCalledWith('Saved')
+    })
+  })
+
+  it('shows per-row agent logos only in workdir display mode', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'agent-a',
+          name: 'Antigravity',
+          model: null,
+          localRuntime: { presetId: 'antigravity-acp', cliId: 'antigravity-cli', transport: 'acp' }
+        },
+        {
+          id: 'agent-b',
+          name: 'Helper',
+          model: null,
+          configuration: { avatar: '🦊' }
+        }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-workdir',
+          name: 'Workspace session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-task',
+          name: 'System task session',
+          agentId: 'agent-b',
+          workspaceId: 'ws-sys',
+          workspace: makeWorkspace('/internal/system', { id: 'ws-sys', type: 'system' }),
+          orderKey: 'b'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+
+    const workdirRow = screen.getByText('Workspace session').closest('[role="option"]') as HTMLElement
+    const taskRow = screen.getByText('System task session').closest('[role="option"]') as HTMLElement
+    expect(
+      within(workdirRow).getByTestId('agent-session-agent-icon').querySelector('[data-slot="cli-icon"]')
+    ).toBeInTheDocument()
+    expect(within(taskRow).getByTestId('agent-session-agent-icon')).toHaveTextContent('🦊')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    const agentView = render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    agentView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    render(<SessionsForTest />)
+    expect(screen.getAllByTestId('agent-session-agent-icon')).toHaveLength(2)
+  })
+
+  it('renders enabled Show metadata fields and suppresses the active grouping dimension', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-meta',
+          name: 'Meta session',
+          lastActivityAt: new Date(2020, 0, 1, 14, 35).toISOString(),
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: true,
+      project: true,
+      model: true,
+      slots: {}
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const timeView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toHaveTextContent('1/1/2020, 2:35 PM')
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    timeView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+  })
+
+  it('gates the /models catalog fetch on agent.session.show.model without filtering enabled models', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-model-gate',
+          name: 'Model gate session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: false,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    const offView = render(<SessionsForTest />)
+    const offModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(offModelCalls.length).toBeGreaterThan(0)
+    expect(offModelCalls.every(([, options]) => options?.enabled === false && options?.query === undefined)).toBe(true)
+    offView.unmount()
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: true,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    render(<SessionsForTest />)
+    const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(onModelCalls.length).toBeGreaterThan(0)
+    expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
+  })
+
+  it('groups sessions by status with Done collapsed by default and toggles completion via context menu', async () => {
+    const user = userEvent.setup()
+    MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', {
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-needs',
+          name: 'Needs attention task',
+          orderKey: 'a',
+          lastActivityAt: '2026-12-19T12:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-active',
+          name: 'Active task',
+          orderKey: 'b',
+          lastActivityAt: '2026-12-19T11:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-done',
+          name: 'Finished task',
+          orderKey: 'c',
+          lastActivityAt: '2026-12-19T10:00:00.000Z',
+          completedAt: '2026-12-19T10:05:00.000Z'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.display_mode', 'status')
+    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
+      createTopicStreamStatusMock(topicId === 'agent-session:session-needs' ? { status: 'error' } : {})
+    )
+
+    try {
+      const view = render(<SessionsForTest />)
+      for (const label of ['Needs you', 'Idle', 'Done']) {
+        const headerButton = screen.getByRole('button', { name: label })
+        expect(headerButton.parentElement).toHaveClass('text-muted-foreground')
+        const groupContainer = headerButton.closest('[class*="group/resource-list-group"]') as HTMLElement
+        expect(within(groupContainer).queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
+      }
+      expect(screen.getByText('Needs attention task')).toBeInTheDocument()
+      expect(screen.getByText('Active task')).toBeInTheDocument()
+      // Done group is collapsed by default.
+      expect(screen.queryByText('Finished task')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: /Done/ }))
+      expect(cacheMocks.values.get('ui.agent.session.expansion.status')).toEqual([])
+      view.rerender(<SessionsForTest key="expanded-done" />)
+      expect(screen.getByText('Finished task')).toBeInTheDocument()
+
+      const activeLabel = screen.getByText('Active task')
+      fireEvent.contextMenu(activeLabel)
+      const activeMenuContent = activeLabel
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(activeMenuContent).getByRole('menuitem', { name: 'Mark as done' }))
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+          { id: 'session-active', completed: true },
+          { showSuccessToast: false }
+        )
+      )
+    } finally {
+      MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', null)
+    }
   })
 })

@@ -1,12 +1,13 @@
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { expect, test } from '../fixture'
 import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
+import { marketplaceNavigation } from '../scenarios/marketplaceNavigation'
 import { miniAppPinning } from '../scenarios/miniAppPinning'
 
 test(...caseDefinition('APP-01'), async ({ mainWindow: page }) => {
   await dismissOnboarding(page)
 
-  await openLaunchpadApp(page, 'MiniApp')
+  await openLaunchpadApp(page, 'Mini Apps')
   const miniApp = page.getByRole('main').getByRole('button', { name: 'ChatGPT', exact: true })
   await expect(miniApp).toBeVisible()
   await miniApp.click()
@@ -14,7 +15,7 @@ test(...caseDefinition('APP-01'), async ({ mainWindow: page }) => {
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
 
   await selectSidebarApp(page, 'Chat')
-  await page.getByRole('button', { name: 'Apps', exact: true }).last().click()
+  await page.getByRole('button', { name: 'Mini Apps', exact: true }).last().click()
   await miniApp.click()
   await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible({ timeout: 30_000 })
 })
@@ -59,4 +60,8 @@ test(...caseDefinition('N-01'), async ({ app, mainWindow }) => {
 
 test(...caseDefinition('MP-103'), async ({ app, mainWindow }, testInfo) => {
   await miniAppPinning(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MARKET-01'), async ({ mainWindow: page }) => {
+  await marketplaceNavigation(page)
 })

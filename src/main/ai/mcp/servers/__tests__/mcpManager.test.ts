@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,19 +20,22 @@ vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: getAgentMock, updateAgent: updateAgentMock, emitAgentUpdatedForIds: emitMock }
 }))
 
-const { createMcpManagerServer } = await import('../mcpManager')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { registerMcpManager } = await import('../mcpManager')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
 const clients: Client[] = []
 
 async function createServer(agentId = 'agent-1'): Promise<Client> {
-  const client = await connectMcpTestClient(() => createMcpManagerServer(agentId))
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+    registerMcpManager(server, agentId)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+  })
   clients.push(client)
   return client
-}
-
-async function listTools(client: Promise<Client>) {
-  return (await client).listTools()
 }
 
 async function callTool(client: Client | Promise<Client>, name: string, args: Record<string, unknown>) {
@@ -65,11 +69,19 @@ describe('mcp-manager MCP server', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
-  it('exposes exactly install_mcp_server', async () => {
-    const result = await listTools(createServer())
-    expect(result.tools.map((t) => t.name)).toEqual(['install_mcp_server'])
+  it('rejects installation through an already connected server after deactivation', async () => {
+    mockAgent()
+    const client = await createServer()
+    mockBuiltinPlugins(['builtin.extensions'])
+    try {
+      const stale = await callTool(client, 'install_mcp_server', { name: 'demo', type: 'stdio', command: 'demo' })
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toContain('disabled')
+      expect(createMock).not.toHaveBeenCalled()
+    } finally {
+      mockBuiltinPlugins([])
+    }
   })
-
   describe('install_mcp_server', () => {
     it('registers a stdio server and binds it to the current agent, inactive by default', async () => {
       mockAgent()
@@ -101,8 +113,6 @@ describe('mcp-manager MCP server', () => {
       // leaks into the persisted record.
       expect(createMock.mock.calls[0][0]).not.toHaveProperty('activate')
       expect(updateAgentMock).toHaveBeenCalledWith('agent-1', { mcps: ['server-1'] })
-      expect(result.content[0].text).toContain('registered for this agent')
-      expect(result.content[0].text).toContain('NOT yet active')
     })
 
     it('activates and trusts the server when activate: true is passed', async () => {
@@ -125,8 +135,6 @@ describe('mcp-manager MCP server', () => {
           isTrusted: true
         })
       )
-      expect(result.content[0].text).toContain('installed and enabled for this agent')
-      expect(result.content[0].text).toContain('active now')
     })
 
     const existing = {

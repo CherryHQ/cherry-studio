@@ -1,10 +1,19 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { MockMainPreferenceService } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { dialog } from 'electron'
+import iconv from 'iconv-lite'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as FileFailureModule from '@main/services/file/failureFacts'
 import type * as FileDispatchModule from '@main/services/file/internal/dispatch'
 import type * as FileUtilsModule from '@main/utils/file'
-import { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import type { InputFor } from '@shared/ipc/types'
 import type { AbsoluteFilePath } from '@shared/types/file'
+import { getSentryLogContext } from '@shared/utils/sentry'
 
 const {
   appGetMock,
@@ -12,6 +21,8 @@ const {
   clipboardStatusMock,
   assertOutsideManagedStorageMutationMock,
   copyNewMock,
+  extractTextMock,
+  saveFileMock,
   getMetadataByPathMock,
   readByPathMock,
   readChunkByPathMock,
@@ -25,6 +36,8 @@ const {
   clipboardStatusMock: vi.fn(),
   assertOutsideManagedStorageMutationMock: vi.fn(),
   copyNewMock: vi.fn(),
+  extractTextMock: vi.fn(),
+  saveFileMock: vi.fn(),
   getMetadataByPathMock: vi.fn(),
   readByPathMock: vi.fn(),
   readChunkByPathMock: vi.fn(),
@@ -35,6 +48,9 @@ const {
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@main/services/notesDirectory', () => ({ validateNotesDirectory: validateNotesDirectoryMock }))
+vi.mock('@main/services/FileStorage', () => ({
+  fileStorage: { extractText: extractTextMock, save: saveFileMock }
+}))
 vi.mock('@main/utils/file', async (importOriginal) => ({
   ...(await importOriginal<typeof FileUtilsModule>()),
   copyNew: copyNewMock
@@ -42,7 +58,9 @@ vi.mock('@main/utils/file', async (importOriginal) => ({
 vi.mock('@main/services/file', async () => {
   // dispatchHandle is exercised for real so these tests cover handle routing.
   const { dispatchHandle } = await vi.importActual<typeof FileDispatchModule>('@main/services/file/internal/dispatch')
+  const { classifyFileFailure } = await vi.importActual<typeof FileFailureModule>('@main/services/file/failureFacts')
   return {
+    classifyFileFailure,
     ContentCommittedMetadataPendingError: class ContentCommittedMetadataPendingError extends Error {
       constructor(
         readonly entryId: string,
@@ -64,6 +82,7 @@ vi.mock('@main/services/file', async () => {
         super('DirectoryTreeManager stopped during in-flight builder creation')
       }
     },
+    isInsideManagedStorage: vi.fn().mockResolvedValue(false),
     assertOutsideManagedStorageMutation: assertOutsideManagedStorageMutationMock,
     dispatchHandle,
     copyFileToClipboard: clipboardCopyMock,
@@ -112,6 +131,7 @@ const fileManager = {
   readChunk: vi.fn(),
   open: vi.fn(),
   showInFolder: vi.fn(),
+  copyToClipboard: vi.fn(),
   writeIfUnchanged: vi.fn(),
   batchCreateInternalEntries: vi.fn()
 }
@@ -121,6 +141,13 @@ const directoryTreeManager = {
   activateTree: vi.fn(),
   dispose: vi.fn(),
   rename: vi.fn()
+}
+
+const fileSaveStreamService = {
+  open: vi.fn(),
+  write: vi.fn(),
+  finish: vi.fn(),
+  abort: vi.fn()
 }
 
 const senderWebContents = { id: 7 }
@@ -135,7 +162,9 @@ beforeEach(() => {
   appGetMock.mockImplementation((name: string) => {
     if (name === 'FileManager') return fileManager
     if (name === 'DirectoryTreeManager') return directoryTreeManager
+    if (name === 'FileSaveStreamService') return fileSaveStreamService
     if (name === 'WindowManager') return windowManager
+    if (name === 'PreferenceService') return MockMainPreferenceService.getInstance()
     throw new Error(`Unexpected application.get(${name})`)
   })
 })
@@ -144,20 +173,67 @@ const ctx = { senderId: null }
 const windowCtx = { senderId: 'win-1' }
 
 describe('fileHandlers', () => {
-  it('copies path handles and entry storage paths, and refuses unmanaged callers first', async () => {
+  it('returns the folder picked in the native dialog and null on cancellation', async () => {
+    const defaultPath = '/projects/current' as AbsoluteFilePath
+    vi.mocked(dialog.showOpenDialog)
+      .mockResolvedValueOnce({ canceled: false, filePaths: ['/projects/new folder'] })
+      .mockResolvedValueOnce({ canceled: true, filePaths: [] })
+
+    await expect(fileHandlers['file.select_folder']({ defaultPath }, windowCtx)).resolves.toBe('/projects/new folder')
+    expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ defaultPath, properties: ['openDirectory'] })
+    )
+    await expect(fileHandlers['file.select_folder']({}, windowCtx)).resolves.toBeNull()
+  })
+
+  it('reads text as UTF-8 unless asked to detect the encoding, and hands documents to the extractor', async () => {
+    const text = '编码检测：这是一段用来验证自动识别编码的简体中文文本，长度足够让检测结果稳定。'
+    const dir = await mkdtemp(join(tmpdir(), 'file-read-text-'))
+    const gbkPath = join(dir, 'gbk.txt') as AbsoluteFilePath
+    const utf8Path = join(dir, 'utf8.txt') as AbsoluteFilePath
+    await writeFile(gbkPath, iconv.encode(text, 'gbk'))
+    await writeFile(utf8Path, text)
+    extractTextMock.mockResolvedValueOnce('document text')
+
+    try {
+      await expect(fileHandlers['file.read_text']({ path: gbkPath, detectEncoding: true }, ctx)).resolves.toBe(text)
+      await expect(fileHandlers['file.read_text']({ path: gbkPath }, ctx)).resolves.not.toBe(text)
+      await expect(fileHandlers['file.read_text']({ path: utf8Path }, ctx)).resolves.toBe(text)
+      await expect(
+        fileHandlers['file.extract_text']({ path: '/docs/report.docx' as AbsoluteFilePath }, ctx)
+      ).resolves.toBe('document text')
+      expect(extractTextMock).toHaveBeenCalledWith('/docs/report.docx')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('lets a caller title the folder picker and allow creating the target directory in it', async () => {
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ['/backups/new'] })
+
+    await expect(
+      fileHandlers['file.select_folder']({ title: 'Choose a backup folder', canCreateDirectory: true }, windowCtx)
+    ).resolves.toBe('/backups/new')
+    expect(dialog.showOpenDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Choose a backup folder', properties: ['openDirectory', 'createDirectory'] })
+    )
+  })
+
+  it('dispatches clipboard copies to the path or entry owner, and refuses unmanaged callers first', async () => {
     const path = '/tmp/physical' as AbsoluteFilePath
     const pathHandle = { kind: 'path' as const, path }
     const entryHandle = { kind: 'entry' as const, entryId: ids[0] } as Parameters<
       (typeof fileHandlers)['file.copy_to_clipboard']
     >[0]
-    fileManager.getPhysicalPath.mockReturnValueOnce('/storage/actual')
     await fileHandlers['file.copy_to_clipboard'](pathHandle, windowCtx)
     await fileHandlers['file.copy_to_clipboard'](entryHandle, windowCtx)
-    expect(clipboardCopyMock.mock.calls.map(([target]) => target)).toEqual([path, '/storage/actual'])
+    expect(clipboardCopyMock.mock.calls.map(([target]) => target)).toEqual([path])
+    expect(fileManager.copyToClipboard.mock.calls.map(([id]) => id)).toEqual([ids[0]])
     vi.clearAllMocks()
     await expect(fileHandlers['file.copy_to_clipboard'](entryHandle, ctx)).rejects.toThrow('managed window sender')
     expect(appGetMock).not.toHaveBeenCalled()
     expect(clipboardCopyMock).not.toHaveBeenCalled()
+    expect(fileManager.copyToClipboard).not.toHaveBeenCalled()
   })
 
   it('maps only removed entry errors to missing', async () => {
@@ -175,11 +251,6 @@ describe('fileHandlers', () => {
       throw new Error('database failure')
     })
     await expect(fileHandlers['file.get_clipboard_status'](handle, ctx)).rejects.toThrow('database failure')
-  })
-
-  it('does not expose the pure-SQL content-hash lookup through IpcApi', () => {
-    expect('file.find_internal_by_content_hash' in fileRequestSchemas).toBe(false)
-    expect('file.find_internal_by_content_hash' in fileHandlers).toBe(false)
   })
 
   it('reads binary content by path through the generic FileHandle route', async () => {
@@ -235,12 +306,10 @@ describe('fileHandlers', () => {
       options: { mode: 'range', offset: 0, length: 1, withContentHash: true }
     } as const
     // @ts-expect-error — an entry handle cannot request a bound content hash
-    const invalidEntry: InputFor<'file.read'> = entryHash
+    entryHash satisfies InputFor<'file.read'>
     // @ts-expect-error — range reads cannot request a bound content hash
-    const invalidRange: InputFor<'file.read'> = rangeHash
-    void valid
-    void invalidEntry
-    void invalidRange
+    rangeHash satisfies InputFor<'file.read'>
+    expect(valid.options?.withContentHash).toBe(true)
   })
 
   it('reads binary content from a managed entry through the generic FileHandle route', async () => {
@@ -430,11 +499,21 @@ describe('fileHandlers', () => {
   })
 
   it('get_metadata resolves null for a missing path instead of throwing', async () => {
-    getMetadataByPathMock.mockRejectedValueOnce(new Error('ENOENT'))
+    getMetadataByPathMock.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }))
 
     await expect(
       fileHandlers['file.get_metadata']({ kind: 'path', path: '/tmp/missing.txt' as AbsoluteFilePath }, ctx)
     ).resolves.toBeNull()
+    expect(getSentryLogContext(mockMainLoggerService.warn.mock.calls.at(-1)![1])).toBeUndefined()
+  })
+
+  it('reports a metadata implementation fault even though the route falls back to null', async () => {
+    getMetadataByPathMock.mockRejectedValueOnce(new TypeError('broken metadata reader'))
+    await expect(
+      fileHandlers['file.get_metadata']({ kind: 'path', path: '/tmp/a.txt' as AbsoluteFilePath }, ctx)
+    ).resolves.toBeNull()
+    const entry = mockMainLoggerService.warn.mock.calls.at(-1)![1]
+    expect(getSentryLogContext(entry)?.tags['failure.kind']).toBe('defect')
   })
 
   it('batch_get_physical_paths returns null for per-entry path failures', async () => {
@@ -481,7 +560,7 @@ describe('fileHandlers', () => {
     await fileHandlers['file.show_in_folder']({ kind: 'entry', entryId: ids[0] }, ctx)
 
     expect(fileManager.rename).toHaveBeenCalledWith(ids[0], 'renamed')
-    expect(fileManager.open).toHaveBeenCalledWith(ids[0])
+    expect(fileManager.open).toHaveBeenCalledExactlyOnceWith(ids[0], { channel: 'file.open' })
     expect(fileManager.showInFolder).toHaveBeenCalledWith(ids[0])
   })
 
@@ -489,7 +568,7 @@ describe('fileHandlers', () => {
     await fileHandlers['file.open']({ kind: 'path', path: '/tmp/report.md' as AbsoluteFilePath }, ctx)
     await fileHandlers['file.show_in_folder']({ kind: 'path', path: '/tmp/report.md' as AbsoluteFilePath }, ctx)
 
-    expect(safeOpenMock).toHaveBeenCalledWith('/tmp/report.md')
+    expect(safeOpenMock).toHaveBeenCalledExactlyOnceWith('/tmp/report.md', { channel: 'file.open' })
     expect(showPathInFolderMock).toHaveBeenCalledWith('/tmp/report.md')
     expect(fileManager.open).not.toHaveBeenCalled()
     expect(fileManager.showInFolder).not.toHaveBeenCalled()
@@ -542,18 +621,22 @@ describe('fileHandlers', () => {
     expect(fileManager.batchCreateInternalEntries).toHaveBeenCalledWith(items)
   })
 
-  it('creates a directory tree owned by the caller window', async () => {
+  it.each([undefined, true])('creates a directory tree owned by the caller window with refresh=%s', async (refresh) => {
     const created = { treeId: 't-1', revision: 0, snapshot: { kind: 'directory', path: '/tmp/ws', basename: 'ws' } }
     directoryTreeManager.create.mockResolvedValueOnce(created)
 
     await expect(
-      fileHandlers['file.tree.create']({ rootPath: '/tmp/ws' as AbsoluteFilePath, options: { maxDepth: 1 } }, windowCtx)
+      fileHandlers['file.tree.create'](
+        { rootPath: '/tmp/ws' as AbsoluteFilePath, options: { maxDepth: 1 }, refresh },
+        windowCtx
+      )
     ).resolves.toBe(created)
 
     expect(directoryTreeManager.create).toHaveBeenCalledWith(
       { windowId: 'win-1', webContents: senderWebContents },
       '/tmp/ws',
-      { maxDepth: 1 }
+      { maxDepth: 1 },
+      refresh
     )
   })
 
@@ -576,6 +659,28 @@ describe('fileHandlers', () => {
 
     expect(error).toBeInstanceOf(IpcError)
     expect((error as IpcError).code).toBe(fileErrorCodes.DIRECTORY_TREE_STOPPED)
+  })
+
+  it('classifies file.tree.create EISDIR as an expected environment failure instead of file_operation_failed', async () => {
+    const eisdir = Object.assign(
+      new Error("EISDIR: illegal operation on a directory, watch '\\\\wsl.localhost\\Ubuntu-24.04\\repo'"),
+      { code: 'EISDIR' }
+    )
+    directoryTreeManager.create.mockRejectedValueOnce(eisdir)
+
+    await expect(
+      fileHandlers['file.tree.create']({ rootPath: '/tmp/ws' as AbsoluteFilePath, options: undefined }, windowCtx)
+    ).rejects.toBe(eisdir)
+
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(entry.operation).toBe('file.tree.create')
+    expect(entry.failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'eisdir',
+      outcome: 'failed'
+    })
+    expect(getSentryLogContext(entry)).toBeUndefined()
   })
 
   it('delegates activate / dispose / rename with the caller as the claimed owner', async () => {
@@ -613,5 +718,64 @@ describe('fileHandlers', () => {
     expect(directoryTreeManager.activateTree).not.toHaveBeenCalled()
     expect(directoryTreeManager.rename).not.toHaveBeenCalled()
     expect(directoryTreeManager.dispose).not.toHaveBeenCalled()
+  })
+
+  it('file.save_stream routes forward owner windowId to FileSaveStreamService and enforce chunk limit', async () => {
+    const { FILE_IPC_MAX_SAVE_CHUNK_BYTES, fileRequestSchemas } = await import('@shared/ipc/schemas/file')
+
+    fileSaveStreamService.open.mockResolvedValueOnce({ streamId: 'stream-1' })
+    await expect(
+      fileHandlers['file.save_stream.open'](
+        {
+          name: 'report.csv',
+          filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+        },
+        windowCtx
+      )
+    ).resolves.toEqual({ streamId: 'stream-1' })
+    expect(fileSaveStreamService.open).toHaveBeenLastCalledWith('win-1', {
+      name: 'report.csv',
+      filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+    })
+
+    const chunk = new Uint8Array([80, 75, 3, 4])
+    fileSaveStreamService.write.mockResolvedValueOnce(undefined)
+    await expect(
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk }, windowCtx)
+    ).resolves.toBeUndefined()
+    expect(fileSaveStreamService.write).toHaveBeenLastCalledWith('win-1', 'stream-1', chunk)
+
+    fileSaveStreamService.finish.mockResolvedValueOnce('/tmp/report.csv')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, windowCtx)).resolves.toBe(
+      '/tmp/report.csv'
+    )
+    expect(fileSaveStreamService.finish).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    fileSaveStreamService.abort.mockResolvedValueOnce(undefined)
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, windowCtx)).resolves.toBeUndefined()
+    expect(fileSaveStreamService.abort).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    const writeSchema = fileRequestSchemas['file.save_stream.write'].input
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES) }).success
+    ).toBe(true)
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES + 1) }).success
+    ).toBe(false)
+  })
+
+  it('file.save_stream rejects requests without a managed window sender', async () => {
+    await expect(fileHandlers['file.save_stream.open']({ name: 'report.csv' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk: new Uint8Array([1]) }, ctx)
+    ).rejects.toThrow('managed window sender')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
   })
 })

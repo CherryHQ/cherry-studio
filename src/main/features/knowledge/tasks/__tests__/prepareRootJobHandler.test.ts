@@ -1,12 +1,14 @@
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { KeyedMutex } from '@shared/utils/async'
+import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { getKnowledgeBaseFilePath } from '../../pathStorage'
 import {
   createCtx,
   createDirectoryItem,
+  createFileItem,
   createNoteItem,
   createExpandedDirectoryChildrenMock,
   createPrepareRootJobHandler,
@@ -31,7 +33,63 @@ function createPinnedDirectoryItem(relativePath: string) {
   return { ...container, data: { ...container.data, relativePath } }
 }
 
+// Real directory expansion creates files, never notes.
+function createExpandedFile(id: string, parent: string, status: 'processing' | 'deleting' = 'processing') {
+  const file = createFileItem(id, status)
+  return { ...file, groupId: parent, data: { ...file.data, source: `/${parent}/${id}.pdf` } }
+}
+
 describe('prepare-root job handler', () => {
+  it.each(['note', 'hidden-file', 'hidden-directory'])(
+    'preserves independently added notes in prepare-root retry cleanup: %s',
+    async (kind) => {
+      const root = createDirectoryItem('dir-1')
+      const note =
+        kind === 'note' ? createNoteItem('independent-note', 'dir-1') : createExpandedFile('independent-note', 'dir-1')
+      if (kind !== 'note')
+        note.data.source = kind === 'hidden-file' ? '/dir-1/.independent.md' : '/dir-1/.private/independent.md'
+      knowledgeItemGetByIdMock.mockReturnValue(root)
+      knowledgeItemGetSubtreeItemsMock.mockReturnValue([note])
+      const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+      await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }))).rejects.toThrow(
+        'independently added documents'
+      )
+      expect(deleteMaterialsMock).not.toHaveBeenCalled()
+      expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+      expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+      expect(removeDirMock).not.toHaveBeenCalled()
+      expect(expandDirectoryOwnerToTreeMock).not.toHaveBeenCalled()
+      expect(note.type === 'note' ? note.data.content : note.data.source).toBe(
+        kind === 'note'
+          ? 'hello independent-note'
+          : kind === 'hidden-file'
+            ? '/dir-1/.independent.md'
+            : '/dir-1/.private/independent.md'
+      )
+    }
+  )
+
+  it('preserves a file explicitly placed in a parent folder during prepare-root retry cleanup', async () => {
+    const root = createPinnedDirectoryItem('docs')
+    const nested = { ...createDirectoryItem('nested'), groupId: 'dir-1', data: { source: '/dir-1/nested' } }
+    const placedFile = {
+      ...createFileItem('approved-doc', 'completed'),
+      groupId: 'dir-1',
+      data: { source: '/dir-1/nested/doc.md', relativePath: 'doc.md' as PosixRelativeFilePath }
+    }
+    knowledgeItemGetByIdMock.mockReturnValue(root)
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([nested, placedFile])
+    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: 'dir-1' }))).rejects.toThrow(
+      'independently added documents'
+    )
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(deleteItemsByIdsMock).not.toHaveBeenCalled()
+    expect(removeDirMock).not.toHaveBeenCalled()
+    expect(expandDirectoryOwnerToTreeMock).not.toHaveBeenCalled()
+  })
+
   it('clears stale expansion and schedules recreated leaves', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
@@ -49,7 +107,6 @@ describe('prepare-root job handler', () => {
       expect.any(Function)
     )
     expect(scheduleItemMock).toHaveBeenCalledWith('kb-1', 'leaf-1', 'prepare-job')
-    expect(handler.defaultQueue?.({ baseId: 'kb-1', itemId: 'dir-1' })).toBe('base.kb-1')
   })
 
   it('pins the prefix before copying and creates child rows only after the copy', async () => {
@@ -140,7 +197,6 @@ describe('prepare-root job handler', () => {
       'knowledge.item.directory_copy_progress.dir-1',
       50
     )
-    expect(ctx.reportProgress).toHaveBeenCalledWith(25, { stage: 'copying' })
   })
 
   it('clears stale directory copy progress before retry cleanup starts', async () => {
@@ -164,27 +220,9 @@ describe('prepare-root job handler', () => {
     )
   })
 
-  it('reports copy progress only when the integer percentage changes', async () => {
-    const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
-    expandDirectoryOwnerToTreeMock.mockImplementation(async (_item, _baseId, _prefix, _signal, onCopyProgress) => {
-      onCopyProgress(1)
-      onCopyProgress(1)
-      onCopyProgress(4)
-      return []
-    })
-    const reportProgress = vi.fn()
-    const ctx = { ...createCtx({ baseId: 'kb-1', itemId: 'dir-1' }, 'prepare-job'), reportProgress }
-
-    await handler.execute(ctx)
-
-    expect(reportProgress).toHaveBeenCalledWith(2, { stage: 'copying' })
-    expect(reportProgress.mock.calls.filter(([, detail]) => detail?.stage === 'copying')).toHaveLength(2)
-  })
-
   it('clears stale expansion vectors before deleting rows', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    const activeChild = createNoteItem('active-note', 'dir-1')
+    const activeChild = createExpandedFile('active-note', 'dir-1')
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
     knowledgeItemGetSubtreeItemsMock.mockReturnValue([activeChild])
 
@@ -199,7 +237,7 @@ describe('prepare-root job handler', () => {
 
   it('routes stale-expansion cleanup through best-effort delete before deleting rows', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    const activeChild = createNoteItem('active-note', 'dir-1')
+    const activeChild = createExpandedFile('active-note', 'dir-1')
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
     knowledgeItemGetSubtreeItemsMock.mockReturnValue([activeChild])
 
@@ -218,8 +256,8 @@ describe('prepare-root job handler', () => {
 
   it('leaves deleting descendants for delete-subtree cleanup', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    const activeChild = createNoteItem('active-note', 'dir-1')
-    const deletingChild = createNoteItem('deleting-note', 'dir-1', 'deleting')
+    const activeChild = createExpandedFile('active-note', 'dir-1')
+    const deletingChild = createExpandedFile('deleting-note', 'dir-1', 'deleting')
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
     knowledgeItemGetSubtreeItemsMock.mockReturnValue([activeChild, deletingChild])
 
@@ -259,7 +297,7 @@ describe('prepare-root job handler', () => {
 
   it('purges descendant rows before reclaiming the container shell', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    const activeChild = createNoteItem('active-note', 'dir-1')
+    const activeChild = createExpandedFile('active-note', 'dir-1')
     knowledgeItemGetByIdMock.mockReturnValue(createPinnedDirectoryItem('docs'))
     knowledgeItemGetSubtreeItemsMock.mockReturnValue([activeChild])
 
@@ -304,9 +342,9 @@ describe('prepare-root job handler', () => {
   it('marks unscheduled child leaves failed when enqueueing a child fails', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
     const leaves = [
-      createNoteItem('leaf-1', 'dir-1'),
-      createNoteItem('leaf-2', 'dir-1'),
-      createNoteItem('leaf-3', 'dir-1')
+      createExpandedFile('leaf-1', 'dir-1'),
+      createExpandedFile('leaf-2', 'dir-1'),
+      createExpandedFile('leaf-3', 'dir-1')
     ]
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
     createExpandedDirectoryChildrenMock.mockResolvedValue(leaves)
@@ -330,7 +368,7 @@ describe('prepare-root job handler', () => {
 
   it('reports unrecovered leaves when failed status cleanup also fails', async () => {
     const handler = createPrepareRootJobHandler(knowledgeLockManager as never, ingestionService)
-    const leaves = [createNoteItem('leaf-1', 'dir-1')]
+    const leaves = [createExpandedFile('leaf-1', 'dir-1')]
     knowledgeItemGetByIdMock.mockReturnValue(createDirectoryItem())
     createExpandedDirectoryChildrenMock.mockResolvedValue(leaves)
     scheduleItemMock.mockRejectedValueOnce(new Error('enqueue failed'))

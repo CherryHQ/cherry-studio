@@ -7,7 +7,6 @@ import {
 } from '../list/ScrollOwnershipContext'
 
 interface ScrollAnchorOptions {
-  enterReadingMode?: boolean
   settleAfterMs?: number
 }
 
@@ -58,21 +57,10 @@ export function useScrollAnchor<T extends HTMLElement = HTMLElement>() {
       }
 
       const scrollContainer = findScrollParent(anchor)
-      if (!scrollContainer) {
-        // Nothing scrollable yet — this update may create the first overflow
-        // (short conversation, disclosure expand). Reading ownership must not
-        // depend on pre-existing overflow, so still hand the anchor to the
-        // runtime before bottom-follow can push the new overflow past it.
-        if (options?.enterReadingMode) requestReadingControl()
-        update()
-        return
-      }
-
-      // The list runtime keeps its own viewport stable against every layout
-      // change. Yield only for that exact scroller; context may cross a portal
-      // or include an independently scrollable descendant.
-      if (isRuntimeManaged(scrollContainer)) {
-        if (options?.enterReadingMode) requestReadingControl()
+      // Both opening and closing take reading control, even before the first overflow.
+      // Independently scrolling descendants still own their local adjustment.
+      if (!scrollContainer || isRuntimeManaged(scrollContainer)) {
+        requestReadingControl()
         update()
         return
       }

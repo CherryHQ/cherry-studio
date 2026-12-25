@@ -75,9 +75,7 @@
    * hence the domain-free name — so the painting prompt bar lifts off its page
    * the same way the chat and agent composers do.
    *
-   * `--chat-message-well-solid` is the tone `--chat-message-well` resolves to over the
-   * rails in a normal window. Image exports need a concrete fill and have no
-   * window behind them, so they use this instead of the translucent value. */
+   * `--chat-message-well-solid` is the opaque conversation surface and image export backdrop. */
   --chat-message-well: var(--cs-background);
   --chat-message-well-solid: var(--cs-background);
   --composer-surface: var(--cs-card);
@@ -127,10 +125,9 @@
    * window shows instead of punching an opaque slab through it. Sharing the
    * alpha also fixes the step: both surfaces composite over the same backdrop,
    * so the well stays `0.55 × (0.209 − 0.1727)` below the rails whatever is
-   * behind the window — the hierarchy cannot invert on a light wallpaper.
-   * Over the rails in a normal window this lands on `--chat-message-well-solid`. */
+   * behind the window — the hierarchy cannot invert on a light wallpaper. */
   --chat-message-well: oklch(0.1727 0 0 / 0.55);
-  --chat-message-well-solid: oklch(0.191 0 0);
+  --chat-message-well-solid: #141414;
   --composer-surface: #2f2f2f;
 
   /* Stable product domain: user-message surface.

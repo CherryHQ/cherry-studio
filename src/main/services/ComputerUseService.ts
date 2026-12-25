@@ -8,30 +8,32 @@ import {
   ComputerUse,
   ComputerUseError,
   type ComputerUseClient,
+  type CoordinatedClient,
+  createDesktopCoordinator,
   type ObserveInput,
   type PermissionStatus
 } from '@cherrystudio/computer-use'
 import { loggerService } from '@logger'
 import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { computerUseAppIconSchema, type ComputerUseControl, type ControlStatus } from '@shared/ipc/schemas/computerUse'
+
+import { ComputerUseApproval, type ComputerUseAuthorization } from './ComputerUseApproval'
 
 const logger = loggerService.withContext('ComputerUseService')
+
+export type WindowClient = Pick<
+  CoordinatedClient,
+  'getAppState' | 'act' | 'getWindowInventory' | 'getWindowActivity' | 'queryControls'
+> &
+  Partial<Pick<CoordinatedClient, 'query'>>
 
 export interface ComputerUseTask {
   readonly id: string
   readonly ownerId: string
   readonly label: string
   readonly signal?: AbortSignal
+  readonly authorization?: ComputerUseAuthorization
   closed: boolean
-}
-
-type ControlStatus = 'opening' | 'active' | 'stopping' | 'stopped' | 'unconfirmed'
-
-export interface ComputerUseControl {
-  ownerId: string
-  label: string
-  appId?: string
-  appName?: string
-  status: ControlStatus
 }
 
 interface AppControl {
@@ -47,6 +49,9 @@ interface ControlTask {
   abort: AbortController
   apps: Map<string, AppControl>
   client?: Promise<ComputerUseClient>
+  windows?: WindowClient
+  windowSearch?: WindowClient['query']
+  inputGapError?: ComputerUseError
   closing?: Promise<void>
   cleanupUnconfirmed?: boolean
   detach: () => void
@@ -88,6 +93,11 @@ export class ComputerUseControlError extends Error {
 @Injectable('ComputerUseService')
 @ServicePhase(Phase.WhenReady)
 export class ComputerUseService extends BaseService {
+  readonly approvals = new ComputerUseApproval(() => {
+    application.get('IpcApiService').broadcast('computer_use.approvals_changed', undefined)
+  })
+  private readonly desktop = new Mutex()
+  private coordinator = this.createCoordinator()
   private readonly permissionMutex = new Mutex()
   private shutdown = new AbortController()
   private readonly tasks = new Map<string, ControlTask>()
@@ -99,14 +109,36 @@ export class ComputerUseService extends BaseService {
   protected onInit(): void {
     this.shutdown = new AbortController()
     this.registerDisposable(
+      this.onControlsChanged(() => {
+        application.get('IpcApiService').broadcast('computer_use.controls_changed', this.getControls())
+      })
+    )
+    if (process.platform === 'darwin') {
+      for (const key of [
+        'app.computer_use.agent_control.pointer_activity',
+        'app.computer_use.agent_control.locked_use'
+      ] as const) {
+        this.registerDisposable(
+          application.get('PreferenceService').subscribeChange(key, () => {
+            void this.finishActiveTasks()
+          })
+        )
+      }
+    }
+    this.registerDisposable(
       application.get('PreferenceService').subscribeChange('app.computer_use.agent_control.enabled', (enabled) => {
         if (!enabled) void this.stopAll()
       })
     )
   }
 
-  createTask(ownerId: string, label: string, signal?: AbortSignal): ComputerUseTask {
-    return { id: crypto.randomUUID(), ownerId, label, signal, closed: false }
+  createTask(
+    ownerId: string,
+    label: string,
+    signal?: AbortSignal,
+    authorization?: ComputerUseAuthorization
+  ): ComputerUseTask {
+    return { id: crypto.randomUUID(), ownerId, label, signal, authorization, closed: false }
   }
 
   async listApps(context: ComputerUseTask, signal?: AbortSignal) {
@@ -126,12 +158,24 @@ export class ComputerUseService extends BaseService {
   ): Promise<AppSession> {
     const task = this.getTask(context)
     this.assertAvailable(task, appId)
+    const owner = this.appOwners.get(appId)
+    if (owner && owner !== task) throw new ComputerUseControlError('APP_BUSY')
+    const app =
+      resolvedApp ??
+      (context.authorization?.current().bypass
+        ? { id: appId, name: appId }
+        : (await (await this.getClient(task)).listApps({ signal: this.signal(task, signal) })).find(
+            (app) => app.id === appId
+          ))
+    if (!app) throw new ComputerUseError('TARGET_UNAVAILABLE', 'Application is no longer available')
+    await this.approveApp(task, app, signal)
+    this.assertAppAvailable(task, app)
     const current = this.appOwners.get(appId)
     if (current && current !== task) throw new ComputerUseControlError('APP_BUSY')
     let control = task.apps.get(appId)
     if (!control) {
       const pending = Promise.withResolvers<AppSession>()
-      control = { app: resolvedApp ?? { id: appId, name: appId }, status: 'opening', session: pending.promise }
+      control = { app, status: 'opening', session: pending.promise }
       task.apps.set(appId, control)
       this.appOwners.set(appId, task)
       this.changed.fire()
@@ -141,6 +185,10 @@ export class ComputerUseService extends BaseService {
           const client = await this.getClient(task)
           this.assertAvailable(task, appId)
           const session = await client.openAppSession({ appId }, { signal: this.signal(task, signal) })
+          if (!context.authorization?.current().bypass && app.identity && session.app.identity !== app.identity) {
+            await client.stopAppSession({ appSessionId: session.id })
+            throw new ComputerUseError('TARGET_UNAVAILABLE', 'Application identity changed before control was opened')
+          }
           opening.app = session.app
           opening.sessionId = session.id
           if (opening.status === 'opening') opening.status = 'active'
@@ -184,9 +232,16 @@ export class ComputerUseService extends BaseService {
           this.assertAppAvailable(task, { id: identity.id, name: identity.name, identity: identity.id })
           if ([...(blocked?.values() ?? [])].some((app) => !app.identity))
             throw new ComputerUseControlError('USER_STOPPED')
+          await this.approveApp(task, { id: identity.id, name: identity.name, identity: identity.id }, signal)
+          this.assertAppAvailable(task, { id: identity.id, name: identity.name, identity: identity.id })
           options.signal.throwIfAborted()
           const input = { query: identity.query, launch: true, expectedIdentity: identity.id }
-          app = await client.resolveApp(input, options)
+          app = await this.dispatch(
+            task,
+            { id: identity.id, name: identity.name, identity: identity.id },
+            options.signal,
+            (signal) => client.resolveApp(input, { signal })
+          )
           mayHaveLaunched = true
         } else {
           app = await client.resolveApp({ query, launch: false }, options)
@@ -216,59 +271,120 @@ export class ComputerUseService extends BaseService {
     }
   }
 
-  validateAppSession(context: ComputerUseTask, appSessionId: string): void {
-    this.getApp(this.getTask(context), appSessionId)
+  async validateAppSession(context: ComputerUseTask, appSessionId: string, signal?: AbortSignal): Promise<void> {
+    const task = this.getTask(context)
+    await this.approveApp(task, this.getApp(task, appSessionId).app, signal)
   }
 
-  async getAppState(
-    context: ComputerUseTask,
-    input: ObserveInput & { includeScreenshot?: boolean },
-    signal?: AbortSignal
-  ) {
+  private async approveApp(task: ControlTask, app: AppInfo, signal?: AbortSignal): Promise<void> {
+    this.assertAppAvailable(task, app)
+    await this.approvals.authorize(task.context.ownerId, app, task.context.authorization, this.signal(task, signal))
+    this.signal(task, signal).throwIfAborted()
+    this.assertAppAvailable(task, app)
+  }
+
+  async getAppState(context: ComputerUseTask, input: ObserveInput, signal?: AbortSignal) {
     const task = this.getTask(context)
     const control = this.getApp(task, input.appSessionId)
+    await this.approveApp(task, control.app, signal)
     const client = await this.getClient(task)
     this.assertAvailable(task, control.app.id)
-    const { includeScreenshot, ...observation } = input
-    return client.getAppState(
-      {
-        ...observation,
-        ...('perform' in client && includeScreenshot !== undefined ? { includeScreenshot } : {}),
-        activation: 'never'
-      },
-      { signal: this.signal(task, signal) }
-    )
+    return client.getAppState({ ...input, activation: 'never' }, { signal: this.signal(task, signal) })
+  }
+
+  // Only enter the shared desktop queue after consent. A queued request cannot reopen a prompt.
+  private dispatch<T>(
+    task: ControlTask,
+    target: AppInfo | string,
+    signal: AbortSignal,
+    send: (signal: AbortSignal) => Promise<T>
+  ) {
+    return this.desktop.runExclusive(async () => {
+      signal.throwIfAborted()
+      this.assertAvailable(task)
+      const app = typeof target === 'string' ? this.getApp(task, target).app : target
+      this.assertAppAvailable(task, app)
+      if (task.inputGapError) throw task.inputGapError
+      const { authorization, ownerId } = task.context
+      if (authorization?.current().bypass) return send(signal)
+      const { identity } = app
+      if (!identity || !this.approvals.hasGrant(ownerId, identity))
+        throw new ComputerUseError(
+          'PERMISSION_REQUIRED',
+          'Application permission changed while waiting for desktop input.'
+        )
+      // The native worker may still be waiting for a quiet desktop after submission.
+      const revoked = new AbortController()
+      const unsubscribe = application.get('PreferenceService').subscribeChange('app.computer_use.approved_apps', () => {
+        if (!this.approvals.hasGrant(ownerId, identity)) revoked.abort()
+      })
+      try {
+        return await send(AbortSignal.any([signal, revoked.signal]))
+      } finally {
+        unsubscribe()
+      }
+    })
+  }
+
+  isReadOnly(context: ComputerUseTask): boolean {
+    return Boolean(this.getTask(context).inputGapError)
+  }
+
+  windowClient(context: ComputerUseTask, appSessionId: string): WindowClient | undefined {
+    const task = this.getTask(context)
+    const client = task.windows
+    if (!client) return
+    const search = task.windowSearch
+    const validate = async (id: string, signal?: AbortSignal) => {
+      if (id !== appSessionId) throw new ComputerUseControlError('UNKNOWN_APP_SESSION')
+      await this.validateAppSession(context, id, signal)
+      return this.signal(task, signal)
+    }
+    return {
+      getWindowInventory: async (input, options) =>
+        client.getWindowInventory(input, { ...options, signal: await validate(input.appSessionId, options?.signal) }),
+      getWindowActivity: async (input, options) =>
+        client.getWindowActivity(input, { ...options, signal: await validate(input.appSessionId, options?.signal) }),
+      query: search
+        ? async (input, options) =>
+            search(input, { ...options, signal: await validate(input.appSessionId, options?.signal) })
+        : undefined,
+      queryControls: async (input, options) =>
+        client.queryControls(input, { ...options, signal: await validate(input.appSessionId, options?.signal) }),
+      getAppState: async (input, options) =>
+        client.getAppState(
+          { ...input, activation: 'never' },
+          { ...options, signal: await validate(input.appSessionId, options?.signal) }
+        ),
+      act: async (input, options) => {
+        const call = await validate(input.appSessionId, options?.signal)
+        return this.dispatch(task, appSessionId, call, (signal) =>
+          client.act({ ...input, allowGlobalInput: this.allowsGlobalInput() }, { ...options, signal })
+        )
+      }
+    }
   }
 
   async act(context: ComputerUseTask, action: Action, signal?: AbortSignal) {
     const task = this.getTask(context)
     const control = this.getApp(task, action.appSessionId)
+    await this.approveApp(task, control.app, signal)
     const client = await this.getClient(task)
-    this.assertAvailable(task, control.app.id)
-    return client.act({ ...action, allowGlobalInput: false }, { signal: this.signal(task, signal) })
+    return this.dispatch(task, action.appSessionId, this.signal(task, signal), (current) =>
+      client.act({ ...action, allowGlobalInput: this.allowsGlobalInput() }, { signal: current })
+    )
   }
 
   async perform(context: ComputerUseTask, action: Action, signal?: AbortSignal) {
     const task = this.getTask(context)
     const control = this.getApp(task, action.appSessionId)
+    await this.approveApp(task, control.app, signal)
     const client = await this.getClient(task)
-    this.assertAvailable(task, control.app.id)
-    const executor = client as ComputerUseClient & {
-      perform?: (
-        action: Action,
-        options: { signal: AbortSignal }
-      ) => Promise<{ status: 'completed'; appSessionId: string }>
-    }
-    const options = { signal: this.signal(task, signal) }
-    if (executor.perform) {
-      await executor.perform({ ...action, allowGlobalInput: false }, options)
-      return { targetRetained: true as const }
-    }
-    const result = await client.act({ ...action, allowGlobalInput: false }, options)
-    return {
-      targetRetained: false as const,
-      snapshot: result.observation.status === 'available' ? result.observation.snapshot : undefined
-    }
+    return this.dispatch(task, action.appSessionId, this.signal(task, signal), (current) => {
+      const options = { signal: current, ...(task.windows && { includeDelivery: true }) }
+      const input = { ...action, allowGlobalInput: this.allowsGlobalInput() }
+      return client.perform(input, options)
+    })
   }
 
   getControls(): ComputerUseControl[] {
@@ -276,7 +392,14 @@ export class ComputerUseService extends BaseService {
     for (const [ownerId, owner] of this.owners) {
       const apps = new Map<string, ComputerUseControl>()
       for (const app of owner.blockedApps.values())
-        apps.set(app.id, { ownerId, label: owner.label, appId: app.id, appName: app.name, status: 'stopped' })
+        apps.set(app.id, {
+          ownerId,
+          label: owner.label,
+          appId: app.id,
+          appName: app.name,
+          appIdentity: app.identity,
+          status: 'stopped'
+        })
       for (const task of this.tasks.values()) {
         if (task.context.ownerId !== ownerId) continue
         for (const control of task.apps.values())
@@ -285,6 +408,7 @@ export class ComputerUseService extends BaseService {
             label: owner.label,
             appId: control.app.id,
             appName: control.app.name,
+            appIdentity: control.app.identity,
             status: control.status
           })
       }
@@ -306,12 +430,16 @@ export class ComputerUseService extends BaseService {
   }
 
   async stopApp(ownerId: string, appId: string): Promise<void> {
+    this.approvals.cancel(ownerId, appId)
     const owner = this.owners.get(ownerId)
     if (!owner) return
     const task = this.appOwners.get(appId)
     const control = task?.context.ownerId === ownerId ? task.apps.get(appId) : undefined
     owner.blockedApps.set(appId, control?.app ?? { id: appId, name: appId })
-    if (!task || !control) return
+    if (!task || !control) {
+      this.changed.fire()
+      return
+    }
     if (control.stopping) return control.stopping
     control.status = 'stopping'
     this.changed.fire()
@@ -334,10 +462,23 @@ export class ComputerUseService extends BaseService {
     return control.stopping
   }
 
+  private createCoordinator() {
+    const coordinator = createDesktopCoordinator()
+    coordinator.cleanupUnconfirmed.addEventListener('abort', () => void this.finishActiveTasks(), { once: true })
+    return coordinator
+  }
+
+  private async finishActiveTasks(): Promise<void> {
+    await Promise.all([...this.tasks.values()].map((task) => this.finishTask(task.context)))
+  }
+
   async stopAll(): Promise<void> {
-    const tasks = [...this.tasks.values()]
-    for (const task of tasks) this.owners.get(task.context.ownerId)!.stopped = true
-    await Promise.all(tasks.map((task) => this.finishTask(task.context)))
+    for (const task of this.tasks.values()) {
+      const owner = this.owners.get(task.context.ownerId)!
+      for (const [appId, control] of task.apps) owner.blockedApps.set(appId, control.app)
+      owner.stopped = true
+    }
+    await this.finishActiveTasks()
     this.changed.fire()
   }
 
@@ -376,7 +517,7 @@ export class ComputerUseService extends BaseService {
   finishTask(context: ComputerUseTask): Promise<void> {
     context.closed = true
     const task = this.tasks.get(context.id)
-    if (!task) return Promise.resolve()
+    if (!task || task.cleanupUnconfirmed) return Promise.resolve()
     if (task.closing) return task.closing
     task.detach()
     task.abort.abort()
@@ -434,7 +575,16 @@ export class ComputerUseService extends BaseService {
     task.abort.signal.throwIfAborted()
   }
 
+  private allowsGlobalInput(): boolean {
+    return application.get('PreferenceService').get('app.computer_use.agent_control.global_input')
+  }
+
   private assertCleanupConfirmed(ownerId: string): void {
+    if (this.coordinator.cleanupUnconfirmed.aborted) {
+      // Other runtimes must drain and every failed cleanup must be acknowledged before accepting new work.
+      if (this.tasks.size) throw new ComputerUseControlError('CLEANUP_UNCONFIRMED')
+      this.coordinator = this.createCoordinator()
+    }
     if ([...this.tasks.values()].some((task) => task.context.ownerId === ownerId && task.cleanupUnconfirmed))
       throw new ComputerUseControlError('CLEANUP_UNCONFIRMED')
   }
@@ -444,17 +594,63 @@ export class ComputerUseService extends BaseService {
   }
 
   private getClient(task: ControlTask): Promise<ComputerUseClient> {
-    task.client ??= ComputerUse.start(
-      { runtimePath: application.getPath('feature.computer_use.runtime') },
-      { signal: this.signal(task) }
-    ).then((client) => {
-      client.onClosed(({ cleanup }) => {
-        task.context.closed = true
-        task.abort.abort()
-        this.releaseTask(task, cleanup === 'complete')
+    if (task.client) return task.client
+    const wayland =
+      process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland')
+    const preferences = application.get('PreferenceService')
+    const pointerActivity =
+      process.platform === 'darwin' && preferences.get('app.computer_use.agent_control.pointer_activity')
+    const lockedUse = process.platform === 'darwin' && preferences.get('app.computer_use.agent_control.locked_use')
+    const start = {
+      runtimePath: application.getPath('feature.computer_use.runtime'),
+      ...(!wayland && {
+        taskOptions: {
+          inputGap: { quietMs: 500, maxWaitMs: 2000 },
+          ...(pointerActivity && { pointerActivity: true as const }),
+          ...(lockedUse && { lockedUse: true })
+        }
       })
-      return client
+    }
+    const options = { signal: this.signal(task) }
+    const starting = ComputerUse.start(start, options).catch((error: unknown) => {
+      // X11 may lack MIT-SCREEN-SAVER. Keep this task read-only when idle detection cannot start.
+      if (
+        process.platform !== 'linux' ||
+        !start.taskOptions ||
+        !(error instanceof ComputerUseError) ||
+        !['INPUT_ACTIVITY_UNKNOWN', 'UNSUPPORTED_CAPABILITY'].includes(error.code) ||
+        error.effect !== 'none' ||
+        error.cleanup === 'unconfirmed'
+      )
+        throw error
+      this.assertAvailable(task)
+      task.inputGapError = error
+      return ComputerUse.start({ runtimePath: start.runtimePath }, options)
     })
+    task.client = starting
+      .then(async (client) => {
+        client.onClosed(({ cleanup }) => this.releaseTask(task, cleanup === 'complete'))
+        try {
+          const { capabilities } = await client.getCapabilities(options)
+          const available = new Set<string>(
+            capabilities.filter((c) => c.availability.status === 'available').map((c) => c.name)
+          )
+          if (available.has('getWindowInventory') && available.has('windowSelection')) {
+            const coordinated = await this.coordinator.attach(client, options)
+            task.windows = coordinated
+            if (available.has('query')) task.windowSearch = coordinated.query.bind(coordinated)
+            return coordinated
+          }
+        } catch (error) {
+          await client.close()
+          throw error
+        }
+        return client
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ComputerUseError && error.cleanup === 'unconfirmed') this.releaseTask(task, false)
+        throw error
+      })
     return task.client
   }
 
@@ -464,7 +660,11 @@ export class ComputerUseService extends BaseService {
   }
 
   private releaseTask(task: ControlTask, confirmed: boolean): void {
+    // A later finish or a late close notification cannot clear a failure or resurrect an acknowledged task.
+    if (this.tasks.get(task.context.id) !== task || task.cleanupUnconfirmed) return
+    task.context.closed = true
     task.detach()
+    task.abort.abort()
     if (confirmed) {
       for (const appId of task.apps.keys()) this.releaseApp(task, appId)
       this.tasks.delete(task.context.id)
@@ -484,16 +684,36 @@ export class ComputerUseService extends BaseService {
     this.changed.fire()
   }
 
-  getPermissionStatus(): Promise<PermissionStatus> {
-    return this.withPermissionSession((client) => client.getPermissionStatus({ signal: this.shutdown.signal }))
+  getAppIcon(identity: string) {
+    return this.withStandaloneClient(async (client) => {
+      const result: unknown = await client.getAppIcon({ identity }, { signal: this.shutdown.signal })
+      return computerUseAppIconSchema.parse(result)
+    })
   }
 
-  requestPermissions(ids: [string, ...string[]]): Promise<PermissionStatus> {
-    return this.withPermissionSession((client) => client.requestPermissions({ ids }, { signal: this.shutdown.signal }))
+  getPermissionStatus() {
+    return this.withStandaloneClient(async (client) =>
+      this.permissionFeatures(client, await client.getPermissionStatus({ signal: this.shutdown.signal }))
+    )
+  }
+
+  requestPermissions(ids: [string, ...string[]]) {
+    return this.withStandaloneClient(async (client) =>
+      this.permissionFeatures(client, await client.requestPermissions({ ids }, { signal: this.shutdown.signal }))
+    )
+  }
+
+  private async permissionFeatures(client: ComputerUseClient, status: PermissionStatus) {
+    if (process.platform !== 'darwin') return status
+    const { capabilities } = await client.getCapabilities({ signal: this.shutdown.signal })
+    const available = (name: string) =>
+      capabilities.some((c) => c.name === name && c.availability.status === 'available')
+    return { ...status, features: { pointerActivity: available('pointerActivity'), lockedUse: available('lockedUse') } }
   }
 
   protected async onStop(): Promise<void> {
     this.shutdown.abort()
+    this.approvals.clear()
     await Promise.all([this.permissionMutex.waitForUnlock(), this.stopAll()])
   }
 
@@ -501,9 +721,7 @@ export class ComputerUseService extends BaseService {
     this.changed.dispose()
   }
 
-  private withPermissionSession(
-    run: (client: ComputerUseClient) => Promise<PermissionStatus>
-  ): Promise<PermissionStatus> {
+  private withStandaloneClient<T>(run: (client: ComputerUseClient) => Promise<T>): Promise<T> {
     return this.permissionMutex.runExclusive(async () => {
       this.shutdown.signal.throwIfAborted()
       // Requests retain the helper until onboarding closes; later queries use fresh permission preflight.

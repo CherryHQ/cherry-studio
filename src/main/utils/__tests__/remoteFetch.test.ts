@@ -84,6 +84,20 @@ describe('fetchRemoteText', () => {
     expect(result).toEqual({ body, headers: { 'content-disposition': 'attachment; filename="test.bin"' } })
   })
 
+  it.each([
+    ['text/html; Charset="GBK"', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), '中文'],
+    ['text/html', Buffer.from('<meta charset="windows-1252">caf\xe9', 'latin1'), '<meta charset="windows-1252">café'],
+    ['text/html; charset=utf-8', Buffer.from('<meta charset="gbk">中文'), '<meta charset="gbk">中文'],
+    ['text/plain; charset=iso-8859-1', Buffer.from('caf\xe9', 'latin1'), 'café'],
+    ['text/plain; charset=gbk', Buffer.from('\ufeff中文'), '中文'],
+    ['text/plain; charset=unknown', Buffer.from('中文'), '中文'],
+    ['text/plain', Buffer.from('<meta charset="gbk">中文'), '<meta charset="gbk">中文'],
+    ['application/json; charset=gbk', Buffer.from('{"title":"中文"}'), '{"title":"中文"}']
+  ] as const)('decodes remote text for %s', async (contentType, body, expected) => {
+    mockHttpsResponse({ body, headers: { 'content-type': contentType } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(expected)
+  })
+
   it('enforces the binary size limit without trusting Content-Length', async () => {
     mockHttpsResponse({ body: Buffer.alloc(6) })
     await expect(fetchRemoteBytes('https://example.com/file', { maxBytes: 5 })).rejects.toThrow(/too large/)
@@ -103,7 +117,7 @@ describe('fetchRemoteText', () => {
 
     const result = fetchRemoteFile('https://example.com/file', destination, { maxBytes })
     if (maxBytes < body.length) {
-      await expect(result).rejects.toThrow(/too large/)
+      await expect(result).rejects.toThrow('Remote response too large: received 5 bytes, exceeding the 4-byte limit')
       expect((await readFile(destination)).length).toBeLessThanOrEqual(maxBytes)
     } else {
       await result
@@ -474,7 +488,7 @@ describe('fetchRemoteText', () => {
     })
 
     await expect(fetchRemoteText('https://example.com/stream', { maxBytes: 8 })).rejects.toThrow(
-      /Remote response too large/
+      'Remote response too large: received 10 bytes, exceeding the 8-byte limit'
     )
 
     expect(response.destroy).toHaveBeenCalledOnce()

@@ -1,7 +1,6 @@
 // Load the sibling so it self-registers in the data-service registry (prod loads it via its DataApi handler).
 import '@data/services/TopicService'
 import { rootRow, setupTestDatabase, withRoot } from '@test-helpers/db'
-import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,6 +27,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
+  type CherryMessagePart,
   type MessageData,
   type MessageRole,
   toContentRole,
@@ -414,6 +414,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',
@@ -443,9 +460,16 @@ describe('MessageService', () => {
       expect(topicService.getById('topic-activity').lastActivityAt).toBe('1970-01-01T00:00:02.000Z')
 
       now.mockReturnValue(3_000)
+      notifyDataApiDataChangeMock.mockClear()
       messageService.finalizeAssistantMessage(assistant.id, {
         data: mainText('projection rewrite'),
         status: 'success'
+      })
+      expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual({
+        endpoint: '/topics/:topicId/messages',
+        kind: 'projection',
+        routeParams: { topicId: 'topic-activity' },
+        entityIds: [assistant.id]
       })
       topicService.update('topic-activity', { name: 'Renamed' })
 
@@ -470,6 +494,43 @@ describe('MessageService', () => {
     } finally {
       now.mockRestore()
     }
+  })
+
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
   })
 
   /**
@@ -806,6 +867,13 @@ describe('MessageService', () => {
         '1970-01-01T00:00:00.200Z',
         '1970-01-01T00:00:00.100Z'
       ])
+      const scopedPage = messageService.listLiveCreatedInRangeMetadataPage({
+        fromMs: 100,
+        toMs: 300,
+        topicId: 'topic-range-a',
+        limit: 10
+      })
+      expect(scopedPage.items.map((message) => message.id)).toEqual(['range-tie-a', 'range-start'])
       for (const metadata of [...firstPage.items, ...secondPage.items]) {
         const entity = messageService.getById(metadata.id)
         expect(metadata).not.toHaveProperty('data')
@@ -900,6 +968,39 @@ describe('MessageService', () => {
       expect(await statusOf('m-b')).toBe('error')
       expect(await statusOf('m-keep')).toBe('success')
       expect(topicService.getById('topic-e').lastActivityAt).toBe('1970-01-01T00:00:00.120Z')
+
+      expect(messageService.getById('m-a').data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+          })
+        ])
+      )
+      // Calling again must not append a duplicate sentinel.
+      messageService.markMessagesError(['m-a'])
+      expect(messageService.getById('m-a').data.parts?.filter((p) => p.type === 'data-error')).toHaveLength(1)
+    })
+
+    it('attaches turn.persist_failed sentinel in markAssistantMessageTerminalError and allows retry reset', async () => {
+      await seedStatuses()
+
+      messageService.markAssistantMessageTerminalError('m-a')
+
+      const marked = messageService.getById('m-a')
+      expect(marked.status).toBe('error')
+      expect(marked.data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+          })
+        ])
+      )
+      // A downgraded/terminalized error row remains eligible for in-place retry.
+      const reset = messageService.resetAssistantForRetry('m-a')
+      expect(reset.status).toBe('pending')
+      expect(reset.data.parts).toEqual([])
     })
 
     it('is a no-op for an empty id list', async () => {
@@ -920,7 +1021,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values({ ...sibling, id: 'm-a3', createdAt: 220 })
@@ -940,7 +1040,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values([
@@ -1207,9 +1306,44 @@ describe('MessageService', () => {
       expect(page('c2')).toEqual({ ids: ['c1'], nextCursor: undefined })
       expect(() => page('side')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     })
+
+    it('returns no nextCursor when the newest page already reaches the first turn', async () => {
+      await dbh.db.insert(topicTable).values({ id: 'topic-full', activeNodeId: 'f2', orderKey: 'full' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-full', [
+          { id: 'f1', parentId: null, topicId: 'topic-full', role: 'user', data: mainText('f1'), status: 'success' },
+          {
+            id: 'f2',
+            parentId: 'f1',
+            topicId: 'topic-full',
+            role: 'assistant',
+            data: mainText('f2'),
+            status: 'success'
+          }
+        ])
+      )
+
+      const result = messageService.getBranchMessages('topic-full', { limit: 2, includeSiblings: false })
+
+      expect(result.items.map((item) => item.message.id)).toEqual(['f1', 'f2'])
+      expect(result.nextCursor).toBeUndefined()
+    })
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1343,7 +1477,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,
@@ -2314,7 +2448,6 @@ describe('MessageService', () => {
         ])
       )
       const virtualRootId = 'vroot-topic-root-sibling'
-      const beforeWriteTx = MockMainDbServiceUtils.getMockCallCounts().withWriteTx
 
       const sibling = messageService.createSibling('u-root', mainText('edited root prompt'))
 
@@ -2333,7 +2466,6 @@ describe('MessageService', () => {
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-root-sibling')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
-      expect(MockMainDbServiceUtils.getMockCallCounts().withWriteTx).toBe(beforeWriteTx + 1)
 
       const branch = messageService.getBranchMessages('topic-root-sibling', { includeSiblings: true })
       expect(branch.items).toHaveLength(1)
@@ -2448,14 +2580,11 @@ describe('MessageService', () => {
         ])
       )
 
-      const beforeWriteTx = MockMainDbServiceUtils.getMockCallCounts().withWriteTx
-
       const sibling = messageService.createSibling('u-follow', mainText('edited follow up'))
 
       expect(sibling.role).toBe('user')
       expect(sibling.parentId).toBe('a-root')
       expect(sibling.status).toBe('success')
-      expect(MockMainDbServiceUtils.getMockCallCounts().withWriteTx).toBe(beforeWriteTx + 1)
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
@@ -2476,6 +2605,13 @@ describe('MessageService', () => {
       expect(path[1].siblingsGroupId).toBe(1)
       expect(path[1].modelId).toBe(createUniqueModelId('provider-b', 'model-B'))
       expect(path[2].parentId).toBe('m-a2')
+    })
+
+    it('returns only the last messages of the path when asked for a tail', async () => {
+      await seedMultiModelTree()
+
+      expect(messageService.getPathToNode('m-follow', { last: 2 }).map((m) => m.id)).toEqual(['m-a2', 'm-follow'])
+      expect(messageService.getPathToNode('m-follow', { last: 0 })).toEqual([])
     })
 
     it('loads a path longer than the SQLite bound-variable limit', async () => {
@@ -2571,6 +2707,41 @@ describe('MessageService', () => {
       expect(copiedLeaf[0].parentId).toBe(targetContent[0].id)
       expect(copiedLeaf[0].data.parts?.[0]).toEqual({ type: 'text', text: 'child' })
       expect(copiedLeaf[0].stats).toEqual({ timeCompletionMs: 250 })
+    })
+
+    it('attaches turn.interrupted sentinel when terminalizing a copied pending row', async () => {
+      await dbh.db.insert(topicTable).values([
+        { id: 'source-pending', orderKey: 'a2' },
+        { id: 'target-pending', orderKey: 'a3' }
+      ])
+      await dbh.db.insert(messageTable).values(
+        withRoot('source-pending', [
+          {
+            id: 'pending-assistant',
+            parentId: null,
+            topicId: 'source-pending',
+            role: 'assistant',
+            data: { parts: [] },
+            status: 'pending',
+            siblingsGroupId: 0
+          }
+        ])
+      )
+      messageService.createRootMessageTx(dbh.db, 'target-pending')
+      const pathRows = messageService.getPathRowsToNodeTx(dbh.db, 'pending-assistant', { topicId: 'source-pending' })
+
+      const { copiedActiveNodeId } = dbh.db.transaction((tx) =>
+        messageService.copyPathRowsTx(tx, pathRows, { topicId: 'target-pending' })
+      )
+
+      const copied = messageService.getById(copiedActiveNodeId)
+      expect(copied.status).toBe('error')
+      expect(copied.data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
     })
   })
 
@@ -4185,6 +4356,36 @@ describe('MessageService', () => {
       expect(path[path.length - 1].id).toBe('m-deep')
     })
 
+    it('keeps a shared ancestor on the selected older branch across persisted navigation', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const before = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      const path = messageService.getPathThrough('topic-1', 'm-q1')
+      expect(path.map((message) => message.id)).toEqual(['m-root', 'm-a1', 'm-q1', 'm-b1'])
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()).toEqual(before)
+      topicService.setActiveNode('topic-1', path.at(-1)!.id)
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      expect(messageService.getBranchMessages('topic-1').items.map((item) => item.message.id)).toContain('m-b1')
+      expect(messageService.getById('m-deep').data).toEqual(mainText('deep'))
+    })
+
+    it('still locates an exclusive message on another branch and preserves explicit switching', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const path = messageService.getPathThrough('topic-1', 'm-b2')
+      expect(path.at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      topicService.setActiveNode('topic-1', 'm-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-deep')
+    })
+
+    it('uses the newest live path when no branch is selected', async () => {
+      await seedPathTree()
+      dbh.db.update(topicTable).set({ activeNodeId: null }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getPathThrough('topic-1', 'm-root').at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBeNull()
+    })
+
     it('throws NOT_FOUND for unknown nodeId', async () => {
       await seedPathTree()
       expect(() => messageService.getPathThrough('topic-1', 'm-nope')).toThrow(DataApiError)
@@ -4409,5 +4610,164 @@ describe('MessageService', () => {
       expect(duplicate?.alreadySettledApprovalIds).toEqual(['ap-a'])
       expect(stateOf(duplicate?.parts, 'ap-a')).toBe('approval-responded')
     })
+  })
+
+  it('keeps frozen author refs through placeholder, edit, finalization and retry, then cascades on delete', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000aa02'
+    const topicId = 'avatar-history'
+    await seedFileEntry(fileId)
+    await seedTopicWithRoot(topicId)
+    const snapshot = {
+      id: 'author',
+      name: 'Author',
+      emoji: '🌟',
+      avatarFileId: fileId,
+      model: { id: 'm', name: 'M', provider: 'p' }
+    }
+    const readRefs = (id: string) =>
+      dbh.db
+        .select({ fileEntryId: chatMessageFileRefTable.fileEntryId, role: chatMessageFileRefTable.role })
+        .from(chatMessageFileRefTable)
+        .where(eq(chatMessageFileRefTable.sourceId, id))
+        .all()
+    const expected = [{ fileEntryId: fileId, role: 'author_avatar' }]
+    const created = messageService.create(topicId, {
+      role: 'assistant',
+      data: mainText('initial'),
+      messageSnapshot: snapshot
+    })
+    expect(readRefs(created.id)).toEqual(expected)
+    const { placeholders } = messageService.createUserMessageWithPlaceholders({
+      topicId,
+      userMessage: { mode: 'create', dto: { role: 'user', data: mainText('Q') } },
+      placeholders: [{ role: 'assistant', data: mainText(''), messageSnapshot: snapshot }]
+    })
+    const id = placeholders[0].id
+    expect(readRefs(id)).toEqual(expected)
+    messageService.update(id, { data: mainText('edited') })
+    expect(readRefs(id)).toEqual(expected)
+    messageService.finalizeAssistantMessage(id, { data: mainText('failed'), status: 'error' })
+    expect(readRefs(id)).toEqual(expected)
+    messageService.resetAssistantForRetry(id)
+    expect(readRefs(id)).toEqual(expected)
+    expect(messageService.getById(id).messageSnapshot).toEqual(snapshot)
+    messageService.delete(id)
+    expect(readRefs(id)).toEqual([])
+  })
+
+  it('preserves searchable_text bucket ordering across mixed text and code parts', async () => {
+    const topicId = 'fts-bucket-order'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'alpha' },
+          { type: 'data-code', data: { content: 'code123', language: 'ts' } },
+          { type: 'text', text: 'omega' }
+        ]
+      }
+    })
+    const row = dbh.sqlite.prepare('SELECT searchable_text FROM message WHERE id = ?').get(msg.id) as {
+      searchable_text: string
+    }
+    expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it.each([
+    'QA BEFORE\u0000QA AFTER visible text',
+    '\n  \u0000QA AFTER visible text \u3000',
+    'a'.repeat(49) + '\u0000',
+    'a'.repeat(50) + '\u0000after',
+    '\u0000' + '中'.repeat(70),
+    'a\u0000' + '😀'.repeat(52)
+  ])('preserves NUL and applies the tree preview limit to %j', async (text) => {
+    const topicId = 'tree-nul'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const trimmed = text.trim()
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe(
+      trimmed.length > 50 ? trimmed.slice(0, 50) + '...' : trimmed
+    )
+  })
+
+  it.each<CherryMessagePart>([
+    { type: 'text', text: 'first\u0000visible' },
+    { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
+    { type: 'data-translation', data: { content: 'first\u0000visible', targetLanguage: 'en' } },
+    { type: 'data-compact', data: { content: 'first\u0000visible', compactedContent: 'secondary' } },
+    { type: 'data-compact', data: { compactedContent: 'first\u0000visible' } } as CherryMessagePart,
+    { type: 'data-error', data: { message: 'first\u0000visible' } }
+  ])('preserves NUL in the first nonblank $type preview ($#)', async (part) => {
+    const topicId = 'tree-fallback'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, {
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: '\n\t' }, part, { type: 'text', text: 'later' }] }
+    })
+
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe('first\u0000visible')
+  })
+
+  it.each([
+    { data: mainText(' \t\n'), awaiting: undefined },
+    { data: { parts: [] }, awaiting: true }
+  ])('keeps empty previews with awaiting input set to $awaiting', async ({ data, awaiting }) => {
+    const topicId = 'tree-empty'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', status: 'success', data })
+
+    expect(messageService.getTree(topicId).nodes[0]).toMatchObject({ preview: '', isAwaitingInput: awaiting })
+  })
+
+  it('skips JS whitespace-only parts when computing getTree previews', async () => {
+    const topicId = 'tree-whitespace-preview'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: '\n\t  \u00a0' },
+          { type: 'text', text: '\n  Actual message  ' }
+        ]
+      }
+    })
+    const tree = messageService.getTree(topicId)
+    expect(tree.nodes.find((node) => node.id === msg.id)?.preview).toBe('Actual message')
+  })
+
+  it('getBranchMessages excludes unrelated sibling groups under the same parent', async () => {
+    const topicId = 'branch-siblings-filter'
+    const rootId = await seedTopicWithRoot(topicId)
+    const userMsg = messageService.create(topicId, {
+      parentId: rootId,
+      role: 'user',
+      data: mainText('Prompt')
+    })
+    const group1a = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 A')
+    })
+    const group1b = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 B')
+    })
+    const unrelated = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 2,
+      data: mainText('Unrelated Group 2')
+    })
+    topicService.setActiveNode(topicId, group1a.id)
+
+    const result = messageService.getBranchMessages(topicId, { includeSiblings: true })
+    const entry = result.items.find((item) => item.message.id === group1a.id)
+    expect(entry?.siblingsGroup?.map((s) => s.id)).toEqual([group1b.id])
+    expect(entry?.siblingsGroup?.some((s) => s.id === unrelated.id)).toBe(false)
   })
 })

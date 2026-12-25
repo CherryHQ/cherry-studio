@@ -26,6 +26,45 @@ async function collect(stream: ReadableStream<LanguageModelV3StreamPart>) {
 }
 
 describe('patched @ai-sdk/open-responses', () => {
+  it('publishes tool argument fragments before the upstream function item is done', async () => {
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = writable.getWriter()
+    const encoder = new TextEncoder()
+    const send = (event: unknown) => writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+    const model = createOpenResponses({
+      url: 'https://example.com/v1/responses',
+      name: 'openai',
+      apiKey: 'sk-test',
+      fetch: async () => new Response(readable, { headers: { 'content-type': 'text/event-stream' } })
+    })('test')
+    const { stream } = await model.doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'Write' }] }] })
+    const reader = stream.getReader()
+    const item = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'Write', arguments: '' }
+    try {
+      await reader.read()
+      const start = send({ type: 'response.output_item.added', output_index: 0, item })
+      expect((await reader.read()).value).toEqual({ type: 'tool-input-start', id: 'call_1', toolName: 'Write' })
+      await start
+      const partial = send({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"text":"' })
+      expect((await reader.read()).value).toEqual({ type: 'tool-input-delta', id: 'call_1', delta: '{"text":"' })
+      await partial
+      const close = send({
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { ...item, arguments: '{"text":"done"}' }
+      })
+      expect((await reader.read()).value).toEqual({ type: 'tool-input-end', id: 'call_1' })
+      expect((await reader.read()).value).toMatchObject({
+        type: 'tool-call',
+        toolCallId: 'call_1',
+        input: '{"text":"done"}'
+      })
+      await close
+    } finally {
+      await reader.cancel()
+    }
+  })
+
   it('drops gateway keep-alive deltas before they become text parts', async () => {
     const chunks = await collect(
       (

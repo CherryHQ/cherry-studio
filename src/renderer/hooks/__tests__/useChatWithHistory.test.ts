@@ -2,12 +2,35 @@ import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import type { CherryUIMessage } from '@shared/data/types/message'
-
 import { useChatWithHistory } from '../useChatWithHistory'
+import { useStreamCommands } from '../useStreamCommands'
 
-const EMPTY: CherryUIMessage[] = []
 afterEach(() => vi.restoreAllMocks())
+
+it('does not attach to a projection for command-only consumers', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useStreamCommands('command-only'))
+  await act(async () => {
+    await hook.result.current.stop()
+  })
+  expect(ipc.attachments).toHaveLength(0)
+  hook.unmount()
+})
+
+it('updates the visible reply without replacing the current topic commands', async () => {
+  const ipc = projectionIpc()
+  const hook = renderHook(() => useChatWithHistory('visible', async () => {}))
+  const { sendMessage, regenerate, stop } = hook.result.current
+  const messages = [{ id: 'reply', role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Hello' }] }]
+  await act(async () => {
+    ipc.attachments[0].resolve({ kind: 'topic', topicId: 'visible', revision: 1, executions: [], messages })
+  })
+  expect(hook.result.current.projection?.messages).toEqual(messages)
+  expect(hook.result.current.sendMessage).toBe(sendMessage)
+  expect(hook.result.current.regenerate).toBe(regenerate)
+  expect(hook.result.current.stop).toBe(stop)
+  hook.unmount()
+})
 
 // Dropping body selections would silently call a different model or lose the branch anchor.
 it('sends explicit user input and request controls without opening a chunk stream', async () => {
@@ -21,7 +44,7 @@ it('sends explicit user input and request controls without opening a chunk strea
     }
     return fallback(route, input)
   })
-  const hook = renderHook(() => useChatWithHistory('commands', EMPTY, async () => EMPTY))
+  const hook = renderHook(() => useChatWithHistory('commands', async () => {}))
   await act(async () => {
     await hook.result.current.sendMessage(
       { text: 'question' },
@@ -47,7 +70,6 @@ it('sends explicit user input and request controls without opening a chunk strea
       reasoningEffort: undefined
     }
   ])
-  expect(hook.result.current.messages[0]).toMatchObject({ role: 'user', parts: [{ type: 'text', text: 'question' }] })
   expect(ipc.request.mock.calls.map(([route]) => route)).not.toContain('ai.stream.attach')
   hook.unmount()
 })
@@ -71,7 +93,8 @@ it('fences old dispatch errors and waits for the Main stop barrier', async () =>
     }
     return fallback(route, input)
   })
-  const hook = renderHook(({ topic }) => useChatWithHistory(topic, EMPTY, async () => EMPTY), {
+  const onError = vi.fn()
+  const hook = renderHook(({ topic }) => useStreamCommands(topic, onError), {
     initialProps: { topic: 'old-command' }
   })
   let sent!: Promise<void>
@@ -83,8 +106,7 @@ it('fences old dispatch errors and waits for the Main stop barrier', async () =>
     reject(new Error('old failure'))
     await sent
   })
-  expect(hook.result.current.error).toBeUndefined()
-  expect(hook.result.current.messages).toEqual([])
+  expect(onError).not.toHaveBeenCalled()
   let settled = false
   let stopping!: Promise<void>
   act(() => {

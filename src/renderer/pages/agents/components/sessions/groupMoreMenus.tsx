@@ -1,20 +1,18 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList, type ResourceListGroup } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
-import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
-import {
-  executeWorkdirGroupAction,
-  resolveWorkdirGroupActions,
-  type WorkdirGroupActionContext
-} from './workdirGroupActions'
+import { type AgentGroupActionContext, agentGroupMenu } from './agentGroupActions'
+import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
 export function AgentGroupMoreMenu({
   agentId,
+  isLocalAgent,
   assistantIconType,
   deleteAgentDisabled,
   deleteSessionsOnly,
@@ -31,6 +29,7 @@ export function AgentGroupMoreMenu({
   sidebarPinned
 }: {
   agentId: string
+  isLocalAgent: boolean
   assistantIconType: AssistantIconType
   deleteAgentDisabled?: boolean
   deleteSessionsOnly?: boolean
@@ -46,9 +45,11 @@ export function AgentGroupMoreMenu({
   onToggleSidebar: (agentId: string) => void | Promise<void>
   permanentDeleteShortcut?: string
 }) {
+  const sidebarAvailable = useSidebarAvailable()
   const { t } = useTranslation()
   const actionContext: AgentGroupActionContext = {
     agentId,
+    isLocalAgent,
     assistantIconType,
     deleteAgentDisabled,
     deleteSessionsOnly,
@@ -58,20 +59,17 @@ export function AgentGroupMoreMenu({
     onPermanentDeleteAgent,
     onSetAgentIconType,
     onTogglePin,
-    onToggleSidebar,
+    onToggleSidebar: sidebarAvailable ? onToggleSidebar : undefined,
     permanentDeleteShortcut,
     pinDisabled,
     pinned,
     sidebarPinned,
     t
   }
-  const actions = resolveAgentGroupActions(actionContext)
-  const extraItems = actionsToCommandMenuExtraItems(actions, (action) => {
-    void executeAgentGroupAction(action, actionContext)
-  })
+  const binding = useActionMenu(agentGroupMenu(actionContext))
 
   return (
-    <CommandPopupMenu location="webcontents.context" extraItems={extraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}
@@ -83,6 +81,10 @@ export function AgentGroupMoreMenu({
 }
 
 export function WorkdirGroupMoreMenu({
+  canPin,
+  pinned,
+  pinDisabled,
+  onTogglePin,
   canDelete,
   canRename,
   deleteDisabled,
@@ -95,6 +97,10 @@ export function WorkdirGroupMoreMenu({
 }: {
   canDelete: boolean
   canRename: boolean
+  canPin: boolean
+  pinned: boolean
+  pinDisabled?: boolean
+  onTogglePin: (group: ResourceListGroup) => void | Promise<void>
   deleteDisabled?: boolean
   group: ResourceListGroup
   onDelete: (group: ResourceListGroup) => void | Promise<void>
@@ -105,6 +111,10 @@ export function WorkdirGroupMoreMenu({
 }) {
   const { t } = useTranslation()
   const actionContext: WorkdirGroupActionContext = {
+    canPin,
+    pinned,
+    pinDisabled,
+    onTogglePin,
     canDelete,
     canRename,
     deleteDisabled,
@@ -116,13 +126,10 @@ export function WorkdirGroupMoreMenu({
     t,
     workdirPath
   }
-  const actions = resolveWorkdirGroupActions(actionContext)
-  const extraItems = actionsToCommandMenuExtraItems(actions, (action) => {
-    void executeWorkdirGroupAction(action, actionContext)
-  })
+  const binding = useActionMenu(workdirGroupMenu(actionContext))
 
   return (
-    <CommandPopupMenu location="webcontents.context" extraItems={extraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

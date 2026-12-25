@@ -6,11 +6,32 @@
   },
   "definitions": [
     {
+      "targetKey": "feature.api_gateway.lan_http_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow API-key authenticated model requests from the local network"
+    },
+    {
+      "targetKey": "agent.input.suggestions.enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Predict a next prompt after Agent replies and let Tab fill it into the draft"
+    },
+    {
       "targetKey": "assistant.archive.related_topics",
       "type": "boolean",
       "defaultValue": false,
       "status": "classified",
       "description": "Remember whether archiving an assistant also archives its related topics"
+    },
+    {
+      "targetKey": "chat.message.scroll_to_bottom_on_send",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Scroll to the latest message after successfully sending a message"
     },
     {
       "targetKey": "chat.message.user_content.default_expanded",
@@ -22,9 +43,37 @@
     {
       "targetKey": "app.computer_use.agent_control.enabled",
       "type": "boolean",
-      "defaultValue": false,
+      "defaultValue": true,
       "status": "classified",
       "description": "Allow local agents to observe and control desktop applications through the Computer Use SDK"
+    },
+    {
+      "targetKey": "app.computer_use.approved_apps",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Stable native application identities explicitly allowed for Computer Use on this installation"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.pointer_activity",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Observe pointer clicks and scrolling in controlled macOS applications"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.locked_use",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Require the signed Locked Use components for macOS desktop control tasks"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.global_input",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow agent actions to use the shared pointer and system keyboard (required for pointer and keyboard control on Linux)"
     },
     {
       "targetKey": "agent.commit_attribution.enabled",
@@ -32,6 +81,13 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Let the Claude Code runtime append its own attribution to git commits and PR bodies (Co-Authored-By trailer, Generated-with footer). Disable to omit that attribution (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "agent.skills.external_export.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Export skills to external agents (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "app.browser.agent_control.enabled",
@@ -53,6 +109,20 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Automatically open the right-side browser panel when tools browse the web (default: true)."
+    },
+    {
+      "targetKey": "app.browser.start_page.mode",
+      "type": "PreferenceTypes.BrowserStartPageMode",
+      "defaultValue": "blank",
+      "status": "classified",
+      "description": "Start page for newly opened standalone browser tabs"
+    },
+    {
+      "targetKey": "app.browser.start_page.custom_url",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Custom HTTP(S) start page for standalone browser tabs"
     },
     {
       "targetKey": "app.fetch.allow_private_network",
@@ -202,6 +272,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.local_model.chat_settings",
+      "type": "PreferenceTypes.LocalChatModelSettings",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Local chat inference settings by installed model bundle id"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -214,6 +291,20 @@
       "defaultValue": false,
       "status": "classified",
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.expand_live_process",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "chat.web_search.default_search_keywords_provider",
@@ -237,6 +328,13 @@
       "description": "Prefer model-native web search and URL fetching over configured services when both are available"
     },
     {
+      "targetKey": "chat.gen_ui.enabled",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Offer the render_ui tool and its prompt section in Assistant topics and Agent sessions (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.compression.cutoff_limit",
       "type": "number",
       "defaultValue": 2000,
@@ -251,11 +349,25 @@
       "description": "Web search compression method (from complex migration; default cutoff caps raw source content per finding #7 — new installs only, migrated profiles keep their explicit value)"
     },
     {
+      "targetKey": "feature.code_cli.agent_order",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
+    },
+    {
       "targetKey": "feature.code_cli.configs",
       "type": "PreferenceTypes.CodeCliConfigs",
       "defaultValue": "VALUE: {}",
       "status": "classified",
       "description": "Fresh v2 key (no migration): per-tool CLI configs with per-provider modelId, config blob, and sortIndex. v1 codeTools is throwaway."
+    },
+    {
+      "targetKey": "feature.code_cli.workspace",
+      "type": "PreferenceTypes.CodeCliWorkspace",
+      "defaultValue": "VALUE: {}",
+      "status": "classified",
+      "description": "Last working directory and removable recent directories shared by all Agent terminal launchers"
     },
     {
       "targetKey": "chat.input.toolbar.pinned_tools",
@@ -327,11 +439,6 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:scheduled_tasks",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "scheduled_tasks" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:translate",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
           "type": "shortcut"
@@ -342,13 +449,27 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:knowledge",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
+          "id": "sidebar-shortcut:core.app:marketplace",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
           "type": "shortcut"
         }
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
+    },
+    {
+      "targetKey": "ui.tabs.connected",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Visually connect the active tab to the content area"
     },
     {
       "targetKey": "ui.launchpad.app_order",
@@ -405,6 +526,13 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Exponential backoff between retry attempts (v2 新增，非迁移)"
+    },
+    {
+      "targetKey": "image.retry.max_attempts",
+      "type": "number",
+      "defaultValue": 2,
+      "status": "classified",
+      "description": "Max direct image-generation retries for transient errors; 0 disables retries (v2 新增，非迁移)"
     },
     {
       "targetKey": "chat.context_settings.enabled",
@@ -859,6 +987,16 @@
       "description": "Command shortcut: chat.message.copy_last (unified command system)"
     },
     {
+      "targetKey": "shortcut.chat.message.quote_selection",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": ["CommandOrControl", "Shift", "Y"],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: chat.message.quote_selection (unified command system)"
+    },
+    {
       "targetKey": "shortcut.chat.message.edit_last_user",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
@@ -1185,6 +1323,34 @@
       "description": "Allow self-signed/unverifiable TLS certificates for WebDAV backup transport (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "data.backup.local.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.nutstore.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.s3.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "data.backup.webdav.sync_start",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Minutes after local midnight (0-1439) anchoring the automatic backup schedule; null keeps interval-only scheduling (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "feature.translate.enable_temperature",
       "type": "boolean",
       "defaultValue": false,
@@ -1220,6 +1386,27 @@
       "description": "Reasoning effort for the translate model; 'none' reproduces the hardcoded behaviour that predates this setting (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.remote_access.relay_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Enable outbound Relay connections independently of the LAN listener."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_origin",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Explicit HTTPS origin of the Relay service; contains no credentials."
+    },
+    {
+      "targetKey": "feature.remote_access.relay_mode",
+      "type": "PreferenceTypes.RemoteRelayMode",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Official or self-hosted Relay. Auto preserves an existing custom origin and otherwise uses Official."
+    },
+    {
       "targetKey": "feature.remote_access.advertised_endpoint",
       "type": "PreferenceTypes.AdvertisedRemoteEndpoint",
       "defaultValue": "VALUE: null",
@@ -1246,6 +1433,20 @@
       "defaultValue": "AltLeft+ControlLeft",
       "status": "classified",
       "description": "Physical key codes for application-local toggle dictation; empty disables the shortcut"
+    },
+    {
+      "targetKey": "feature.agent.terminal.cursor_style",
+      "type": "PreferenceTypes.TerminalCursorStyle",
+      "defaultValue": "block",
+      "status": "classified",
+      "description": "Default terminal cursor shape; applications can override it with terminal control sequences"
+    },
+    {
+      "targetKey": "feature.agent.terminal.cursor_blink",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Default terminal cursor blinking; applications can override it with terminal control sequences"
     },
     {
       "targetKey": "feature.agent.file_pane.tree_position",
@@ -1483,11 +1684,96 @@
       "description": "Command shortcut: agent.workspace.open (unified command system)"
     },
     {
+      "targetKey": "shortcut.agent.workbench.toggle_bottom",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.toggle_bottom (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.new_tab",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.new_tab (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_terminal",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_terminal (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_files",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_files (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_changes",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_changes (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_browser",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_browser (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_trace",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_trace (unified command system)"
+    },
+    {
       "targetKey": "agent.details.sections",
       "type": "PreferenceTypes.AgentDetailsSectionConfig[]",
       "defaultValue": [
         {
           "id": "workspace",
+          "visible": true
+        },
+        {
+          "id": "desktop_control",
+          "visible": true
+        },
+        {
+          "id": "mcp_servers",
+          "visible": true
+        },
+        {
+          "id": "automations",
           "visible": true
         },
         {
@@ -1521,6 +1807,99 @@
       ],
       "status": "classified",
       "description": "Ordered session details sections and their visibility"
+    },
+    {
+      "targetKey": "agent.workbench.config",
+      "type": "PreferenceTypes.AgentWorkbenchConfig",
+      "defaultValue": {
+        "order": ["files", "changes", "browser", "terminal", "trace"],
+        "pinnedIds": [],
+        "hiddenIds": [],
+        "dockPosition": "right"
+      },
+      "status": "classified",
+      "description": "Agent workbench tool order, pinned toolbar shortcuts, hidden tools, and dock placement"
+    },
+    {
+      "targetKey": "agent.workbench.hints",
+      "type": "PreferenceTypes.AgentWorkbenchHintsConfig",
+      "defaultValue": {
+        "launcherHintDismissed": false,
+        "terminalDockHintDismissed": false,
+        "hasMovedDock": false,
+        "tipsDisabled": false,
+        "seenToolIds": null
+      },
+      "status": "classified",
+      "description": "Per-user progressive discovery hint state and seen tool inventory for Agent workbench"
+    },
+    {
+      "targetKey": "chat.topics.sort",
+      "type": "PreferenceTypes.ConversationListSort",
+      "defaultValue": {
+        "by": "lastActivityAt",
+        "direction": "desc"
+      },
+      "status": "classified",
+      "description": "Independent conversation list sorting"
+    },
+    {
+      "targetKey": "agent.session.hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the main list"
+    },
+    {
+      "targetKey": "agent.session.panel_hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the single-agent list"
+    },
+    {
+      "targetKey": "agent.session.sort",
+      "type": "PreferenceTypes.ConversationListSort",
+      "defaultValue": {
+        "by": "lastActivityAt",
+        "direction": "desc"
+      },
+      "status": "classified",
+      "description": "Independent conversation list sorting"
+    },
+    {
+      "targetKey": "chat.narrow_mode.resizable",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
+    },
+    {
+      "targetKey": "chat.code.html_artifact.default_view",
+      "type": "PreferenceTypes.HtmlArtifactDefaultView",
+      "defaultValue": "preview",
+      "status": "classified",
+      "description": "Default view mode for HTML artifacts ('preview' or 'code')"
+    },
+    {
+      "targetKey": "chat.input.context_usage_format",
+      "type": "PreferenceTypes.ContextUsageDisplayFormat",
+      "defaultValue": "compact",
+      "status": "classified",
+      "description": "Display format for token counts in composer context usage indicator"
+    },
+    {
+      "targetKey": "agent.session.show",
+      "type": "PreferenceTypes.AgentSessionShowConfig",
+      "defaultValue": {
+        "agentAvatar": true,
+        "time": false,
+        "project": false,
+        "model": false,
+        "slots": {}
+      },
+      "status": "classified",
+      "description": "Visible metadata fields and plugin badge slots on Agent session sidebar rows"
     }
   ]
 }

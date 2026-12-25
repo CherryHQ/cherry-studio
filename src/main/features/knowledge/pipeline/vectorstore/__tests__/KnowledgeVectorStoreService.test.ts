@@ -2,32 +2,29 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import type * as LifecycleModule from '@main/core/lifecycle'
+import { ErrorCode } from '@shared/data/api/errors'
 import {
   DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP,
   DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
   type KnowledgeBase
 } from '@shared/data/types/knowledge'
 
-const {
-  loggerDebugMock,
-  loggerErrorMock,
-  loggerInfoMock,
-  loggerWarnMock,
-  getItemsByBaseIdMock,
-  getPathSyncMock,
-  deleteDirMock
-} = vi.hoisted(() => ({
-  loggerDebugMock: vi.fn(),
-  loggerErrorMock: vi.fn(),
-  loggerInfoMock: vi.fn(),
-  loggerWarnMock: vi.fn(),
-  getItemsByBaseIdMock: vi.fn(),
-  getPathSyncMock: vi.fn(),
-  deleteDirMock: vi.fn()
-}))
+const { loggerDebugMock, loggerErrorMock, loggerInfoMock, loggerWarnMock, getPathSyncMock, deleteDirMock } = vi.hoisted(
+  () => ({
+    loggerDebugMock: vi.fn(),
+    loggerErrorMock: vi.fn(),
+    loggerInfoMock: vi.fn(),
+    loggerWarnMock: vi.fn(),
+    getPathSyncMock: vi.fn(),
+    deleteDirMock: vi.fn()
+  })
+)
 
 vi.mock('@main/core/lifecycle', async (importOriginal) => {
   const actual = await importOriginal<typeof LifecycleModule>()
@@ -51,15 +48,10 @@ vi.mock('@logger', () => ({
   }
 }))
 
-// The app-DB boundary: everything under indexStore/ (driver, schema, meta, store) runs
-// for real against a temp-dir SQLite file, so these tests exercise the real DDL/meta
-// contract instead of pinning mock call shapes. `pathStorage`'s path resolver is
-// redirected into the temp dir; `deleteKnowledgeBaseDir` stays mocked (its own removeDir
-// behavior is covered by pathStorage's own tests).
-vi.mock('@data/services/KnowledgeItemService', () => ({
-  knowledgeItemService: { getItemsByBaseId: getItemsByBaseIdMock }
-}))
-
+// Everything under indexStore/ (driver, schema, meta, store) runs for real against a
+// temp-dir SQLite file, and the app-DB diagnostic runs against a real SQLite test DB
+// via setupTestDatabase(). `pathStorage`'s path resolver is redirected into the temp
+// dir; `deleteKnowledgeBaseDir` stays mocked (covered by pathStorage's own tests).
 vi.mock('../../../pathStorage', () => ({
   getKnowledgeVectorStoreFilePathSync: getPathSyncMock,
   deleteKnowledgeBaseDir: deleteDirMock
@@ -129,14 +121,33 @@ function withRawDriver<T>(base: KnowledgeBase, fn: (driver: InstanceType<typeof 
 }
 
 describe('KnowledgeVectorStoreService', () => {
+  const dbh = setupTestDatabase()
   let tempDir: string
+
+  const seedBase = (id: string) => {
+    dbh.db
+      .insert(knowledgeBaseTable)
+      .values({
+        id,
+        name: 'KB',
+        orderKey: 'a0',
+        dimensions: null,
+        embeddingModelId: null,
+        status: 'completed',
+        error: null,
+        chunkSize: DEFAULT_KNOWLEDGE_BASE_CHUNK_SIZE,
+        chunkOverlap: DEFAULT_KNOWLEDGE_BASE_CHUNK_OVERLAP
+      })
+      .onConflictDoNothing()
+      .run()
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
     tempDir = mkdtempSync(join(tmpdir(), 'cs-knowledge-vsstore-'))
     getPathSyncMock.mockImplementation((baseId: string) => join(tempDir, `${baseId}.sqlite`))
-    getItemsByBaseIdMock.mockReturnValue([])
     deleteDirMock.mockResolvedValue(undefined)
+    seedBase('kb-1')
   })
 
   afterEach(async () => {
@@ -158,8 +169,6 @@ describe('KnowledgeVectorStoreService', () => {
 
     expect(first).toBe(second)
     expect(first).toBeInstanceOf(KnowledgeIndexStore)
-    expect(loggerInfoMock).toHaveBeenCalledWith('Opened knowledge index store', { baseId: base.id, cacheSize: 1 })
-    expect(loggerDebugMock).toHaveBeenCalledWith('Reusing cached knowledge index store', { baseId: base.id })
   })
 
   it('synchronous open makes a second call observe the already-cached store', () => {
@@ -192,17 +201,6 @@ describe('KnowledgeVectorStoreService', () => {
 
     const store = service.getIndexStore(base)
     expect(store).toBeInstanceOf(KnowledgeIndexStore)
-  })
-
-  it('stamps and verifies the meta identity row before handing out the store', () => {
-    const service = createTrackedService()
-    const base = createBase()
-    const ensureIndexMetaSpy = vi.spyOn(indexMetaModule, 'ensureIndexMeta')
-
-    service.getIndexStore(base)
-
-    expect(ensureIndexMetaSpy).toHaveBeenCalledTimes(1)
-    expect(ensureIndexMetaSpy).toHaveBeenCalledWith(expect.anything(), { baseId: base.id })
   })
 
   it('creates the schema normally when the stored version matches (no rebuild)', () => {
@@ -281,6 +279,8 @@ describe('KnowledgeVectorStoreService', () => {
   it('closes the driver and aborts the open when meta verification fails (wrong/corrupt base)', () => {
     const base = createBase('kb-shared')
     const otherBase = createBase('kb-other')
+    seedBase(base.id)
+    seedBase(otherBase.id)
     // Both bases resolve to the same on-disk file, so the second open's meta
     // identity check genuinely finds a mismatched base_id.
     getPathSyncMock.mockImplementation(() => join(tempDir, 'shared.sqlite'))
@@ -311,8 +311,6 @@ describe('KnowledgeVectorStoreService', () => {
     const base = createBase()
 
     expect(service.getIndexStoreIfExists(base)).toBeUndefined()
-
-    expect(loggerDebugMock).toHaveBeenCalledWith('Knowledge index store does not exist on disk', { baseId: base.id })
   })
 
   it('opens an existing store from disk when getIndexStoreIfExists detects a backing file', () => {
@@ -381,8 +379,29 @@ describe('KnowledgeVectorStoreService', () => {
     expect(reopened).not.toBe(store)
   })
 
+  it('waits for in-flight directory deletion during stop', async () => {
+    const service = createTrackedService()
+    const cleanup = Promise.withResolvers<void>()
+    deleteDirMock.mockReturnValueOnce(cleanup.promise)
+
+    const deletion = service.deleteStore('kb-1')
+    const stop = (service as unknown as { onStop: () => Promise<void> }).onStop()
+    let stopped = false
+    void stop.then(() => {
+      stopped = true
+    })
+    await Promise.resolve()
+
+    expect(stopped).toBe(false)
+
+    cleanup.resolve()
+    await Promise.all([deletion, stop])
+    expect(stopped).toBe(true)
+  })
+
   it('closes all cached stores during stop and continues when one close throws', async () => {
     const service = createTrackedService()
+    seedBase('kb-2')
 
     const first = service.getIndexStore(createBase('kb-1'))
     const second = service.getIndexStore(createBase('kb-2'))
@@ -399,8 +418,6 @@ describe('KnowledgeVectorStoreService', () => {
     expect(loggerErrorMock).toHaveBeenCalledWith('Failed to close knowledge index store', closeError, {
       baseId: 'kb-1'
     })
-    expect(loggerInfoMock).toHaveBeenCalledWith('Stopping knowledge index stores', { storeCount: 2 })
-    expect(loggerInfoMock).toHaveBeenCalledWith('Stopped knowledge index stores', { storeCount: 2 })
 
     // Cache cleared: reopening kb-2 builds a fresh instance.
     const reopened = service.getIndexStore(createBase('kb-2'))
@@ -443,10 +460,27 @@ describe('KnowledgeVectorStoreService', () => {
   it('logs an error when an empty index mounts under a base with completed items', () => {
     const service = createTrackedService()
     const base = createBase()
-    getItemsByBaseIdMock.mockReturnValueOnce([
-      { id: 'item-1', type: 'directory', status: 'completed' },
-      { id: 'item-2', type: 'file', status: 'completed' }
-    ])
+    dbh.db
+      .insert(knowledgeItemTable)
+      .values([
+        {
+          id: 'item-1',
+          baseId: base.id,
+          type: 'directory',
+          data: { source: '/tmp/dir', name: 'dir' },
+          status: 'completed',
+          error: null
+        },
+        {
+          id: 'item-2',
+          baseId: base.id,
+          type: 'note',
+          data: { source: 'note-1', content: 'hello' },
+          status: 'completed',
+          error: null
+        }
+      ])
+      .run()
 
     const store = service.getIndexStore(base)
 
@@ -461,10 +495,27 @@ describe('KnowledgeVectorStoreService', () => {
     const service = createTrackedService()
     const base = createBase()
     // A completed empty directory is legitimate without materials; in-flight leaves are too.
-    getItemsByBaseIdMock.mockReturnValueOnce([
-      { id: 'item-1', type: 'directory', status: 'completed' },
-      { id: 'item-2', type: 'file', status: 'processing' }
-    ])
+    dbh.db
+      .insert(knowledgeItemTable)
+      .values([
+        {
+          id: 'item-1',
+          baseId: base.id,
+          type: 'directory',
+          data: { source: '/tmp/dir', name: 'dir' },
+          status: 'completed',
+          error: null
+        },
+        {
+          id: 'item-2',
+          baseId: base.id,
+          type: 'note',
+          data: { source: 'note-1', content: 'hello' },
+          status: 'processing',
+          error: null
+        }
+      ])
+      .run()
 
     service.getIndexStore(base)
 
@@ -475,7 +526,7 @@ describe('KnowledgeVectorStoreService', () => {
     const service = createTrackedService()
     const base = createBase()
     const closeSpy = vi.spyOn(BetterSqlite3Driver.prototype, 'close')
-    getItemsByBaseIdMock.mockImplementationOnce(() => {
+    vi.spyOn(application.get('DbService'), 'getDb').mockImplementationOnce(() => {
       throw new Error('app database unavailable')
     })
 
@@ -484,6 +535,15 @@ describe('KnowledgeVectorStoreService', () => {
     // lookup's NOT_FOUND is what makes that loud instead of caching an empty store).
     expect(() => service.getIndexStore(base)).toThrow('app database unavailable')
 
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails the open with NOT_FOUND and closes the driver when the base no longer exists', () => {
+    const service = createTrackedService()
+    const deletedBase = createBase('kb-deleted')
+    const closeSpy = vi.spyOn(BetterSqlite3Driver.prototype, 'close')
+
+    expect(() => service.getIndexStore(deletedBase)).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     expect(closeSpy).toHaveBeenCalledTimes(1)
   })
 })

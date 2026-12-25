@@ -25,7 +25,7 @@ Status: proposed
 | Durable 桌面历史 | driver 没有 `fork()`；没有发出桌面分叉检查点 | 如实展示不支持；启用前须有独立的原生存储设计 |
 | 工作区回滚 | 没有接入桌面文件检查点／回滚 | 历史操作不回滚文件，并说明其范围 |
 
-源码归属为[分叉操作](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)、[检查点持久化](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts)、[Claude 分叉](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts)、[Pi 分叉](../../../../src/main/ai/runtime/pi/piFork.ts)、[Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts)和[消息操作可用性](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts)。
+源码归属为[分叉操作](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)、[检查点持久化](../../../../src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts)、[Claude 分叉](../../../../src/main/ai/runtime/claudeCode/claudeFork.ts)、Pi 分叉、[Durable driver](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts)和[消息操作可用性](../../../../src/renderer/pages/agents/messages/agentSessionFork.ts)。
 
 ## 方案
 
@@ -101,6 +101,8 @@ Main 保持权威。复用现有 Agent 消息读模型，只提供 renderer 实�
 取消或写入失败，只删除已证明属于本操作且尚未绑定到已提交产品 context 的资源。恢复保留已提交 context，不删除路径复用后属于别人的文件。显式分叉对话不继承活跃批准卡、任务所有权或执行回执。产品消息 ID 和原生 ID 由各自所有者重映射；原生压缩不能删除保留的产品分支。
 
 ### 7. Durable 与文件回滚的启用门槛
+
+后续的 [Durable 桌面分叉决策](../../implemented/feature/2026-11-09-pi-durable-desktop-fork.md)使用共享 backend 所有者替代独立目标 backend，通过公开的同存储原生分叉实现，不新增 SDK 行为补丁；该决策替代下文 Durable 桌面 fork/edit 的排除规则，并持有实现与验证证据。
 
 本次交付保持 Durable 桌面 fork/edit 不可用，共享 behavior 的子线程分叉不变。启用桌面历史操作须另有后续方案，并为以下全部条件提供证据：
 

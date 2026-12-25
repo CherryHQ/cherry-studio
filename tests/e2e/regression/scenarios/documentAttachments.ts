@@ -102,15 +102,22 @@ export async function documentAttachments(app: RegressionApp, page: Page, testIn
     const expand = group.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
     await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
+    // Since #27155 the compact composer trigger shows only the model name; the full
+    // "model | provider" label lives in the trigger's title attribute.
     await expect(
-      page.getByRole('button', { name: 'Selected models', exact: true }),
+      chat.getByRole('button', { name: 'Selected models', exact: true }),
       'MP-31 must use the real provider'
-    ).toContainText('MP-31 real provider')
+    ).toHaveAttribute('title', /MP-31 real provider/)
     const composer = chat.locator('[data-ui~="chat.composer"]')
     const editor = composer.locator('[contenteditable="true"]').first()
     const tokens = composer.locator('[data-composer-token-kind="file"]')
     const upload = async (name: string) => {
-      await openAttachmentPicker(page, composer)
+      try {
+        await openAttachmentPicker(page, composer)
+      } catch (error) {
+        await screenshot('MP-31 attachment menu failure before cleanup')
+        throw error
+      }
       chooseNativeFile(app.record.platform, app.paths, app.fixturesPath('documents', name))
       await expect(tokens, `${name} must create exactly one composer attachment`).toHaveCount(1)
       await expect(tokens, `The composer attachment must show ${name}`).toContainText(name)

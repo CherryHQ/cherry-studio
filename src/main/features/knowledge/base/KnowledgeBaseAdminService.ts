@@ -7,6 +7,7 @@ import {
   type CreateKnowledgeBaseDto,
   type KnowledgeAddItemInput,
   KnowledgeAddItemInputSchema,
+  KnowledgeRestoreUrlItemInputSchema,
   type KnowledgeBase,
   type KnowledgeItem,
   type RestoreKnowledgeBaseDto,
@@ -74,25 +75,31 @@ export class KnowledgeBaseAdminService {
     })
 
     await this.knowledgeLockManager.runExclusive(baseId, async () => {
+      let artifactCleanup: Promise<void>
       try {
         const vectorStoreService = application.get('KnowledgeVectorStoreService')
-        await vectorStoreService.deleteStore(baseId)
+        artifactCleanup = vectorStoreService.deleteStore(baseId)
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error))
         logger.error('Failed to delete knowledge base vector artifacts', normalizedError, { baseId })
         throw error
       }
 
+      void artifactCleanup.catch((error) => {
+        const normalizedError = error instanceof Error ? error : new Error(String(error))
+        logger.error('Failed to delete knowledge base vector artifacts', normalizedError, { baseId })
+      })
+
       try {
         knowledgeBaseService.delete(baseId)
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error))
-        logger.error('Failed to delete knowledge base SQLite row after artifact cleanup', normalizedError, {
+        logger.error('Failed to delete knowledge base SQLite row after artifact cleanup started', normalizedError, {
           baseId
         })
         throw DataApiErrorFactory.invalidOperation(
           'deleteBase',
-          `Vector artifacts were deleted, but SQLite knowledge base cleanup failed: ${normalizedError.message}`
+          `Vector artifact cleanup started, but SQLite knowledge base cleanup failed: ${normalizedError.message}`
         )
       }
     })
@@ -221,7 +228,10 @@ export class KnowledgeBaseAdminService {
       }
 
       if (item.type === 'url') {
-        return KnowledgeAddItemInputSchema.parse({
+        // Restore carries previously saved records verbatim: the persisted URL
+        // schema allows any non-empty string, so the strict add-time URL rule must
+        // not reject them here (one malformed record would abort the whole base).
+        return KnowledgeRestoreUrlItemInputSchema.parse({
           type: 'url',
           data: {
             source: item.data.source,

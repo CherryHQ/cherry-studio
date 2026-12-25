@@ -12,7 +12,9 @@ interface HarnessProps {
   configuredKnowledgeBaseIds?: readonly string[]
   allKnowledgeBases: KnowledgeBase[]
   isKnowledgeBasesLoading: boolean
+  isKnowledgeBasesEnabled?: boolean
   scopeKey: string
+  draftScopeKey?: string
   initialSelection?: KnowledgeBase[]
   initialKnowledgeBaseIds?: readonly string[]
   remountsOnScopeChange?: boolean
@@ -25,7 +27,9 @@ function useScopeHarness(props: HarnessProps) {
     configuredKnowledgeBaseIds: props.configuredKnowledgeBaseIds,
     allKnowledgeBases: props.allKnowledgeBases,
     isKnowledgeBasesLoading: props.isKnowledgeBasesLoading,
+    isKnowledgeBasesEnabled: props.isKnowledgeBasesEnabled,
     scopeKey: props.scopeKey,
+    draftScopeKey: props.draftScopeKey,
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     initialKnowledgeBaseIds: props.initialKnowledgeBaseIds ?? [],
@@ -215,6 +219,74 @@ describe('useComposerKnowledgeBaseScope', () => {
       act(() => result.current.syncKnowledgeBaseIds())
 
       expect(result.current.knowledgeBaseIdsRef.current).toEqual(['kb-gone'])
+    })
+
+    it('resets and hydrates the new draft scope when draftScopeKey changes in place', () => {
+      const { result, rerender } = renderHook((props: HarnessProps) => useScopeHarness(props), {
+        initialProps: {
+          ...loaded,
+          scopeKey: 'topic-1:agent-1',
+          draftScopeKey: 'topic-1',
+          initialKnowledgeBaseIds: [one.id]
+        }
+      })
+
+      expect(result.current.selectedKnowledgeBases).toEqual([one])
+
+      rerender({
+        ...loaded,
+        scopeKey: 'topic-2:agent-1',
+        draftScopeKey: 'topic-2',
+        initialKnowledgeBaseIds: [two.id]
+      })
+
+      expect(result.current.isKnowledgeBaseDraftHydrated).toBe(true)
+      expect(result.current.selectedKnowledgeBases).toEqual([two])
+      expect(result.current.knowledgeBaseIdsRef.current).toEqual([two.id])
+    })
+
+    it('waits until knowledge bases are enabled before hydrating saved draft ids', () => {
+      const initialProps: HarnessProps = {
+        allKnowledgeBases: [],
+        isKnowledgeBasesLoading: false,
+        isKnowledgeBasesEnabled: false,
+        scopeKey: 'topic-2:agent-1',
+        draftScopeKey: 'topic-2',
+        initialKnowledgeBaseIds: [one.id]
+      }
+      const { result, rerender } = renderHook((props: HarnessProps) => useScopeHarness(props), {
+        initialProps
+      })
+
+      expect(result.current.isKnowledgeBaseDraftHydrated).toBe(false)
+      expect(result.current.selectedKnowledgeBases).toEqual([])
+
+      rerender({
+        allKnowledgeBases: [one, two],
+        isKnowledgeBasesLoading: false,
+        isKnowledgeBasesEnabled: true,
+        scopeKey: 'topic-2:agent-1',
+        draftScopeKey: 'topic-2',
+        initialKnowledgeBaseIds: [one.id]
+      })
+
+      expect(result.current.isKnowledgeBaseDraftHydrated).toBe(true)
+      expect(result.current.selectedKnowledgeBases).toEqual([one])
+    })
+
+    it('synchronously re-seeds knowledgeBaseIdsRef via resetKnowledgeBaseDraftScope', () => {
+      const { result } = renderHook((props: HarnessProps) => useScopeHarness(props), {
+        initialProps: {
+          ...loaded,
+          scopeKey: 'topic-1:agent-1',
+          draftScopeKey: 'topic-1',
+          initialKnowledgeBaseIds: [one.id]
+        }
+      })
+
+      expect(result.current.knowledgeBaseIdsRef.current).toEqual([one.id])
+      act(() => result.current.resetKnowledgeBaseDraftScope([two.id]))
+      expect(result.current.knowledgeBaseIdsRef.current).toEqual([two.id])
     })
   })
 })

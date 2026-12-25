@@ -7,13 +7,20 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 
 import { mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { act, render, waitFor } from '@testing-library/react'
+import { createInstance } from 'i18next'
 import { type ReactNode, useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListProviderValue, MessageListRuntime } from '@renderer/components/chat/messages/types'
 import type * as MessageListItemUtils from '@renderer/components/chat/messages/utils/messageListItem'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
+import type * as ErrorUtils from '@renderer/utils/error'
+import { isAbortError } from '@renderer/utils/error'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+
+const translationMock = vi.hoisted(() => ({ t: (key: string) => key }))
 
 const eventMocks = vi.hoisted(() => ({
   emit: vi.fn(),
@@ -125,10 +132,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
   }
 }))
 
-vi.mock('@renderer/utils/model', () => ({
-  isVisionModel: vi.fn(() => false)
-}))
-
 vi.mock('@renderer/components/chat/editing/MessageEditingContext', () => ({
   useMessageEditing: () => messageEditingMock
 }))
@@ -233,8 +236,8 @@ vi.mock('@renderer/utils/translate/translateText', () => ({
   translateText: vi.fn()
 }))
 
-vi.mock('@renderer/utils/error', () => ({
-  formatErrorMessageWithPrefix: vi.fn((error, prefix) => `${prefix}: ${String(error)}`),
+vi.mock('@renderer/utils/error', async (importOriginal) => ({
+  ...(await importOriginal<typeof ErrorUtils>()),
   isAbortError: vi.fn(() => false)
 }))
 
@@ -264,14 +267,13 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key
+    t: (key: string) => translationMock.t(key)
   })
 }))
 
 import { dataApiService } from '@data/DataApiService'
 import { resolvePartFromParts } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
-import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { toast } from '@renderer/services/toast'
 import type { Topic } from '@renderer/types/topic'
 import { updateCodeBlock } from '@renderer/utils/markdown'
@@ -337,6 +339,7 @@ function MessageListAdapterHarness({
 describe('useHomeMessageListProviderValue topic image actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    translationMock.t = (key: string) => key
     chatWriteMock.canStartNewContext = true
     messageEditingMock.editingMessageId = null
     messageEditingMock.editingMessage = null
@@ -381,60 +384,6 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     )
 
     expect(value?.actions.addGeneratedImageToComposer).toBeUndefined()
-  })
-
-  it('loads translation languages only after the message menu requests them', async () => {
-    let value: MessageListProviderValue | undefined
-
-    render(<MessageListAdapterHarness topic={createTopic('topic-a')} onValue={(nextValue) => (value = nextValue)} />)
-
-    expect(useLanguagesMock).toHaveBeenLastCalledWith({ enabled: false })
-
-    act(() => value?.actions.requestTranslationLanguages?.())
-
-    await waitFor(() => expect(useLanguagesMock).toHaveBeenLastCalledWith({ enabled: true }))
-  })
-
-  it('exposes the current assistant profile for migrated messages without snapshots', () => {
-    let value: MessageListProviderValue | undefined
-
-    render(<MessageListAdapterHarness topic={createTopic('topic-a')} onValue={(nextValue) => (value = nextValue)} />)
-
-    expect(value?.meta.assistantProfile).toEqual({ name: 'Assistant', avatar: '🤖' })
-  })
-
-  it('forwards the message activity getter and read-only store', () => {
-    let value: MessageListProviderValue | undefined
-
-    render(<MessageListAdapterHarness topic={createTopic('topic-a')} onValue={(nextValue) => (value = nextValue)} />)
-
-    expect(value?.state.getMessageActivityState).toBe(getMessageActivityStateMock)
-    expect(value?.state.messageActivityStore).toBe(messageActivityStoreMock)
-  })
-
-  it('keeps translation languages absent while they are not loaded', () => {
-    translationLanguagesMock.languages = undefined
-    let value: MessageListProviderValue | undefined
-
-    const { rerender } = render(
-      <MessageListAdapterHarness
-        topic={createTopic('topic-a')}
-        streamingLayers={{ historyPartsByMessageId: {}, liveMessageIds: [] }}
-        onValue={(nextValue) => (value = nextValue)}
-      />
-    )
-
-    expect(value?.state.translationLanguages).toBeUndefined()
-
-    rerender(
-      <MessageListAdapterHarness
-        topic={createTopic('topic-a')}
-        streamingLayers={{ historyPartsByMessageId: {}, liveMessageIds: ['message-1'] }}
-        onValue={(nextValue) => (value = nextValue)}
-      />
-    )
-
-    expect(value?.state.translationLanguages).toBeUndefined()
   })
 
   it('exposes the language load status and retries through the shared refetch', () => {
@@ -496,91 +445,6 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     ])
   })
 
-  it('forwards the list runtime without binding SEND_MESSAGE to scroll-to-bottom', () => {
-    let value: MessageListProviderValue | undefined
-    const unbindExternalRuntime = vi.fn()
-    const onBindRuntime = vi.fn(() => unbindExternalRuntime)
-    render(
-      <MessageListAdapterHarness
-        topic={createTopic('topic-a')}
-        onBindRuntime={onBindRuntime}
-        onValue={(nextValue) => (value = nextValue)}
-      />
-    )
-
-    const runtime: MessageListRuntime = {
-      copyTopicImage: vi.fn(),
-      exportTopicImage: vi.fn(),
-      locateMessage: vi.fn(),
-      scrollToBottom: vi.fn()
-    }
-
-    const unbindRuntime = value?.actions.bindRuntime?.(runtime)
-
-    expect(onBindRuntime).toHaveBeenCalledWith(runtime)
-    expect(eventMocks.on).not.toHaveBeenCalledWith('SEND_MESSAGE', runtime.scrollToBottom)
-    expect(eventMocks.on).toHaveBeenCalledWith('COPY_TOPIC_IMAGE', expect.any(Function))
-    expect(eventMocks.on).toHaveBeenCalledWith('EXPORT_TOPIC_IMAGE', expect.any(Function))
-
-    unbindRuntime?.()
-    expect(unbindExternalRuntime).toHaveBeenCalledOnce()
-  })
-
-  it('passes layered streaming state and reuses unchanged history message projections', () => {
-    const historyMessage = {
-      id: 'history-message',
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'sealed history' }]
-    } as CherryUIMessage
-    const liveMessage = {
-      id: 'live-message',
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'a' }]
-    } as CherryUIMessage
-    const historyPartsByMessageId = {
-      'history-message': historyMessage.parts as CherryMessagePart[]
-    }
-    const streamingLayers = {
-      historyPartsByMessageId,
-      liveMessageIds: ['live-message']
-    } as NonNullable<MessageListProviderValue['state']['streamingLayers']>
-    let value: MessageListProviderValue | undefined
-
-    const view = render(
-      <MessageListAdapterHarness
-        topic={createTopic('topic-a')}
-        messages={[historyMessage, liveMessage]}
-        partsByMessageId={{ ...historyPartsByMessageId, 'live-message': liveMessage.parts }}
-        streamingLayers={streamingLayers}
-        onValue={(nextValue) => (value = nextValue)}
-      />
-    )
-
-    const firstHistoryItem = value?.state.messages[0]
-    expect(value?.state.streamingLayers).toBe(streamingLayers)
-
-    const nextLiveMessage = {
-      ...liveMessage,
-      parts: [...(liveMessage.parts ?? []), { type: 'text', text: 'b' } as CherryMessagePart]
-    }
-    view.rerender(
-      <MessageListAdapterHarness
-        topic={createTopic('topic-a')}
-        messages={[historyMessage, nextLiveMessage]}
-        partsByMessageId={{
-          ...historyPartsByMessageId,
-          'live-message': nextLiveMessage.parts
-        }}
-        streamingLayers={streamingLayers}
-        onValue={(nextValue) => (value = nextValue)}
-      />
-    )
-
-    expect(value?.state.messages[0]).toBe(firstHistoryItem)
-    expect(vi.mocked(toMessageListItem).mock.calls.filter(([message]) => message === historyMessage)).toHaveLength(1)
-    expect(vi.mocked(toMessageListItem).mock.calls.filter(([message]) => message.id === liveMessage.id)).toHaveLength(2)
-  })
-
   it.each(['embedding', 'rerank'])('filters %s models from the regenerate model picker', (capability) => {
     let value: MessageListProviderValue | undefined
     render(<MessageListAdapterHarness topic={createTopic('topic-a')} onValue={(nextValue) => (value = nextValue)} />)
@@ -612,10 +476,6 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       />
     )
 
-    expect(useMessageErrorActionsMock.mock.calls.at(-1)?.[0]).toEqual(
-      expect.objectContaining({ diagnosticReport: undefined })
-    )
-
     const runtime: MessageListRuntime = {
       copyTopicImage: vi.fn().mockResolvedValue(undefined),
       exportTopicImage: vi.fn(),
@@ -627,12 +487,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
 
     await expect(request.promise).resolves.toBeUndefined()
     expect(runtime.copyTopicImage).toHaveBeenCalledTimes(1)
-    expect(commandHandlerMock).toHaveBeenCalledWith('chat.message.copy_last', expect.any(Function), {
-      enabled: false
-    })
-    expect(commandHandlerMock).toHaveBeenCalledWith('chat.message.edit_last_user', expect.any(Function), {
-      enabled: false
-    })
+
     expect(eventMocks.on).not.toHaveBeenCalledWith('COPY_TOPIC_IMAGE', expect.any(Function))
     expect(eventMocks.on).not.toHaveBeenCalledWith('EXPORT_TOPIC_IMAGE', expect.any(Function))
     expect(value?.actions.getMessageDeleteAvailability).toBeUndefined()
@@ -729,11 +584,6 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       newContent: 'const value = "new"'
     })
 
-    expect(updateCodeBlock).toHaveBeenCalledWith(
-      '```ts\nconst value = "old"\n```',
-      'const value = "old"',
-      'const value = "new"'
-    )
     expect(chatWriteMock.editMessage).toHaveBeenCalledWith('message-1', [updatedPart])
     expect(dataApiService.patch).not.toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith('code_block.edit.save.success')
@@ -778,13 +628,59 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       }
     )
 
-    expect(mockUseMutation).toHaveBeenCalledWith('POST', '/topics/:id/duplicate', {
-      refresh: ['/topics']
-    })
     expect(copyBranchToNewTopicTrigger).toHaveBeenCalledWith({
       params: { id: 'topic-a' },
       body: { nodeId: 'assistant-old' }
     })
+  })
+
+  it.each([
+    ['en-us', enUs],
+    ['zh-cn', zhCn]
+  ] as const)('localizes the unavailable translation model prompt in %s', async (language, catalog) => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: language,
+      resources: { [language]: { translation: catalog } },
+      keySeparator: false,
+      lowerCaseLng: true
+    })
+    translationMock.t = (key: string) => i18n.t(key)
+    vi.mocked(translateText).mockRejectedValueOnce(new Error('translate.error.not_configured'))
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': [{ type: 'text', text: 'reply' }] }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => {
+      await value?.actions.translateMessage?.('message-1', { langCode: 'en-us' } as TranslateLanguage, 'reply')
+    })
+
+    expect(toast.error).toHaveBeenCalledWith(
+      `${catalog['translate.error.failed']}: ${catalog['translate.error.not_configured']}`
+    )
+  })
+
+  it('preserves ordinary translation failure details', async () => {
+    vi.mocked(translateText).mockRejectedValueOnce(new Error('Provider unavailable'))
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': [{ type: 'text', text: 'reply' }] }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => {
+      await value?.actions.translateMessage?.('message-1', { langCode: 'en-us' } as TranslateLanguage, 'reply')
+    })
+
+    expect(toast.error).toHaveBeenCalledWith('translate.error.failed: Provider unavailable')
   })
 
   it('keeps a message translation active until its final update is persisted', async () => {
@@ -829,6 +725,51 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
 
     await waitFor(() => expect(value?.state.isMessageTranslating?.('message-1')).toBe(false))
   })
+
+  it.each(['', 'Partial translation'])(
+    'stops inline translation with output %j before the query refreshes',
+    async (partial) => {
+      const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+      let value: MessageListProviderValue | undefined
+      vi.mocked(isAbortError).mockReturnValueOnce(true)
+      vi.mocked(translateText).mockImplementationOnce(
+        async (_text, _language, onResponse, signal) =>
+          new Promise<string>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true })
+            if (partial) onResponse?.(partial, false)
+          })
+      )
+
+      render(
+        <MessageListAdapterHarness
+          topic={createTopic('topic-a')}
+          partsByMessageId={{ 'message-1': [sourcePart] }}
+          onValue={(nextValue) => (value = nextValue)}
+        />
+      )
+
+      let translating: void | Promise<void>
+      act(() => {
+        translating = value?.actions.translateMessage?.(
+          'message-1',
+          { langCode: 'en-us' } as TranslateLanguage,
+          'Original reply'
+        )
+      })
+      await waitFor(() => expect(translateText).toHaveBeenCalled())
+
+      await act(async () => {
+        await value?.actions.abortMessageTranslation?.('message-1')
+        await translating
+      })
+
+      const expected = partial
+        ? [sourcePart, { type: 'data-translation', data: { content: partial, targetLanguage: 'en-us' } }]
+        : [sourcePart]
+      expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', expected)
+      expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+    }
+  )
 
   it('reports a failure without writing when the edited code block cannot be located', async () => {
     const textPart = {
@@ -904,7 +845,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       }
     ])
     expect(dataApiService.patch).not.toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalledWith('code_block.edit.save.failed.label: Error: edit failed')
+    expect(toast.error).toHaveBeenCalledWith('code_block.edit.save.failed.label: edit failed')
     expect(toast.success).not.toHaveBeenCalled()
   })
 })

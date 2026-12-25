@@ -2,15 +2,17 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
+import { escapeRegExp } from 'es-toolkit'
 
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
+import { canonicalizeFilePath } from '@shared/utils/file/canonicalize'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { isPathInside } from '../../../../scripts/e2e/regression/paths'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { createAgent, openAgentPane, selectAgentWorkspace } from '../helpers/agents'
+import { createAgent, openAgentFiles, openAgentPane, selectAgentWorkspace } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -37,7 +39,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
       name: app.workspaceName
     })
 
-    // Real provider and real filesystem tools; no task, tool, or context events are injected.
+    // Mock model decisions; real filesystem tools and task events.
     const providerId = await ensureCustomChatProvider(app, page)
     await closeSettings(page)
     await createAgent(page, {
@@ -52,9 +54,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
     if (await enableGateway.isVisible()) await enableGateway.click()
     await selectAgentWorkspace(app, page)
     const view = page.locator('[data-ui~="agent.view"]:visible').first()
-    const panel = page.locator('[data-right-pane]:visible').last()
-    await openAgentPane(page, 'Status')
-    await expect(panel.getByRole('heading', { name: 'Context usage', exact: true })).toBeVisible()
+    const panel = page.getByRole('dialog', { name: 'Overview', exact: true })
 
     const progressSamples: { completed: number; total: number; time: number }[] = []
     const progress = view.getByTestId('agent-task-progress-capsule').getByRole('progressbar')
@@ -89,9 +89,13 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
         ).toBe(true)
       })
       .toPass({ timeout: 90_000, intervals: [200] })
+    await openAgentPane(page, 'Overview')
     await screenshot('MP-55 status during multi-step task')
 
-    const response = view.locator('[data-ui~="chat.message"]:visible').filter({ hasText: 'MP55_SUMMARY' }).last()
+    const response = view
+      .locator('[data-ui~="chat.message"]:visible')
+      .filter({ has: page.locator('.message-assistant'), hasText: 'MP55_SUMMARY' })
+      .last()
     await expect(response).toBeVisible({ timeout: 180_000 })
     for (const file of files) await expect(response).toContainText(file.fact)
     await expect(view.getByRole('button', { name: 'Send', exact: true })).toBeVisible({ timeout: 90_000 })
@@ -103,41 +107,63 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
 
     const completed = view.getByTestId('completed-process-trigger')
     for (const trigger of await completed.all()) {
-      if ((await trigger.getAttribute('data-state')) !== 'open') await trigger.click()
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
     }
     const messageCards = view.locator('[data-ui~="chat.message"]:visible')
-    for (const file of files) {
-      await expect.soft(messageCards.getByText(file.name, { exact: true }).first()).toBeVisible({ timeout: 10_000 })
-      await expect.soft(panel.getByText(file.name, { exact: true })).toHaveCount(1, { timeout: 10_000 })
+    for (const group of await messageCards.getByTestId('child-tool-group').all()) {
+      const trigger = group.getByRole('button').first()
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     }
-    const context = panel.locator('section').filter({ has: page.getByRole('heading', { name: 'Context usage' }) })
-    await expect.soft(context).toContainText(/[\d,]+\s*\/\s*[\d,]+\s*\(\d+%\)/, { timeout: 15_000 })
+    for (const file of files) {
+      const fileLink = messageCards
+        .getByTestId('tool-history-content')
+        .getByRole('link', { name: new RegExp(String.raw`[/\\]${escapeRegExp(file.name)}$`) })
+      await expect.soft(fileLink.first()).toBeVisible({ timeout: 10_000 })
+    }
+    await openAgentPane(page, 'Overview')
+    const context = panel.getByRole('region', { name: 'Context', exact: true })
+    const contextToggle = context.getByRole('button', { name: 'Context', exact: true })
+    if ((await contextToggle.getAttribute('aria-expanded')) !== 'true') await contextToggle.click()
+    const usage = context.getByRole('meter', { name: 'Context', exact: true })
+    await expect.soft(usage).toBeVisible({ timeout: 15_000 })
+    expect.soft(Number(await usage.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
+    expect.soft(Number(await usage.getAttribute('aria-valuemax'))).toBeGreaterThan(0)
     for (const category of ['System prompt', 'Messages']) {
       const row = context
-        .locator('div')
-        .filter({ has: page.getByText(category, { exact: true }) })
-        .last()
-      await expect.soft(row).toContainText(/[\d,]+\s*\(\d+%\)/, { timeout: 10_000 })
+        .getByRole('table', { name: 'Context usage', exact: true })
+        .getByRole('row')
+        .filter({ has: page.getByRole('rowheader', { name: category, exact: true }) })
+      await expect.soft(row.getByRole('cell').first()).toHaveText(/[\d,.]+[KMB]?/, { timeout: 10_000 })
+      await expect.soft(row.getByRole('cell').last()).toHaveText(/[\d,.]+%/)
     }
     await screenshot('MP-55 completed task and context categories')
 
-    await openAgentPane(page, 'Files')
-    const tree = page.getByRole('tree')
-    const folder = tree.getByRole('treeitem').filter({ hasText: folderName })
+    await view.getByRole('button', { name: 'Overview', exact: true }).click()
+    await expect(panel).toBeHidden()
+    const pane = await openAgentFiles(page)
+    const tree = pane.getByRole('tree')
+    const folder = tree.getByRole('treeitem', { name: folderName, exact: true })
+    const fileItem = (name: string) => tree.getByRole('treeitem', { name, exact: true })
     await expect(folder).toBeVisible()
-    if ((await folder.getAttribute('aria-expanded')) !== 'false') await folder.click()
+    if ((await folder.getAttribute('aria-expanded')) !== 'true') await folder.click()
+    await expect(fileItem(files[0].name)).toBeVisible()
+    await folder.click()
     await expect(folder).toHaveAttribute('aria-expanded', 'false')
-    await expect(tree.getByRole('treeitem').filter({ hasText: files[0].name })).toHaveCount(0)
+    await expect(fileItem(files[0].name)).toHaveCount(0)
     await folder.click()
     await expect(folder).toHaveAttribute('aria-expanded', 'true')
-    for (const file of files) await expect(tree.getByRole('treeitem').filter({ hasText: file.name })).toBeVisible()
-    await tree.getByRole('treeitem').filter({ hasText: files[0].name }).click()
-    const preview = page.getByTestId('artifact-file-preview-overlay')
+    for (const file of files) await expect(fileItem(file.name)).toBeVisible()
+    await fileItem(files[0].name).click()
+    const preview = pane.getByTestId('artifact-file-preview-overlay')
     await expect(preview).toBeVisible()
     await expect(preview).toContainText('The orchard harvested 37 apples.')
-    await expect(page.getByTestId('artifact-pane-header-title')).toHaveAttribute(
+    await expect(
+      pane.getByTestId('agent-resource-header').getByRole('tab', { name: files[0].name, exact: true })
+    ).toHaveAttribute('aria-selected', 'true')
+    await expect(preview.getByRole('navigation', { name: 'breadcrumb', exact: true })).toHaveAttribute(
       'title',
-      join(app.paths.workspace, folderName, files[0].name)
+      canonicalizeFilePath(join(folderPath, files[0].name))
     )
     await screenshot('MP-55 expanded workspace and correct file preview path')
   } finally {

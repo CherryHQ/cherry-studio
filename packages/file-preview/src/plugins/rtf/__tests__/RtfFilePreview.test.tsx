@@ -52,6 +52,21 @@ describe('RTF preview', () => {
     expect(await screen.findByRole('document')).toHaveTextContent('中文乗')
   })
 
+  it('keeps nested Unicode fallback settings inside ignored Word line-breaking tables', async () => {
+    const rtf = String.raw`{\rtf1\ansi{\*\fchars prefix{\uc1\u65?}}{\*\lchars prefix{\uc0\u66}}Body}`
+    render(<Preview source={source(rtf)} />)
+
+    expect((await screen.findByRole('document')).textContent).toBe('Body')
+  })
+
+  it('decodes field text with its selected font and restores the default on plain', async () => {
+    const header = String.raw`{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fnil\fcharset134 SimSun;}}`
+    const field = String.raw`{\field{\*\fldinst HYPERLINK "https://example.com/"}{\fldrslt{\f1 \'d6\'d0\'ce\'c4\plain  Caf\'e9}}}}`
+    render(<Preview source={source(header + field)} />)
+
+    expect(await screen.findByRole('link', { name: '中文 Café' })).toHaveAttribute('href', 'https://example.com/')
+  })
+
   it('decodes hexadecimal bytes using the active font code page', async () => {
     render(
       <Preview

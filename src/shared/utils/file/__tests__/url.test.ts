@@ -102,6 +102,7 @@ describe('toFileUrl', () => {
     expect(toFileUrl('/workspace/clip\\part.mp4' as AbsoluteFilePath)).toBe('file:///workspace/clip%5Cpart.mp4')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a literal backslash in the filename.
   it.skipIf(process.platform === 'win32')('reads the POSIX file named with a backslash, not the nested sibling', () => {
     const root = mkdtempSync(join(tmpdir(), 'to-file-url-backslash-both-'))
     const literal = join(root, 'clip\\part.mp4')
@@ -121,6 +122,7 @@ describe('toFileUrl', () => {
     }
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a literal backslash in the filename.
   it.skipIf(process.platform === 'win32')(
     'names the existing POSIX backslash file when the nested sibling is absent',
     () => {

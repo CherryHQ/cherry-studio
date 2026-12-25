@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -124,6 +125,20 @@ describe('dictationTool', () => {
     mocks.transcribeRecording.mockClear()
   })
 
+  it('hides the launcher and shared microphone while Off and restores both on On', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    const rendered = renderRuntime()
+    await waitFor(() => expect(latestLauncher(rendered)?.hidden).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Start dictation' })).toBeNull()
+    act(() => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', '')
+      mocks.snapshot = { ...mocks.snapshot }
+      mocks.listener?.()
+    })
+    await waitFor(() => expect(latestLauncher(rendered)?.hidden).toBe(false))
+    expect(screen.getByRole('button', { name: 'Start dictation' })).toBeInTheDocument()
+  })
+
   it('starts scoped dictation only after the user invokes the launcher and passes no preference overrides', async () => {
     const rendered = renderRuntime()
     await waitFor(() => expect(latestLauncher(rendered)).toBeDefined())
@@ -135,6 +150,21 @@ describe('dictationTool', () => {
 
     expect(mocks.startScoped).toHaveBeenCalledOnce()
     expect(mocks.startScoped).toHaveBeenCalledWith()
+  })
+
+  it('lets the toolbar start dictation before any quick panel tool registers', async () => {
+    render(
+      <QuickPanelProvider>
+        <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+          <ComposerDictationButton />
+        </ComposerToolRuntimeProvider>
+      </QuickPanelProvider>
+    )
+
+    const button = screen.getByRole('button', { name: 'Start dictation' })
+    expect(button).toBeEnabled()
+    await userEvent.setup().click(button)
+    expect(mocks.startScoped).toHaveBeenCalledOnce()
   })
 
   it('exposes recording status, elapsed time, stop, and cancel through one shared launcher', async () => {

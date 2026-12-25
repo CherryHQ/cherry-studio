@@ -1,5 +1,63 @@
 # @cherrystudio/web-search
 
+## Unreleased
+
+### Patch Changes
+
+- Change the package license from AGPL-3.0-only to MIT and update the README license statement.
+
+## 0.9.4
+
+### Patch Changes
+
+- [#30004](https://github.com/CherryHQ/cherry-studio/pull/30004) [`e7c828f`](https://github.com/CherryHQ/cherry-studio/commit/e7c828f60f1d676116f2872c8645237d7e5aaee2) Thanks [@1lck](https://github.com/1lck)! - Keep provider error text truncation from emitting half a surrogate pair.
+
+## 0.9.3
+
+### Patch Changes
+
+- [#28896](https://github.com/CherryHQ/cherry-studio/pull/28896) [`895345e`](https://github.com/CherryHQ/cherry-studio/commit/895345ea4d6cec1e2fa146294bfb8dbc82b228df) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Reject malformed Querit status codes such as `"0xC8"` in search and page fetch responses. Both operations still accept `200` and `"200"` without optional metadata.
+
+## 0.9.2
+
+### Patch Changes
+
+- [#28055](https://github.com/CherryHQ/cherry-studio/pull/28055) [`63c76c8`](https://github.com/CherryHQ/cherry-studio/commit/63c76c84aef7aed0be4e2b614dc453232521eab7) Thanks [@ericlelele](https://github.com/ericlelele)! - Allow Querit Search and Contents success responses to omit optional `error_msg` and `query_context` fields while strictly rejecting non-200 `error_code` payloads as provider errors even when auxiliary error fields are malformed.
+
+## 0.9.1
+
+### Patch Changes
+
+- [#26138](https://github.com/CherryHQ/cherry-studio/pull/26138) [`a0da40c`](https://github.com/CherryHQ/cherry-studio/commit/a0da40cb78fb0e9f66091de236dcd0a721661662) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve punctuation in Serply search queries.
+
+## 0.9.0
+
+### Minor Changes
+
+- [#24791](https://github.com/CherryHQ/cherry-studio/pull/24791) [`2dc35a3`](https://github.com/CherryHQ/cherry-studio/commit/2dc35a385b4f9568a80b6c1897276719abe19dba) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Add a `searchImages` capability with typed image results and a StepFun provider that implements it.
+
+## 0.8.0
+
+### Minor Changes
+
+- [#21426](https://github.com/CherryHQ/cherry-studio/pull/21426) [`1350943`](https://github.com/CherryHQ/cherry-studio/commit/135094397393a867072f6f73520c91b950312171) Thanks [@Nolikzero](https://github.com/Nolikzero)! - Add the SerpKite keyword search provider.
+
+### Patch Changes
+
+- [#24234](https://github.com/CherryHQ/cherry-studio/pull/24234) [`2e65759`](https://github.com/CherryHQ/cherry-studio/commit/2e6575901a59e6edb5748a2df18713f48635f658) Thanks [@DeJeune](https://github.com/DeJeune)! - Standardize public libraries on MIT and include package-local license files.
+
+## 0.7.0
+
+### Minor Changes
+
+- [#24181](https://github.com/CherryHQ/cherry-studio/pull/24181) [`5313170`](https://github.com/CherryHQ/cherry-studio/commit/53131700862e0b357530935cfcc1a9e83544f2fa) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Add a portable StepFun keyword-search provider with host-owned transport and credentials.
+
+## 0.6.0
+
+### Minor Changes
+
+- [#24077](https://github.com/CherryHQ/cherry-studio/pull/24077) [`082f62f`](https://github.com/CherryHQ/cherry-studio/commit/082f62f5913841c9f674b61479b8b6fe45b494fc) Thanks [@NatsUIJM](https://github.com/NatsUIJM)! - Add URL fetching to the Exa provider through the Contents API.
+
 ## 0.5.0
 
 ### Minor Changes

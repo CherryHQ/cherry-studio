@@ -1,32 +1,112 @@
-import { Check, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
+import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
+import { loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  buildRawMcpToolName,
+  CHERRY_CUSTOM_TOOL_TYPE,
+  isFileMutationToolName
+} from '@shared/ai/tools/cherryToolIdentity'
+import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
+  type ResolvedAgentToolPresentation,
   TO_MARKDOWN_RUNTIME_TOOL_NAME,
   type ToolInput,
   type ToolOutput
 } from '../shared/agentToolTypes'
+import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
 import { extractToolErrorText } from '../toolError'
-import { AgentToolDisclosure, AgentToolDisclosureLabel } from './AgentToolDisclosure'
+import { useToolOutputReference } from '../useToolCallPreview'
+import { AgentFileDiffView } from './AgentFileDiffView'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
+import { SubagentTaskRow } from './SubagentTaskRow'
 import { ToMarkdownTool } from './ToMarkdownTool'
-import { isValidAgentToolsType, renderTool } from './toolRendererRegistry'
+import {
+  isValidAgentToolsType,
+  resolveAgentToolPresentation,
+  resolveCanonicalToolPresentation
+} from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 
-function shouldShowHeaderErrorText(toolName: string | undefined, renderedItem: ToolDisclosureItem) {
-  return renderedItem.children === undefined || renderedItem.children === null || toolName === AgentToolsType.Write
+function RecordedEditBody({ output, filePath }: { output: unknown; filePath: string }) {
+  const { t } = useTranslation()
+  const [record, setRecord] = useState<{ output: unknown; hunks: Awaited<ReturnType<typeof loadRecordedEdits>> }>()
+  useEffect(() => {
+    let active = true
+    void loadRecordedEdits(output)
+      .catch(() => [])
+      .then((hunks) => {
+        if (active) setRecord({ output, hunks })
+      })
+    return () => {
+      active = false
+    }
+  }, [output])
+  if (!record || record.output !== output) return null
+  return record.hunks.length ? (
+    <AgentFileDiffView filePath={filePath} hunks={record.hunks} />
+  ) : (
+    <span>{t('agent.diff.no_patch_content')}</span>
+  )
 }
 
-function getAgentToolFlowTitle(toolName: string | undefined, input: ToolInput | Record<string, unknown> | undefined) {
+function shouldShowHeaderErrorText(
+  toolName: string | undefined,
+  canonicalTool: CanonicalToolCall | undefined,
+  hasBody: boolean
+) {
+  return (
+    !hasBody ||
+    isFileMutationToolName(toolName) ||
+    canonicalTool?.kind === 'write' ||
+    canonicalTool?.kind === 'edit' ||
+    canonicalTool?.kind === 'multi_edit'
+  )
+}
+
+function getAgentToolFlowTitle(
+  toolName: string | undefined,
+  input: ToolInput | Record<string, unknown> | undefined,
+  canonicalTool?: CanonicalToolCall
+) {
+  if (canonicalTool?.kind === 'subagent') {
+    const firstPromptLine = canonicalTool.prompt
+      ?.split(/\r?\n/)
+      .find((line) => line.trim())
+      ?.trim()
+    return (
+      canonicalTool.description?.trim() ||
+      canonicalTool.title?.trim() ||
+      firstPromptLine ||
+      canonicalTool.rawName?.trim() ||
+      toolName
+    )
+  }
+  if (canonicalTool?.kind === 'generic' && canonicalTool.title.trim()) {
+    return canonicalTool.title.trim()
+  }
+  if (canonicalTool?.kind === 'custom' && canonicalTool.fallback.title.trim()) {
+    return canonicalTool.fallback.title.trim()
+  }
+
   if (typeof input === 'string') return input.trim() || toolName
   if (!input || typeof input !== 'object' || Array.isArray(input)) return toolName
 
@@ -48,139 +128,295 @@ function getAgentToolFlowTitle(toolName: string | undefined, input: ToolInput | 
   return toolName
 }
 
-export function AgentToolCallCard({
-  toolCallId,
-  toolName,
-  input,
-  output,
-  isStreaming = false,
-  status,
-  hasError = false,
-  isCherrySessionTool = false,
-  openFlowOnClick = false,
-  showInlineDetails = true
-}: {
+function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): ToolExecutionState['phase'] {
+  if (hasError || status === 'error') return 'error'
+  if (status === 'waiting') return 'awaiting-approval'
+  if (status === 'streaming') return 'streaming-input'
+  if (status === 'invoking' || status === 'pending') return 'running'
+  if (status === 'cancelled') return 'aborted'
+  return 'done'
+}
+
+type AgentToolCallCardProps = {
   toolCallId?: string
+  toolTaskId?: string
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
+  canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
+  errorText?: string
   isCherrySessionTool?: boolean
+  isCherryToMarkdownTool?: boolean
   openFlowOnClick?: boolean
   showInlineDetails?: boolean
-}) {
-  const actions = useOptionalMessageListActions()
+}
+
+export function AgentToolCallCard({
+  toolCallId,
+  toolTaskId,
+  toolName,
+  input,
+  output: rawOutput,
+  canonicalTool,
+  isStreaming = false,
+  status,
+  hasError = false,
+  errorText: propErrorText,
+  isCherrySessionTool = false,
+  isCherryToMarkdownTool = false,
+  openFlowOnClick = false,
+  showInlineDetails = true
+}: AgentToolCallCardProps) {
+  const phase = mapStatusToPhase(status, hasError)
+  const changes = useToolChanges(
+    toolCallId,
+    phase === 'done' && !isStreaming && !canonicalTool?.turnEnded,
+    canonicalTool,
+    toolName ?? '',
+    input
+  )
+  const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
+  const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
+  const actions = useOptionalMessageListActions('tool')
   const { t } = useTranslation()
-  const renderedItem =
-    isCherrySessionTool &&
-    (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`)
-      ? SessionCreateTool({ input, output, hasError, isStreaming, status })
-      : isCherrySessionTool &&
-          (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`)
-        ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isValidAgentToolsType(toolName)
-          ? renderTool(toolName, input ?? {}, output, hasError)
-          : toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
-            ? ToMarkdownTool({ input, output })
-            : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+  const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
       ? () =>
           actions.openAgentToolFlow?.({
             toolCallId,
             toolName,
-            title: getAgentToolFlowTitle(toolName, input)
+            title: getAgentToolFlowTitle(toolName, input, canonicalTool)
           })
       : undefined
   if (openToolFlow) {
-    const title = getAgentToolFlowTitle(toolName, input) ?? t('agent.right_pane.info.subagents')
-    const running = status === 'streaming' || status === 'invoking'
-    const failed = hasError || status === 'error'
-    const Icon = failed
-      ? TriangleAlert
-      : running
-        ? Loader2
-        : status === 'done'
-          ? Check
-          : status === 'cancelled'
-            ? CircleStop
-            : Circle
-    const label = failed
-      ? t('message.tools.status.failed')
-      : running
-        ? t('message.tools.status.running')
-        : status === 'done'
-          ? t('common.completed')
-          : status === 'cancelled'
-            ? t('message.tools.cancelled')
-            : t('message.tools.pending')
-    const selected = actions?.isAgentToolFlowActive?.(toolCallId ?? '') ?? false
+    const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
+    const selected = actions?.isAgentToolFlowActive ? actions.isAgentToolFlowActive(toolCallId ?? '') : undefined
     return (
-      <Tooltip content={title} delay={600} asChild>
-        <Button
-          variant="ghost"
-          aria-pressed={selected}
-          onClick={openToolFlow}
-          className={cn('h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal', selected && 'bg-accent')}>
-          <span
-            className={cn(
-              'flex shrink-0 items-center',
-              failed
-                ? 'text-error'
-                : status === 'done'
-                  ? 'text-success'
-                  : running
-                    ? 'text-info'
-                    : 'text-muted-foreground'
-            )}>
-            <Icon aria-hidden="true" className={cn('size-3.5', running && 'motion-safe:animate-spin')} />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-          {status === 'done' && !failed ? (
-            <span className="sr-only">{label}</span>
-          ) : (
-            <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-          )}
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        </Button>
-      </Tooltip>
+      <SubagentTaskRow
+        toolCallId={toolCallId}
+        toolName={toolName}
+        title={title}
+        input={input}
+        canonicalTool={canonicalTool}
+        status={displayStatus ?? status}
+        hasError={hasError}
+        selected={selected}
+        onOpenFlow={openToolFlow}
+      />
     )
   }
 
-  const errorText = shouldShowHeaderErrorText(toolName, renderedItem) ? extractToolErrorText(output) : undefined
+  const isCustomSessionCreate =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE
+  const isCustomSessionSend =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND
+  const isCustomToMarkdown =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
+  const isQualifiedToMarkdown =
+    toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME ||
+    toolName === buildRawMcpToolName('cherry-tools', TO_MARKDOWN_TOOL_NAME) ||
+    toolName === buildRawMcpToolName('cherry_tools', TO_MARKDOWN_TOOL_NAME) ||
+    toolName === `builtin_${TO_MARKDOWN_TOOL_NAME}`
+  const isCherryToMarkdown = isCustomToMarkdown || isCherryToMarkdownTool || isQualifiedToMarkdown
 
-  const toolContentItem: ToolDisclosureItem = {
-    ...renderedItem,
-    label: (
-      <AgentToolDisclosureLabel
-        label={
-          <div className="flex min-w-0 items-center gap-1.5">
-            <div className="min-w-0">{renderedItem.label}</div>
-            {status && (status !== 'done' || hasError || openFlowOnClick) && (
-              <ToolStatusIndicator status={status} hasError={hasError} errorText={errorText} />
-            )}
-          </div>
-        }
-      />
-    ),
-    classNames: {
-      header: 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
-    }
+  const presentation: ResolvedAgentToolPresentation =
+    isCustomSessionCreate || (isCherrySessionTool && toolName === SESSION_CREATE_TOOL_NAME)
+      ? SessionCreateTool({ input, output, hasError, isStreaming, status })
+      : isCustomSessionSend || (isCherrySessionTool && toolName === SESSION_SEND_TOOL_NAME)
+        ? SessionSendTool({ input, output, hasError, isStreaming, status })
+        : isCherryToMarkdown
+          ? ToMarkdownTool({ input, output })
+          : canonicalTool
+            ? resolveCanonicalToolPresentation(canonicalTool, {
+                output,
+                hasError,
+                toolCallId,
+                status: displayStatus ?? status
+              })
+            : isValidAgentToolsType(toolName)
+              ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
+              : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+
+  const fileMutation =
+    presentation.key === AgentToolsType.Edit ||
+    presentation.key === AgentToolsType.MultiEdit ||
+    presentation.key === AgentToolsType.Write
+  const isFile = fileMutation || presentation.key === AgentToolsType.Read
+  const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
+  const diffAction = (change: (typeof changes)[number]) => {
+    const { additions: added, deletions: removed } = change.stats ?? { additions: 0, deletions: 0 }
+    return (
+      <button
+        type="button"
+        data-testid={`open-tool-diff-${toolCallId}`}
+        title={t('agent.diff.open_in_panel')}
+        aria-label={t('agent.diff.open_in_panel')}
+        onClick={(event) => {
+          event.stopPropagation()
+          if (toolCallId) actions?.openDiffReview?.({ kind: 'tool-call', toolCallId, filePath: change.filePath })
+        }}
+        className={`inline-flex shrink-0 items-center gap-1 leading-4 tabular-nums ${TOOL_ACTION_CLASS}`}>
+        {added || removed ? (
+          <>
+            {added > 0 && <span className="text-success">+{added}</span>}
+            {removed > 0 && <span className="text-destructive">−{removed}</span>}
+          </>
+        ) : (
+          t('agent.diff.turn_bar.review')
+        )}
+      </button>
+    )
   }
-  const canShowInlineDetails =
-    showInlineDetails && renderedItem.children !== undefined && renderedItem.children !== null
+  const openDiffAction = showPanel && changes.length === 1 ? diffAction(changes[0]) : null
+  let renderBody = presentation.renderBody
+  if (showPanel && changes.length > 1) {
+    const generic = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
+    const extras =
+      generic?.kind === 'generic'
+        ? resolveCanonicalToolPresentation(
+            {
+              ...generic,
+              blocks: generic.blocks?.filter((block) => block.type !== 'diff' || block.changeKind === 'unknown'),
+              locations: generic.locations?.filter(
+                (loc) =>
+                  !changes.some(
+                    (change) =>
+                      change.filePath === loc.path.trim() && (loc.line == null || change.changeKind === 'deleted')
+                  )
+              ),
+              output: undefined,
+              args: undefined
+            },
+            { toolCallId, hasError }
+          ).renderBody
+        : undefined
+    renderBody = () => (
+      <>
+        {changes.map((change) => (
+          <div key={change.filePath} className="flex items-center gap-2">
+            <ClickableFilePath path={change.filePath} interactive={change.changeKind !== 'deleted'} />
+            {diffAction(change)}
+          </div>
+        ))}
+        {extras?.()}
+      </>
+    )
+  } else if (showPanel && fileMutation) {
+    renderBody = undefined
+  } else if (changes[0]?.inOutput) {
+    renderBody = () => <RecordedEditBody filePath={changes[0].filePath} output={rawOutput} />
+  } else if (presentation.key === AgentToolsType.Write && changes.length) {
+    renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
+  } else if (deferredOutput && !isFile) {
+    renderBody = () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+  }
+  const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
+  const errorText =
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
+      ? (propErrorText ?? extractToolErrorText(output))
+      : undefined
+  const { bodyInput } = presentation
+  const renderDetails = bodyInput
+    ? () => (
+        <div className="flex flex-col gap-2">
+          {bodyInput}
+          {renderBody?.()}
+        </div>
+      )
+    : renderBody
+  const canShowInlineDetails = showInlineDetails && Boolean(renderDetails || (hasError && errorText?.trim()))
+  const trailing =
+    presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
+      <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
+    ) : (
+      presentation.headerTrailing
+    )
+  // Settled cards still refresh the terminal resource list when mounted.
+  const shellExecutionAction = toolTaskId ? (
+    <ShellExecutionActions
+      toolCallId={toolCallId}
+      toolTaskId={toolTaskId}
+      running={isStreaming}
+      hidden={phase !== 'running'}
+    />
+  ) : null
+  const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
+  const combinedActions =
+    actionItems.length > 1 ? (
+      <div className="flex items-center gap-1">
+        {presentation.actions}
+        {openDiffAction}
+        {shellExecutionAction}
+      </div>
+    ) : (
+      (actionItems[0] ?? null)
+    )
+
+  const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
+  const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
+  const statusIndicator =
+    background && !hasError ? (
+      <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
+    ) : canonicalTool?.turnEnded ||
+      (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
+      <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
+    ) : shell && phase === 'running' ? (
+      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
+    ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
+      <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+    ) : null
+
+  const compactPreview = use(CompactLivePreviewContext)
+  const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
+  const showPreview =
+    !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
 
   return (
-    <AgentToolDisclosure
-      className="w-full max-w-full rounded-none border-0 bg-transparent"
-      defaultActiveKey={isStreaming && toolName === AgentToolsType.Workflow ? [String(renderedItem.key)] : []}
-      isStreaming={isStreaming}
-      item={toolContentItem}
-      onOpenDetails={openToolFlow}
-      stateId={toolCallId}
-      showInlineDetails={canShowInlineDetails}
+    <ToolRowFrame
+      phase={phase}
+      variant="agent"
+      className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
+      preview={showPreview ? presentation.preview : undefined}
+      chevron={canShowInlineDetails ? 'always' : 'none'}
+      isStreaming={isLiveStreaming}
+      disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
+      defaultExpanded={
+        !compactPreview &&
+        (presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow))
+      }
+      expandable={canShowInlineDetails}
+      errorText={hasError ? errorText : undefined}
+      contentTestId={`collapse-content-${presentation.key}`}
+      headerClassName={presentation.headerClassName}
+      bodyClassName={cn(
+        presentation.bodyClassName,
+        shell && 'max-h-none overflow-visible',
+        shell && showPreview && 'mt-0 rounded-none bg-transparent p-0'
+      )}
+      actions={combinedActions}
+      interactiveHeader={presentation.interactiveHeader}
+      headerLink={presentation.headerLink}
+      headerTrailing={
+        trailing || (presentation.headerLink && statusIndicator) ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+            {trailing}
+            {presentation.headerLink ? statusIndicator : null}
+          </div>
+        ) : undefined
+      }
+      header={
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="min-w-0">{presentation.header}</div>
+            {!presentation.headerLink && statusIndicator}
+          </div>
+        </div>
+      }
+      renderBody={canShowInlineDetails ? renderDetails : undefined}
     />
   )
 }

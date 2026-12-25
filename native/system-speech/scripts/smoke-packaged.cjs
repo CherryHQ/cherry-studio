@@ -40,8 +40,34 @@ function run(command, args, errorMessage) {
   return result
 }
 
+function probeHelperCapabilities(helperPath) {
+  const result = spawnSync(helperPath, [], {
+    encoding: 'utf8',
+    input: `${JSON.stringify({ operation: 'capabilities', locale: 'en-US' })}\n`,
+    maxBuffer: 1024 * 1024,
+    timeout: 30_000
+  })
+  if (result.error || result.status !== 0) throw new Error('Apple speech helper failed')
+  const response = JSON.parse(result.stdout)
+  if (
+    response.ok !== true ||
+    response.value?.operation !== 'capabilities' ||
+    !Array.isArray(response.value.result?.voices)
+  ) {
+    throw new Error('Invalid Apple speech helper capabilities response')
+  }
+  return response.value.result.voices.length
+}
+
 function main(argv = process.argv.slice(2)) {
   const args = argv.filter((arg) => arg !== '--')
+  if (args.length === 1 && args[0] === '--native') {
+    if (process.platform !== 'darwin') throw new Error('macOS is required for the native helper smoke')
+    const helperPath = resolve(__dirname, `../dist/native/darwin-${process.arch}/cherry-system-speech`)
+    const installedVoices = probeHelperCapabilities(helperPath)
+    process.stdout.write(`${JSON.stringify({ capabilities: true, installedVoices })}\n`)
+    return
+  }
   if (args.length !== 1) throw new Error('Expected one packaged Cherry Studio .app')
   const appPath = resolve(args[0])
   const helperPath = join(appPath, 'Contents', 'Helpers', 'cherry-system-speech')
@@ -88,21 +114,7 @@ function main(argv = process.argv.slice(2)) {
   )
   assertMatchingArchitectures(helperArchitectures, appArchitectures)
 
-  const result = spawnSync(helperPath, [], {
-    encoding: 'utf8',
-    input: `${JSON.stringify({ operation: 'capabilities', locale: 'en-US' })}\n`,
-    maxBuffer: 1024 * 1024,
-    timeout: 30_000
-  })
-  if (result.status !== 0) throw new Error('Packaged helper failed')
-  const response = JSON.parse(result.stdout)
-  if (
-    response.ok !== true ||
-    response.value?.operation !== 'capabilities' ||
-    !Array.isArray(response.value.result?.voices)
-  ) {
-    throw new Error('Invalid packaged helper capabilities response')
-  }
+  probeHelperCapabilities(helperPath)
   process.stdout.write(
     `${JSON.stringify({
       executable: true,

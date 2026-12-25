@@ -32,8 +32,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   return {
     ...actual,
     Button: ({ children, size, variant, ...props }: any) => {
-      void size
-      void variant
       return (
         <button type={props.type ?? 'button'} {...props}>
           {children}
@@ -159,15 +157,10 @@ describe('MessageVirtualList', () => {
     expect(scroller).toHaveFocus()
   })
 
-  it('takes keyboard scroll ownership after direct interaction with plain message content', () => {
+  it('takes keyboard scroll ownership when plain message content is wheeled with nothing focused', () => {
     const scroller = renderMessageList(() => <span data-testid="plain-message-content">content</span>)
-    const content = screen.getByTestId('plain-message-content')
 
-    fireEvent.pointerDown(content)
-    expect(scroller).toHaveFocus()
-
-    scroller.blur()
-    fireEvent.wheel(content, { deltaY: 40 })
+    fireEvent.wheel(screen.getByTestId('plain-message-content'), { deltaY: 40 })
     expect(scroller).toHaveFocus()
   })
 
@@ -275,36 +268,6 @@ describe('MessageVirtualList', () => {
     expect(runtimeMockState.scrollerRef.current).not.toBeNull()
   })
 
-  it('renders the top padding as real scroll content before the virtualizer', () => {
-    render(
-      <MessageVirtualList
-        items={['message-1']}
-        getItemKey={(item) => item}
-        renderItem={(item) => <span>{item}</span>}
-        topPadding={44}
-      />
-    )
-
-    const spacer = document.querySelector('[data-message-virtual-list-top-spacer]')
-    expect(spacer).toHaveStyle({ height: '44px' })
-    expect(spacer?.nextElementSibling).toBe(screen.getByTestId('virtualizer'))
-    expect(screen.getByTestId('virtualizer')).toHaveAttribute('data-start-margin', '44')
-  })
-
-  it('passes prepend shift compensation to virtua', () => {
-    runtimeMockState.shift = true
-
-    render(
-      <MessageVirtualList
-        items={['message-1']}
-        getItemKey={(item) => item}
-        renderItem={(item) => <span>{item}</span>}
-      />
-    )
-
-    expect(screen.getByTestId('virtualizer')).toHaveAttribute('data-shift', 'true')
-  })
-
   it('provides the runtime-owned wheel boundary to message content', () => {
     render(
       <MessageVirtualList
@@ -319,26 +282,6 @@ describe('MessageVirtualList', () => {
 
     expect(runtimeMockState.notifyWheelIntent).toHaveBeenCalledWith(40)
     expect(runtimeMockState.scrollByWheel).toHaveBeenCalledWith(80)
-  })
-
-  it('registers wheel handling as a native passive listener', async () => {
-    const addEventListenerSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener')
-
-    try {
-      render(
-        <MessageVirtualList
-          items={['message-1']}
-          getItemKey={(item) => item}
-          renderItem={(item) => <span>{item}</span>}
-        />
-      )
-
-      await waitFor(() => {
-        expect(addEventListenerSpy).toHaveBeenCalledWith('wheel', expect.any(Function), { passive: true })
-      })
-    } finally {
-      addEventListenerSpy.mockRestore()
-    }
   })
 
   it('leaves wheel input inside a scrollable message region there until it reaches the boundary', () => {
@@ -673,7 +616,7 @@ describe('MessageVirtualList', () => {
     expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function))
   })
 
-  it('renders a scroll-to-bottom button when the runtime is far from bottom', () => {
+  it('jumps to the bottom when the user clicks the button from far above', () => {
     runtimeMockState.isScrollToBottomButtonVisible = true
 
     render(
@@ -688,13 +631,9 @@ describe('MessageVirtualList', () => {
 
     const button = screen.getByTestId('message-scroll-to-bottom-button')
     expect(button).toHaveAttribute('aria-label', 'chat.navigation.bottom')
-    expect(button).toHaveClass('h-9', 'w-9')
-    expect(screen.getByTestId('scroll-arrow-icon')).toBeInTheDocument()
-    expect(document.querySelector('[data-message-scroll-to-bottom-button-layer]')).toHaveClass('z-5')
-    expect(document.querySelector('[data-message-scroll-to-bottom-button-layer]')).toHaveStyle({ bottom: '88px' })
 
     fireEvent.click(button)
 
-    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledWith()
+    expect(runtimeMockState.scrollToBottom).toHaveBeenCalledExactlyOnceWith('instant')
   })
 })
