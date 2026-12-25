@@ -552,7 +552,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
 }
 
 type Sample = OutputFor<'local_model.get_monitor'>
-type Reading = Pick<Sample, 'cpu' | 'gpu' | 'availableBytes'>
+type Reading = Pick<Sample, 'cpu' | 'gpu' | 'availableBytes' | 'npuPowerWatts'>
 function HardwareCard({
   title,
   icon: Icon,
@@ -677,8 +677,8 @@ export function Monitor({
     async () => {
       const sample = await ipcApi.request('local_model.get_monitor')
       if (!sample) return
-      const { cpu, gpu, availableBytes } = sample
-      const history = [...readings.current.slice(1 - HISTORY_SIZE), { cpu, gpu, availableBytes }]
+      const { cpu, gpu, availableBytes, npuPowerWatts } = sample
+      const history = [...readings.current.slice(1 - HISTORY_SIZE), { cpu, gpu, availableBytes, npuPowerWatts }]
       readings.current = history
       return { ...sample, history }
     },
@@ -710,6 +710,8 @@ export function Monitor({
   const rate = (n?: number) => (n === undefined ? '—' : formatFileSize(n) + '/s')
   const cpuValues = history.map((h) => h.cpu).filter((n) => n !== undefined)
   const gpuValues = history.map((h) => h.gpu).filter((n) => n !== undefined)
+  const npuPowerValues = history.map((h) => h.npuPowerWatts).filter((n) => n !== undefined)
+  const watts = (n?: number) => (n === undefined ? '—' : n.toFixed(1) + ' W')
   const thermal = data?.thermal
   const hasSensorTemp = data?.cpuTemp !== undefined || data?.gpuTemp !== undefined
   const degrees = (value: number) =>
@@ -1030,13 +1032,57 @@ export function Monitor({
           {host.npu && (
             <HardwareCard
               title={t('settings.dependencies.localModels.machine.npu')}
-              hint={session?.placement === 'split' ? 'GPU + NPU' : undefined}
+              hint={
+                session?.placement === 'split' ? 'GPU + NPU' : data?.npuPowerWatts !== undefined ? host.npu : undefined
+              }
               icon={CircuitBoard}
               tone="text-chart-3"
-              value={<span className="text-lg">{host.npu}</span>}>
-              <span className="text-muted-foreground text-xs">
-                {t('settings.dependencies.localModels.machine.noUtilization')}
-              </span>
+              value={
+                data?.npuPowerWatts !== undefined ? (
+                  watts(data.npuPowerWatts)
+                ) : (
+                  <span className="text-lg">{host.npu}</span>
+                )
+              }
+              plot={
+                data?.npuPowerWatts !== undefined ? (
+                  npuPowerValues.length > 1 ? (
+                    <MetricSparkline values={npuPowerValues} minRange={1} className="h-10 w-full text-chart-3" />
+                  ) : (
+                    <EmptyTrend />
+                  )
+                ) : undefined
+              }>
+              {data?.npuPowerWatts !== undefined ? (
+                <Facts
+                  items={[
+                    ...(data.npuReadBps !== undefined
+                      ? [
+                          [t('settings.dependencies.localModels.machine.read'), rate(data.npuReadBps)] as [
+                            string,
+                            string
+                          ]
+                        ]
+                      : []),
+                    ...(data.npuWriteBps !== undefined
+                      ? [
+                          [t('settings.dependencies.localModels.machine.write'), rate(data.npuWriteBps)] as [
+                            string,
+                            string
+                          ]
+                        ]
+                      : []),
+                    [
+                      t('settings.dependencies.localModels.machine.peak'),
+                      npuPowerValues.length ? watts(Math.max(...npuPowerValues)) : '—'
+                    ]
+                  ]}
+                />
+              ) : (
+                <span className="text-muted-foreground text-xs">
+                  {t('settings.dependencies.localModels.machine.noUtilization')}
+                </span>
+              )}
             </HardwareCard>
           )}
         </div>

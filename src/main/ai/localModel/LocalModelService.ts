@@ -613,6 +613,9 @@ export class LocalModelService extends BaseService {
       cpuTemp: nonnegative(native?.cpuTemp ?? temperature?.main),
       gpuTemp: nonnegative(native?.gpuTemp ?? graphics?.gpuTemp),
       thermal: apple ? powerMonitor.getCurrentThermalState() : undefined,
+      npuPowerWatts: nonnegative(native?.npuPowerWatts),
+      npuReadBps: nonnegative(native?.npuReadBps),
+      npuWriteBps: nonnegative(native?.npuWriteBps),
       ...(native?.modelMetrics && { modelMetrics: native.modelMetrics }),
       availableBytes: process.availableMemory()
     }

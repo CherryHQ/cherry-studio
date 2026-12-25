@@ -20,6 +20,9 @@ const helperResponseSchema = z.object({
   gpuTemp: z.number().optional(),
   gpu: z.number().min(0).max(100).optional(),
   gpuBytes: z.number().nonnegative().optional(),
+  anePowerWatts: z.number().nonnegative().optional(),
+  aneReadBps: z.number().nonnegative().optional(),
+  aneWriteBps: z.number().nonnegative().optional(),
   processes: z
     .record(
       z.string(),
@@ -39,6 +42,9 @@ export interface NativeMetricsSnapshot {
   gpuTemp?: number
   gpu?: number
   gpuBytes?: number
+  npuPowerWatts?: number
+  npuReadBps?: number
+  npuWriteBps?: number
   modelMetrics?: {
     cpu?: number
     gpu?: number
@@ -169,6 +175,9 @@ export class InferenceMetricsClient {
       ...(raw.gpuTemp !== undefined && { gpuTemp: raw.gpuTemp }),
       ...(raw.gpu !== undefined && { gpu: raw.gpu }),
       ...(raw.gpuBytes !== undefined && { gpuBytes: raw.gpuBytes }),
+      ...(raw.anePowerWatts !== undefined && { npuPowerWatts: raw.anePowerWatts }),
+      ...(raw.aneReadBps !== undefined && { npuReadBps: raw.aneReadBps }),
+      ...(raw.aneWriteBps !== undefined && { npuWriteBps: raw.aneWriteBps }),
       ...(hasModelMetrics && {
         modelMetrics: {
           ...(modelCpu !== undefined && { cpu: modelCpu }),

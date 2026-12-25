@@ -290,6 +290,133 @@ private func readProcessRusage(_ pid: Int32) -> (memoryBytes: UInt64, cpuNs: UIn
     return (usage.ri_phys_footprint, cpuNs)
 }
 
+// MARK: - libIOReport ANE Power & Bandwidth Reader (no sudo required)
+
+private final class IOReportReader {
+    private typealias CopyChannelsFn = @convention(c) (CFString?, CFString?, UInt64, UInt64, UInt64) -> Unmanaged<CFDictionary>?
+    private typealias MergeChannelsFn = @convention(c) (CFMutableDictionary, CFDictionary, CFTypeRef?) -> Void
+    private typealias CreateSubFn = @convention(c) (
+        UnsafeMutableRawPointer?,
+        CFMutableDictionary,
+        UnsafeMutablePointer<Unmanaged<CFMutableDictionary>?>,
+        UInt64,
+        CFTypeRef?
+    ) -> UnsafeMutableRawPointer?
+    private typealias CreateSamplesFn = @convention(c) (UnsafeMutableRawPointer, CFMutableDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
+    private typealias CreateDeltaFn = @convention(c) (CFDictionary, CFDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
+    private typealias SimpleGetIntFn = @convention(c) (CFDictionary, Int32) -> Int64
+    private typealias GetNameFn = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
+
+    private var lib: UnsafeMutableRawPointer?
+    private var subscription: UnsafeMutableRawPointer?
+    private var subbedChannels: CFMutableDictionary?
+    private var createSamplesFn: CreateSamplesFn?
+    private var createDeltaFn: CreateDeltaFn?
+    private var getSimpleFn: SimpleGetIntFn?
+    private var getChannelNameFn: GetNameFn?
+    private var getGroupFn: GetNameFn?
+    private var getUnitFn: GetNameFn?
+    private var lastSample: CFDictionary?
+    private var lastTimestamp: TimeInterval = 0
+
+    init() {
+        guard let handle = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW) else { return }
+        lib = handle
+        guard let pCopy = dlsym(handle, "IOReportCopyChannelsInGroup"),
+              let pMerge = dlsym(handle, "IOReportMergeChannels"),
+              let pCreateSub = dlsym(handle, "IOReportCreateSubscription"),
+              let pCreateSamples = dlsym(handle, "IOReportCreateSamples"),
+              let pCreateDelta = dlsym(handle, "IOReportCreateSamplesDelta"),
+              let pGetSimple = dlsym(handle, "IOReportSimpleGetIntegerValue"),
+              let pGetName = dlsym(handle, "IOReportChannelGetChannelName"),
+              let pGetGroup = dlsym(handle, "IOReportChannelGetGroup"),
+              let pGetUnit = dlsym(handle, "IOReportChannelGetUnitLabel")
+        else { return }
+
+        let copyChannels = unsafeBitCast(pCopy, to: CopyChannelsFn.self)
+        let mergeChannels = unsafeBitCast(pMerge, to: MergeChannelsFn.self)
+        let createSub = unsafeBitCast(pCreateSub, to: CreateSubFn.self)
+        createSamplesFn = unsafeBitCast(pCreateSamples, to: CreateSamplesFn.self)
+        createDeltaFn = unsafeBitCast(pCreateDelta, to: CreateDeltaFn.self)
+        getSimpleFn = unsafeBitCast(pGetSimple, to: SimpleGetIntFn.self)
+        getChannelNameFn = unsafeBitCast(pGetName, to: GetNameFn.self)
+        getGroupFn = unsafeBitCast(pGetGroup, to: GetNameFn.self)
+        getUnitFn = unsafeBitCast(pGetUnit, to: GetNameFn.self)
+
+        guard let energy = copyChannels("Energy Model" as CFString, nil, 0, 0, 0)?.takeRetainedValue(),
+              let merged = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, energy)
+        else { return }
+        if let amc = copyChannels("AMC Stats" as CFString, nil, 0, 0, 0)?.takeRetainedValue() {
+            mergeChannels(merged, amc, nil)
+        }
+
+        var outSubbed: Unmanaged<CFMutableDictionary>?
+        guard let sub = createSub(nil, merged, &outSubbed, 0, nil),
+              let subDict = outSubbed?.takeRetainedValue()
+        else { return }
+        subscription = sub
+        subbedChannels = subDict
+        lastSample = createSamplesFn?(sub, subDict, nil)?.takeRetainedValue()
+        lastTimestamp = Date().timeIntervalSince1970
+    }
+
+    func sampleAne() -> (powerWatts: Double?, readBps: Double?, writeBps: Double?) {
+        guard let sub = subscription,
+              let subDict = subbedChannels,
+              let createSamples = createSamplesFn,
+              let createDelta = createDeltaFn,
+              let getSimple = getSimpleFn,
+              let getName = getChannelNameFn,
+              let getGroup = getGroupFn,
+              let getUnit = getUnitFn
+        else { return (nil, nil, nil) }
+
+        let now = Date().timeIntervalSince1970
+        guard let current = createSamples(sub, subDict, nil)?.takeRetainedValue() else {
+            return (nil, nil, nil)
+        }
+        defer {
+            lastSample = current
+            lastTimestamp = now
+        }
+        guard let previous = lastSample else { return (nil, nil, nil) }
+        let elapsed = now - lastTimestamp
+        guard elapsed > 0.001,
+              let delta = createDelta(previous, current, nil)?.takeRetainedValue() as? NSDictionary,
+              let channels = delta["IOReportChannels"] as? [NSDictionary]
+        else { return (nil, nil, nil) }
+
+        var aneWatts: Double?
+        var aneReadBps: Double?
+        var aneWriteBps: Double?
+
+        for item in channels {
+            let group = (getGroup(item)?.takeUnretainedValue() as String?) ?? ""
+            let name = (getName(item)?.takeUnretainedValue() as String?) ?? ""
+            let unit = ((getUnit(item)?.takeUnretainedValue() as String?) ?? "").trimmingCharacters(in: .whitespaces)
+
+            if group == "Energy Model", name == "ANE" {
+                let raw = Double(max(0, getSimple(item, 0)))
+                let joules: Double
+                switch unit {
+                case "nJ": joules = raw / 1e9
+                case "uJ": joules = raw / 1e6
+                case "mJ": joules = raw / 1e3
+                default: joules = raw / 1e3
+                }
+                aneWatts = joules / elapsed
+            } else if group == "AMC Stats", name == "ANE DCS RD" {
+                let bytes = Double(max(0, getSimple(item, 0)))
+                aneReadBps = bytes / elapsed
+            } else if group == "AMC Stats", name == "ANE DCS WR" {
+                let bytes = Double(max(0, getSimple(item, 0)))
+                aneWriteBps = bytes / elapsed
+            }
+        }
+        return (aneWatts, aneReadBps, aneWriteBps)
+    }
+}
+
 // MARK: - NDJSON Protocol Loop
 
 private struct SampleRequest: Decodable {
@@ -303,10 +430,14 @@ private struct SampleResponse: Encodable {
     let gpuTemp: Double?
     let gpu: Double?
     let gpuBytes: UInt64?
+    let anePowerWatts: Double?
+    let aneReadBps: Double?
+    let aneWriteBps: Double?
     let processes: [String: ProcessSample]
 }
 
 private let smc = SMCReader()
+private let ioReport = IOReportReader()
 private let decoder = JSONDecoder()
 private let encoder = JSONEncoder()
 
@@ -323,6 +454,7 @@ while let line = readLine() {
     let pids = Set((req.pids ?? []).filter { $0 > 0 })
     let temps = smc.sampleTemperatures()
     let hostGpu = readHostGpu()
+    let ane = ioReport.sampleAne()
     let gpuTimes = readProcessGpuTimes(targetPids: pids)
 
     var processes: [String: ProcessSample] = [:]
@@ -342,6 +474,9 @@ while let line = readLine() {
         gpuTemp: temps.gpuTemp,
         gpu: hostGpu.utilization,
         gpuBytes: hostGpu.gpuBytes,
+        anePowerWatts: ane.powerWatts,
+        aneReadBps: ane.readBps,
+        aneWriteBps: ane.writeBps,
         processes: processes
     )
     if let encoded = try? encoder.encode(response), let json = String(data: encoded, encoding: .utf8) {

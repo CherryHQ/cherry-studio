@@ -111,6 +111,9 @@ export const localModelRequestSchemas = {
       thermal: z.enum(['unknown', 'nominal', 'fair', 'serious', 'critical']).optional(),
       cpu: z.number().min(0).max(100).optional(),
       gpu: z.number().min(0).max(100).optional(),
+      npuPowerWatts: z.number().nonnegative().optional(),
+      npuReadBps: z.number().nonnegative().optional(),
+      npuWriteBps: z.number().nonnegative().optional(),
       modelMetrics: z
         .object({
           cpu: z.number().min(0).max(100).optional(),
