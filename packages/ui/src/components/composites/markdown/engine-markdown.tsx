@@ -14,8 +14,8 @@ import type { Pluggable } from 'unified'
 import { visit } from 'unist-util-visit'
 
 import { MarkdownCodeFenceContext } from './context'
-import { defaultMarkdownComponents, MarkdownPluginProvider } from './default-components'
-import type { Components, PluginConfig } from './types'
+import { defaultMarkdownComponents, MarkdownLinkLabelsProvider, MarkdownPluginProvider } from './default-components'
+import type { Components, MarkdownLinkLabels, PluginConfig } from './types'
 
 interface HastPolicyOptions {
   disallowedElements?: readonly string[]
@@ -130,6 +130,7 @@ const TABLE_BATCH_ROWS = 8
 
 interface TableCache {
   depsKey: readonly unknown[]
+  header: string
   batches: Map<string, Element[]>
   template?: Element
   thead?: Element
@@ -169,8 +170,8 @@ function tryIncrementalTable(
   const activeRows = trailingNewline ? [] : [rows[rows.length - 1]]
   const header = `${lines[0]}\n${lines[1]}`
   const cache = cacheRef.current
-  if (!cache || cache.depsKey !== options.depsKey) {
-    cacheRef.current = { depsKey: options.depsKey, batches: new Map() }
+  if (!cache || cache.depsKey !== options.depsKey || cache.header !== header) {
+    cacheRef.current = { depsKey: options.depsKey, header, batches: new Map() }
   }
   const currentCache = cacheRef.current!
   const allRows: Element[] = []
@@ -225,17 +226,9 @@ function tryIncrementalTable(
   }
 }
 
-function isAutolinkNode(node: Element): boolean {
-  if (node.children.length !== 1 || node.children[0]?.type !== 'text') return false
-  const href = typeof node.properties?.href === 'string' ? node.properties.href : ''
-  if (!href) return false
-  const label = node.children[0].value
-  if (label === href) return true
-  const bare = href.replace(/^(?:mailto:|https?:\/\/)/i, '')
-  return label === bare || label === bare.replace(/^www\./i, '')
-}
-
 const PLAIN_APPEND = /^[\p{L}\p{N} ，。！？、,.!?;:：；…]+$/u
+const AUTOLINK_TAIL = /(?:https?:\/\/|www\.|mailto:)[^\s]*$/i
+const EMAIL_TAIL = /(?:^|[\s(])[^\s@]+@[^\s@]+$/
 
 function shallowEqualProps(previous: Record<string, unknown>, next: Record<string, unknown>) {
   const keys = Object.keys(previous)
@@ -258,6 +251,23 @@ function memoizeComponents(components: Components): Components {
   return memoized as Components
 }
 
+function hasTrailingAutolink(block: Element): boolean {
+  const last = block.children.at(-1)
+  if (last?.type === 'element' && last.tagName === 'a') return true
+  let anchorIndex = -1
+  for (let index = block.children.length - 1; index >= 0; index -= 1) {
+    const child = block.children[index]
+    if (child.type === 'element' && child.tagName === 'a') {
+      anchorIndex = index
+      break
+    }
+  }
+  if (anchorIndex < 0) return false
+  const trailing = block.children.slice(anchorIndex + 1)
+  if (trailing.some((child) => child.type !== 'text' || /\s/.test(child.value))) return false
+  return /^[.,!?;:)]*$/.test(trailing.map((child) => (child.type === 'text' ? child.value : '')).join(''))
+}
+
 function appendPlainParagraph(
   result: ReturnType<typeof advanceIncrementalParse>,
   previousSource: string,
@@ -270,7 +280,11 @@ function appendPlainParagraph(
   const block = result.hast.children[0]
   if (block.type !== 'element' || block.tagName !== 'p' || block.children.length === 0) return null
   const last = block.children.at(-1)
-  if (last?.type === 'element' && last.tagName === 'a' && isAutolinkNode(last)) return null
+  if (hasTrailingAutolink(block)) return null
+  if (last?.type === 'text') {
+    const combined = last.value + delta
+    if (AUTOLINK_TAIL.test(combined) || EMAIL_TAIL.test(combined)) return null
+  }
   const children =
     last?.type === 'text'
       ? [...block.children.slice(0, -1), { ...last, value: last.value + delta }]
@@ -338,6 +352,7 @@ export interface EngineMarkdownProps {
   rehypePlugins: Pluggable[]
   remarkRehypeOptions: NonNullable<PipelineOptions['remarkRehypeOptions']>
   plugins?: PluginConfig
+  linkLabels?: Partial<MarkdownLinkLabels>
   disallowedElements?: readonly string[]
   urlTransform: NonNullable<PipelineOptions['urlTransform']>
   parseIncompleteMarkdown?: boolean
@@ -350,6 +365,7 @@ export function EngineMarkdown({
   rehypePlugins,
   remarkRehypeOptions,
   plugins,
+  linkLabels,
   disallowedElements,
   urlTransform,
   parseIncompleteMarkdown = false
@@ -440,20 +456,38 @@ export function EngineMarkdown({
       return tableResult
     }
     let source = children
+    let phantomSuffix = ''
     if (repair) {
       const stable = previous && children.startsWith(previous.content) ? (previous.state?.stableBoundary ?? 0) : 0
       const prefixMatches =
         stable > 0 && stable <= children.length && previous?.source.slice(0, stable) === children.slice(0, stable)
-      source = prefixMatches ? children.slice(0, stable) + repair(children.slice(stable)) : repair(children)
+      const tail = prefixMatches ? children.slice(stable) : children
+      const repairedTail = repair(tail)
+      if (repairedTail.startsWith(tail)) {
+        phantomSuffix = repairedTail.slice(tail.length)
+      } else {
+        source = prefixMatches ? children.slice(0, stable) + repairedTail : repairedTail
+      }
     }
-    if (sameOptions && parseIncompleteMarkdown) {
+    if (
+      sameOptions &&
+      parseIncompleteMarkdown &&
+      previous &&
+      previous.source === previous.content &&
+      !previous.state?.phantomSuffix &&
+      !phantomSuffix
+    ) {
       const appended = appendPlainParagraph(previous.result, previous.source, source)
       if (appended) {
         session.current = { ...previous, content: children, source, result: appended }
         return appended
       }
     }
-    const next = advanceIncrementalParse(previous?.state ?? null, source, advanceOptions)
+    const next = advanceIncrementalParse(
+      previous?.state ?? null,
+      source,
+      phantomSuffix ? { ...advanceOptions, phantomSuffix } : advanceOptions
+    )
     const reconciled = previous ? { ...next, hast: reuseHast(previous.result.hast, next.hast) } : next
     session.current = {
       content: children,
@@ -470,22 +504,24 @@ export function EngineMarkdown({
   )
   const openFenceTail = parseIncompleteMarkdown && hasOpenFenceTail(children)
   return (
-    <MarkdownPluginProvider plugins={plugins}>
-      <div className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-        {result.hast.children.map((node, index) => (
-          <EngineBlock
-            key={blockKey(node, index)}
-            codeFenceIncomplete={
-              openFenceTail &&
-              index === result.hast.children.length - 1 &&
-              node.type === 'element' &&
-              node.tagName === 'pre'
-            }
-            components={allComponents}
-            node={node}
-          />
-        ))}
-      </div>
-    </MarkdownPluginProvider>
+    <MarkdownLinkLabelsProvider labels={linkLabels}>
+      <MarkdownPluginProvider plugins={plugins}>
+        <div className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+          {result.hast.children.map((node, index) => (
+            <EngineBlock
+              key={blockKey(node, index)}
+              codeFenceIncomplete={
+                openFenceTail &&
+                index === result.hast.children.length - 1 &&
+                node.type === 'element' &&
+                node.tagName === 'pre'
+              }
+              components={allComponents}
+              node={node}
+            />
+          ))}
+        </div>
+      </MarkdownPluginProvider>
+    </MarkdownLinkLabelsProvider>
   )
 }

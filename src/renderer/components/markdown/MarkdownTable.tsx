@@ -33,7 +33,8 @@ function cellText(node: Node): string {
     const href = element.getAttribute('href') ?? element.getAttribute('data-href') ?? ''
     if (!href) return text
     const trimmed = text.trim()
-    if (trimmed === href || href.endsWith(`/${trimmed}`) || trimmed === href.replace(/^mailto:|^https?:\/\//i, '')) {
+    const bare = href.replace(/^(?:mailto:|https?:\/\/)/i, '')
+    if (trimmed === href || trimmed === bare) {
       return text
     }
     return `[${trimmed}](${href})`

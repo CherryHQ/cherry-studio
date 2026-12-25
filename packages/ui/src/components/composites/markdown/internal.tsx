@@ -24,7 +24,7 @@ import {
   rehypeRestoreFileLinks
 } from './plugins/rehype-preserve-file-links'
 import rehypeScalableSvg from './plugins/rehype-scalable-svg'
-import type { AnimateOptions, Components, PluginConfig } from './types'
+import type { AnimateOptions, Components, MarkdownLinkLabels, PluginConfig } from './types'
 import {
   createMarkdownSanitizeSchema,
   DISALLOWED_ELEMENTS,
@@ -94,6 +94,8 @@ export interface MarkdownCoreProps {
   disallowedElements?: readonly string[]
   /** Override the default 'Footnotes' label (for i18n). */
   footnoteLabel?: string
+  /** Override the default external-link dialog labels (for i18n). */
+  linkLabels?: Partial<MarkdownLinkLabels>
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening for every link and image. */
   preserveFileLinkHrefs?: boolean
   additionalLinkProtocols?: readonly string[]
@@ -113,6 +115,7 @@ export function MarkdownCore({
   className,
   disallowedElements = DISALLOWED_ELEMENTS,
   footnoteLabel = 'Footnotes',
+  linkLabels,
   preserveFileLinkHrefs = false,
   additionalLinkProtocols,
   preserveRelativeImageSrcs = false
@@ -208,6 +211,7 @@ export function MarkdownCore({
           disallowedElements={disallowedElements}
           parseIncompleteMarkdown={mode === 'streaming' && !!parseIncompleteMarkdown}
           plugins={plugins}
+          linkLabels={linkLabels}
           rehypePlugins={rehypePlugins}
           remarkPlugins={remarkPlugins}
           remarkRehypeOptions={remarkRehypeOptions}

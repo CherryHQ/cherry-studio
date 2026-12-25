@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react'
+import type { Element, ElementContent, Root } from 'hast'
 import type { JSX } from 'react'
+import { visit } from 'unist-util-visit'
 import { describe, expect, it, vi } from 'vitest'
 
 import { useMarkdownCodeFenceIncomplete } from '../context'
@@ -101,6 +103,58 @@ describe('Engine StreamingMarkdown', () => {
       </StreamingMarkdown>
     )
     expect(view.container.querySelector('code')?.getAttribute('data-incomplete')).toBe('false')
+  })
+
+  it('does not reparse completed blocks when an incomplete emphasis closes', () => {
+    const seen: string[] = []
+    const textOf = (node: ElementContent): string => {
+      if (node.type === 'text') return node.value
+      if (node.type === 'element') return node.children.map(textOf).join('')
+      return ''
+    }
+    const observeParagraphs = () => (tree: Root) => {
+      visit(tree, 'element', (node: Element) => {
+        if (node.tagName === 'p') seen.push(textOf(node))
+      })
+    }
+    const answer = (text: string) => (
+      <StreamingMarkdown id="engine-incomplete-emphasis" rehypePlugins={[observeParagraphs]}>
+        {text}
+      </StreamingMarkdown>
+    )
+    const view = render(answer('First paragraph.\n\n**bol'))
+    expect(view.container.querySelector('strong')?.textContent).toBe('bol')
+    seen.length = 0
+    view.rerender(answer('First paragraph.\n\n**bold'))
+    expect(view.container.querySelector('strong')?.textContent).toBe('bold')
+    expect(seen).not.toContain('First paragraph.')
+  })
+
+  it('refreshes table headers when a table-only source changes under the same identity', () => {
+    const answer = (text: string) => <StreamingMarkdown id="engine-table-header">{text}</StreamingMarkdown>
+    const view = render(answer('| A | B |\n| --- | --- |\n| 1 | 2 |'))
+    expect([...view.container.querySelectorAll('th')].map((cell) => cell.textContent)).toEqual(['A', 'B'])
+    view.rerender(answer('| X | B |\n| --- | --- |\n| 1 | 2 |'))
+    expect([...view.container.querySelectorAll('th')].map((cell) => cell.textContent)).toEqual(['X', 'B'])
+    expect(view.container.querySelector('td')?.textContent).toBe('1')
+  })
+
+  it('reparses a growing www autolink instead of appending plain text', () => {
+    const components = {
+      a: ({ href, children }: JSX.IntrinsicElements['a']) => <a href={href}>{children}</a>
+    } as unknown as Partial<Components>
+    const view = render(
+      <StreamingMarkdown id="engine-www-autolink" components={components}>
+        {'See www.'}
+      </StreamingMarkdown>
+    )
+    view.rerender(
+      <StreamingMarkdown id="engine-www-autolink" components={components}>
+        {'See www.a'}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('a')?.textContent).toBe('www.a')
+    expect(view.container.querySelector('a')?.getAttribute('href')).toBe('http://www.a/')
   })
 
   it('resets from a corrected source', () => {

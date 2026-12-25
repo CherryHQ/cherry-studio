@@ -2,7 +2,7 @@ import { type ReactElement, useMemo } from 'react'
 import type { Pluggable } from 'unified'
 
 import { MarkdownCore } from './internal'
-import type { AnimateOptions, Components, PluginConfig } from './types'
+import type { AnimateOptions, Components, MarkdownLinkLabels, PluginConfig } from './types'
 
 export interface StreamingMarkdownProps {
   /** Stable identity used as heading-ID prefix. */
@@ -16,6 +16,7 @@ export interface StreamingMarkdownProps {
   disallowedElements?: readonly string[]
   className?: string
   footnoteLabel?: string
+  linkLabels?: Partial<MarkdownLinkLabels>
   animated?: false | AnimateOptions
   parseIncompleteMarkdown?: boolean
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
@@ -44,6 +45,7 @@ export function StreamingMarkdown({
   disallowedElements,
   className,
   footnoteLabel,
+  linkLabels,
   animated,
   parseIncompleteMarkdown = true,
   preserveFileLinkHrefs,
@@ -75,6 +77,7 @@ export function StreamingMarkdown({
         .filter(Boolean)
         .join(' ')}
       footnoteLabel={footnoteLabel}
+      linkLabels={linkLabels}
       preserveFileLinkHrefs={preserveFileLinkHrefs}
       additionalLinkProtocols={additionalLinkProtocols}
       preserveRelativeImageSrcs={preserveRelativeImageSrcs}>

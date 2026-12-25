@@ -34,6 +34,7 @@ export type {
   ExtraProps,
   HighlightResult,
   HighlightToken,
+  MarkdownLinkLabels,
   MarkdownSource,
   MarkdownStatus,
   MathPlugin,

@@ -120,6 +120,22 @@ it('preserves body headers, line breaks and labelled links in exported table dat
   ])
 })
 
+it('preserves labelled links whose label matches the URL path segment', async () => {
+  const user = userEvent.setup()
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>
+        {
+          '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><a href="https://example.com/Docs">Docs</a></td></tr></tbody></table>'
+        }
+      </AppMarkdown>
+    </MarkdownHostProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+  expect(exportTableAsExcel).toHaveBeenCalledWith([['Name'], ['[Docs](https://example.com/Docs)']])
+})
+
 it('preserves alignment and escaped pipes in later rows when streaming finishes', () => {
   const source = '| Key | Value |\n| --- | ---: |\n' + '| a | b |\n'.repeat(16) + '| x\\|y | **end** |'
   const view = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)

@@ -12,7 +12,7 @@ import type { ReactElement } from 'react'
 import type { Pluggable } from 'unified'
 
 import { MarkdownCore } from './internal'
-import type { Components, PluginConfig } from './types'
+import type { Components, MarkdownLinkLabels, PluginConfig } from './types'
 
 export interface MarkdownProps {
   /** Stable identity used as heading-ID prefix + block memoization key. */
@@ -31,6 +31,8 @@ export interface MarkdownProps {
   className?: string
   /** Override the default 'Footnotes' label for i18n. */
   footnoteLabel?: string
+  /** Override the default external-link dialog labels for i18n. */
+  linkLabels?: Partial<MarkdownLinkLabels>
   /** Preserve local file hrefs for a custom anchor while retaining URL hardening. */
   preserveFileLinkHrefs?: boolean
   /** Extra href schemes permitted by the caller. */
@@ -49,6 +51,7 @@ export function Markdown({
   disallowedElements,
   className,
   footnoteLabel,
+  linkLabels,
   preserveFileLinkHrefs,
   additionalLinkProtocols,
   preserveRelativeImageSrcs
@@ -64,6 +67,7 @@ export function Markdown({
       disallowedElements={disallowedElements}
       className={className}
       footnoteLabel={footnoteLabel}
+      linkLabels={linkLabels}
       preserveFileLinkHrefs={preserveFileLinkHrefs}
       additionalLinkProtocols={additionalLinkProtocols}
       preserveRelativeImageSrcs={preserveRelativeImageSrcs}>

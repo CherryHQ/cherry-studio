@@ -22,13 +22,15 @@ export default defineConfig({
   deps: {
     // Bundle eager ESM-only imports for CommonJS consumers on Node 18.
     alwaysBundle: [
+      '@ai-markdown/engine',
+      'color',
       'remark-mark-highlight',
       'remark-definition-list',
       'remark-github-blockquote-alert',
       'remark-gfm',
       'remark-math',
-      'remark-cjk-friendly',
-      'remark-cjk-friendly-gfm-strikethrough',
+      /^remark-cjk-friendly(?:$|\/)/,
+      /^remark-cjk-friendly-gfm-strikethrough(?:$|\/)/,
       'rehype-raw',
       'rehype-sanitize',
       'rehype-harden',

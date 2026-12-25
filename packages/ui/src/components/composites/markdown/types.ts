@@ -114,3 +114,9 @@ export interface PluginConfig {
   math?: MathPlugin
   mermaid?: DiagramPlugin
 }
+
+export interface MarkdownLinkLabels {
+  externalLink: string
+  openLink: string
+  close: string
+}

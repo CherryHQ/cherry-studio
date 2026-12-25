@@ -1,16 +1,40 @@
 import type { JSX, ReactNode } from 'react'
-import { createContext, createElement, Fragment, memo, use, useEffect, useId, useRef, useState } from 'react'
+import { createContext, createElement, Fragment, memo, use, useEffect, useId, useMemo, useRef, useState } from 'react'
 
-import type { Components, ExtraProps, HighlightResult, PluginConfig, ThemeInput } from './types'
+import type { Components, ExtraProps, HighlightResult, MarkdownLinkLabels, PluginConfig, ThemeInput } from './types'
 
 const MarkdownPluginContext = createContext<PluginConfig | null>(null)
+const DEFAULT_LINK_LABELS: MarkdownLinkLabels = {
+  externalLink: 'External link',
+  openLink: 'Open link',
+  close: 'Close'
+}
+const MarkdownLinkLabelsContext = createContext<MarkdownLinkLabels>(DEFAULT_LINK_LABELS)
 
 export function MarkdownPluginProvider({ plugins, children }: { plugins?: PluginConfig; children: ReactNode }) {
   return <MarkdownPluginContext value={plugins ?? null}>{children}</MarkdownPluginContext>
 }
 
+export function MarkdownLinkLabelsProvider({
+  labels,
+  children
+}: {
+  labels?: Partial<MarkdownLinkLabels>
+  children: ReactNode
+}) {
+  const externalLink = labels?.externalLink ?? DEFAULT_LINK_LABELS.externalLink
+  const openLink = labels?.openLink ?? DEFAULT_LINK_LABELS.openLink
+  const close = labels?.close ?? DEFAULT_LINK_LABELS.close
+  const value = useMemo(() => ({ externalLink, openLink, close }), [close, externalLink, openLink])
+  return <MarkdownLinkLabelsContext value={value}>{children}</MarkdownLinkLabelsContext>
+}
+
 function useMarkdownPlugins() {
   return use(MarkdownPluginContext)
+}
+
+function useMarkdownLinkLabels() {
+  return use(MarkdownLinkLabelsContext)
 }
 
 type ElementProps<Tag extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[Tag] & ExtraProps
@@ -46,6 +70,7 @@ function MarkdownParagraph(props: ElementProps<'p'>) {
 }
 
 function MarkdownLink({ node: _node, href, children, ...props }: ElementProps<'a'>) {
+  const labels = useMarkdownLinkLabels()
   const [open, setOpen] = useState(false)
   const external = typeof href === 'string' && /^https?:\/\//i.test(href)
   if (!external) {
@@ -72,7 +97,7 @@ function MarkdownLink({ node: _node, href, children, ...props }: ElementProps<'a
         {children}
       </button>
       {open ? (
-        <div aria-label="External link" role="dialog">
+        <div aria-label={labels.externalLink} role="dialog">
           <p>{href}</p>
           <button
             onClick={() => {
@@ -80,10 +105,10 @@ function MarkdownLink({ node: _node, href, children, ...props }: ElementProps<'a
               setOpen(false)
             }}
             type="button">
-            Open link
+            {labels.openLink}
           </button>
           <button onClick={() => setOpen(false)} type="button">
-            Close
+            {labels.close}
           </button>
         </div>
       ) : null}

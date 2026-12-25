@@ -48,6 +48,19 @@ describe('Markdown footnotes', () => {
     }
   )
 
+  it('uses caller-supplied external-link labels', async () => {
+    const user = userEvent.setup()
+    render(
+      <Markdown id="external-labels" linkLabels={{ externalLink: '外部链接', openLink: '打开链接', close: '关闭' }}>
+        {'[Guide](https://example.com/guide)'}
+      </Markdown>
+    )
+    await user.click(screen.getByRole('button', { name: 'Guide' }))
+    expect(screen.getByRole('dialog', { name: '外部链接' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: '打开链接' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: '关闭' })).not.toBeNull()
+  })
+
   it('preserves external-link confirmation beside a footnote', async () => {
     const user = userEvent.setup()
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
