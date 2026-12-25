@@ -37,6 +37,23 @@ export {
 } from './primitives/tooltip'
 
 // Composite Components
+export {
+  ColorPicker,
+  ColorPickerAlpha,
+  type ColorPickerAlphaProps,
+  ColorPickerEyeDropper,
+  type ColorPickerEyeDropperProps,
+  ColorPickerFormat,
+  type ColorPickerFormatLabels,
+  type ColorPickerFormatProps,
+  ColorPickerHue,
+  type ColorPickerHueProps,
+  ColorPickerOutput,
+  type ColorPickerOutputProps,
+  type ColorPickerProps,
+  ColorPickerSelection,
+  type ColorPickerSelectionProps
+} from './composites/color-picker'
 export { ConfirmDialog, type ConfirmDialogProps } from './composites/confirm-dialog'
 export {
   type ColumnDef,
@@ -186,10 +203,12 @@ export * from './primitives/checkbox'
 export * from './primitives/combobox'
 export * from './primitives/command'
 export * from './primitives/context-menu'
+export * from './primitives/control-row'
 export * from './primitives/dialog'
 export * from './primitives/drawer'
 export * from './primitives/dropdown-menu'
 export * from './primitives/field'
+export * from './primitives/floating-surface'
 export * from './primitives/hover-card'
 export * from './primitives/input'
 export * from './primitives/input-group'
@@ -212,4 +231,5 @@ export * from './primitives/table'
 export * from './primitives/tabs'
 export * as Textarea from './primitives/textarea'
 export * from './primitives/toast'
+export * from './primitives/toggle-group'
 export * from './primitives/tree-select'

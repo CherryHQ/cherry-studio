@@ -8,7 +8,7 @@ const RECENT_LOG_RANGE_MS = 24 * 60 * 60 * 1000
 const NAV_TARGET_BY_DOMAIN: Partial<Record<DiagnosticDomain, DoctorNavigateTarget>> = {
   provider: '/settings/provider',
   network: '/settings/general',
-  mcp: '/settings/mcp',
+  mcp: '/app/marketplace/mcp',
   chat: '/settings/provider',
   environment: '/settings/data'
 }

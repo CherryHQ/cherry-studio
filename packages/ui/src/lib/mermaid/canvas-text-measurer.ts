@@ -99,6 +99,8 @@ export function createCanvasTextMeasurer(): HostTextMeasurer {
         return { kind: 'length', length: fontBox().height }
       case 'raw-bbox-y-offset':
         return { kind: 'length', length: -fontBox().ascent }
+      case 'html-line-height':
+        return { kind: 'length', length: Math.max(0, request.line_height) }
       default:
         // Baseline-relative offsets and bbox extents fall back to Merman's deterministic measurement.
         return undefined

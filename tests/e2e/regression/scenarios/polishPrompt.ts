@@ -150,7 +150,12 @@ export async function polishPrompt(app: RegressionApp, page: Page, testInfo: Tes
     await attachScreenshot('MP-16 polished result applied')
 
     const withVariable = `${polished}\n今天是 {{date}}。`
-    await editor.fill(withVariable)
+    // Clear through CodeMirror's key bindings so its selection has settled before inserting multiline text.
+    await editor.press('ControlOrMeta+A')
+    await editor.press('Backspace')
+    await expect(editor.locator('.cm-placeholder')).toBeVisible()
+    await page.keyboard.insertText(withVariable)
+    await expect.poll(() => editor.innerText()).toBe(withVariable)
     await polish.click()
     const invalid = await server.nextRequest()
     expect(JSON.stringify(invalid.body.messages)).toContain('{{date}}')

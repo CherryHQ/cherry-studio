@@ -42,6 +42,31 @@ Clip at capture time rather than cropping afterwards.
 The shared `ScrollArea` hides its scrollbar 1.5 s after scrolling stops. To keep the thumb in a
 still, scroll last and take the screenshot right after.
 
+On macOS the main window is translucent (`vibrancy` in `windowRegistry.ts`), so a dark-theme capture
+keeps an alpha channel where the system material shows through, and the material itself is not in
+the file. Composite a dark capture on `#181818` before comparing or attaching it; on a white page it
+reads several shades lighter than the window.
+
+## Conversation
+
+To show a topic or an agent session, prompts included, export it as an image:
+
+```bash
+node .agents/skills/verification/scripts/capture.mjs conversation "<name or id>" <out>.png --port <cdp_port>
+```
+
+It uses the app's own "Export as image" without touching the window, so the conversation does not have
+to be open. The image has a fixed width, so a before and after line up whatever the
+window sizes are. When several conversations share the name, the error lists their ids.
+
+To keep only some messages, add `--messages=<id>,<id>`. Positions work too, such as `--messages=-2,-1`
+for the last prompt with its reply, but they count only the messages the app shows, which can be fewer
+than the stored history.
+
+By default the image holds the whole conversation, so check it for private content before attaching it.
+
+It needs a development build. Use `shot` for a hover, a menu, or anything else outside the messages.
+
 ## Annotations
 
 To show what the screen does not, such as keyboard focus without a focus ring or the keys pressed,

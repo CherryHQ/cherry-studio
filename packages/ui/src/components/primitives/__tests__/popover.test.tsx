@@ -209,4 +209,49 @@ describe('PopoverContent', () => {
 
     expect(screen.getByTestId('content')).toHaveClass('[-webkit-app-region:no-drag]')
   })
+
+  it('applies the shared floating surface by default and omits all surface styles when surface="bare"', () => {
+    const { rerender } = render(
+      <Popover open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent data-testid="content">Content</PopoverContent>
+      </Popover>
+    )
+
+    const defaultContent = screen.getByTestId('content')
+    expect(defaultContent).toHaveClass(
+      'z-[80]',
+      '[-webkit-app-region:no-drag]',
+      'w-72',
+      'p-4',
+      'rounded-lg',
+      'bg-popover',
+      'shadow-lg',
+      'dark:shadow-2xl',
+      'ring-1',
+      'ring-border/80'
+    )
+
+    rerender(
+      <Popover open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent surface="bare" data-testid="content">
+          Content
+        </PopoverContent>
+      </Popover>
+    )
+
+    const bareContent = screen.getByTestId('content')
+    expect(bareContent).toHaveClass('z-[80]', '[-webkit-app-region:no-drag]')
+    expect(bareContent).not.toHaveClass(
+      'w-72',
+      'p-4',
+      'rounded-lg',
+      'bg-popover',
+      'shadow-lg',
+      'dark:shadow-2xl',
+      'ring-1',
+      'ring-border/80'
+    )
+  })
 })

@@ -233,10 +233,27 @@ in the worker and renderer.
 compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` loads the runtime once
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
-`renderMermaidSvg` does. `resolveMermaidTheme(element)`
-maps the design tokens and the background actually painted behind `element` to Merman's semantic
-roles, so diagrams follow light/dark mode and sit on their surface. The Markdown `withMermaid()`
-preset uses the same renderer for Streamdown.
+`renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
+The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
+
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input into a document with
+every platform-neutral decision made, so this entry maps node types to components, adds the Tab labels and
+column-ordered Table cells json-render needs, the placeholders of a Grid row still being written, and holds
+form values. Callers supply the tool arguments, as text while they stream, whether controls accept input,
+where a Button's message goes, and an optional draft. While `streaming` is set, text is read as far as it has
+arrived and placeholders hold space for what is still to come. For pictures, callers can also turn a local
+file path into a loadable address and replace the plain `img` with their own component; without a path
+resolver, a local picture shows its alt text. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
 
 ### Icon Generation
 
@@ -295,7 +312,7 @@ pnpm icons:generate --type=providers --force
 - `--only=<name[,name]>` limits Provider or Model component and Avatar generation to the listed names.
 - `--force` bypasses the SVG hash cache.
 
-Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with ESLint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
+Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with Oxlint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
 
 ## Package Surface
 
@@ -354,6 +371,7 @@ Examples:
 - `data-table.tsx` exports `DataTable`
 - `error-boundary/index.tsx` exports `ErrorBoundary`
 - `use-dnd-reorder.ts` exports `useDndReorder`
+- `use-sliding-indicator.ts` exports `useSlidingIndicator`
 
 ## Components
 
@@ -368,6 +386,13 @@ A button component with multiple variants and sizes.
 - `loading`, `loadingIcon`, `loadingIconClassName`: loading-state controls
 - `asChild`: render through Radix `Slot`
 - all standard React button props
+
+#### Icon sizes
+
+`Button` gives direct SVG children a default `size-4` unless their class contains `size-`.
+The `icon-navbar` variant forces direct SVG children to 18px. With `asChild`, the slotted element becomes the button root.
+Nested icons keep their own dimensions. Give a wrapped Lucide icon a `size` prop, a `size-*` class, or a size on
+the wrapper's SVG selector. A size on the wrapper alone does not resize its SVG.
 
 #### Icon colors
 
@@ -399,11 +424,24 @@ The Shadcn-compatible native input primitive.
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
 
+### ControlRow and ControlSlot
+
+Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
+
+- `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+- By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
+- Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
+- Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.
+
 ## Hooks
 
 ### useDndReorder
 
 Keeps drag reordering correct when the rendered list is a filtered subset of the source list.
+
+### useSlidingIndicator
+
+Tracks the active item's position and size along `x` or `y` using primitive effect keys so parent re-renders never cancel in-flight sliding CSS transitions.
 
 ## Utilities
 

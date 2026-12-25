@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -50,25 +51,29 @@ export function ClaudeCodeDownloadStatus({
       withSidePadding
       style={{ paddingLeft: sidePaddingPx + railGutterPx, paddingRight: sidePaddingPx + railGutterPx }}>
       <div
-        className="pointer-events-auto mb-2 flex items-center gap-3 rounded-lg bg-card px-3 py-2 text-sm text-card-foreground"
+        className="pointer-events-auto mb-1.5 flex items-center gap-2.5 rounded-2xl border-[0.5px] border-border px-3 py-2 text-xs text-foreground shadow-xs backdrop-blur"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}
         role="status"
         aria-live="polite">
-        {phase !== 'error' &&
-          (phase === 'downloading' && percent !== undefined ? (
-            <div
-              role="progressbar"
-              aria-label={t('agent.runtime_download.downloading')}
-              aria-valuenow={percent}
-              aria-valuemin={0}
-              aria-valuemax={100}>
-              <CircularProgress value={percent} size={24} strokeWidth={2} />
-            </div>
-          ) : (
-            <Spinner text={null} />
-          ))}
+        {phase === 'error' ? (
+          <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
+        ) : phase === 'downloading' && percent !== undefined ? (
+          <div
+            role="progressbar"
+            aria-label={t('agent.runtime_download.downloading')}
+            aria-valuenow={percent}
+            aria-valuemin={0}
+            aria-valuemax={100}>
+            <CircularProgress value={percent} size={24} strokeWidth={2} />
+          </div>
+        ) : (
+          <Spinner text={null} />
+        )}
         <div className="min-w-0 flex-1">
-          <div>{t('agent.runtime_download.title', { runtime })}</div>
-          <div className="text-muted-foreground">
+          <div className="leading-snug font-medium text-foreground">
+            {t('agent.runtime_download.title', { runtime })}
+          </div>
+          <div className="leading-snug text-muted-foreground">
             {phase === 'error'
               ? t(errorKeys[status?.error ?? 'installation'], { runtime })
               : phase === 'installing'

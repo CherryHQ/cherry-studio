@@ -60,7 +60,8 @@ const webSearchModelIds = [
   'doubao-seed-2-0-code-preview',
   'doubao-seed-1-6',
   'doubao-seed-character',
-  'minimax-m2-1'
+  'minimax-m2-1',
+  'gemini-nano-banana-3'
 ]
 
 const effortWire = modeWire(
@@ -130,7 +131,7 @@ export default defineProvider({
       modelScope: 'model-dependent',
       modelIdPrefixes: webSearchModelPrefixes,
       modelIds: webSearchModelIds,
-      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview']
+      imageModelIds: ['gemini-3-pro-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3']
     }
   ],
   overrides: [

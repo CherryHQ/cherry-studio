@@ -1,3 +1,4 @@
+import { codexWebSocketPool } from '@main/ai/provider/codexWebSocket'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 
 import { PkceOAuthClient } from '../PkceOAuthClient'
@@ -32,6 +33,7 @@ export const codexOAuthProvider = {
   clientId: CODEX_CONFIG.CLIENT_ID,
   // OAuth is the only credential; logout/token loss disables the provider.
   clearDisablesProvider: true,
+  disposeSessionResources: codexWebSocketPool.closeAll,
   transport: {
     hosts: CODEX_CONFIG.CALLBACK_HOSTS,
     port: CODEX_CONFIG.CALLBACK_PORT,

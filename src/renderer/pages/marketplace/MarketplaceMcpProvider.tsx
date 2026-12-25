@@ -172,7 +172,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
             href={provider.apiKeyUrl}
             onClick={openProviderLink}
             onAuxClick={openProviderLink}
-            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline">
+            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
             {t('settings.provider.get_api_key')}
           </a>
         )}
@@ -185,7 +185,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
             <CollapsibleSearchBar
               onSearch={setSearchText}
               placeholder={t('settings.mcp.search.placeholder', 'Search servers...')}
-              tooltip={t('settings.mcp.search.tooltip', 'Search servers')}
+              label={t('settings.mcp.search.tooltip', 'Search servers')}
               maxWidth={200}
               style={{ borderRadius: 20 }}
             />

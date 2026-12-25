@@ -153,6 +153,8 @@ describe('AnthropicImporter', () => {
       const [userMessage, assistantMessage] = importedConversation.messages
       expect(userMessage).toEqual({
         sourceId: 'msg-human-Hello',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:01.000Z',
         role: 'user',
         parts: [{ type: 'text', text: 'Hello' }]
       })

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { MIMEType } from 'node:util'
 
 import { Mutex } from 'async-mutex'
 
@@ -10,13 +11,15 @@ import { application } from '@application'
 import { codeBuddyPreset, codeBuddyWebUi } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
+import { decodeRemoteText } from '@main/utils/decodeRemoteText'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { CodeBuddyWebUiStatus } from '@shared/types/managedTool'
 
+const PROCESS_ID = 'codebuddy-web-ui'
+
 @Injectable('CodeBuddyWebUiService')
 @ServicePhase(Phase.Background)
-@DependsOn(['BinaryManager', 'LocalAgentInstallService'])
+@DependsOn(['BinaryManager', 'LocalAgentInstallService', 'ProcessManager'])
 export class CodeBuddyWebUiService extends BaseService {
   private readonly mutex = new Mutex()
   private child?: ChildProcess
@@ -69,7 +72,7 @@ export class CodeBuddyWebUiService extends BaseService {
         abort.signal.throwIfAborted()
         const password = randomBytes(24).toString('base64url')
         const { url, args, env } = codeBuddyWebUi.launch(port, password, config.nativeModel)
-        const child = crossPlatformSpawn(launch.executable, args, {
+        const child = application.get('ProcessManager').spawn(PROCESS_ID, launch.executable, args, {
           env: { ...launch.env, ...env },
           cwd: application.getPath('sys.home'),
           detached: process.platform !== 'win32',
@@ -84,7 +87,8 @@ export class CodeBuddyWebUiService extends BaseService {
           this.publish({ status: 'stopped', owned: false })
         }
         child.once('exit', exited)
-        child.once('error', exited)
+        child.once('close', exited)
+        child.on('error', (error) => abort.abort(error))
         child.stdout?.resume()
         child.stderr?.resume()
         const deadline = Date.now() + 30_000
@@ -123,17 +127,7 @@ export class CodeBuddyWebUiService extends BaseService {
   private async stopChild() {
     const child = this.child
     if (!child) return
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on every stop.
-      await terminateProcessTree(child, true, 'CodeBuddy Web UI')
-      if (!(await waitForProcessExit(child, 3000))) throw new Error('CodeBuddy Web UI did not stop')
-    } else {
-      await terminateProcessTree(child, false, 'CodeBuddy Web UI')
-      if (!(await waitForProcessExit(child, 3000))) {
-        await terminateProcessTree(child, true, 'CodeBuddy Web UI')
-        if (!(await waitForProcessExit(child, 1000))) throw new Error('CodeBuddy Web UI did not stop')
-      }
-    }
+    await application.get('ProcessManager').get(PROCESS_ID)?.stop()
     if (this.child === child) this.child = undefined
   }
 
@@ -150,10 +144,31 @@ export class CodeBuddyWebUiService extends BaseService {
   }
 }
 
+function isHtmlContentType(contentType: string | null): boolean {
+  if (!contentType) return false
+  try {
+    return new MIMEType(contentType).essence === 'text/html'
+  } catch {
+    return false
+  }
+}
+
 async function isCodeBuddyWebUi(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1000), redirect: 'error' })
-    return response.ok && codeBuddyWebUi.matches(await response.text())
+    const contentType = response.headers.get('content-type')
+    if (!response.ok || !isHtmlContentType(contentType)) {
+      await response.body?.cancel()
+      return false
+    }
+    const html = decodeRemoteText(Buffer.from(await response.arrayBuffer()), contentType ?? undefined)
+    const { load } = await import('cheerio')
+    const $ = load(html)
+    // Template contents and SVG titles do not set document.title.
+    const title = $('html title')
+      .filter((_, element) => element.namespace === 'http://www.w3.org/1999/xhtml')
+      .first()
+    return codeBuddyWebUi.matchesTitle(title.text())
   } catch {
     return false
   }

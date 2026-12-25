@@ -14,7 +14,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
@@ -58,7 +58,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     .run()
   dbh.db
     .insert(agentTable)
-    .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
+    .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
     .run()
   dbh.db
     .insert(agentWorkspaceTable)
@@ -68,7 +68,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0' })
     .run()
-  const context = preparePiBranch('root')
+  const context = prepareDurableBranch('root')
   const user = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'User request B' }] } }
@@ -107,7 +107,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
   const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     validateSession: () => {},
     connect: async () => ({
       contextId: context.id,
@@ -154,7 +154,7 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         sessionId: 'root',
         topicId: 'agent-session:root',
         agentId: 'agent',
-        agentType: 'pi',
+        agentType: 'pi-durable',
         modelId: 'test::model',
         assistantMessageId: replyB.id,
         traceId: 'a'.repeat(32),
@@ -456,7 +456,7 @@ it.each(['before-admission', 'after-admission'] as const)(
       sessionId: 'root',
       topicId: 'agent-session:root',
       agentId: 'agent',
-      agentType: 'pi',
+      agentType: 'pi-durable',
       modelId: 'test::model',
       assistantMessageId: reply.id,
       userMessage: user,
@@ -750,9 +750,15 @@ it('waits for final observations before close persists a failed reply, and retri
     dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.role, 'assistant')).all()
   )
   const a = replies.find((row) => row.id !== f.replyB.id)
-  expect(a?.data.parts).toEqual([{ type: 'text', text: 'FINAL_A_ONLY', state: 'done' }])
+  expect(a?.data.parts).toEqual([
+    { type: 'text', text: 'FINAL_A_ONLY', state: 'done' },
+    expect.objectContaining({
+      type: 'data-error',
+      data: expect.objectContaining({ message: expect.stringContaining('reply insert rejected') })
+    })
+  ])
   expect(JSON.stringify(replies.find((row) => row.id === f.replyB.id)?.data.parts)).not.toContain('FINAL_A_ONLY')
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-A']?.messageId).toBe(a?.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-A']?.messageId).toBe(a?.id)
 })
 
 // A same-execution steer must not need a new assistant insert or reattach to deliver approval.
@@ -795,7 +801,7 @@ it('keeps steer output, early approval and usage on the original run without pre
   expect(saved.messageSnapshot).toEqual(snapshot)
   expect(saved.data.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'AFTER_STEER' }))
   expect(saved.data.parts).toContainEqual(expect.objectContaining({ toolCallId: 's-tool' }))
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-S']?.messageId).toBe(f.replyB.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-S']?.messageId).toBe(f.replyB.id)
   expect(
     dbh.db.select().from(aiUsageRecordTable).where(eq(aiUsageRecordTable.requestId, 'response-S')).get()
   ).toMatchObject({ messageId: f.replyB.id, totalTokens: 120 })
@@ -971,7 +977,7 @@ it('waits for both final native observations and blocked stream persistence befo
   expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual([
     { type: 'text', text: 'FINAL_OBSERVED_BODY', state: 'done' }
   ])
-  expect(contexts.context(f.context.id).checkpointMapping?.root?.sources['native-final']?.messageId).toBe(f.replyB.id)
+  expect(contexts.context(f.context.id).projectionState?.root?.sources['native-final']?.messageId).toBe(f.replyB.id)
   expect(f.service.hasBusySessions()).toBe(false)
   hold.dispose()
 })
@@ -995,7 +1001,15 @@ it('retains a failed terminal write for retry and reports it to backup without r
   await expect(f.service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: [] })
   expect(messages.getSessionMessage('root', f.replyB.id)).toMatchObject({
     status: 'error',
-    data: { parts: [{ type: 'text', text: 'RECOVERABLE_FINAL_BODY', state: 'done' }] }
+    data: {
+      parts: [
+        { type: 'text', text: 'RECOVERABLE_FINAL_BODY', state: 'done' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ message: expect.stringContaining('terminal write rejected') })
+        })
+      ]
+    }
   })
   expect(f.sent).toEqual([f.user.id])
   hold.dispose()
@@ -1032,9 +1046,17 @@ it.each([false, true])(
       await f.open(f.starts[0])()
       expect(f.starts).toHaveLength(1)
     }
-    expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual([
-      { type: 'text', text: 'PREDECESSOR_BODY', state: 'done' }
-    ])
+    expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual(
+      fail
+        ? [
+            { type: 'text', text: 'PREDECESSOR_BODY', state: 'done' },
+            expect.objectContaining({
+              type: 'data-error',
+              data: expect.objectContaining({ message: expect.stringContaining('terminal write rejected') })
+            })
+          ]
+        : [{ type: 'text', text: 'PREDECESSOR_BODY', state: 'done' }]
+    )
     const a = attachAgentSessionMessagePartsTx(dbh.db, dbh.db.select().from(agentSessionMessageTable).all()).find(
       (row) => row.role === 'assistant' && row.id !== f.replyB.id
     )
@@ -1087,7 +1109,7 @@ it('restores a reply from its bound input before any projection checkpoint exist
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: nextReply.id,
     traceId: 'a'.repeat(32),
@@ -1123,27 +1145,22 @@ it('opens a distinct Run for an accepted input placed after native completion wi
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next request' }] } }
   })
   f.service.enqueueUserMessage('root', next)
+  await f.project('first-answer', 'First answer')
   await f.emit({ type: 'turn-complete' })
   await firstDone()
-  const nextAnchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'original', leafId: 'answer-B' } }
+  const nextAnchor = { checkpoint: { runtime: 'pi-durable', runtimeSessionId: 'original', leafId: 'answer-B' } }
   await f.emit({ type: 'run-checkpoint', contextId: f.context.id, inputId: next.id, forkAnchor: nextAnchor })
   await f.emit({ type: 'run-started', inputIds: [next.id] })
   await vi.waitFor(() => expect(f.starts).toHaveLength(1))
   const nextRunId = f.starts[0].request.messageId!
   expect(nextRunId).not.toBe(f.replyB.id)
   const nextDone = f.open(f.starts[0])
-  const anchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'original', leafId: 'answer-A' } }
+  const anchor = { checkpoint: { runtime: 'pi-durable', runtimeSessionId: 'original', leafId: 'answer-A' } }
   await f.emit({ type: 'run-checkpoint', contextId: 'another-context', inputId: f.user.id, forkAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!.data
-  ).not.toHaveProperty('runtimeAnchor')
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toBeUndefined()
   await f.emit({ type: 'run-checkpoint', contextId: f.context.id, inputId: f.user.id, forkAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!.data
-  ).toMatchObject({ runtimeAnchor: anchor })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, nextRunId)).get()!.data
-  ).not.toHaveProperty('runtimeAnchor')
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toEqual(anchor)
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, nextRunId)).toBeUndefined()
   await f.project('next-answer', 'Next answer')
   await f.emit({ type: 'turn-complete' })
   await nextDone()
@@ -1152,9 +1169,7 @@ it('opens a distinct Run for an accepted input placed after native completion wi
     status: 'success',
     data: { parts: [{ type: 'text', text: 'Next answer', state: 'done' }] }
   })
-  expect(
-    dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, nextRunId)).get()!.data
-  ).toMatchObject({ runtimeAnchor: nextAnchor })
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, nextRunId)).toEqual(nextAnchor)
   expect(f.sent).toEqual([f.user.id])
 })
 
@@ -1163,7 +1178,7 @@ it('saves an active Run checkpoint without terminating its stream or replacing i
   const f = await fixture()
   const finish = f.openB()
   await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
-  const anchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'original', leafId: 'exact-answer' } }
+  const anchor = { checkpoint: { runtime: 'pi-durable', runtimeSessionId: 'original', leafId: 'exact-answer' } }
   const metadataWrite = vi.spyOn(messages, 'saveRunCheckpoint').mockImplementationOnce(() => {
     throw new Error('Metadata write unavailable')
   })
@@ -1171,9 +1186,12 @@ it('saves an active Run checkpoint without terminating its stream or replacing i
   await f.emit({ type: 'run-checkpoint', contextId: f.context.id, inputId: f.user.id, forkAnchor: anchor })
   expect(messages.getSessionMessage('root', f.replyB.id).status).toBe('pending')
   await f.project('answer', 'Final body')
-  await f.emit({ type: 'turn-complete', forkAnchor: { checkpoint: { runtime: 'pi', leafId: 'later-idle-head' } } })
+  await f.emit({
+    type: 'turn-complete',
+    forkAnchor: { checkpoint: { runtime: 'pi-durable', leafId: 'later-idle-head' } }
+  })
   await finish()
   const row = dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).get()!
   expect(row.status).toBe('success')
-  expect(row.data).toMatchObject({ runtimeAnchor: anchor })
+  expect(contexts.readCheckpointTx(dbh.db, f.context.id, f.replyB.id)).toEqual(anchor)
 })

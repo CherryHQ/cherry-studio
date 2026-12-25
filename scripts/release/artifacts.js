@@ -99,17 +99,34 @@ function getAllReleaseArtifacts({ platform, productName, version }) {
   throw new Error(`Unsupported release platform: ${platform}`)
 }
 
-function getExpectedReleaseArtifacts({ architecture, ...options }) {
+function getExpectedReleaseArtifacts({ architecture, previewOnly = false, ...options }) {
+  const downloadGroups = getReleaseDownloadGroups(options)
   const expected = getAllReleaseArtifacts(options)
-  if (architecture === undefined) return expected
+  let files = expected.files
+  let manifests = expected.manifests
+
+  if (previewOnly) {
+    const previewLabel = options.platform === 'windows' ? 'Installer' : options.platform === 'mac' ? 'DMG' : 'AppImage'
+    const previewFiles = new Set(
+      downloadGroups.flatMap((group) =>
+        group.artifacts.filter((artifact) => artifact.label === previewLabel).map((artifact) => artifact.fileName)
+      )
+    )
+    files = files.filter((file) => previewFiles.has(file))
+    manifests = manifests
+      .map((manifest) => ({ ...manifest, urls: manifest.urls.filter((url) => previewFiles.has(url)) }))
+      .filter((manifest) => manifest.urls.length > 0)
+  }
+
+  if (architecture === undefined) return { files, manifests }
   if (!RELEASE_ARCHITECTURES.includes(architecture))
     throw new Error(`Unsupported release architecture: ${architecture}`)
-  const group = getReleaseDownloadGroups(options).find((entry) => entry.architecture === architecture)
-  const files = new Set(group.artifacts.flatMap(({ fileName }) => [fileName, `${fileName}.blockmap`]))
+  const group = downloadGroups.find((entry) => entry.architecture === architecture)
+  const archFiles = new Set(group.artifacts.flatMap(({ fileName }) => [fileName, `${fileName}.blockmap`]))
   return {
-    files: expected.files.filter((file) => files.has(file)),
-    manifests: expected.manifests
-      .map((manifest) => ({ ...manifest, urls: manifest.urls.filter((url) => files.has(url)) }))
+    files: files.filter((file) => archFiles.has(file)),
+    manifests: manifests
+      .map((manifest) => ({ ...manifest, urls: manifest.urls.filter((url) => archFiles.has(url)) }))
       .filter((manifest) => manifest.urls.length > 0)
   }
 }

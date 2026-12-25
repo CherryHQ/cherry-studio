@@ -1,5 +1,57 @@
 # Lint rules
 
+`oxlint.config.mts` registers each local plugin directly. Keep a rule's
+implementation and its file scopes and options in its topic module. Configure
+overlapping import restrictions together in `import-boundaries.mjs` because
+later overrides replace the options of earlier matching rules.
+
+## MCP approval
+
+Oxlint restricts named imports from Main’s MCP and native approval gates (including
+`nativeDecision`, `nativeInspection`, `pathContainment`, `dependencyGuard`,
+`userDataSqliteGuard`, and `commandPolicy`) to the wiring sites in `mcpEntries`.
+Runtime adapters may inspect connected metadata and track submitted tasks. The
+dispatch rule rejects other literal lookups of execution services.
+
+Run the approval checks from the repository root.
+
+```sh
+pnpm test:scripts scripts/lint/__tests__/repository-rules.test.ts scripts/lint/__tests__/mcp-graph.test.ts scripts/__tests__/approvalModel.test.ts
+pnpm test:main src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/desktopRuntime.integration.test.ts
+```
+
+The [dependency test](__tests__/mcp-graph.test.ts) compares callers with the
+reviewed set of settings, decision, dispatch and response operations. Inspect
+both added and missing edges. Confirm the owner and actual effect before
+changing the set. It groups repeated references in one file and cannot count
+executions or prove what a callback does. Keep runtime traces for those cases.
+
+The [model tests](../__tests__/approvalModel.test.ts) run the pinned `tla` CLI
+in temporary directories. They check the production MCP decision and SDK exposure
+(`decision.tla.ts`), the production native tool decision across Pi Durable and
+Claude Code profiles (`nativeDecision.tla.ts`), and the [two-call lifecycle
+specification](../../tests/fixtures/approval/Approval.tla). They also require
+deliberate faults to produce the expected counterexamples. A changed state
+count requires reviewing the domain and transitions.
+
+The [trace helper](../../tests/helpers/approvalTrace.ts) checks observed approval
+steps against the model's labelled edges. It maps denial, cancellation and
+revocation to `Stop`. Restoring a message leaves consent unchanged. The second
+call represents a concurrent request or a substituted target. Keep SDK event
+order and dispatch counts in the runtime tests since the model omits transport
+details.
+
+Run `node scripts/validation/approvalAudit.mjs` separately for fault injection
+and strict replay. It runs 19 controls, changes one module at a time in memory
+across 21 single-fault checks, verifies the expected assertion, reruns the
+controls without changes, and checks 9 strict replay traces. Strict replay
+reuses a Claude tool call ID (or omits it) through a second in-process client
+and re-binds a spent Chat approval into a fresh request context; all replays
+must be rejected and stay inside `Approval.tla`.
+Exit 1 reports a failed check, including a replay outside the model. Exit 2
+means the audit could not collect the required evidence.
+See [Tool approval](../../docs/dev/references/ai/tool-approval.md#module-boundaries).
+
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`
@@ -59,7 +111,13 @@ round trip document the reason with a single-call suppression.
 
 ## UI rules
 
-`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea padding contract.
+`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea.
+Its `no-native-scroll` rule flags vertical or two-axis scrolling on native JSX containers
+in Tailwind classes and inline styles. Horizontal-only scrolling and editable controls
+are exempt. Each literal in `native-scroll-baseline.mjs` exempts one existing occurrence
+in its file. Remove the corresponding entry when migrating a container.
+
+The `no-container-padding` rule checks the scroll boundary.
 It reports padding in `className` and `viewportProps.className` on recognized imports from
 `@cherrystudio/ui`, the shared scroll-area module, or `SettingsContentColumn` from
 `@renderer/components/SettingsPrimitives`. Content spacing belongs in
@@ -84,13 +142,31 @@ class movement can affect nested layouts, virtual lists, and scroll anchoring.
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
-The shadcn plugin is installed, but `no-raw-colors` and `no-unknown-classes` are
-currently disabled while existing callers are audited incrementally. The ScrollArea
-padding rule remains an error. Re-enabling shadcn warnings will block CI under
-`--deny-warnings`. Exact class exceptions retained in
-`.oxlintrc.json` cover existing global CSS and DOM hooks; they do not allow arbitrary
-Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks,
-not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+`ui-composition.mjs` is the Oxlint JavaScript plugin that prevents ad-hoc UI composition regressions:
+- `cherry-ui/explicit-nested-button-icon-size` requires an explicit size for Lucide icons inside DOM wrappers in `Button` and `InputGroupButton`. See [Button icon sizes](../../packages/ui/README.md#icon-sizes).
+- `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
+- `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
+- `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
+- `cherry-ui/no-dark-variant-shadowing` rejects bare `dark:<color>` utilities paired with un-darked interactive/state utilities on the same color property slot (`bg`, `text`, `border`, `ring`, `fill`, `stroke`) without a matching `dark:<state>` override, because `@custom-variant dark (&:is(.dark *))` shadows state variants in dark mode. Scope the dark base to the mutually exclusive state (e.g., `dark:data-[state=off]:...`), add a paired `dark:<state>` utility, or use a semantic token.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
+
+`chat-row-layout.mjs` guards conditional row slots:
+- `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
+
+The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+
+## Tool media persistence boundary
+
+`tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
+
+- `tool-media/no-raw-message-write` rejects direct calls to `saveMessage`, `saveMessagesTx`, `saveMessageTx`, `saveCompletedMessageParts`, and `replaceMessageParts` outside `AgentSessionMessageService` and the writer. Use either a `*WithDeferredToolMedia` writer (synchronous save plus post-save externalization) or `preparePersistedMessageParts` + `savePreparedMessagesTx` (pre-save externalization).
+- `tool-media/no-persisted-parts-cast` rejects casting to `PersistedMessageParts` outside the writer; the brand is only produced by the writer's preparation helpers.
+- `tool-media/no-raw-message-table-sql` rejects raw SQL against `agent_session_message*` / `agent_session_tool_output` outside `src/main/data/`. Add a method to `AgentSessionMessageService` instead.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/tool-media-boundary.test.ts`.
 
 ## Import layout
 
@@ -107,3 +183,17 @@ lint directives requires checking their intended scope.
 
 Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
 repository configuration coverage.
+
+## Plugin client ownership and host boundaries
+
+`plugin-contract/client-owner` reserves client factories and Host API domain contract declarations (`AgentHostContract`, `WorkspaceHostContract`, `HostApiContract`) for `packages/plugin-sdk/src/api`.
+Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host-assembly symbols re-exported from `plugin-sdk/src/ui`, and host-assembly symbols imported by plugins.
+
+`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing `@cherrystudio/plugin-sdk/host`, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
+
+`plugin-contract/host-boundary` enforces host runtime and transport boundaries:
+- Keeps `PluginRegistryService.ts`, `serverPluginApi.ts`, `src/main/services/plugins/host/runtime.ts`, `src/main/services/plugins/host/ipcTransport.ts`, `src/main/ipc/handlers/plugin.ts`, `rendererPluginApi.ts`, and `hostApiTransport.ts` free of concrete host business-domain imports (only `src/main/services/plugins/host/hostApi.ts` statically composes domain routers).
+- Forbids deriving Main domain Host API contracts from `@shared/ipc/schemas/*` in `src/main/ai/agents/*PluginApi.ts`.
+- Rejects untyped escape hatches across Main and Renderer: direct or statically resolved (`const`, template literal, concatenation, object property) `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` member/destructuring/import access anywhere in `src/main/**` or `src/renderer/**` outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
+
+Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.

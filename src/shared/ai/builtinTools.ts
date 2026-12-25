@@ -136,6 +136,7 @@ export type KbListOutput = z.infer<typeof kbListOutputSchema>
 // ── kb_search ────────────────────────────────────────────────────
 
 export const KB_SEARCH_TOOL_NAME = 'kb_search'
+export const KB_SEARCH_NO_MATCHES_PREFIX = 'No matches in the requested knowledge bases.'
 
 export const kbSearchInputSchema = z.object({
   query: z
@@ -308,6 +309,9 @@ export const kbTreeNodeSchema = z.object({
   // The item's indexing status. A node only carries a `conceptId` (readable by kb_read) once it is
   // `completed`; this field explains a missing `conceptId` (still indexing, failed, …).
   status: KnowledgeItemStatusSchema,
+  // The knowledge item id. For a folder (`type: "directory"`) it is the `groupId` that kb_manage add
+  // takes to place documents inside that folder.
+  itemId: z.string(),
   conceptId: z.string().optional()
 })
 
@@ -353,7 +357,15 @@ export const kbManageAddItemSchema = z.object({
     .trim()
     .min(1)
     .optional()
-    .describe('For type="note": optional display title (defaults to the note\'s first line).')
+    .describe('For type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Folder to place this source in: the `itemId` of a folder (type "directory") from kb_list. Omit for the base root.'
+    )
 })
 
 export type KbManageAddItem = z.infer<typeof kbManageAddItemSchema>
@@ -417,6 +429,15 @@ export const kbManageInputSchema = z.object({
     .min(1)
     .optional()
     .describe('For action="add", type="note": optional display title (defaults to the note\'s first line).'),
+  groupId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'For action="add": folder to place the source(s) in — the `itemId` of a folder (type "directory") from kb_list. ' +
+        'Omit for the base root. Applies to every source in `items`.'
+    ),
   conceptIds: z
     .array(z.string().trim().min(1))
     .optional()
@@ -460,6 +481,8 @@ export const webSearchInputSchema = z.object({
 })
 
 export const webSearchOutputItemSchema = z.object({
+  webProviderId: z.string().optional(),
+  sourceUrlIndex: z.number().int().nonnegative().optional(),
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.
@@ -561,7 +584,7 @@ export const reportArtifactsInputSchema = z.object({
 })
 
 export const REPORT_ARTIFACTS_DESCRIPTION =
-  'Declare final deliverable files once, at the end of the task. Omit scratch files; skip if none were produced.'
+  'Declare standalone user-facing deliverable files (such as reports, documents, HTML pages, or exported media) once at the end of the task. Omit routine source code edits, patches, and scratch files; skip if none were produced.'
 
 export type ReportArtifactsInput = z.infer<typeof reportArtifactsInputSchema>
 
@@ -727,3 +750,20 @@ export type McpResourceSavedBlob = z.infer<typeof mcpResourceSavedBlobSchema>
 export type McpResourceListOutput = z.infer<typeof mcpResourceListOutputSchema>
 export type McpResourceReadOutput = z.infer<typeof mcpResourceReadOutputSchema>
 export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
+
+// ── mcp_task_* ──────────────────────────────────────────────────
+
+export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
+export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
+export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+export const MCP_TASK_TOOL_NAMES = [
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME
+] as const
+
+// ── mcp_events_* ────────────────────────────────────────────────
+
+export const MCP_EVENTS_LIST_TOOL_NAME = 'mcp_events_list'
+export const MCP_EVENTS_WATCH_TOOL_NAME = 'mcp_events_watch'
+export const MCP_EVENTS_UNWATCH_TOOL_NAME = 'mcp_events_unwatch'

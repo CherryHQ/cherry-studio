@@ -50,8 +50,10 @@ function assertArchive(
     string,
     unknown
   >
-  // 0037 moves the body into ordered part rows; every other column must survive unchanged.
+  // 0037 moves the body into ordered part rows; 0047 drops runtime_resume_token and attributes context_id.
   const { data: beforeData, ...beforeColumns } = before as Record<string, unknown>
+  delete beforeColumns.runtime_resume_token
+  delete beforeColumns.context_id
   const { parts, ...metadata } = JSON.parse(beforeData as string) as { parts: unknown[] }
   expect(row).toMatchObject(beforeColumns)
   expect(JSON.parse(row.data as string)).toEqual(metadata)
@@ -90,7 +92,10 @@ describe('native context migrate-forward', () => {
         .prepare('SELECT input_context_id, native_input_id FROM agent_session_message WHERE id = ?')
         .get(messageId)
     ).toEqual({ input_context_id: null, native_input_id: null })
-    expect(dbh.sqlite.prepare('SELECT count(*) AS n FROM agent_session_context').get()).toEqual({ n: 0 })
+    expect(
+      dbh.sqlite.prepare('SELECT runtime_kind, status, native_thread_id FROM agent_session_context').all()
+    ).toEqual([])
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(
       (dbh.sqlite.pragma('table_info(agent_session_message)') as { name: string }[]).map((column) => column.name)
     ).not.toContain('submission')
@@ -110,15 +115,13 @@ describe('agent backend recovery migrate-forward', () => {
     insert.run('pi', JSON.stringify({ version: 1, kind: 'pi' }), 'bound')
 
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
-    expect(dbh.sqlite.prepare('SELECT id, needs_recovery_check FROM agent_runtime_backend ORDER BY id').all()).toEqual([
+    expect(dbh.sqlite.prepare('SELECT id, needs_recovery_check FROM agent_durable_store ORDER BY id').all()).toEqual([
       { id: 'bound', needs_recovery_check: 1 },
-      { id: 'claude', needs_recovery_check: 0 },
-      { id: 'creating', needs_recovery_check: 0 },
-      { id: 'pi', needs_recovery_check: 0 }
+      { id: 'creating', needs_recovery_check: 0 }
     ])
 
-    dbh.sqlite.prepare("UPDATE agent_runtime_backend SET needs_recovery_check = 0 WHERE id = 'bound'").run()
+    dbh.sqlite.prepare("UPDATE agent_durable_store SET needs_recovery_check = 0 WHERE id = 'bound'").run()
     applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
-    expect(dbh.sqlite.prepare('SELECT id FROM agent_runtime_backend WHERE needs_recovery_check = 1').all()).toEqual([])
+    expect(dbh.sqlite.prepare('SELECT id FROM agent_durable_store WHERE needs_recovery_check = 1').all()).toEqual([])
   })
 })

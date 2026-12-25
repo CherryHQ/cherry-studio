@@ -17,23 +17,26 @@ import { prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
 import { surfaceExitPlanModeInput } from '@main/ai/runtime/claudeCode/hooks'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent, RuntimeMessageProjection } from '@main/ai/runtime/types'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import type { AgentPartChange, StreamDoneResult, StreamPausedResult } from '@main/ai/streamManager/types'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
   type AgentSessionSlashCommand
 } from '@shared/ai/agentSessionSlashCommands'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { AsyncEventQueue } from '@shared/utils/async'
+import { markReportingHandled } from '@shared/utils/errorReporting'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 import { RootMessageProjection } from '../RootMessageProjection'
@@ -47,7 +50,7 @@ beforeEach(() => {
 async function fixture(
   interrupt?: (emit: (event: AgentRuntimeEvent) => Promise<void>) => Promise<void>,
   retainOnStop = false,
-  agentType: 'pi' | 'pi-durable' | 'claude-code' = 'pi',
+  agentType: 'pi-durable' | 'claude-code' = 'pi-durable',
   lastPos = 0,
   onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
   retainWhileIdle = true
@@ -77,7 +80,8 @@ async function fixture(
     .insert(agentSessionTable)
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0', lastPos })
     .run()
-  const context = agentType === 'claude-code' ? prepareClaudeBranch('root', '/test/claude') : preparePiBranch('root')
+  const context =
+    agentType === 'claude-code' ? prepareClaudeBranch('root', '/test/claude') : prepareDurableBranch('root')
   const user = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
@@ -304,6 +308,29 @@ it('delivers a native suffix under the same part ID and saves it once on stop', 
   ])
 })
 
+it('marks a promoted steer as pending and clears it on placement', async () => {
+  const f = await fixture()
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const inputId = runtimeId<'input'>('followup')
+  await f.emit({ type: 'followup-queue', queue: [], steerIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([inputId])
+  await f.emit({ type: 'steer-boundary', inputIds: [inputId] })
+  expect(cache.getShared(key)?.pendingSteerIds).toEqual([])
+})
+
+it('tracks queued non-durable steers in pendingSteerIds and clears them when the turn completes', async () => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  const cache = application.get('CacheService')
+  const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('root')
+  const steer = savedUser(f.reply.id, 'Queued steer')
+  f.service.enqueueUserMessage('root', steer)
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([steer.id]))
+  await f.emit({ type: 'turn-complete' })
+  await vi.waitFor(() => expect(cache.getShared(key)?.pendingSteerIds).toEqual([]))
+})
+
 it('keeps SDK backoff through an empty projection and clears it when the reply resumes', async () => {
   const f = await fixture()
   await f.project([reply([{ type: 'text', text: 'First', state: 'streaming' }])])
@@ -322,7 +349,7 @@ it('keeps SDK backoff through an empty projection and clears it when the reply r
 
 it('keeps a completed goal and its controls after the native connection idles out', async () => {
   MockApplicationUtils.setService('ClaudeCodeWarmQueryManager', { close: async () => {} })
-  const f = await fixture(undefined, false, 'pi', 0, undefined, false)
+  const f = await fixture(undefined, false, 'pi-durable', 0, undefined, false)
   const cache = application.get('CacheService')
   const goalKey = AGENT_SESSION_GOAL_CACHE_KEY('root')
   const commandsKey = AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('root')
@@ -360,7 +387,7 @@ it('keeps a completed goal and its controls after the native connection idles ou
   }
 })
 
-it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+it.each(['claude-code', 'pi-durable'] as const)(
   'keeps a compaction boundary in admission order on %s',
   async (harness) => {
     const changes: AgentPartChange[] = []
@@ -575,6 +602,96 @@ async function settleFirstTurn(f: Awaited<ReturnType<typeof fixture>>) {
   await f.handle.listeners[1].onDone(result)
 }
 
+it.each(['background work', 'pending input', 'idle declaration absent', 'remote-cancel', 'app-shutdown'])(
+  'uses normal Claude teardown with %s',
+  async (condition) => {
+    const interrupt = vi.fn(async () => {})
+    const f = await fixture(interrupt, false, 'claude-code')
+    await settleFirstTurn(f)
+    const entry = f.service['entries'].get('root')!
+    const connection = f.service['currentConnection'](entry)!
+    if (condition !== 'idle declaration absent') connection.isIdleForStop = () => true
+    if (condition === 'background work') {
+      await f.emit({ type: 'background-work-state', active: true })
+      expect(f.service.isSessionBusyForArchive('root')).toBe(true)
+    }
+    if (condition === 'pending input') {
+      const steer = savedUser(f.reply.id, 'Steer awaiting native admission')
+      entry.pendingInputs = new Map([
+        [
+          steer.id,
+          {
+            input: { message: steer },
+            nextTurn: {
+              message: steer,
+              steer: true,
+              reasoningEffort: 'default',
+              serviceTier: 'standard',
+              knowledgeBaseIds: [],
+              fastMode: false
+            },
+            generation: entry.connectionGeneration!,
+            contextId: f.context.id
+          }
+        ]
+      ])
+      expect(entry.runtimeState.execution.kind).toBe('idle')
+      expect(f.service.isSessionBusy('root')).toBe(false)
+    }
+    const reason = condition === 'remote-cancel' || condition === 'app-shutdown' ? condition : 'user-requested'
+    await f.service.stopSession('root', reason)
+
+    expect(interrupt).toHaveBeenCalledTimes(reason === 'app-shutdown' ? 0 : 1)
+    expect(f.connections.closed).toBe(1)
+  }
+)
+
+it('interrupts and closes when the host paused first and Claude still has native work', async () => {
+  const interrupt = vi.fn(async () => {})
+  const f = await fixture(interrupt, false, 'claude-code')
+  await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
+  await f.project([text('partial', 'Partial answer')])
+  await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual(text('', 'Partial answer').parts))
+  const paused: StreamPausedResult = { status: 'paused', isTopicDone: true, finalMessage: f.views.at(-1) }
+  for (const listener of f.handle.listeners) await listener.onPaused(paused)
+  const entry = f.service['entries'].get('root')!
+  expect(entry.runtimeState.execution.kind).toBe('idle')
+  f.service['currentConnection'](entry)!.isIdleForStop = () => false
+
+  await f.service.stopSession('root', 'user-requested')
+
+  expect(interrupt).toHaveBeenCalledOnce()
+  expect(f.connections.closed).toBe(1)
+})
+
+it('waits for the in-flight close when the session entry is already gone at Stop', async () => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await settleFirstTurn(f)
+  const entry = f.service['entries'].get('root')!
+  const connection = f.service['currentConnection'](entry)!
+  const release = Promise.withResolvers<void>()
+  const close = connection.close.bind(connection)
+  using closing = vi.spyOn(connection, 'close').mockImplementation(async () => {
+    await release.promise
+    await close()
+  })
+
+  const original = f.service.closeSession('root')
+  f.service['entries'].delete('root')
+  const stopped = vi.fn()
+  const stop = f.service.stopSession('root', 'user-requested').then(stopped)
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(closing).toHaveBeenCalledOnce()
+    expect(stopped).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    await Promise.all([original, stop])
+  }
+  expect(stopped).toHaveBeenCalledOnce()
+  expect(f.connections.closed).toBe(1)
+})
+
 /** A user input and its reply left unsettled by an exit; Durable reports it as `native-user`. */
 function unsettledInput(parentId: string) {
   const user = messages.saveMessage({
@@ -615,7 +732,7 @@ it('continues a session after deleting a completed projected reply and reconnect
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: reply.id,
     userMessage: user
@@ -686,7 +803,9 @@ it('keeps a retained connection open on Stop and starts later input only after n
   })
   const f = await fixture(async () => {}, true)
   const terminals: string[] = []
-  f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+  f.service.onTurnTerminal((event) => {
+    if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+  })
   await vi.waitFor(() => expect(f.connections.sent).toHaveLength(1))
   await f.project([text('partial', 'Partial answer')])
   await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual(text('', 'Partial answer').parts))
@@ -881,7 +1000,9 @@ it.each(['before', 'after'] as const)(
     })
     const f = await fixture(async () => {}, true, 'pi-durable')
     const terminals: string[] = []
-    f.service.onTurnTerminal((event) => void (event.assistantMessageId === f.reply.id && terminals.push(event.status)))
+    f.service.onTurnTerminal((event) => {
+      if (event.assistantMessageId === f.reply.id) terminals.push(event.status)
+    })
     const completed = () =>
       f.emit({
         type: 'input-state',
@@ -1055,8 +1176,38 @@ it('gives a Durable placement its own reply when it arrives before the previous 
   )
 })
 
+const incompleteMessage = 'Incomplete response returned, reason: max_output_tokens'
+
+it.each([
+  [incompleteMessage, true],
+  ['Invalid API key', false],
+  ['net::ERR_CONNECTION_RESET', false]
+] as const)('persists the correct Work failure for %s', async (message, truncated) => {
+  const f = await fixture(undefined, false, 'claude-code')
+  await f.project([text('first', 'Partial answer')])
+  const failure = new Error(message)
+  markReportingHandled(failure)
+  await f.emit({ type: 'error', error: Object.freeze(failure) })
+  const { threw, finalMessage } = await f.done
+  const error = serializeError(threw?.error)
+  expect(error.reportingHandled).toBe(true)
+  await f.handle.listeners[0].onError({ status: 'error', error, finalMessage, isTopicDone: true })
+  const part = messages.getSessionMessage('root', f.reply.id).data.parts?.at(-1)
+  expect(part).toMatchObject({ type: 'data-error', data: { message } })
+  if (truncated) {
+    expect(part).toMatchObject({
+      data: { reason: 'output-truncated', finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+    })
+  } else {
+    expect(part).not.toMatchObject({ data: { i18nKey: 'output_token_limit_reached' } })
+  }
+})
+
 // Durable reports an answer's outcome only when the run ends, after the follow-up placed behind it.
-it('saves a truncated answer as an output-limit error after its follow-up was placed', async () => {
+it.each([
+  ['output-truncated', 'Output limit reached'],
+  ['runtime-error', incompleteMessage]
+])('saves a truncated answer after its follow-up was placed (%s)', async (code, message) => {
   MockApplicationUtils.setService('AiStreamManager', {
     startRuntimeTurn: () => {},
     drainRuntimeReply: async () => {}
@@ -1079,7 +1230,7 @@ it('saves a truncated answer as an output-limit error after its follow-up was pl
       inputId: runtimeId(f.user.id),
       facts: ['accepted', 'placed'],
       outcome: 'unanswered',
-      error: { operation: 'input', code: 'output-truncated', message: 'Output limit reached' }
+      error: { operation: 'input', code, message }
     }
   })
 
@@ -1089,7 +1240,7 @@ it('saves a truncated answer as an output-limit error after its follow-up was pl
     ...text('', 'First answer').parts,
     expect.objectContaining({
       type: 'data-error',
-      data: expect.objectContaining({ finishReason: 'length', i18nKey: 'output_token_limit_reached' })
+      data: expect.objectContaining({ message, finishReason: 'length', i18nKey: 'output_token_limit_reached' })
     })
   ])
 })
@@ -1395,7 +1546,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     .run()
   dbh.db
     .insert(agentTable)
-    .values({ id: 'agent', type: 'pi', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
+    .values({ id: 'agent', type: 'pi-durable', name: 'Agent', instructions: '', model: 'test::model', orderKey: 'a0' })
     .run()
   dbh.db
     .insert(agentWorkspaceTable)
@@ -1406,7 +1557,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     .values({ id: 'root', agentId: 'agent', workspaceId: 'workspace', name: 'Root', orderKey: 'a0', lastPos: 0 })
     .run()
 
-  const context = preparePiBranch('root')
+  const context = prepareDurableBranch('root')
   const firstUser = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'First' }] } }
@@ -1428,7 +1579,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
   const q2 = new AsyncEventQueue<AgentRuntimeEvent>()
   const sentOnSecond: string[] = []
   runtimeDriverRegistry.register({
-    type: 'pi',
+    type: 'pi-durable',
     validateSession: () => {},
     connect: vi
       .fn()
@@ -1482,7 +1633,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: firstReply.id,
     userMessage: firstUser
@@ -1508,7 +1659,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
   await (service as any).ensureConnection((service as any).entries.get('root'))
 
   await vi.waitFor(() => expect(starts).toHaveLength(1))
-  expect((service as any).entries.get('root')?.pendingInputs?.size ?? 0).toBe(0)
+  expect([...((service as any).entries.get('root')?.pendingInputs?.keys() ?? [])]).toEqual([placedSteer.id])
   expect(starts[0].taskIds).toEqual([unplacedSteer.id])
 
   const runtime = starts[0].request.runtime
@@ -1703,7 +1854,7 @@ it.each(['before', 'after'] as const)(
 
 it('publishes compaction progress and completion on one part without moving its timeline position', async () => {
   const changes: AgentPartChange[] = []
-  const f = await fixture(undefined, false, 'pi', 0, (change) => changes.push(change))
+  const f = await fixture(undefined, false, 'pi-durable', 0, (change) => changes.push(change))
   await f.emit({ type: 'compaction-start', trigger: 'manual' })
   const added = changes.find((part) => part.type === 'part-add')
   expect(added).toMatchObject({ part: { type: 'data-compaction-anchor', data: { status: 'compacting' } } })
@@ -1777,7 +1928,7 @@ it('keeps a late child tool flow on its originating reply during the next turn',
     sessionId: 'root',
     topicId: 'agent-session:root',
     agentId: 'agent',
-    agentType: 'pi',
+    agentType: 'pi-durable',
     modelId: 'test::model',
     assistantMessageId: second.id,
     userMessage: user
@@ -1889,4 +2040,50 @@ it('preserves errorSource: "local" from a real PersistenceListener failure throu
       message: expect.stringContaining('dup-part-1')
     })
   })
+})
+
+it('handles session-info title resets and updatedAt monotonicity in AgentSessionService', async () => {
+  const renamed: string[] = []
+  const ipcApi = application.get('IpcApiService')
+  using broadcastSpy = vi.spyOn(ipcApi, 'broadcast').mockImplementation((channel, payload) => {
+    if (
+      channel === 'ai.agent.session.auto_renamed' &&
+      payload &&
+      typeof payload === 'object' &&
+      'sessionId' in payload
+    ) {
+      renamed.push(String(payload.sessionId))
+    }
+  })
+
+  const f = await fixture()
+  await f.emit({ type: 'session-title', title: 'Native Title' })
+  await expect
+    .poll(
+      () =>
+        dbh.db
+          .select({ name: agentSessionTable.name })
+          .from(agentSessionTable)
+          .where(eq(agentSessionTable.id, 'root'))
+          .get()?.name
+    )
+    .toBe('Native Title')
+
+  const futureIso = '2030-01-01T00:00:00.000Z'
+  await f.emit({ type: 'session-info', title: null, updatedAt: futureIso })
+  await expect
+    .poll(() =>
+      dbh.db
+        .select({ name: agentSessionTable.name, lastActivityAt: agentSessionTable.lastActivityAt })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'root'))
+        .get()
+    )
+    .toEqual({ name: '', lastActivityAt: Date.parse(futureIso) })
+
+  expect(broadcastSpy).toHaveBeenCalled()
+  expect(renamed).toEqual(['root', 'root'])
+
+  await f.emit({ type: 'turn-complete' })
+  await f.done
 })

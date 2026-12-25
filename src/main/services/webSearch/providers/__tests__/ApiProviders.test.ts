@@ -1977,6 +1977,28 @@ describe('main web search API providers', () => {
     })
   })
 
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'rejects hexadecimal Querit success codes for %s',
+    async (capability) => {
+      const url = 'https://querit.example/article'
+      const results =
+        capability === 'searchKeywords' ? { result: [{ url, snippet: 'Summary' }] } : [{ url, content: 'Body' }]
+      fetchMock.mockResolvedValue(createJsonResponse({ error_code: '0xC8', results }))
+      const provider = createProviderDriver(
+        QueritProvider,
+        createProvider({ id: 'querit', capabilities: [{ feature: capability, apiHost: 'https://api.querit.ai' }] })
+      )
+
+      await expect(
+        provider[capability](capability === 'searchKeywords' ? 'hello' : url, runtimeConfig)
+      ).rejects.toMatchObject({
+        kind: 'invalid_response',
+        code: 'schema_mismatch',
+        capability
+      })
+    }
+  )
+
   it('accepts Querit responses whose error_code is a numeric string', async () => {
     fetchMock.mockResolvedValue(
       createJsonResponse({

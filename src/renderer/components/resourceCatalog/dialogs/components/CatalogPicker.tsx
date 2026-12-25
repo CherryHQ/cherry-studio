@@ -137,7 +137,7 @@ export const AddCatalogPopover: FC<{
       <PopoverContent
         align={align}
         portalContainer={portalContainer ?? undefined}
-        className="w-72 max-w-[calc(100vw-2rem)] rounded-md p-0">
+        className="w-72 max-w-[calc(100vw-2rem)] p-0">
         {/* Pill search row: style CommandInput's own wrapper via its data-slot so the
             shared CommandInput stays untouched. */}
         <Command

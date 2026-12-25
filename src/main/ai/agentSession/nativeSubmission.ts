@@ -8,8 +8,29 @@ import {
   type InputState,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { toProviderTransportError } from '@main/ai/utils/customFetch'
+import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
+
+const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+
+export function normalizeWorkOutputTruncationError(error: unknown): unknown {
+  if (!isIncompleteMaxOutputTokensError(error) || ('i18nKey' in error && error.i18nKey)) return error
+  const copy = new Error(error.message, { cause: 'cause' in error ? error.cause : undefined })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  Object.assign(copy, error, outputLimit, {
+    reason: 'reason' in error && error.reason != null ? error.reason : 'output-truncated'
+  })
+  if (hasReportingOwner(error)) markReportingHandled(copy)
+  return copy
+}
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -71,17 +92,20 @@ export function nativeOutcomeTerminal(
     case 'aborted':
       return { status: 'paused' }
     case 'failed':
-    case 'unanswered':
+    case 'unanswered': {
+      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const failure = new Error(input.error?.message ?? input.outcome)
+      const transport = outputLimited ? undefined : toProviderTransportError(failure)
       return {
         status: 'error',
-        error: Object.assign(new Error(input.error?.message ?? input.outcome), {
-          reason: input.error?.code,
-          ...(input.error?.code === 'output-truncated' && {
-            finishReason: 'length',
-            i18nKey: 'output_token_limit_reached'
+        error:
+          transport ??
+          Object.assign(failure, {
+            reason: input.error?.code,
+            ...(outputLimited && outputLimit)
           })
-        })
       }
+    }
     default:
       return undefined
   }
@@ -91,11 +115,19 @@ export function releaseNativeInputBinding(sessionId: string, contextId: string, 
   application.get('DbService').withWriteTx((tx) => messages.releaseInputBindingTx(tx, sessionId, inputId, contextId))
 }
 
-export function applyNativeSubmissionResult(sessionId: string, contextId: string, result: SubmitResult): void {
+export function applyNativeSubmissionResult(
+  sessionId: string,
+  contextId: string,
+  result: SubmitResult
+): AgentSessionContextRow | undefined {
   if (result.status === 'acknowledged' && result.facts.includes('locally-handled'))
     markLocalInput(sessionId, contextId, result.inputId)
   else if (result.status === 'rejected' || result.status === 'unsupported')
     releaseNativeInputBinding(sessionId, contextId, result.inputId)
+  else if (result.status === 'acknowledged') {
+    return contexts.confirmNativeAdmission(contextId)?.activated
+  }
+  return undefined
 }
 
 /** Read only the original native binding; absence is not proof of non-admission. */
@@ -115,11 +147,12 @@ export async function lookupNativeInput(
   if (target.locallyHandled)
     return { status: 'confirmed', value: { found: true, input: { inputId: id, facts: ['locally-handled'] } } }
   if (!target.threadId) return unknown()
-  const thread = { backendId: runtimeId<'backend'>(target.backendId), id: runtimeId<'thread'>(target.threadId) }
+  const backendId = target.durableStoreId ?? target.localProviderId ?? target.runtimeMeta?.configDir ?? target.kind
+  const thread = { backendId: runtimeId<'backend'>(backendId), id: runtimeId<'thread'>(target.threadId) }
   const legacyId = target.nativeInputId ? runtimeId<'native-input'>(target.nativeInputId) : undefined
   let input
   try {
-    if (live?.backendId === target.backendId) input = await live.lookupInput(thread, id, legacyId)
+    if (live?.backendId === backendId) input = await live.lookupInput(thread, id, legacyId)
     else if (target.kind === 'pi-durable') {
       const { lookupStoredDurableInput } = await import('./durableNativeContext')
       input = await lookupStoredDurableInput(thread, id, legacyId)

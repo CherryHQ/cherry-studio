@@ -4,35 +4,31 @@ import { join } from 'node:path'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
-import { LLMock } from '@copilotkit/aimock'
 import { generateText, stepCountIs, tool } from 'ai'
 import { afterEach, beforeEach } from 'vitest'
 import * as z from 'zod'
 
+import { type AimockServer, startAimockServer } from '../../../../tests/helpers/ai/aimockServer'
 import { addModelFixtures } from '../modelFixtures'
 
-let mock: LLMock
+let mock: AimockServer
 let directory: string
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'cherry-model-fixtures-'))
-  mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
-  addModelFixtures(mock)
-  await mock.start()
+  mock = await startAimockServer()
+  addModelFixtures(mock.mock)
 })
 afterEach(async () => {
-  await mock.stop()
+  await mock.close()
   rmSync(directory, { recursive: true, force: true })
 })
-const openai = () => createOpenAI({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' }).chat('mock-chat')
+const openai = () => createOpenAI({ baseURL: mock.baseUrl, apiKey: 'mock' }).chat('mock-chat')
 
 // Catch fixtures that merely claim a file exists, bypass a denied tool, or use invalid protocol arguments.
 it.each(['openai', 'anthropic'] as const)('drives a real file operation through %s tool rounds', async (protocol) => {
   const path = join(directory, 'result.txt')
   const result = await generateText({
-    model:
-      protocol === 'openai'
-        ? openai()
-        : createAnthropic({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' })('mock-chat'),
+    model: protocol === 'openai' ? openai() : createAnthropic({ baseURL: mock.baseUrl, apiKey: 'mock' })('mock-chat'),
     prompt: `Create the file at the exact absolute path ${JSON.stringify(path)} containing only AGENT_FILE_TASK_PASS, with no extra text or trailing newline.`,
     tools: {
       write: tool({
@@ -114,12 +110,23 @@ it('passes the listed knowledge base ID to retrieval and quotes the returned sou
   expect(result.steps).toHaveLength(3)
 })
 
-it('recalls the exported note from its case-owned base and cites the retrieved hit', async () => {
-  const result = await generateText({
-    model: openai(),
+it.each([
+  {
+    name: 'question before attachment',
     prompt:
       'What is the observatory access code? Search the attached knowledge base and cite the note.' +
-      'The user attached knowledge base "Note export MP-79" (id: note-base).',
+      'The user attached knowledge base "Note export MP-79" (id: note-base).'
+  },
+  {
+    name: 'knowledge attachment before question',
+    prompt:
+      'The user attached knowledge base "Note export 123 MP-79" (id: note-base). Include "note-base" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.\n' +
+      'What is the observatory access code? Search the attached knowledge base and cite the note.'
+  }
+])('recalls the exported note from its case-owned base and cites the retrieved hit ($name)', async ({ prompt }) => {
+  const result = await generateText({
+    model: openai(),
+    prompt,
     tools: {
       kb_list: tool({
         inputSchema: z.object({}),
@@ -148,6 +155,14 @@ it('recalls the exported note from its case-owned base and cites the retrieved h
   expect(result.text).toContain('ORCHID-456-731')
   expect(result.text).toContain('[cite:note-hit]')
   expect(result.text).not.toContain('ORCHID-555-731')
+  expect(result.steps.flatMap((step) => step.toolCalls)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        toolName: 'kb_search',
+        input: { query: 'observatory access code', baseIds: ['note-base'] }
+      })
+    ])
+  )
 })
 
 it('only acknowledges the tool settings search after receiving actual search results', async () => {

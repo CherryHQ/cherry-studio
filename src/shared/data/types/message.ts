@@ -174,6 +174,8 @@ export interface MessageData {
   localTurnUsage?: LocalAgentTurnUsage
   /** Main-authored cumulative native-session cost, independent of per-message usage statistics. */
   localSessionCost?: AgentSessionCostSnapshot
+  /** Main-authored trusted wakeup marker for non-delivery (standing) autonomous triggers. */
+  wakeupKind?: 'mcp-task' | 'mcp-events'
 }
 
 // ── Cherry-specific UI message types ────────────────────────────────
@@ -210,6 +212,8 @@ export interface CherryUIMessageMetadata {
   modelSelection?: MessageData['modelSelection']
   /** Snapshot of the producing author (assistant|agent, model nested) captured at creation. */
   messageSnapshot?: MessageSnapshot
+  /** The real model a routed turn answered on; saving records it as `messageSnapshot.answeredModel`. */
+  answeredModel?: ModelSnapshot
   /** Source identity for imported history; retained by display and capture projections. */
   provenance?: MessageProvenance
   /** Persistence status: mirrors the DB row's `status` column. */
@@ -239,6 +243,8 @@ export interface CherryUIMessageMetadata {
   stats?: MessageStats
   /** Trusted cross-session sender attribution and durable delivery lifecycle. */
   delivery?: AgentSessionDelivery
+  /** Trusted wakeup marker mirrored from delivery or standing-trigger user data. */
+  wakeupKind?: 'mcp-task' | 'mcp-events'
   /** Why a runtime opened this assistant turn with no user message (goal round, background work). */
   turnOrigin?: AutonomousTurnOrigin
 }
@@ -436,6 +442,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
   if (v.localSessionCost !== undefined && !AgentSessionCostSnapshotSchema.safeParse(v.localSessionCost).success)
     return false
   if (v.localTurnUsage !== undefined && !LocalAgentTurnUsageSchema.safeParse(v.localTurnUsage).success) return false
+  if (v.wakeupKind !== undefined && v.wakeupKind !== 'mcp-task' && v.wakeupKind !== 'mcp-events') return false
   if (v.modelSelection !== undefined && v.modelSelection !== 'default' && v.modelSelection !== 'explicit') return false
   if (v.turnOptions !== undefined) {
     if (typeof v.turnOptions !== 'object' || v.turnOptions === null || Array.isArray(v.turnOptions)) return false
@@ -464,7 +471,7 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
  * Model identity captured at message creation time.
  * Preserves model identity even if the model is later removed from provider.
  */
-export const ModelSnapshotSchema = z.strictObject({
+const ModelIdentitySnapshotSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   provider: z.string(),
@@ -472,7 +479,20 @@ export const ModelSnapshotSchema = z.strictObject({
   providerName: z.string().optional(),
   group: z.string().optional()
 })
+
+export const ModelSnapshotSchema = ModelIdentitySnapshotSchema
 export type ModelSnapshot = z.infer<typeof ModelSnapshotSchema>
+
+/**
+ * Keeps the selected model (`model`) and records the model that answered a routed turn separately, so readers
+ * choose the identity they mean instead of decoding an overloaded field.
+ */
+export function withAnsweredModel(snapshot: MessageSnapshot, answered: ModelSnapshot): MessageSnapshot {
+  const selected = snapshot.model
+  if (!selected) return snapshot
+  if (selected.provider === answered.provider && selected.id === answered.id) return snapshot
+  return { ...snapshot, answeredModel: answered }
+}
 
 /**
  * Per-message snapshot of the producing author (chat assistant or session agent),
@@ -487,6 +507,8 @@ export const MessageSnapshotSchema = z.strictObject({
   name: z.string(),
   emoji: z.string().optional(),
   model: ModelSnapshotSchema.optional(),
+  /** The model that answered a routed turn, when it differs from the selected `model`. */
+  answeredModel: ModelSnapshotSchema.optional(),
   nativeModel: z.object({ runtime: z.string(), id: z.string().optional(), name: z.string().optional() }).optional()
 })
 export type MessageSnapshot = z.infer<typeof MessageSnapshotSchema>

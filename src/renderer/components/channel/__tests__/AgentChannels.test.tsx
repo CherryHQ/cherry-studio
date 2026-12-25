@@ -74,7 +74,7 @@ function renderPage(presentation?: 'profile') {
   return render(
     <AgentChannels
       agentId="agent-1"
-      agentType="pi"
+      agentType="pi-durable"
       permissionMode="default"
       portalContainer={null}
       presentation={presentation}

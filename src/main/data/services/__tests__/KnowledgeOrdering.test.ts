@@ -2,6 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { application } from '@application'
 import { groupTable } from '@data/db/schemas/group'
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { KnowledgeBaseOrderSeeder } from '@data/db/seeding/seeders/knowledgeBaseOrderSeeder'
@@ -197,7 +198,7 @@ describe('Knowledge ordering contracts', () => {
 
   function readAll(baseId: string, query: Omit<ListKnowledgeItemsQuery, 'limit'>, limit = 3) {
     const result: string[] = []
-    let cursor: string | undefined
+    let cursor = query.cursor
     do {
       const page = items.list(baseId, { ...query, limit, cursor })
       result.push(...page.items.map((item) => item.id))
@@ -205,6 +206,65 @@ describe('Knowledge ordering contracts', () => {
     } while (cursor)
     return result
   }
+
+  it.each([
+    ['asc', 'added'],
+    ['asc', 'cleared'],
+    ['desc', 'added'],
+    ['desc', 'cleared']
+  ] as const)('keeps %s status pages exclusive when a rebuild block is %s', (sortOrder, change) => {
+    const base = createBase('Changing status')
+    const [first, second, third] = ['Alpha', 'Bravo', 'Charlie'].map((name, index) =>
+      insertItem(base.id, index + 1, { type: 'directory', data: { source: `/${name}` } })
+    )
+    const cache = application.get('CacheService')
+    const target = sortOrder === 'asc' ? first : third
+    const blockedOrder = sortOrder === 'asc' ? [second, third, first] : [third, first, second]
+    const normalOrder = [first, second, third]
+    const key = `knowledge.item.reindex_blocked.${target}` as const
+    const query = { sortBy: 'status', sortOrder, limit: 1 } as const
+    try {
+      if (change === 'cleared') cache.setShared(key, 'Blocked')
+      const page = items.list(base.id, query)
+      if (change === 'added') cache.setShared(key, 'Blocked')
+      else cache.deleteShared(key)
+
+      const remaining = readAll(base.id, { ...query, cursor: page.nextCursor }, 1)
+      expect([...page.items.map((item) => item.id), ...remaining]).toEqual(
+        change === 'added' ? normalOrder : blockedOrder
+      )
+      expect(readAll(base.id, query, 1)).toEqual(change === 'added' ? blockedOrder : normalOrder)
+    } finally {
+      cache.deleteShared(key)
+    }
+  })
+
+  it('sorts a rebuild-blocked directory as failed across page boundaries until the block clears', () => {
+    const base = createBase('Status')
+    const [first, blocked, last] = ['Alpha', 'Bravo', 'Charlie'].map((name, index) =>
+      insertItem(base.id, index + 1, { type: 'directory', data: { source: `/${name}` } })
+    )
+    const earlierFailure = insertItem(base.id, 0, { status: 'failed', error: 'Read failed' })
+    const laterFailure = insertItem(base.id, 4, { status: 'failed', error: 'Read failed' })
+    const errors = [earlierFailure, blocked, laterFailure]
+    const cache = application.get('CacheService')
+    const key = `knowledge.item.reindex_blocked.${blocked}` as const
+    cache.setShared(key, 'This folder contains individually added documents.')
+    try {
+      expect(readAll(base.id, { sortBy: 'status', sortOrder: 'asc' }, 1)).toEqual([first, last, ...errors])
+      expect(readAll(base.id, { sortBy: 'status', sortOrder: 'desc' }, 1)).toEqual([...errors, first, last])
+      expect(items.getById(blocked).status).toBe('completed')
+    } finally {
+      cache.deleteShared(key)
+    }
+    expect(readAll(base.id, { sortBy: 'status', sortOrder: 'asc' }, 1)).toEqual([
+      first,
+      blocked,
+      last,
+      earlierFailure,
+      laterFailure
+    ])
+  })
 
   it('sorts actual display names across all types, ignoring case with stable ties', () => {
     const base = createBase('Names')

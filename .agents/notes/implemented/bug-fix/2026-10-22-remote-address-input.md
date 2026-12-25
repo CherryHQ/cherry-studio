@@ -25,6 +25,6 @@ Existing settings need no migration. Newly saved settings preserve scheme, hostn
 
 ## Verification
 
-- Regression — `DeviceConnectionsSettings.test.tsx`: HTTP/HTTPS input persists and reopens unchanged, the selector uses it, QR endpoints remain compatible, clearing restores automatic addressing, and old settings still open.
+- Regression — `DeviceConnectionsPanel.test.tsx`: HTTP/HTTPS input persists and reopens unchanged, the selector uses it, QR endpoints remain compatible, clearing restores automatic addressing, and old settings still open.
 - Regression — `ApiGatewayService.test.ts`: invitation endpoints omit `inputUrl`, while invalid persisted destinations remain rejected.
 - Regression — Real Electron: HTTP and HTTPS inputs remain unchanged after saving and reopening; the HTTP selection also survives a renderer reload.

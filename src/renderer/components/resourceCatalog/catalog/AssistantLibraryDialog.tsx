@@ -187,11 +187,11 @@ export function AssistantLibraryDialog({
           size="xl"
           className="flex h-[min(600px,76vh)] flex-col gap-0 overflow-hidden p-0 pb-3"
           data-testid="assistant-library-dialog">
-          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 text-left">
+          <DialogHeader className="pt-5 pr-14 pb-3 pl-5">
             <DialogTitle>{t('library.assistant_catalog.title')}</DialogTitle>
           </DialogHeader>
 
-          <div className="flex shrink-0 items-center gap-3 border-b border-border-subtle px-5 pb-3">
+          <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-5 pb-3">
             <div
               className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               data-testid="library-tabs">

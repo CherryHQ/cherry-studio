@@ -1,6 +1,5 @@
 import * as fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 import chardet from 'chardet'
@@ -17,12 +16,14 @@ import { MB } from '@shared/utils/constants'
 import {
   audioExts,
   documentExts,
+  FILE_NAME_MAX_LENGTH,
   imageExts,
   sanitizeFilename,
   textExts,
   validateFileName,
   videoExts
 } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 // Re-export the promoted utilities so existing import sites
 // (`@main/utils/legacyFile → sanitizeFilename / validateFileName`) keep working.
@@ -68,7 +69,7 @@ export function resolveAndValidatePath(baseDir: string, relativePath: string): s
 
 export function untildify(pathWithTilde: string) {
   if (pathWithTilde.startsWith('~')) {
-    const homeDirectory = os.homedir()
+    const homeDirectory = application.getPath('sys.home')
     return pathWithTilde.replace(/^~(?=$|\/|\\)/, homeDirectory)
   }
   return pathWithTilde
@@ -261,18 +262,22 @@ export async function base64Image(file: FileMetadata): Promise<{ mime: string; b
  * @param isFile 是否为文件
  * @returns 唯一的文件名
  */
-export function getName(baseDir: string, fileName: string, isFile: boolean): string {
+export function getName(baseDir: string, fileName: string, isFile: boolean, deduplicate = true): string {
   // 首先清理文件名
   const baseName = sanitizeFilename(fileName)
-  let candidate = isFile ? baseName + '.md' : baseName
-  let counter = 1
+  const extension = isFile ? '.md' : ''
+  let counter = 0
 
-  while (fs.existsSync(path.join(baseDir, candidate))) {
-    candidate = isFile ? `${baseName}${counter}.md` : `${baseName}${counter}`
+  while (true) {
+    const suffix = counter === 0 ? '' : `${counter}`
+    const stemBudget = Math.max(0, FILE_NAME_MAX_LENGTH - extension.length - suffix.length)
+    const stem = baseName.slice(0, clampSurrogateBoundary(baseName, stemBudget)).replace(/[\s.]+$/, '') || 'untitled'
+    const candidate = `${stem}${suffix}${extension}`
+    if (!deduplicate || !fs.existsSync(path.join(baseDir, candidate))) {
+      return isFile ? candidate.slice(0, -extension.length) : candidate
+    }
     counter++
   }
-
-  return isFile ? candidate.slice(0, -3) : candidate
 }
 
 /**

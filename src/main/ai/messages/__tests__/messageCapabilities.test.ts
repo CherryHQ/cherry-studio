@@ -1,4 +1,4 @@
-import { type ModelMessage, tool, type UIMessage } from 'ai'
+import { type JSONValue, type ModelMessage, tool, type UIMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
@@ -8,6 +8,8 @@ import type { Model } from '@shared/data/types/model'
 
 import {
   gateToolResultMedia,
+  type MediaCapabilities,
+  normalizeUnformattedToolMediaOutputs,
   resolveMediaCapabilities,
   resolveToolResultMediaCapabilities,
   routeToolResultMedia,
@@ -218,4 +220,138 @@ it('#22441 routes only the winning duplicate image and the distinct call image w
   ])
   expect(parts.filter((part) => part.type === 'tool-result').map((part) => part.toolCallId)).toEqual(['dup', 'other'])
   expect(JSON.stringify(messages)).not.toContain('LOSER')
+})
+
+describe('normalizeUnformattedToolMediaOutputs', () => {
+  const image = { type: 'image', mimeType: 'image/png', data: 'AQ==' }
+  const imageData = { type: 'image-data', mediaType: 'image/png', data: 'AQ==' }
+
+  function normalize(value: JSONValue, caps?: MediaCapabilities, ids?: ReadonlySet<string>) {
+    const messages = normalizeUnformattedToolMediaOutputs(
+      [
+        {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId: 'call', toolName: 'lookup', output: { type: 'json', value } }]
+        }
+      ],
+      ids
+    )
+    const [message] = caps ? gateToolResultMedia(messages, caps) : messages
+    if (message.role !== 'tool' || message.content[0]?.type !== 'tool-result') throw new Error('Expected a tool result')
+    return message.content[0].output
+  }
+
+  it('keeps business fields without repeating equivalent JSON or exposing envelope metadata', () => {
+    const fallback = { type: 'text', text: '{ "b": 2, "a": [1] }' }
+    const output = normalize({
+      content: [image, fallback],
+      structuredContent: { a: [1], b: 2 },
+      customField: 'v',
+      _meta: { viewOnly: 'private' },
+      metadata: { serverId: 'internal' },
+      isError: false
+    })
+    expect(output).toEqual({
+      type: 'content',
+      value: [imageData, fallback, { type: 'text', text: '{"customField":"v"}' }]
+    })
+  })
+
+  it.each([null, false, 0, '', [], [1, 2]].map((structuredContent) => ({ structuredContent })))(
+    'preserves structuredContent=$structuredContent alongside an image',
+    ({ structuredContent }) => {
+      expect(normalize({ content: [image], structuredContent })).toEqual({
+        type: 'content',
+        value: [imageData, { type: 'text', text: JSON.stringify(structuredContent) }]
+      })
+    }
+  )
+
+  it('keeps structured text when a resource blob becomes a placeholder', () => {
+    const output = normalize({
+      content: [{ type: 'resource', resource: { uri: 'file:///item', blob: 'AQ==' } }],
+      structuredContent: { count: 3 }
+    })
+    expect(output).toEqual({
+      type: 'text',
+      value: expect.stringMatching(/cannot see this content\]\n\{"count":3\}$/)
+    })
+  })
+
+  it('gates audio and video independently of structured text', () => {
+    const output = normalize(
+      {
+        content: [
+          { type: 'audio', mimeType: 'audio/mpeg', data: 'AQ==' },
+          { type: 'video', mimeType: 'video/mp4', data: 'Ag==' }
+        ],
+        structuredContent: { count: 3 }
+      },
+      { image: false, audio: false, video: false }
+    )
+    expect(output).toEqual({
+      type: 'content',
+      value: [
+        { type: 'text', text: expect.stringContaining('audio attachment omitted') },
+        { type: 'text', text: expect.stringContaining('video attachment omitted') },
+        { type: 'text', text: '{"count":3}' }
+      ]
+    })
+  })
+
+  const ref = { fileEntryId: 'internal', bytes: 1 }
+  const imageRef = {
+    ...ref,
+    type: 'image_ref',
+    mimeType: 'image/png',
+    sourcePath: '/item.png',
+    _meta: { viewOnly: true }
+  }
+  const envelope = {
+    structuredContent: { inventoryId: 'INV-123' },
+    _meta: { viewOnly: 'private' },
+    metadata: { type: 'mcp', serverId: 'internal' },
+    isError: false
+  }
+
+  it('projects a saved image without repeating equivalent inventory text or exposing private fields', () => {
+    const text = '{ "inventoryId": "INV-123" }'
+    expect(normalize({ ...envelope, content: [imageRef, { type: 'text', text }], stock: 2 })).toEqual({
+      type: 'text',
+      value: `[Image: image/png — the model cannot see this content]\n${text}\n{"stock":2}`
+    })
+  })
+
+  it.each([
+    { block: { ...ref, type: 'audio_ref', mimeType: 'audio/mpeg' }, label: 'Audio: audio/mpeg' },
+    { block: { ...ref, type: 'video_ref', mimeType: 'video/mp4' }, label: 'Video: video/mp4' },
+    {
+      block: { type: 'resource', resource: { uri: 'file:///item', blobRef: { ...ref, mimeType: 'application/pdf' } } },
+      label: 'Resource: application/pdf, uri=file:///item'
+    }
+  ])('projects a saved $label without its envelope', ({ block, label }) => {
+    expect(normalize({ ...envelope, content: [block] })).toEqual({
+      type: 'text',
+      value: `[${label} — the model cannot see this content]\n{"inventoryId":"INV-123"}`
+    })
+  })
+
+  it('strips the envelope only for the call whose media became a placeholder', () => {
+    const value = { ...envelope, content: [{ type: 'text', text: 'image unavailable' }] }
+    expect(normalize(value, undefined, new Set(['other']))).toEqual({ type: 'json', value })
+    expect(normalize(value, undefined, new Set(['call']))).toEqual({
+      type: 'text',
+      value: 'image unavailable\n{"inventoryId":"INV-123"}'
+    })
+  })
+
+  it('leaves text-only and structured-only JSON outputs intact', () => {
+    for (const value of [
+      { content: [{ type: 'text', text: 'ok' }] },
+      { content: [], structuredContent: { count: 3 } },
+      { content: [], structuredContent: { item: imageRef } }
+    ]) {
+      expect(normalize(value)).toEqual({ type: 'json', value })
+    }
+  })
 })

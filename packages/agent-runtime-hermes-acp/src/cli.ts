@@ -2,7 +2,9 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 import type { CliInstaller } from '@cherrystudio/agent-runtime/cli'
 
 export const hermesCli = {
-  modelConfig: { target: 'hermes-config', overrides: ['HERMES_HOME'] },
+  legacyCliId: 'hermes',
+  modelConfig: { tool: 'hermes', target: 'hermes-config', overrides: ['HERMES_HOME'] },
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions', 'openai-responses'] },
   id: 'hermes',
   nativeCliInstall: true,
   terminalArgs: [],

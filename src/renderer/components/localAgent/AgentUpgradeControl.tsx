@@ -8,11 +8,13 @@ export function AgentUpgradeControl({
   latestVersion,
   upgrading,
   disabled,
+  upgradeHint,
   onUpgrade
 }: {
   latestVersion: string
   upgrading: boolean
   disabled: boolean
+  upgradeHint?: string
   onUpgrade?: () => void
 }) {
   const { t } = useTranslation()
@@ -40,7 +42,10 @@ export function AgentUpgradeControl({
   return onUpgrade ? (
     button
   ) : (
-    <Tooltip content={t('code.update_manually')} delay={0} asChild>
+    <Tooltip
+      content={upgradeHint ? t('code.update_with_command', { command: upgradeHint }) : t('code.update_manually')}
+      delay={0}
+      asChild>
       <span className="inline-flex shrink-0" tabIndex={0}>
         {button}
       </span>

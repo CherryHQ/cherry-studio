@@ -1,27 +1,9 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
 
-import { afterAll, describe, expect, it } from 'vitest'
+import { lintSources } from './lint-fixture'
 
-const require = createRequire(import.meta.url)
-const binary = join(dirname(require.resolve('oxlint/package.json')), 'bin/oxlint')
-const config = fileURLToPath(new URL('../../../.oxlintrc.json', import.meta.url))
-const directory = mkdtempSync(join(tmpdir(), 'cherry-native-platform-lint-'))
-
-afterAll(() => rmSync(directory, { recursive: true, force: true }))
-
-function diagnostics(source: string, filename = 'probe.native.test.ts', fixtureDirectory = directory) {
-  const file = join(fixtureDirectory, filename)
-  writeFileSync(file, source)
-  const result = spawnSync(process.execPath, [binary, '--config', config, '--format', 'json', file], {
-    encoding: 'utf8'
-  })
-  if (result.error) throw result.error
-  return JSON.parse(result.stdout).diagnostics
+function diagnostics(source: string, filename = 'probe.native.test.ts') {
+  return lintSources({ [filename]: source }).diagnostics.filter(({ code }) => code.startsWith('native-platform('))
 }
 
 describe('native platform tag lint', () => {
@@ -72,14 +54,7 @@ describe('native platform tag lint', () => {
 })
 
 describe('application path fixture lint', () => {
-  it('rejects POSIX mock return values in file service tests', ({ onTestFinished }) => {
-    const fixtureDirectory = mkdtempSync(join(dirname(config), 'src/main/services/file/lint-probe-'))
-    onTestFinished(() => rmSync(fixtureDirectory, { recursive: true, force: true }))
-    writeFileSync(
-      join(fixtureDirectory, 'tsconfig.json'),
-      JSON.stringify({ compilerOptions: { noResolve: true, types: [] }, files: ['probe.test.ts'] })
-    )
-
+  it('rejects POSIX mock return values in file service tests', () => {
     const result = diagnostics(
       [
         "import { application } from '@application'",
@@ -96,8 +71,7 @@ describe('application path fixture lint', () => {
         "posix.join('/mock', 'fixture')",
         "vi.spyOn({ getPath: () => '' }, 'getPath').mockReturnValue('/unrelated')"
       ].join('\n'),
-      'probe.test.ts',
-      fixtureDirectory
+      'src/main/services/file/probe.test.ts'
     )
 
     expect(result).toMatchObject(

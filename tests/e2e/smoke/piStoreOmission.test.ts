@@ -71,7 +71,7 @@ test('Work sends custom Pi chat without store to a strict endpoint', async ({ ma
     const created = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Answer briefly without using tools.'
@@ -80,7 +80,7 @@ test('Work sends custom Pi chat without store to a strict endpoint', async ({ ma
     )
     expect(created).toMatchObject({ ok: true })
     const agent = AgentEntitySchema.parse((created as { data: unknown }).data)
-    expect(agent.type).toBe('pi')
+    expect(agent.type).toBe('pi-durable')
     const response = await page.evaluate(
       ({ agentId, name }) =>
         window.api.dataApi.request({

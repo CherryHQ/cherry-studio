@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { advertisedEndpointSchema } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
+import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
@@ -383,10 +384,26 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   async createRemoteInvitation(): Promise<OutputFor<'api_gateway.remote.create_invitation'>> {
-    const endpoint = await this.getRemoteEndpoint()
-    if (endpoint.endpoints.length === 0) throw new Error('No connection address is available')
-    const invitation = await application.get('RemoteAccessService').createInvitation()
-    return { ...endpoint, ...invitation }
+    const remote = application.get('RemoteAccessService')
+    const relay = remote.getRelayEndpoint()
+    const directReady =
+      this.isRunning() &&
+      this.getCurrentConfig().enabled &&
+      this.getCurrentConfig().host === '0.0.0.0' &&
+      this.apiGateway?.getHost() === '0.0.0.0'
+    const endpoint = directReady
+      ? await this.getRemoteEndpoint()
+      : {
+          advertisedEndpoint: null,
+          endpoints: [],
+          addresses: [],
+          addressOptions: [],
+          port: this.getCurrentConfig().port,
+          hostname: hostname()
+        }
+    if (endpoint.endpoints.length === 0 && !relay) throw new Error('Device connections are disabled')
+    const invitation = await remote.createInvitation()
+    return { ...endpoint, ...invitation, relay }
   }
 
   async getRemoteEndpoint() {
@@ -443,11 +460,21 @@ export class ApiGatewayService extends BaseService implements Activatable {
   /** A credential for one consumer run that authorizes only `scope`, revoked by `dispose`. */
   async createScopedCredential(
     scope: InternalCredentialScope
-  ): Promise<{ baseUrl: string; apiKey: string; dispose: () => void }> {
+  ): Promise<{ baseUrl: string; apiKey: string; setModel: (model: string) => boolean; dispose: () => void }> {
     const baseUrl = await this.ensureInternalListener()
     const apiKey = `${INTERNAL_CREDENTIAL_PREFIX}${uuidv4()}`
     this.scopedCredentials.set(apiKey, scope)
-    return { baseUrl, apiKey, dispose: () => this.scopedCredentials.delete(apiKey) }
+    return {
+      baseUrl,
+      apiKey,
+      setModel: (model) => {
+        const current = this.scopedCredentials.get(apiKey)
+        if (!current) return false
+        this.scopedCredentials.set(apiKey, { ...current, model })
+        return true
+      },
+      dispose: () => this.scopedCredentials.delete(apiKey)
+    }
   }
 
   private async ensureInternalListener(): Promise<string> {
@@ -580,6 +607,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   createAgentObjectTransports(input: {
+    cacheSessionId?: string
     sessionId: string
     replayRouteId?: string
     omitGeminiSignaturesFor?: ReadonlySet<number>
@@ -590,6 +618,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     traceContext?: InProcessUsageContext['traceContext']
     onRetryEvent?: (event: RetryPartData) => void
     onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+    routingAttempt?: RoutingAttempt
   }) {
     const headers = new Headers()
     for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -602,10 +631,12 @@ export class ApiGatewayService extends BaseService implements Activatable {
       requestHeaders: headers,
       agentContext: {
         agentSessionId: sessionId,
+        cacheSessionId: input.cacheSessionId,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
         onRetryEvent: input.onRetryEvent,
         onModelTransportFailure: input.onModelTransportFailure,
+        routingAttempt: input.routingAttempt,
         reasoningEffort: input.reasoningEffort ?? 'default',
         serviceTier: input.serviceTier,
         fastMode: input.fastMode === true,

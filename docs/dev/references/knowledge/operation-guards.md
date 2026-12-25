@@ -60,7 +60,7 @@ Used only by `reindexItems`.
 - Loads each selected root subtree with roots included.
 - Allows reindex only when every item in every selected subtree is terminal: `completed` or `failed`.
 - Rejects active or deleting subtree state: `idle`, `preparing`, `processing`, `reading`, `embedding`, or `deleting`.
-- Probes each selected root before vector deletion. A confirmed missing file or
+- Probes each selected root before its index is reset or replaced. A confirmed missing file or
   directory source is rejected; an unverifiable source (for example a transient
   permission failure) is also rejected without destroying existing vectors.
 - URL and note roots remain rebuildable from their URL/DB content and do not use
@@ -181,8 +181,8 @@ This keeps delete admission atomic while retaining recovery for cleanup work tha
 Do not convert these rows to ordinary `failed` items as a terminal fallback:
 
 - `deleting` is the state that hides requested-deletion content from default list, search, and RAG reads;
-- `failed` means an indexing or preparation workflow failed, so list and search paths may treat the item as visible user data;
-- if vector cleanup failed before all chunks were removed, `deleting -> failed` can make stale chunks searchable again;
+- `failed` means an indexing or preparation workflow failed, so list views treat the item as visible user data and allow retry/reindex (search still requires `completed`);
+- if vector cleanup failed before all chunks were removed, `deleting -> failed` would expose a half-deleted item in list UI and re-enable reindex against inconsistent state;
 - delete-base may cancel delete-subtree jobs because base deletion has taken ownership of cleanup, so cancellation is not always an item-level failure.
 
 The recovery path for failed delete cleanup is to keep `deleting`, then let JobManager retry an existing `knowledge.delete-subtree` job or startup recovery enqueue another cleanup job for orphan deleting roots. If the product needs a user-visible terminal delete failure later, add an explicit delete-failure state or job-level UI, and keep that state excluded from default list, search, and RAG reads.
@@ -192,7 +192,7 @@ The recovery path for failed delete cleanup is to keep `deleting`, then let JobM
 `reindexItems` operates on existing item ids but does not change item state in the caller-facing entrypoint.
 
 ```text
-reindexItems(baseId, itemIds)
+reindexItems(baseId, itemIds, { force })
   -> reject failed base
   -> de-duplicate ids
   -> load selected items
@@ -201,7 +201,9 @@ reindexItems(baseId, itemIds)
   -> no-op if no roots remain
   -> reject unless every selected root source is available
   -> under the base mutation lock:
+       if force, reject while an active reindex job overlaps any selected root's subtree or ancestor chain
        reject unless every selected root subtree is completed or failed
+       reject directories with descendants the filesystem scan cannot recreate
        enqueue knowledge.reindex-subtree
          idempotency key = knowledge:${baseId}:${sorted root ids}:reindex
 ```
@@ -210,7 +212,7 @@ reindexItems(baseId, itemIds)
 
 User-triggered reindex is intentionally an offline rebuild of an existing subtree, not a cancellation or preemption primitive.
 
-Allowing reindex while a subtree is still `preparing`, `processing`, `reading`, or `embedding` would force `reindex-subtree` to coordinate with active indexing and expansion jobs. That reintroduces cancellation races: old jobs may still be reading sources, writing vectors, recording indexed paths, or expanding children while the reindex job is deleting vectors and resetting rows.
+Allowing reindex while a subtree is still `preparing`, `processing`, `reading`, or `embedding` would force `reindex-subtree` to coordinate with active indexing and expansion jobs. That reintroduces cancellation races: old jobs may still be reading sources, writing vectors, recording indexed paths, or expanding children while the reindex job is resetting index entries and rows.
 
 The simpler rule is:
 
@@ -223,9 +225,11 @@ The simpler rule is:
 
 The reindex entrypoint only accepts the durable jobs, one per selected root. It does not set roots to `preparing` or `processing` before enqueueing.
 
+A blocked directory rebuild publishes a short-lived reason for the data-source row without changing the existing index status. The same check runs again inside the job for changes that happen after enqueueing. An accepted retry clears the prior message.
+
 The reindex job owns the destructive and stateful work:
 
-- clear vectors for resolved leaf items;
+- clear the index entries that must not survive the reset (see [Vector Reuse And Forced Reindex](#vector-reuse-and-forced-reindex));
 - delete previous container descendants when selected roots are containers;
 - keep selected leaf root source-file metadata because those root items still own their source files;
 - skip any selected root that became `deleting` after the entrypoint guard;
@@ -242,7 +246,7 @@ One job per root matters because delete and `replace` cancel every job whose roo
 
 - at job entry, it completes as skipped when the selected root is `deleting` or gone;
 - under the same-base mutation lock, it checks again before activating the root;
-- after re-acquiring the root's bytes off the lock, it checks a third time under the lock before clearing vectors or resetting statuses, because a delete can land while the bytes are written;
+- after re-acquiring the root's bytes off the lock, it checks a third time under the lock before clearing index entries or resetting statuses, because a delete can land while the bytes are written;
 - each check looks at the selected root itself, not its whole subtree. A delete of one of a container root's children does not stop the container: after activation, skipping it would leave it active with no follow-up job, and its reset removes every previous child anyway;
 - it does not cancel active jobs. Reindex is only admitted for terminal subtrees, so there should be no active indexing or expansion work to cancel.
 
@@ -255,6 +259,20 @@ These `deleting` checks are intentional, even though the entrypoint already reje
 After the reset mutation, selected roots are deliberately visible as `preparing` or `processing` before their follow-up jobs are scheduled. This keeps the UI honest: a user-triggered reindex immediately appears as active work.
 
 Because those active statuses are written before `scheduleItem`, the handler must compensate if scheduling fails. The failing roots are marked `failed` so the UI does not show stuck active work without a durable job. Do not remove this compensation unless reindex introduces a separate non-active pending state, such as a dedicated `reindexing` or `pending_reindex` lifecycle state.
+
+### Vector Reuse And Forced Reindex
+
+`index-documents` embeds only the chunks whose text hash has no stored vector, so the reset must not delete a leaf root's index first. `KnowledgeIndexStore.rebuildMaterial` replaces that index in one transaction and drops the vectors its new text no longer uses. Reuse is per exact chunk text: the splitter sizes chunks from whole-document averages, so a small edit can shift most chunk boundaries and embed them again. A rebuild that fails also leaves the stored vectors in place for the next attempt; the item is `failed` by then, so search does not return the old text (though the retained entries continue occupying search candidate slots until the item is deleted or successfully rebuilt).
+
+Index entries are still deleted up front in three cases:
+
+- the root is a container: its children are recreated with new ids but the same paths, and `material.relative_path` is unique, so a folder reindex embeds everything again;
+- the reindex drops a file's processed artifact (the base no longer processes it): `scheduleItem` deletes the index entry, unpins `indexedRelativePath`, and removes the stale artifact together under the base mutation lock so `material.relative_path` cannot outlive the freed path;
+- the caller passed `force`.
+
+`force` exists because a stored vector is otherwise reused for as long as its text is unchanged, even when the provider returned a bad one or now serves another model under the same id. It does not refresh a chunk whose exact text another item in the base also holds, because that item still references the vector.
+
+A forced reindex is rejected (with `KNOWLEDGE_REINDEX_PENDING` over IPC) when an active `knowledge.reindex-subtree` job overlaps any selected root's subtree or ancestor chain. Both regular and forced reindexes share one per-root idempotency key, so an overlapping forced request would otherwise merge into the pending regular job and lose `force`; unrelated items in the same base have distinct keys and proceed independently.
 
 ### Reindex File Ownership
 
@@ -350,7 +368,7 @@ When changing these operations, check the operation-specific failure behavior be
 | --- | --- | --- | --- | --- | --- |
 | `addItems` | Reject | N/A | Conflict strategy | `preparing` / `processing` | Mark unscheduled accepted rows `failed` |
 | `deleteItems` | Allow | Yes | N/A | `deleting` (uncommitted; same transaction as enqueue) | Roll back to the previous status |
-| `reindexItems` | Reject | Yes | Selected root sources available; entire subtree terminal, re-checked under the base lock | None | Throw; no active state was written |
+| `reindexItems` | Reject | Yes | Selected root sources available; entire subtree terminal and directory rebuild safe; when `force` is set, no overlapping active reindex job, all checked under the base lock | None | Throw; no active state was written |
 | `enableEmbeddingModel` | Reject | All `completed` leaves | BM25-only base; every root subtree terminal (no source check); no active reindex job; both read under the base lock | Model/dimensions and every `completed` leaf's `processing` in one transaction | Mark that leaf `failed`; schedule the rest; config remains enabled |
 | `listItemChunks` | Reject | N/A | Requested item must be `completed`; container list rejects deleting descendants | N/A | N/A |
 

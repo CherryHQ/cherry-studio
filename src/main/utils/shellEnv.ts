@@ -5,8 +5,16 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isMac, isWin } from '@main/core/platform'
 
-import { dedupePathSegments, getBinarySearchDirs, mergeBinaryExecutionEnv } from './binaryEnv'
+import {
+  dedupePathSegments,
+  getBinaryExecutionEnv,
+  getBinarySearchDirs,
+  getBinaryShimsDir,
+  mergeTieredPath
+} from './binaryEnv'
 import { getBundledGitDir } from './bundledGit'
+import { sanitizeSpawnEnvWithReport } from './env'
+import { getManagedPowerShellDirs } from './windowsPowerShell'
 
 const logger = loggerService.withContext('ShellEnv')
 
@@ -19,43 +27,18 @@ export function getPathFromEnvironment(env: Record<string, string | undefined>):
   return pathKey ? env[pathKey] : undefined
 }
 
-/**
- * Ensures Cherry-managed tool directories are appended to the user's PATH while
- * preserving the original key casing and avoiding duplicate segments.
- */
-const appendCherryToolDirsToPath = (env: Record<string, string>) => {
-  const pathSeparator = isWin ? ';' : ':'
-  const cherryToolDirs = getBinarySearchDirs()
-  // Bundled MinGit as a last-resort git: appended after the managed tool dirs so
-  // it lands at the very tail, letting any spawned process (agent, CLI) resolve a
-  // bare `git` with no system git — while system/mise/PATH git always win ahead.
+const applyManagedShellEnv = (env: Record<string, string>) => {
+  const shimsDir = getBinaryShimsDir()
+  const standaloneToolDirs = getBinarySearchDirs().filter((dir) => dir !== shimsDir)
   const bundledGitDir = getBundledGitDir()
-  const tailDirs = bundledGitDir ? [...cherryToolDirs, bundledGitDir] : cherryToolDirs
-  const pathKeys = Object.keys(env).filter((key) => key.toLowerCase() === 'path')
-  const canonicalPathKey = pathKeys[0] || (isWin ? 'Path' : 'PATH')
-  const existingPathValue = env[canonicalPathKey] || env.PATH || ''
-
-  // Existing segments first, tool dirs appended — dedup keeps an already-present
-  // tool dir at its original position instead of moving it to the tail.
-  const updatedPath = dedupePathSegments([...existingPathValue.split(pathSeparator), ...tailDirs]).join(pathSeparator)
-
-  if (pathKeys.length > 0) {
-    pathKeys.forEach((key) => {
-      env[key] = updatedPath
-    })
-  } else {
-    env[canonicalPathKey] = updatedPath
-  }
-
-  if (!isWin) {
-    env.PATH = updatedPath
-  }
-}
-
-const applyBinaryExecutionEnv = (env: Record<string, string>) => {
-  const merged = mergeBinaryExecutionEnv(env)
+  const binaryEnv = getBinaryExecutionEnv()
+  const merged = mergeTieredPath(env, {
+    override: [shimsDir],
+    beforeWindowsApps: getManagedPowerShellDirs(),
+    fallback: [...standaloneToolDirs, ...(bundledGitDir ? [bundledGitDir] : [])]
+  })
   Object.keys(env).forEach((key) => delete env[key])
-  Object.assign(env, merged)
+  Object.assign(env, merged, binaryEnv)
 }
 
 /**
@@ -366,25 +349,12 @@ function loadShellEnv(): Promise<Record<string, string>> {
  * which otherwise fails every spawn with `must be a string without null bytes`.
  */
 function stripNullBytes(env: Record<string, string>): Record<string, string> {
-  let stripped = false
-  const out: Record<string, string> = {}
-  for (const key of Object.keys(env)) {
-    if (key.includes('\0')) {
-      stripped = true
-      continue
-    }
-    const value = env[key]
-    if (value.includes('\0')) {
-      out[key] = value.replace(/\0/g, '')
-      stripped = true
-    } else {
-      out[key] = value
-    }
+  const { env: sanitized, affectedKeys } = sanitizeSpawnEnvWithReport(env)
+  if (affectedKeys.length > 0) {
+    // Log affected variable names only so local paths and secrets are never exposed.
+    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env', { affectedKeys })
   }
-  if (stripped) {
-    logger.warn('Captured shell environment contained NUL bytes; stripped them from the cached env')
-  }
-  return out
+  return sanitized
 }
 
 /**
@@ -406,8 +376,7 @@ export async function getRawShellEnv(signal?: AbortSignal): Promise<Record<strin
 
 export async function getShellEnv(signal?: AbortSignal): Promise<Record<string, string>> {
   const env = await getRawShellEnv(signal)
-  appendCherryToolDirsToPath(env)
-  applyBinaryExecutionEnv(env)
+  applyManagedShellEnv(env)
   return env
 }
 
@@ -430,8 +399,7 @@ export async function refreshShellEnv(): Promise<Record<string, string>> {
     // lookups hit the filesystem live; logged so the reuse is observable.
     logger.debug('refreshShellEnv reusing in-flight shell capture instead of re-spawning')
     const env = { ...(await inflight) }
-    appendCherryToolDirsToPath(env)
-    applyBinaryExecutionEnv(env)
+    applyManagedShellEnv(env)
     return env
   }
   interactiveEnv = null

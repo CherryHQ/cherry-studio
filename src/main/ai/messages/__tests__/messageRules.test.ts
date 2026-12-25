@@ -116,6 +116,38 @@ describe('toModelMessages', () => {
     ])
   })
 
+  it('drops whitespace-only dynamic-tool names and bare tool- parts before provider replay', async () => {
+    const model = await toModelMessages([
+      ui('user', [{ type: 'text', text: 'Q' }], 'u1'),
+      ui(
+        'assistant',
+        [
+          { type: 'text', text: 'checking' },
+          {
+            type: 'dynamic-tool',
+            toolName: '   ',
+            toolCallId: 'call-blank',
+            state: 'output-available',
+            input: {},
+            output: 'ignored'
+          },
+          {
+            type: 'tool-',
+            toolCallId: 'call-bare',
+            state: 'output-available',
+            input: {},
+            output: 'ignored'
+          } as unknown as UIMessage['parts'][number]
+        ],
+        'a1'
+      )
+    ])
+    expect(model).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Q' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'checking' }] }
+    ])
+  })
+
   it('drops an incomplete tool call (ignoreIncompleteToolCalls)', async () => {
     const model = await toModelMessages([
       ui('user', [{ type: 'text', text: 'Q' }], 'u1'),

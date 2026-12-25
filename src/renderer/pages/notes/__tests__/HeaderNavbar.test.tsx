@@ -101,7 +101,7 @@ describe('HeaderNavbar accessibility', () => {
     await user.tab()
     expect(moreButton).toHaveFocus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('button', { name: 'Copy Content' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Copy Content' })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(moreButton).toHaveFocus()

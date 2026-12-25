@@ -30,8 +30,8 @@ const SourceFilterTrigger = ({
     type="button"
     className={cn(
       'inline-flex h-8 w-fit max-w-[220px] min-w-[128px] items-center justify-between gap-2 whitespace-nowrap',
-      'rounded-md border border-border bg-transparent px-3 text-xs font-normal text-foreground transition-colors outline-none',
-      'hover:bg-accent/40 focus-visible:bg-accent/40',
+      'rounded-md border border-border bg-transparent px-3 text-xs font-normal text-foreground transition-colors',
+      'hover:bg-accent/40 focus-visible:border-ring focus-visible:bg-accent/40',
       'data-[state=open]:bg-accent/40',
       className
     )}

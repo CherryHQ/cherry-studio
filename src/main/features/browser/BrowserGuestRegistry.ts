@@ -354,8 +354,12 @@ export class BrowserGuestRegistry implements Disposable {
     })
   }
 
-  dispose(): void {
+  clear(): void {
     for (const target of this.targets.values()) target.dispose()
+  }
+
+  dispose(): void {
+    this.clear()
     this.changed.dispose()
   }
 }

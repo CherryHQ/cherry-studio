@@ -1,15 +1,22 @@
 import type {
   ClientRequestParamsByMethod,
   ClientRequestResponsesByMethod,
+  CompleteElicitationNotification,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  ElicitationUrlMode,
+  InitializeRequest,
   InitializeResponse,
   NewSessionRequest,
   NewSessionResponse,
+  PlanUpdateContent,
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionUpdate,
   Stream,
+  SubagentUpdate,
   ToolCallUpdate
 } from '@agentclientprotocol/sdk'
 
@@ -23,6 +30,7 @@ import type {
   Observation,
   ObservationPayload,
   OperationResult,
+  RuntimeCapabilities,
   RuntimeCommandInvocation,
   Thread,
   ThreadHandle,
@@ -30,8 +38,9 @@ import type {
 } from '@cherrystudio/agent-runtime'
 
 import type { AcpSessionControls } from './configuration'
-import type { AcpHarnessSession } from './harness'
+import type { AcpHarnessAdapter, AcpHarnessSession } from './harness'
 import type { AcpModelSelection } from './profile'
+import type { AcpSessionEvents } from './sessionEvents'
 import type { AcpTurnUsage } from './usage'
 
 export interface AcpTransportLease {
@@ -51,6 +60,9 @@ export type AcpHostHandler<M extends HostMethod, Context = AcpHostContext> = (
   context: Context
 ) => Promise<ClientRequestResponsesByMethod[M]>
 
+export type AcpUrlElicitationParams = (ElicitationUrlMode & { mode: 'url' }) &
+  Pick<CreateElicitationRequest, 'message' | '_meta'>
+
 interface HostCallbacks<Context> {
   permission?: (params: RequestPermissionRequest, context: Context) => Promise<RequestPermissionResponse>
   readTextFile?: AcpHostHandler<'fs/read_text_file', Context>
@@ -63,6 +75,8 @@ interface HostCallbacks<Context> {
     kill: AcpHostHandler<'terminal/kill', Context>
   }
   elicitation?: AcpHostHandler<'elicitation/create', Context>
+  urlElicitation?: (params: AcpUrlElicitationParams, context: Context) => Promise<CreateElicitationResponse>
+  elicitationComplete?: (params: CompleteElicitationNotification) => void
 }
 
 export type AcpHostCallbacks = HostCallbacks<AcpHostContext>
@@ -72,8 +86,20 @@ export interface AcpRuntimeOptions {
   readonly backendId: BackendId
   connect(): Promise<AcpTransportLease>
   loadConfiguration?(thread: Thread): Promise<NewSessionRequest>
+  readonly clientInfo?: InitializeRequest['clientInfo']
+  readonly capabilities?: RuntimeCapabilities
+  readonly harness?: AcpHarnessAdapter
+  /** Optional synchronous incremental session event sink, or `'per-session'` to supply one per create/open call. */
+  readonly events?: AcpSessionEvents | 'per-session'
+  readonly denyMutation?: (sessionId: string) => Error
+  readonly authCapabilities?: NonNullable<InitializeRequest['clientCapabilities']>['auth']
   readonly callbacks?: AcpHostCallbacks
   report(error: unknown): void
+}
+
+export interface AcpSessionCallOptions {
+  readonly events?: AcpSessionEvents
+  readonly configure?: (handle: AcpThreadHandle) => Promise<void>
 }
 
 export type AcpInputDraft = Omit<InputDraft, 'text'> & { readonly content: readonly ContentBlock[] }
@@ -83,6 +109,31 @@ export interface AcpNativeMessage {
   readonly nativeId?: string
   readonly chunks: readonly Extract<SessionUpdate, { content: ContentBlock }>[]
 }
+export interface AcpSessionMessageState {
+  readonly messageId: string
+  readonly senderSessionId?: string
+  readonly recipientSessionId?: string
+  readonly senderMessageId?: string
+  readonly recipientMessageId?: string
+  readonly content: readonly ContentBlock[]
+  readonly _meta?: Record<string, unknown>
+}
+export interface AcpSubagentState {
+  readonly sessionId: string
+  readonly parentSessionId?: string
+  readonly title?: string
+  readonly description?: string
+  readonly capabilities?: SubagentUpdate['capabilities']
+  readonly state?: SubagentUpdate['state']
+  readonly cwd?: string
+  readonly additionalDirectories?: readonly string[]
+  readonly _meta?: Record<string, unknown>
+  readonly messages: readonly AcpNativeMessage[]
+  readonly tools: readonly ToolCallUpdate[]
+  readonly plans: readonly PlanUpdateContent[]
+  readonly sessionMessages: readonly AcpSessionMessageState[]
+  readonly metadata: readonly SessionUpdate[]
+}
 export type AcpSessionConfiguration = Omit<NewSessionResponse, 'sessionId'>
 export interface AcpSessionState {
   readonly configuration: AcpSessionConfiguration
@@ -90,6 +141,9 @@ export interface AcpSessionState {
   readonly messages: readonly AcpNativeMessage[]
   readonly tools: readonly ToolCallUpdate[]
   readonly metadata: readonly SessionUpdate[]
+  readonly plans: readonly PlanUpdateContent[]
+  readonly subagents: readonly AcpSubagentState[]
+  readonly sessionMessages: readonly AcpSessionMessageState[]
 }
 export interface AcpObservationFrame {
   readonly revision: number
@@ -105,20 +159,7 @@ export interface AcpPromptOutcome {
   context?: ThreadContextUsage
 }
 
-interface AcpReplayAccess {
-  state(): AcpSessionState
-  observe(sink: (frame: AcpObservationFrame) => void | Promise<void>): Promise<OperationResult<Observation>>
-}
-
-interface AcpDesktopAccess extends Pick<AcpHarnessSession, 'legacyEffort' | 'predictPrompt' | 'steer'> {
-  runPrompt(draft: AcpInputDraft): Promise<AcpPromptOutcome>
-  executeCommand(command: RuntimeCommandInvocation): Promise<AcpPromptOutcome>
-  selectInitialModel(selection: AcpModelSelection & { model: string }): Promise<OperationResult<void>>
-  readonly awaitingNativeTurn: boolean
-  drainNativeTurn(): void
-}
-
-export interface AcpThreadHandle<Desktop extends boolean = false> extends ThreadHandle {
+export interface AcpThreadHandle extends ThreadHandle {
   readonly input: Required<Pick<ThreadInput, 'submit'>>
   readonly acp: {
     readonly submit: SubmitInput<AcpInputDraft>
@@ -126,12 +167,26 @@ export interface AcpThreadHandle<Desktop extends boolean = false> extends Thread
     selectModel(modelId: string): Promise<OperationResult<void>>
     setMode(modeId: string): Promise<OperationResult<void>>
     setConfigOption(configId: string, value: string | boolean): Promise<OperationResult<void>>
-  } & (Desktop extends true ? AcpDesktopAccess : AcpReplayAccess)
+    state(): AcpSessionState
+    observe(sink: (frame: AcpObservationFrame) => void | Promise<void>): Promise<OperationResult<Observation>>
+    runPrompt(draft: AcpInputDraft): Promise<AcpPromptOutcome>
+    executeCommand(command: RuntimeCommandInvocation): Promise<AcpPromptOutcome>
+    selectInitialModel(selection: AcpModelSelection & { model: string }): Promise<OperationResult<void>>
+    cancelSubagent(childSessionId: string): Promise<boolean>
+    readonly awaitingNativeTurn: boolean
+    drainNativeTurn(): void
+  } & Pick<AcpHarnessSession, 'legacyEffort' | 'predictPrompt' | 'steer'>
 }
 
-export interface AcpRuntime extends AgentRuntime {
+export interface AcpRuntime extends AgentRuntime<NewSessionRequest, NewSessionRequest, AcpThreadHandle> {
+  readonly capabilities?: RuntimeCapabilities
   initialize(): Promise<OperationResult<InitializeResponse>>
   authenticate(methodId: string): Promise<OperationResult<void>>
-  create(configuration: NewSessionRequest): Promise<OperationResult<AcpThreadHandle>>
-  open(thread: Thread): Promise<OperationResult<AcpThreadHandle>>
+  logout(): Promise<OperationResult<void>>
+  create(configuration: NewSessionRequest, options?: AcpSessionCallOptions): Promise<OperationResult<AcpThreadHandle>>
+  open(
+    thread: Thread,
+    configuration?: NewSessionRequest,
+    options?: AcpSessionCallOptions
+  ): Promise<OperationResult<AcpThreadHandle>>
 }

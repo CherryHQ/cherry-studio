@@ -19,14 +19,21 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   findPreferredObsidianVault,
   getObsidianVaultOptions,
   type ObsidianVaultOption
 } from '@renderer/utils/obsidianVault'
+
+import {
+  dataSettingsFieldActionsClassName,
+  dataSettingsFirstGroupClassName,
+  dataSettingsSelectContentClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('ObsidianSettings')
 
@@ -74,33 +81,38 @@ const ObsidianSettings: FC = () => {
   }
 
   return (
-    <SettingGroup>
-      <SettingTitle>{t('settings.data.obsidian.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
-        <RowFlex className="gap-1.25">
-          {loading ? (
-            <Spinner text={t('common.loading')} />
-          ) : vaults.length > 0 ? (
-            <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
-              <SelectTrigger className="w-75 max-w-full">
-                <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {vaults.map((vault) => (
-                  <SelectItem key={vault.id} value={vault.id}>
-                    {vault.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
-          )}
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.obsidian.title')} />
+      <SettingGroup variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-obsidian-default-vault" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.obsidian.default_vault')}</SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            {loading ? (
+              <Spinner text={t('common.loading')} />
+            ) : vaults.length > 0 ? (
+              <Select value={findPreferredObsidianVault(vaults, defaultObsidianVault)?.id} onValueChange={handleChange}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t('settings.data.obsidian.default_vault')}
+                  className="w-full min-w-0">
+                  <SelectValue placeholder={t('settings.data.obsidian.default_vault_placeholder')} />
+                </SelectTrigger>
+                <SelectContent className={dataSettingsSelectContentClassName}>
+                  {vaults.map((vault) => (
+                    <SelectItem key={vault.id} value={vault.id}>
+                      {vault.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <EmptyState compact description={error || t('settings.data.obsidian.default_vault_no_vaults')} />
+            )}
+          </RowFlex>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

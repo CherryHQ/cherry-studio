@@ -481,6 +481,41 @@ describe('entry routing and preserved terminal semantics', () => {
     expect(saved?.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'OK', state: 'done' }))
   })
 
+  const imageLimit = 'At most 3 image(s) may be provided in one prompt.'
+
+  it.each([
+    {
+      shape: 'structured',
+      error: { message: imageLimit, type: 'invalid_request_error', code: 400 },
+      metadata: { statusCode: 400, providerErrorCategory: 'bad_request' }
+    },
+    {
+      shape: 'text-prefix',
+      error: { message: `Error code: 400 - ${imageLimit}` },
+      metadata: {}
+    }
+  ])('preserves partial content and HTTP 400 from a $shape compatible SSE error', async ({ error, metadata }) => {
+    const body = fixture('compatible').first + `data: ${JSON.stringify({ error })}\n\n`
+    const { model } = modelFor('compatible', body, 'text/event-stream')
+    const result = await runAgent(model)
+    const serialized = serializeError(result.threw?.error)
+
+    expect(serialized).toStrictEqual({
+      name: null,
+      stack: null,
+      message: error.message,
+      reportingHandled: true,
+      ...metadata
+    })
+    expect(JSON.stringify(serialized)).not.toContain(SENTINEL)
+    expect(toExecutionFailure(serialized, MODEL_ID).failure).toMatchObject({
+      source: { layer: 'provider' },
+      context: { statusCode: 400 }
+    })
+    const saved = await persistAndProject(result, serialized)
+    expect(saved?.parts).toContainEqual(expect.objectContaining({ type: 'text', text: 'OK', state: 'done' }))
+  })
+
   it('leaves unrelated application errors unchanged', () => {
     const cause = new Error('application cause')
     const error = Object.assign(new Error('application error', { cause }), {

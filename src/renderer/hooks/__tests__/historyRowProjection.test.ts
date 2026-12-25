@@ -46,7 +46,6 @@ it.each([20, 20_000])('renders a saved reply without reading unrelated rows in a
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   })

@@ -12,7 +12,6 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
-import { preparePiBranch } from '@main/ai/runtime/pi/piContext'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -20,6 +19,7 @@ import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/messag
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } from '../../streamManager'
+import { saveMessageWithDeferredToolMedia } from './AgentSessionMessageWriter'
 
 const logger = loggerService.withContext('AgentSessionMessageBackend')
 
@@ -33,6 +33,8 @@ export interface AgentSessionMessageBackendOptions {
   messageSnapshot?: () => MessageSnapshot | undefined
   /** Opaque runtime resume token persisted for future recovery; `undefined` when unknown. */
   runtimeResumeToken?: string | (() => string | undefined)
+  /** Executing harness context id when message attribution cannot come from dispatch alone. */
+  contextId?: () => string | undefined
   localTurnUsage?: () => LocalAgentTurnUsage | undefined
   localSessionCost?: () => AgentSessionCostSnapshot | undefined
   forkAnchor?: () => RuntimeForkAnchor | undefined
@@ -47,11 +49,13 @@ export interface AgentSessionMessageBackendOptions {
 
 export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db'> {
   readonly kind = 'agents-db'
+  readonly assistantMessageId: string
   readonly canPersistEmptyTerminal = true
   readonly canPersistEmptySuccessTerminal = true
   readonly afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 
   constructor(private readonly opts: AgentSessionMessageBackendOptions) {
+    this.assistantMessageId = opts.assistantMessageId
     this.afterPersist = opts.afterPersist
   }
 
@@ -68,22 +72,20 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       }
     }
     const projection = this.opts.projection?.()
-    const messageId = finalMessage?.id ?? this.opts.assistantMessageId
+    const messageId = this.opts.assistantMessageId
     const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
-      const nativeContext =
-        runtimeResumeToken && runtimeAnchor?.checkpoint.runtime === 'pi'
-          ? preparePiBranch(this.opts.sessionId, messageId, runtimeResumeToken)
-          : undefined
-      return agentSessionMessageService.saveMessage(
+      const contextId = this.opts.contextId?.()
+      return saveMessageWithDeferredToolMedia(
         {
           sessionId: this.opts.sessionId,
           runtimeAnchor,
           localSessionCost: this.opts.localSessionCost?.(),
           localTurnUsage: this.opts.localTurnUsage?.(),
-          ...(runtimeAnchor && nativeContext ? { nativeContextId: nativeContext.id } : {}),
-          ...(runtimeResumeToken ? { runtimeResumeToken } : {}),
+          ...(contextId ? { contextId } : {}),
+          ...(runtimeResumeToken ? { nativeThreadId: runtimeResumeToken } : {}),
           ...(runtimeStats ? { runtimeStats } : {}),
+          ...(finalMessage?.metadata?.answeredModel ? { answeredModel: finalMessage.metadata.answeredModel } : {}),
           partBody,
           message: {
             id: messageId,

@@ -94,7 +94,7 @@ black, or the page foreground will have sufficient contrast.
 | --- | --- |
 | `--border` | Default `border-color` and divider color |
 | `--input` | Input and control border color |
-| `--ring` | Keyboard focus ring or outline color |
+| `--ring` | Focus color: `--primary` with its lightness capped at 0.55 (floored at 0.6 in the dark theme), for the opaque focus border and the base-layer focus halo at 40% alpha (70% in the dark theme) |
 | `--sidebar-border` | Sidebar divider and boundary color |
 | `--sidebar-ring` | Focus ring inside the sidebar zone |
 | `--chart-1` | First categorical data series |
@@ -102,6 +102,9 @@ black, or the page foreground will have sufficient contrast.
 | `--chart-3` | Third categorical data series |
 | `--chart-4` | Fourth categorical data series |
 | `--chart-5` | Fifth categorical data series |
+| `--chart-6` | Sixth categorical data series |
+| `--chart-7` | Seventh categorical data series |
+| `--chart-8` | Eighth categorical data series |
 | `--radius` | Canonical Shadcn radius input; Tailwind radii derive from it |
 
 The standard Tailwind adapter derives `radius-sm` through `radius-4xl` from `--radius` with the Shadcn
@@ -147,7 +150,7 @@ Use `--destructive` for a dangerous action. Use the `--error*` family for error 
 | References | `--reference`, `--reference-foreground`, `--reference-subtle` | Reference surface, content, and quiet surface variant |
 | Search highlights | `--highlight`, `--highlight-foreground`, `--highlight-accent` | Match surface, content, and active-match surface |
 | Markdown alerts | `--markdown-important` | Important alert title and icon accent |
-| Conversation surfaces | `--chat-message-well`, `--chat-message-well-solid` | Recessed message-well surface (translucent, so it keeps the window's vibrancy), and the tone it resolves to over the rails — image exports have no window behind them and need the solid one |
+| Conversation surfaces | `--chat-message-well`, `--chat-message-well-solid` | Translucent message-well surface and the opaque conversation surface used for image exports |
 | User message | `--chat-user` | User-message surface |
 | Composer | `--composer-surface` | Composer surface floating above its page, in every domain that mounts one (chat, agent, painting) |
 | Resource-list rows | `--resource-list-row-hover`, `--resource-list-row-active`, `--resource-list-row-active-foreground`, `--resource-list-row-selected`, `--resource-list-row-selected-foreground` | Cross-surface resource navigation row states; hover preserves the row's existing foreground hierarchy, while active and selected use explicit surface pairs |

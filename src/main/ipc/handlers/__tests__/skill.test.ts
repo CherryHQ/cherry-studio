@@ -3,15 +3,17 @@ import { shell } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loggerService } from '@logger'
-import { SkillImportError } from '@main/ai/skills/SkillImportError'
 import en from '@main/i18n/locales/en-us.json'
 import zh from '@main/i18n/locales/zh-cn.json'
 import { PluginError } from '@main/utils/markdownParser'
+import { SkillImportError, SkillRemoteUpdateError } from '@main/utils/skillErrors'
 
 const {
   installMock,
+  installMarketplaceSkillMock,
   setMirrorEnabledMock,
   uninstallMock,
+  legacySkillUninstallMock,
   installFromZipMock,
   installFromDirectoryMock,
   listLocalMock,
@@ -26,8 +28,10 @@ const {
   applyRemoteUpdateMock
 } = vi.hoisted(() => ({
   installMock: vi.fn(),
+  installMarketplaceSkillMock: vi.fn(),
   setMirrorEnabledMock: vi.fn(),
   uninstallMock: vi.fn(),
+  legacySkillUninstallMock: vi.fn(),
   installFromZipMock: vi.fn(),
   installFromDirectoryMock: vi.fn(),
   listLocalMock: vi.fn(),
@@ -42,31 +46,39 @@ const {
   applyRemoteUpdateMock: vi.fn()
 }))
 
-vi.mock('@main/ai/skills/SkillService', () => ({
-  SkillRemoteUpdateError: class SkillRemoteUpdateError extends Error {
-    constructor(
-      readonly code: string,
-      message: string
-    ) {
-      super(message)
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const originalGet = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'PluginManagerService') {
+      return {
+        installRemoteSkill: installMock,
+        installMarketplaceSkill: installMarketplaceSkillMock,
+        uninstallSkill: uninstallMock,
+        installSkillFromZip: installFromZipMock,
+        installSkillFromDirectory: installFromDirectoryMock,
+        importSystemSkill: importSystemMock,
+        checkLegacySkillRemoteUpdate: checkRemoteUpdateMock,
+        applyLegacySkillRemoteUpdate: applyRemoteUpdateMock
+      }
     }
-  },
+    return originalGet(name)
+  })
+  return result
+})
+
+vi.mock('@main/ai/skills/SkillService', () => ({
   skillService: {
-    install: installMock,
     setMirrorEnabled: setMirrorEnabledMock,
-    uninstall: uninstallMock,
-    installFromZip: installFromZipMock,
-    installFromDirectory: installFromDirectoryMock,
+    uninstall: legacySkillUninstallMock,
     listLocal: listLocalMock,
     discoverSystem: discoverSystemMock,
     getById: getByIdMock,
     getInstalledSkillDirectory: getInstalledSkillDirectoryMock,
-    importSystem: importSystemMock,
     syncExternalExports: syncExternalExportsMock,
     reconcileSkills: reconcileMock,
-    reconcileSkill: reconcileSkillMock,
-    checkRemoteUpdate: checkRemoteUpdateMock,
-    applyRemoteUpdate: applyRemoteUpdateMock
+    reconcileSkill: reconcileSkillMock
   }
 }))
 
@@ -126,10 +138,27 @@ describe('skillHandlers', () => {
     })
   })
 
-  it('uninstall forwards the skillId and returns a void success envelope', async () => {
+  it('uninstall forwards the skillId to PluginManagerService.uninstallSkill and returns a void success envelope', async () => {
     uninstallMock.mockResolvedValue(undefined)
     expect(await skillHandlers['skill.uninstall']({ skillId: 's1' }, ctx)).toEqual({ success: true, data: undefined })
     expect(uninstallMock).toHaveBeenCalledWith('s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
+  })
+
+  it('uninstall returns a failure envelope when PluginManagerService.uninstallSkill rejects a managed plugin skill', async () => {
+    const { IpcError, IpcErrorCode } = await import('@shared/ipc/errors/IpcError')
+    uninstallMock.mockRejectedValueOnce(
+      new IpcError(
+        IpcErrorCode.VALIDATION_FAILED,
+        'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+      )
+    )
+    expect(await skillHandlers['skill.uninstall']({ skillId: 'managed-s1' }, ctx)).toEqual({
+      success: false,
+      error: 'Skill "lint" is managed by plugin "acme-tools" and must be uninstalled from Plugins settings'
+    })
+    expect(uninstallMock).toHaveBeenCalledWith('managed-s1')
+    expect(legacySkillUninstallMock).not.toHaveBeenCalled()
   })
 
   it('install_from_zip / install_from_directory forward their path options', async () => {
@@ -261,7 +290,6 @@ describe('skillHandlers', () => {
       remoteVersion: '1.0.0'
     })
 
-    const { SkillRemoteUpdateError } = await import('@main/ai/skills/SkillService')
     applyRemoteUpdateMock.mockRejectedValue(new SkillRemoteUpdateError('SKILL_REMOTE_STALE', 'stale'))
     await expect(
       skillHandlers['skill.remote.apply']({ skillId: 's1', revision: 'revision', overwriteLocalChanges: false }, ctx)
@@ -285,9 +313,16 @@ describe('skillHandlers', () => {
     getByIdMock
       .mockResolvedValueOnce({ id: 'local', folderName: 'local-skill', source: 'local' })
       .mockResolvedValueOnce({ id: 'builtin', folderName: 'builtin-skill', source: 'builtin' })
+      .mockResolvedValueOnce({
+        id: 'plugin-skill',
+        folderName: 'plugin-acme-skill',
+        source: 'plugin',
+        sourcePluginId: 'acme-tools'
+      })
     getInstalledSkillDirectoryMock
       .mockReturnValueOnce('/managed/skills/local-skill')
       .mockReturnValueOnce('/managed/skills/builtin-skill')
+      .mockReturnValueOnce('/managed/skills/plugin-acme-skill')
 
     await expect(skillHandlers['skill.folder.resolve']({ skillId: 'local' }, ctx)).resolves.toEqual({
       rootPath: '/managed/skills/local-skill',
@@ -297,6 +332,11 @@ describe('skillHandlers', () => {
       rootPath: '/managed/skills/builtin-skill',
       access: 'read_only',
       readOnlyReason: 'builtin'
+    })
+    await expect(skillHandlers['skill.folder.resolve']({ skillId: 'plugin-skill' }, ctx)).resolves.toEqual({
+      rootPath: '/managed/skills/plugin-acme-skill',
+      access: 'read_only',
+      readOnlyReason: 'plugin'
     })
   })
 

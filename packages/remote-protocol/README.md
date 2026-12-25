@@ -25,7 +25,11 @@ for atomic recovery; their weakly held cache entries disappear with those object
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
 The request names an already approved domain; the desktop rechecks its current grant
 before and after preparing the response. The result contains the desktop identity and
-at most 32 direct endpoints, with no invitation or VPN credentials. Clients pin the
+at most 32 direct endpoints plus optional `relay: { origin, targetId } | null`, with no
+invitation, Relay host key or VPN credentials. An omitted Relay field preserves the saved
+value when talking to an older peer; explicit null clears it. QR v4 carries direct endpoints
+and/or a Relay address; v2/v3 remain accepted. Relay origins are canonical HTTPS origins,
+without credentials, paths, queries or fragments. Clients pin the
 identity, keep suggestions ephemeral, and persist only explicitly verified selections.
 Peers without this optional capability retain existing pairing and manual-address flows.
 
@@ -60,6 +64,14 @@ versioned reason vocabulary without rewriting bytes used by checkpoint digests.
 Agent catalogs optionally include `emoji` (nonempty Unicode text, at most 64 UTF-16 units).
 It is display metadata, not a file path or URL. Omission remains compatible with older hosts;
 clients keep their normal fallback. Image transfer is outside this field's contract.
+
+### Local Agent avatars
+
+`connection.hello.agentAvatarsVersion: 1` advertises `agent.avatars.read`. Local Agent entries
+in `agent.agents.list` can include `avatar: { mediaType, lightDigest, darkDigest? }` alongside
+`emoji`. Use `lightDigest` for both themes when `darkDigest` is absent. Under the Agent grant,
+read `{ digest }` to receive `{ digest, mediaType, dataBase64, byteLength }`. Unknown digests
+return `NOT_FOUND`. Verify the decoded byte length and SHA-256 before caching by digest.
 
 ### Declarative interaction forms
 
@@ -134,8 +146,8 @@ hello capability or stored task state is introduced. A host without these method
 returns method-not-found; clients must show unsupported access instead of an empty list.
 
 Task lists accept an optional Agent and a nonempty `statuses` filter (`active`,
-`paused`, `completed`, `missed`). Heartbeats and tasks with archived or missing
-Agents are excluded before paging. Omission selects all statuses. Unknown Agent
+`paused`, `completed`, `missed`). Tasks with archived or missing Agents are
+excluded before paging. Omission selects all statuses. Unknown Agent
 filters return an empty page; hidden or missing task/run identities return `NOT_FOUND`.
 Task status describes scheduling; a completed one-shot task does not imply successful execution.
 Both list and detail include the configured `trigger` and the business task's
@@ -144,8 +156,10 @@ Both list and detail include the configured `trigger` and the business task's
 Run IDs identify Jobs across retries. Runs expose `queued`, `running`, `completed`,
 `failed`, or `cancelled`; a cancellation request remains a separate flag until the
 Job settles. Timestamps are persisted facts and remain null when absent, never
-substituted with queue or cancellation-request time. Completed runs distinguish
-structured `executed`, `skipped`, and legacy `unknown` outcomes. A result location
+substituted with queue time. A cancelled run's `finishedAt` is when its stop was
+requested, since job recovery may settle the Job only at the next launch.
+Completed runs distinguish structured `executed`, `skipped`, and legacy `unknown`
+outcomes. A result location
 is `none`, a readable `session` belonging to the task's Agent, or `unavailable`.
 Reused sessions do not promise an exact reply position. Existing session/message
 methods read the result; job retention can expire independently of conversation history.
@@ -196,7 +210,11 @@ empty message. History and part revision checks remain unchanged.
 
 `AgentMessageListItem` is the full-message/summary union. Summaries are list-only;
 events, checkpoints and reducers still require complete `AgentMessage` snapshots.
-Peers without the capability keep the existing request and response shapes.
+Peers without the capability can request full message snapshots.
+
+The first `agent.messages.list` page may also include `userTurnCount`, the exact count of
+user messages on the session's active path, excluding the root and staged follow-ups. It
+covers the entire history revision in either parts mode. Subsequent pages omit the count.
 
 An indivisible list item over the response budget returns `RESOURCE_EXHAUSTED`
 with `details: { kind: 'ITEM_TOO_LARGE', itemBytes, budgetBytes, retryable: false }`.

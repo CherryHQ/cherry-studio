@@ -67,25 +67,37 @@ export async function frames(list: Locator) {
 
 export async function scroll(list: Locator, target: number) {
   expect(target, 'Requested scroll must be reachable').toBeGreaterThanOrEqual(0)
-  // Let the virtualizer's deferred scroll restoration settle before taking control.
-  await expect
-    .poll(() =>
-      list.evaluate(async (el) => {
-        const position = el.scrollTop
-        for (let frame = 0; frame < 2; frame++) {
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-          if (el.scrollTop !== position) return false
-        }
-        return true
-      })
-    )
-    .toBe(true)
   expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThanOrEqual(target)
-  await list.evaluate((el, value) => {
-    el.scrollTop = value
-  }, target)
-  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeCloseTo(target, 0)
-  await frames(list)
+  // Deferred virtualizer restoration can overwrite our position after the first few frames.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await frames(list)
+    await list.evaluate((el, value) => {
+      el.scrollTop = value
+    }, target)
+    let stableSince: number | undefined
+    try {
+      await expect
+        .poll(
+          async () => {
+            const position = await list.evaluate((el) => el.scrollTop)
+            if (Math.abs(position - target) >= 0.5) stableSince = undefined
+            else stableSince ??= Date.now()
+            return stableSince !== undefined && Date.now() - stableSince >= 300
+          },
+          { timeout: 750, intervals: [50] }
+        )
+        .toBe(true)
+      return
+    } catch {
+      // Retry the assignment after restoration, rather than waiting at the overwritten position.
+    }
+  }
+  const state = await list.evaluate((el) => ({
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight
+  }))
+  throw new Error('Scroll failed after 4 attempts: target=' + target + ', ' + JSON.stringify(state))
 }
 
 export function namedRow(list: Locator, name: string) {

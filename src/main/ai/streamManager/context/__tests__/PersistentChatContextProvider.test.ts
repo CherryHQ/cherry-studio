@@ -1,4 +1,5 @@
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +23,7 @@ import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
 import type { StreamListener } from '../../types'
 import type { MainSteerContinuationRequest } from '../dispatch'
+import type * as ModelResolution from '../modelResolution'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from '../modelResolution'
 
 // Stub model resolution + tracing so the test drives the REAL DB history path
@@ -476,6 +478,125 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       { role: 'user', text: 'first question' },
       { role: 'user', text: 'retry from before' }
     ])
+  })
+
+  describe('persisted assistant model resolution', () => {
+    const modelB = createUniqueModelId('openai', 'model-b')
+    const modelC = createUniqueModelId('openai', 'model-c')
+    const regenerate = { trigger: 'regenerate-message', topicId: 'topic-1', parentAnchorId: 'u1' } as const
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof ModelResolution>('../modelResolution')
+      vi.mocked(resolveAssistantModelId).mockImplementation(actual.resolveAssistantModelId)
+      vi.mocked(resolveModels).mockImplementation(actual.resolveModels)
+      return () => {
+        vi.mocked(resolveAssistantModelId).mockReset()
+        vi.mocked(resolveModels).mockReset()
+        MockMainPreferenceServiceUtils.resetMocks()
+      }
+    })
+
+    function attachAssistant(modelId: typeof MODEL_ID | null) {
+      const config = { providerId: 'openai', capabilities: [], supportsStreaming: true, isEnabled: true }
+      const assistant = assistantDataService.create({ name: 'Topic assistant', modelId })
+      dbh.db.update(topicTable).set({ assistantId: assistant.id }).where(eq(topicTable.id, 'topic-1')).run()
+      dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, 'a1')).run()
+      dbh.db
+        .insert(userModelTable)
+        .values([
+          { ...config, id: modelB, modelId: 'model-b', name: 'Model B', orderKey: 'b0' },
+          { ...config, id: modelC, modelId: 'model-c', name: 'Model C', orderKey: 'b1' }
+        ])
+        .run()
+      return assistant
+    }
+
+    it('regenerates with the picked model repeatedly without binding the assistant', async () => {
+      const assistant = attachAssistant(null)
+      const request = { ...regenerate, appendToLiveGroupMessageId: 'a1', mentionedModelIds: [modelB] }
+      const prepared = await provider.prepareDispatch(makeSubscriber(), request, { hasLiveStream: false })
+
+      expect(prepared.models).toMatchObject([
+        { modelId: modelB, request: { uniqueModelId: modelB, assistantId: assistant.id } }
+      ])
+      const id = prepared.models[0].request.messageId!
+      expect(messageService.getById(id)).toMatchObject({
+        parentId: 'u1',
+        role: 'assistant',
+        status: 'pending',
+        modelId: modelB,
+        data: { modelSelection: 'explicit' },
+        messageSnapshot: {
+          id: assistant.id,
+          name: assistant.name,
+          model: { id: 'model-b', name: 'Model B', provider: 'openai' }
+        }
+      })
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+
+      const listener = prepared.listeners.find((entry) => entry instanceof PersistenceListener)!
+      await listener.onDone({
+        status: 'success',
+        modelId: modelB,
+        finalMessage: { id, role: 'assistant', parts: [{ type: 'text', text: 'answer B' }] }
+      })
+      const next = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...request, appendToLiveGroupMessageId: id, mentionedModelIds: [modelC] },
+        { hasLiveStream: false }
+      )
+      expect(next.models[0].request.uniqueModelId).toBe(modelC)
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
+
+    it.each([{}, { mentionedModelIds: [] }])(
+      'rejects selection %j without borrowing the global default',
+      async (selection) => {
+        const assistant = attachAssistant(null)
+        MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', MODEL_ID)
+        const children = messageService.getChildrenByParentId('u1')
+        await expect(
+          provider.prepareDispatch(makeSubscriber(), { ...regenerate, ...selection }, { hasLiveStream: false })
+        ).rejects.toThrow(new Error(`Assistant ${assistant.id} has no model configured`))
+        expect(messageService.getChildrenByParentId('u1')).toEqual(children)
+      }
+    )
+
+    it.each([
+      { selection: [modelB], expected: modelB },
+      { selection: undefined, expected: MODEL_ID }
+    ])('keeps the bound default on the user row when submitting with $selection', async ({ selection, expected }) => {
+      const assistant = attachAssistant(MODEL_ID)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          mentionedModelIds: selection,
+          userMessageParts: [{ type: 'text', text: 'next question' }]
+        },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models[0].request.uniqueModelId).toBe(expected)
+      expect(messageService.getChildrenByParentId('a1')).toMatchObject([{ role: 'user', modelId: MODEL_ID }])
+      expect(assistantDataService.getById(assistant.id).modelId).toBe(MODEL_ID)
+    })
+
+    it('reserves replies in selection order without a bound default', async () => {
+      const assistant = attachAssistant(null)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...regenerate, mentionedModelIds: [modelB, modelC] },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models.map(({ request }) => request.uniqueModelId)).toEqual([modelB, modelC])
+      expect(prepared.models.map(({ request }) => messageService.getById(request.messageId!).modelId)).toEqual([
+        modelB,
+        modelC
+      ])
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
   })
 
   it('uses an explicit assistant-less model without reading the default preference', async () => {

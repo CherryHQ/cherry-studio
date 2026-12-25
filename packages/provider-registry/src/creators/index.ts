@@ -52,6 +52,7 @@ import sakana from './sakana'
 import scaledown from './scaledown'
 import sensetime from './sensetime'
 import sentence_transformers from './sentence-transformers'
+import snowflake from './snowflake'
 import sourceful from './sourceful'
 import stability from './stability'
 import stepfun from './stepfun'
@@ -120,6 +121,7 @@ export const CREATORS: Creator[] = [
   scaledown,
   sensetime,
   sentence_transformers,
+  snowflake,
   stability,
   stepfun,
   streamlake,

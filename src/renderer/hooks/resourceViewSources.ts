@@ -100,7 +100,7 @@ export type AssistantTopicsView = {
 export function deriveAssistantTopicsView(topics: readonly ApiTopic[]): AssistantTopicsView {
   return {
     rendererTopics: topics.map(mapApiTopicToRendererTopic),
-    orderSignature: topics.map((t) => `${t.id}:${t.assistantId ?? ''}:${t.orderKey ?? ''}`).join('|')
+    orderSignature: topics.map((t) => `${t.id}:${t.assistantId ?? ''}:${t.groupId ?? ''}:${t.orderKey ?? ''}`).join('|')
   }
 }
 
@@ -133,6 +133,7 @@ export type AgentSessionsSource = Pick<
   | 'deleteSessions'
   | 'readSessionListItems'
   | 'restoreSession'
+  | 'moveSession'
   | 'reorderSession'
   | 'togglePin'
   | 'isFullyLoaded'

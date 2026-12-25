@@ -7,9 +7,10 @@ export const repositories = { desktop: 'CherryHQ/cherry-studio', website: 'Cherr
 export const roots = { desktop: 'docs/website', website: 'docs-site' }
 export const contentNames = ['content', 'locales.json', 'page-aliases.json', 'shadowed-baseline.json']
 export const planPath = '.github/website-docs-sync-plan.json'
+const websiteReferenceSnapshot = /^content\/(?:i18n\/english\/)?other\/(?:model_rank|models-info)\/[^/]+\.md$/
 
-export function git(repo, args, input) {
-  return execFileSync('git', ['-C', repo, ...args], { input, maxBuffer: 256 * 1024 * 1024 })
+export function git(repo, args, input, env) {
+  return execFileSync('git', ['-C', repo, ...args], { input, env, maxBuffer: 256 * 1024 * 1024 })
 }
 
 export function sha(value) {
@@ -57,6 +58,23 @@ export function contentTree(repo, revision, side) {
   return tree
 }
 
+function desktopMergeTree(repo, desktop, base) {
+  // Desktop holds copies of the website's generated snapshots. Only website contributes changes to them.
+  const snapshots = changedFiles(repo, desktop, base).filter((file) => websiteReferenceSnapshot.test(file.name))
+  if (!snapshots.length) return desktop
+
+  const index = mkdtempSync(path.join(tmpdir(), 'cherry-website-docs-index-'))
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(index, 'index') }
+  try {
+    git(repo, ['read-tree', desktop], undefined, env)
+    const records = snapshots.map(({ name, oid }) => `${oid ? '100644' : '0'} ${oid ?? '0'.repeat(40)}\t${name}\0`)
+    git(repo, ['update-index', '-z', '--index-info'], records.join(''), env)
+    return git(repo, ['write-tree'], undefined, env).toString().trim()
+  } finally {
+    rmSync(index, { recursive: true, force: true })
+  }
+}
+
 export function mergeContent(repo, base, desktop, website) {
   const result = spawnSync(
     'git',
@@ -70,7 +88,7 @@ export function mergeContent(repo, base, desktop, website) {
       '-z',
       '--no-messages',
       '-Xno-renames',
-      sha(desktop),
+      sha(desktopMergeTree(repo, sha(desktop), base)),
       sha(website)
     ],
     { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToolResponseFromPart, normalizeToolErrorResponse } from '../../toolResponse'
+import type { CherryMessagePart } from '@shared/data/types/message'
+
+import { projectToolCall } from '../../model/projectToolCall'
+import { getToolCallRawOutput } from '../../model/toolCallView'
 import { getAutomationCell, parseAutomationReplOutput } from '../automationRepl'
 
 const failedCell = {
@@ -11,19 +14,31 @@ const failedCell = {
   ]
 }
 
+function projectErrorRawOutput(errorText: string): unknown {
+  const view = projectToolCall({
+    type: 'dynamic-tool',
+    toolName: 'mcp__automation__js',
+    toolCallId: 'err-call',
+    input: {},
+    state: 'output-error',
+    errorText
+  } as unknown as CherryMessagePart)
+  return view ? getToolCallRawOutput(view) : undefined
+}
+
 describe('parseAutomationReplOutput', () => {
   it('shows the script error, not the serialized result, when a cell fails', () => {
-    const result = parseAutomationReplOutput(normalizeToolErrorResponse(JSON.stringify(failedCell)))
+    const result = parseAutomationReplOutput(projectErrorRawOutput(JSON.stringify(failedCell)))
     expect(result).toEqual({ text: 'LISTED \nTypeError: cannot read property id of undefined', isError: true })
   })
 
   it('unwraps a serialized content array from runtimes that forward only blocks', () => {
-    const result = parseAutomationReplOutput(normalizeToolErrorResponse(JSON.stringify(failedCell.content)))
+    const result = parseAutomationReplOutput(projectErrorRawOutput(JSON.stringify(failedCell.content)))
     expect(result.text).toBe('LISTED \nTypeError: cannot read property id of undefined')
   })
 
   it('keeps a plain error message as is', () => {
-    expect(parseAutomationReplOutput(normalizeToolErrorResponse('Automation run is no longer active'))).toEqual({
+    expect(parseAutomationReplOutput(projectErrorRawOutput('Automation run is no longer active'))).toEqual({
       text: 'Automation run is no longer active',
       isError: true
     })
@@ -54,7 +69,7 @@ it('recovers the cell from Claude and Pi Durable text-only results without match
   const output = `OBSERVATION Finder\nREPL_CONTEXT ${JSON.stringify({ cell })}`
   expect(getAutomationCell(output)).toBe(cell)
   expect(getAutomationCell({ content: [{ type: 'text', text: output }], isError: false })).toBe(cell)
-  expect(getAutomationCell(normalizeToolErrorResponse(output))).toBe(cell)
+  expect(getAutomationCell(projectErrorRawOutput(output))).toBe(cell)
   expect(getAutomationCell(`${output}\n`)).toBe(cell)
   expect(getAutomationCell(`${output}\nMore observed text`)).toBeUndefined()
   expect(getAutomationCell('REPL_CONTEXT {"cell":"invalid"}')).toBeUndefined()
@@ -65,6 +80,7 @@ it('recovers the cell from Claude and Pi Durable text-only results without match
     input: {},
     state: 'output-available' as const,
     output: { content: output, metadata: { type: 'mcp', name: 'js', serverId: 'automation' } }
-  }
-  expect(getAutomationCell(buildToolResponseFromPart(part)?.response)).toBe(cell)
+  } as unknown as CherryMessagePart
+  const view = projectToolCall(part)
+  expect(getAutomationCell(view ? getToolCallRawOutput(view) : undefined)).toBe(cell)
 })

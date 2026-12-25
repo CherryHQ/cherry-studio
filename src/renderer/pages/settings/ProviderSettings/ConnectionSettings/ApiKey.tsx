@@ -112,7 +112,7 @@ export default function ApiKey({
                 <div
                   className={cn(
                     fieldClasses.inputGroup,
-                    'group/api-key transition-colors focus-within:border-ring focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40'
+                    'group/api-key transition-colors has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:outline-3 focus-within:bg-accent/40 hover:border-border-strong hover:bg-accent/40'
                   )}>
                   <button
                     type="button"
@@ -129,35 +129,29 @@ export default function ApiKey({
                     ) : null}
                   </button>
                   <div className="pointer-events-none flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/api-key:pointer-events-auto group-focus-within/api-key:opacity-100 group-hover/api-key:pointer-events-auto group-hover/api-key:opacity-100">
-                    <Tooltip content={t('settings.provider.api_key.copy')}>
-                      <button
-                        type="button"
-                        className={apiKeyListClasses.keyIconButton}
-                        aria-label={t('settings.provider.api_key.copy')}
-                        onClick={() => void copyApiKey(primaryApiKey.key)}>
-                        {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
-                      </button>
-                    </Tooltip>
-                    <Tooltip content={t('common.edit')}>
-                      <button
-                        type="button"
-                        className={apiKeyListClasses.keyIconButton}
-                        aria-label={t('common.edit')}
-                        onClick={onOpenApiSetup}>
-                        <Edit3 />
-                      </button>
-                    </Tooltip>
+                    <button
+                      type="button"
+                      className={apiKeyListClasses.keyIconButton}
+                      aria-label={t('settings.provider.api_key.copy')}
+                      onClick={() => void copyApiKey(primaryApiKey.key)}>
+                      {apiKeyCopied ? <Check className="text-success" /> : <Copy />}
+                    </button>
+                    <button
+                      type="button"
+                      className={apiKeyListClasses.keyIconButton}
+                      aria-label={t('common.edit')}
+                      onClick={onOpenApiSetup}>
+                      <Edit3 />
+                    </button>
                     {apiKeys.length === 1 ? (
-                      <Tooltip content={t('common.delete')}>
-                        <button
-                          type="button"
-                          className={apiKeyListClasses.keyDestructiveIconButton}
-                          aria-label={t('common.delete')}
-                          disabled={isDeletingApiKey}
-                          onClick={() => void handleDeleteApiKey(primaryApiKey.id)}>
-                          <Trash2 />
-                        </button>
-                      </Tooltip>
+                      <button
+                        type="button"
+                        className={apiKeyListClasses.keyDestructiveIconButton}
+                        aria-label={t('common.delete')}
+                        disabled={isDeletingApiKey}
+                        onClick={() => void handleDeleteApiKey(primaryApiKey.id)}>
+                        <Trash2 />
+                      </button>
                     ) : null}
                   </div>
                   <Tooltip
