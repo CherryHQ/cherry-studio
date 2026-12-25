@@ -7405,6 +7405,7 @@
   "settings.skills.editor.unsupported.size": "I file più grandi di 2 MiB sono disponibili solo in anteprima",
   "settings.skills.enableToTry.confirm": "Attiva e prova",
   "settings.skills.enableToTry.description": "{{name}} deve essere attivata globalmente prima che l'assistente Cherry possa usarla.",
+  "settings.skills.enableToTry.pluginDescription": "Provando {{name}}, attiverai la competenza a livello globale e anche il plugin {{plugin}}.",
   "settings.skills.enableToTry.title": "Attivare questa competenza?",
   "settings.skills.enabledOnly": "Solo competenze abilitate",
   "settings.skills.externalAgents": "Disponibile per agenti esterni",

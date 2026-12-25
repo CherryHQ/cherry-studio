@@ -7404,6 +7404,7 @@
   "settings.skills.editor.unsupported.size": "Tệp lớn hơn 2 MiB chỉ có thể xem trước",
   "settings.skills.enableToTry.confirm": "Bật và dùng thử",
   "settings.skills.enableToTry.description": "Phải bật {{name}} trên toàn hệ thống trước khi Cherry Assistant có thể sử dụng kỹ năng này.",
+  "settings.skills.enableToTry.pluginDescription": "Khi bạn dùng thử {{name}}, kỹ năng này sẽ được bật trên toàn hệ thống và plugin {{plugin}} cũng sẽ được bật.",
   "settings.skills.enableToTry.title": "Bật kỹ năng này?",
   "settings.skills.enabledOnly": "Chỉ kỹ năng đã bật",
   "settings.skills.externalAgents": "Cho phép tác nhân bên ngoài sử dụng",

@@ -7404,6 +7404,7 @@
   "settings.skills.editor.unsupported.size": "Τα αρχεία άνω των 2 MiB είναι διαθέσιμα μόνο για προεπισκόπηση",
   "settings.skills.enableToTry.confirm": "Ενεργοποίηση και δοκιμή",
   "settings.skills.enableToTry.description": "Η δεξιότητα {{name}} πρέπει να ενεργοποιηθεί καθολικά πριν τη χρησιμοποιήσει το Cherry Assistant.",
+  "settings.skills.enableToTry.pluginDescription": "Αν δοκιμάσετε τη δεξιότητα {{name}}, θα ενεργοποιηθεί καθολικά και θα ενεργοποιηθεί επίσης το πρόσθετο {{plugin}}.",
   "settings.skills.enableToTry.title": "Ενεργοποίηση αυτής της δεξιότητας;",
   "settings.skills.enabledOnly": "Μόνο ενεργοποιημένες δεξιότητες",
   "settings.skills.externalAgents": "Διαθέσιμο σε εξωτερικούς agents",

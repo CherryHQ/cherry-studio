@@ -7405,6 +7405,7 @@
   "settings.skills.editor.unsupported.size": "Los archivos de más de 2 MiB solo se pueden previsualizar",
   "settings.skills.enableToTry.confirm": "Activar y probar",
   "settings.skills.enableToTry.description": "{{name}} debe estar activada globalmente para que Cherry Assistant pueda usarla.",
+  "settings.skills.enableToTry.pluginDescription": "Al probar {{name}}, se activará la habilidad de forma global y también se activará el complemento {{plugin}}.",
   "settings.skills.enableToTry.title": "¿Activar esta habilidad?",
   "settings.skills.enabledOnly": "Solo habilidades habilitadas",
   "settings.skills.externalAgents": "Disponible para agentes externos",
