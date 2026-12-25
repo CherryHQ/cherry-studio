@@ -879,9 +879,11 @@ export class AcpConnection extends LocalConnection {
             : undefined
           : effectiveOptionalSystemPrompt?.trim() || undefined
         : undefined
+    const sessionMeta = acpPreset(this.config.presetId)?.sessionMeta?.(mcpServers.map(({ name }) => name))
     const sessionConfig = {
       cwd,
       mcpServers,
+      ...(sessionMeta && { _meta: sessionMeta }),
       ...(additionalDirectories && { additionalDirectories }),
       ...(systemPrompt && { systemPrompt })
     }

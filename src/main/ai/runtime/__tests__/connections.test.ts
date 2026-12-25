@@ -342,9 +342,8 @@ describe('local protocol processes', () => {
       if (sessionMcpPresets.includes(presetId)) {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
         expect(await starts()).toBe(1)
-        const servers = (await readWire())
-          .filter((frame) => frame.method === 'session/new')
-          .map((frame) => frame.params.mcpServers)
+        const frames = (await readWire()).filter((frame) => frame.method === 'session/new')
+        const servers = frames.map((frame) => frame.params.mcpServers)
         const unique = uniqueMcpPresets.includes(presetId)
         const name = unique ? expect.stringMatching(/^automation_[0-9a-f]{12}$/) : 'automation'
         const expected = ['x', 'y'].map((id) => {
@@ -365,6 +364,17 @@ describe('local protocol processes', () => {
         expect(servers.slice(0, 2)).toEqual(expect.arrayContaining(expected))
         expect(servers[2]).toEqual([])
         if (unique) expect(servers[0][0].name).not.toBe(servers[1][0].name)
+        if (presetId === 'antigravity-acp') {
+          expect(frames.map((frame) => frame.params._meta)).toEqual(
+            frames.map((frame) => {
+              const names = (frame.params.mcpServers as Array<{ name: string }>).map((server) => server.name)
+              return names.length > 0 ? { antigravity: { eagerMcpServers: names } } : undefined
+            })
+          )
+          expect(frames[0].params._meta.antigravity.eagerMcpServers).toContain(servers[0][0].name)
+        } else if (unique) {
+          expect(frames.every((frame) => frame.params._meta === undefined)).toBe(true)
+        }
       }
       if (protocol === 'codex') {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
@@ -471,16 +481,15 @@ describe('local protocol processes', () => {
       const y = open('y', 'same', 'disabled')
       await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
       expect(await starts()).toBe(1)
-      const servers = (await readWire())
-        .filter((frame) => frame.method === 'session/new')
-        .map(
-          (frame) =>
-            frame.params.mcpServers as Array<{
-              name: string
-              url?: string
-              env?: Array<{ name: string; value: string }>
-            }>
-        )
+      const frames = (await readWire()).filter((frame) => frame.method === 'session/new')
+      const servers = frames.map(
+        (frame) =>
+          frame.params.mcpServers as Array<{
+            name: string
+            url?: string
+            env?: Array<{ name: string; value: string }>
+          }>
+      )
       expect(servers).toHaveLength(2)
       const names = servers.map((entries) => {
         expect(entries).toHaveLength(1)
@@ -491,6 +500,13 @@ describe('local protocol processes', () => {
         expect(name).toMatch(/^cherry-subagents_[0-9a-f]{12}$/)
         expect(`mcp_${name}_delegation_respond_approval`.length).toBeLessThanOrEqual(64)
       }
+      if (presetId === 'antigravity-acp') {
+        expect(frames.map((frame) => frame.params._meta)).toEqual(
+          names.map((name) => ({ antigravity: { eagerMcpServers: [name] } }))
+        )
+      } else {
+        expect(frames.every((frame) => frame.params._meta === undefined)).toBe(true)
+      }
       for (const id of ['x', 'y']) {
         expect(
           servers.some(([server]) =>
@@ -500,6 +516,24 @@ describe('local protocol processes', () => {
           )
         ).toBe(true)
       }
+    } finally {
+      leaseSpy.mockRestore()
+    }
+  })
+
+  it('opts Antigravity restore requests into eager host MCP schemas', async () => {
+    const leaseSpy = vi.spyOn(subagentBridge, 'acquireLocalAgentSubagentLease').mockResolvedValue({
+      url: 'http://127.0.0.1:48889/mcp/resume',
+      token: 'token-resume',
+      headers: { Authorization: 'Bearer token-resume' },
+      dispose: async () => {}
+    })
+    try {
+      const { connection, closeAndDrain } = create('acp', 'resume-both', undefined, 'antigravity-acp')
+      await connection.start(cwd, 'native-session')
+      const frame = (await readWire()).find((message) => message.method === 'session/resume')
+      expect(frame?.params._meta).toEqual({ antigravity: { eagerMcpServers: ['cherry-subagents'] } })
+      await closeAndDrain()
     } finally {
       leaseSpy.mockRestore()
     }
