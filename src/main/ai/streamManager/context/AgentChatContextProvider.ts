@@ -519,7 +519,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (
+      application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
+        .busy
+    ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }

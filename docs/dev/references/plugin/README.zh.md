@@ -8,6 +8,9 @@ sources:
   - src/main/services/plugins/registerBuiltinPlugins.ts
   - src/renderer/services/plugins/registerBuiltinUiPlugins.ts
   - src/main/features/plugins/PluginManagerService.ts
+  - src/main/features/plugins/package/community.ts
+  - scripts/official-plugins/package.ts
+  - scripts/official-plugins/registry.ts
 ---
 
 # 插件依赖
@@ -47,6 +50,8 @@ sources:
 - `INV-PLUGIN-02` — 内置插件（`plugins/vcs`、`plugins/github`）强制执行独立的服务端与 UI TypeScript 边界：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
 - `INV-PLUGIN-03` — `PluginManagerService` 将官方插件安装授权绑定到单个发起者、访问摘要与提交哈希，拒绝过期或已撤销的预览，并拒绝覆盖磁盘上冲突的归档字节。（执行保障：`src/main/features/plugins/__tests__/PluginManagerService.test.ts`）
 - `INV-PLUGIN-04` — 插件托管的 MCP 服务器从所属插件投影只读 `sourcePluginEnabled` 字段，在父插件禁用时禁用 UI 启用开关，并在出站 DTO 与服务写入前剥离该只读字段。（执行保障：`src/main/data/services/__tests__/McpServerService.test.ts`）
+- `INV-PLUGIN-05` — 社区与官方插件打包渠道保持严格隔离：`--community` 拒绝保留的 `cherry.*`、`builtin.*` 与 `@cherrystudio/*` 命名空间，官方校验拒绝社区压缩包，且两者均不执行包内代码。（执行保障：`scripts/official-plugins/community.test.ts`）
+- `INV-PLUGIN-06` — 社区目录锁定拒绝修改已锁定版本的字节，在下架时保留身份绑定而不触发紧急撤销，并将宿主侧社区预览限制为只读、不启用原生执行。（执行保障：`scripts/official-plugins/registry.test.ts`）
 
 ## 已废弃与反模式（Deprecated & Anti-patterns）
 

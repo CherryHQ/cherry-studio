@@ -895,6 +895,18 @@ it.each(['acp', 'codex'] as const)(
   }
 )
 
+it('allows changeWorkspace while an automatic ACP connection is still connecting and discards the stale connection', async () => {
+  setup('acp', true)
+  const primed = service.refreshSessionCommands('session')
+  await vi.waitFor(() => expect(connections).toHaveLength(1))
+  await service.changeWorkspace('session', async () => {
+    agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })
+  })
+  release!()
+  await primed
+  await assertFirstInputUsesB('acp')
+})
+
 it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')

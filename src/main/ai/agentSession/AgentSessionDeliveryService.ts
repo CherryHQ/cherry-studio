@@ -331,7 +331,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
@@ -399,7 +399,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
@@ -409,7 +409,10 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
-        if (runtime.isSessionBusy(message.sessionId) || this.hasRunnableComposerFollowups(message.sessionId)) {
+        if (
+          runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+          this.hasRunnableComposerFollowups(message.sessionId)
+        ) {
           outcome = 'blocked'
           return
         }
@@ -424,7 +427,7 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (
         manager.hasLiveStream(topicId) ||
-        runtime.isSessionBusy(message.sessionId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
         this.hasRunnableComposerFollowups(message.sessionId)
       ) {
         outcome = 'blocked'
@@ -616,7 +619,7 @@ export class AgentSessionDeliveryService extends BaseService {
       const topicId = buildAgentSessionTopicId(sessionId)
       const manager = application.get('AiStreamManager')
       if (
-        application.get('AgentSessionRuntimeService').isSessionBusy(sessionId) ||
+        application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
         manager.hasLiveStream(topicId) ||
         manager.hasTerminalPersistenceInFlight(topicId)
       ) {

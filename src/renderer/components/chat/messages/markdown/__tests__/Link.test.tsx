@@ -147,7 +147,7 @@ describe('Link', () => {
   it('keeps the author’s link text and selected local agent query', async () => {
     render(<Link href="/app/local-agents?id=codex">Codex</Link>)
 
-    await userEvent.click(screen.getByRole('button', { name: /💻 Codex/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Codex' }))
     expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
   })
 
@@ -165,9 +165,9 @@ describe('Link', () => {
 
     const buttons = screen.getAllByRole('button')
     expect(buttons).toHaveLength(3)
-    expect(buttons[0]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
-    expect(buttons[1]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
-    expect(buttons[2]).toHaveAccessibleName('⚙️ Open General QA')
+    expect(buttons[0]).toHaveAccessibleName(/^(General|通用)$/)
+    expect(buttons[1]).toHaveAccessibleName(/^(General|通用)$/)
+    expect(buttons[2]).toHaveAccessibleName('Open General QA')
     for (const button of buttons) {
       mocks.navigateToRoute.mockClear()
       await user.click(button)
@@ -181,14 +181,14 @@ describe('Link', () => {
 
     await user.click(screen.getByRole('button'))
     expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: '中(a)', q: 'why?' } })
-    expect(screen.getByRole('button')).toHaveAccessibleName(/^💻 (Agents|智能体)$/)
+    expect(screen.getByRole('button')).toHaveAccessibleName(/^(Agents|智能体)$/)
   })
 
   it.each(['Open /settings/general', '/settings/general?from=other', '/settings/general?from=QA%2Baudit'])(
     'keeps distinct authored text "%s"',
     (text) => {
       render(<Link href="/settings/general?from=QA%20audit">{text}</Link>)
-      expect(screen.getByRole('button')).toHaveAccessibleName(`⚙️ ${text}`)
+      expect(screen.getByRole('button')).toHaveAccessibleName(text)
     }
   )
 
@@ -212,7 +212,7 @@ describe('Link', () => {
     'falls back to the page name for empty or path-only text (%#)',
     (children) => {
       render(<Link href={taskPath + '?source=chat'}>{children}</Link>)
-      expect(screen.getByRole('button')).toHaveAccessibleName(/^⏰ (Scheduled Tasks|定时任务)$/)
+      expect(screen.getByRole('button')).toHaveAccessibleName(/^(Scheduled Tasks|定时任务)$/)
     }
   )
 

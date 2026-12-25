@@ -73,6 +73,7 @@ class ToolApprovalRegistry {
   private readonly _onRegistered = new Emitter<RegisteredApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
+  private readonly _onSessionChanged = new Emitter<string>()
   private readonly _onDispatched = new Emitter<ResolvedApproval>()
 
   public readonly onRegistered: Event<RegisteredApproval> = this._onRegistered.event
@@ -88,6 +89,9 @@ class ToolApprovalRegistry {
    * permission-mode change) so listeners can clear live/persisted approval cards.
    */
   public readonly onAutoResolved: Event<ResolvedApproval> = this._onAutoResolved.event
+
+  /** Fired whenever a session gains or loses a pending approval. */
+  public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
 
   /**
    * Fired once whenever a pending approval is settled via `dispatch()`, including direct user
@@ -132,6 +136,7 @@ class ToolApprovalRegistry {
       input: stored.originalInput,
       presentation: stored.presentation
     })
+    this._onSessionChanged.fire(entry.sessionId)
     return true
   }
 
@@ -171,6 +176,7 @@ class ToolApprovalRegistry {
     if (!entry) return undefined
     this.pending.delete(approvalId)
     this.detachAbort(entry)
+    this._onSessionChanged.fire(entry.sessionId)
     entry.resolve(decision)
     const registration: ApprovalRegistration = {
       sessionId: entry.sessionId,

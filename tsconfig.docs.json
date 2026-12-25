@@ -162,6 +162,8 @@
       "@cherrystudio/sandbox/diagnostics": ["./packages/sandbox/src/diagnostics/run.ts"],
       "@cherrystudio/sandbox/rpc": ["./packages/sandbox/src/rpc/peer.ts"],
       "@cherrystudio/sandbox/types": ["./packages/sandbox/src/types.ts"],
+      "@cherrystudio/system-speech/contracts": ["./native/system-speech/src/contracts.ts"],
+      "@cherrystudio/system-speech/native": ["./native/system-speech/src/SystemSpeechNativeClient.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],
       "@cherrystudio/ui/chart": ["./packages/ui/src/chart.ts"],
