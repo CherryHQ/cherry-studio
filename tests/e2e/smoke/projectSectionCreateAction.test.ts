@@ -14,8 +14,15 @@ import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
 function samePath(left: string, right: string) {
-  const a = left.trim()
-  const b = right.trim()
+  const canonical = (value: string) => {
+    try {
+      return realpathSync.native(value.trim())
+    } catch {
+      return value.trim()
+    }
+  }
+  const a = canonical(left)
+  const b = canonical(right)
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
@@ -109,7 +116,8 @@ test('Project section header action opens the shared Create project dialog and l
     const rows = await listWorkspaces(page)
     expect(rows.map((row) => row.name).sort()).toEqual([seedProject, createdProject].sort())
     const created = rows.find((row) => row.name === createdProject)!
-    expect(samePath(created.path, join(realpathSync(defaults.defaultProjectsDir), createdProject))).toBe(true)
+    const expectedPath = join(realpathSync(defaults.defaultProjectsDir), createdProject)
+    expect(samePath(created.path, expectedPath), `created=${created.path} expected=${expectedPath}`).toBe(true)
     expect(statSync(created.path).isDirectory()).toBe(true)
     expect(existsSync(join(created.path, '.git'))).toBe(defaults.gitAvailable)
   } finally {
