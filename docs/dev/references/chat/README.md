@@ -182,13 +182,15 @@ keptRecentBudget = floor(trigger * 0.375)
 ```
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
-Request construction resolves the requested output limit in this order: explicit call override,
-the model’s numeric custom parameter, assistant `maxTokens` when enabled, then `model.maxOutputTokens` only for
-the Anthropic Messages endpoint. The assistant default has `enableMaxTokens = false`, so an assistant
-that never enabled it contributes no reservation. Turn-start durable compaction resolves the
-assistant and endpoint limits itself and uses the largest reservation across a multi-model send; the
-in-loop hook additionally sees the call override. Neither compaction path passes the custom output
-parameter.
+A per-call override takes precedence over the model’s numeric `maxOutputTokens` custom parameter,
+followed by the assistant’s `maxTokens` when enabled. Only Anthropic Messages falls back to the model’s
+output ceiling. The assistant default has `enableMaxTokens = false`.
+
+Turn-start compaction resolves the model, assistant and endpoint limits for each model and uses the
+largest reservation across a multi-model send. In-loop compaction also sees the per-call override.
+For Chat Completions, both paths reserve the larger of the resolved limit and a positive safe integer
+`max_completion_tokens` custom parameter. This can trigger compaction early if the SDK sends the
+smaller limit. The reservation does not change the outgoing request.
 
 The composer shows the context count saved on the active assistant reply when
 the count and model window are available. Turn-start compaction uses the latest

@@ -8,7 +8,10 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { topicService } from '@data/services/TopicService'
 import { loggerService } from '@logger'
-import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
+import {
+  resolveCompactionOutputReservation,
+  resolveRequestedMaxOutputTokens
+} from '@main/ai/contextBuild/resolveOutputReservation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { bindChatApprovals } from '@main/ai/toolApproval/chatGate'
@@ -379,7 +382,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   }
 
   bindChatApprovals(requestContext, request.messages ?? [])
+
   const scope: RequestScope = {
+    requestedMaxOutputTokens: resolveCompactionOutputReservation(
+      requestedMaxOutputTokens,
+      customParameters.providerParams.max_completion_tokens,
+      endpointType
+    ),
     request,
     signal,
     registry,

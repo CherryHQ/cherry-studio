@@ -22,7 +22,7 @@ import type { AiService } from '@main/ai/AiService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { applyMessageProjectionUpdate, type MessageProjectionView } from '@shared/ai/messageProjection'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
-import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 
 import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
@@ -65,8 +65,7 @@ vi.mock('@data/services/AssistantService', () => ({
 // blob's entry is an owned tool-output blob before serving its path — otherwise it
 // skips the path. Default to a valid owned tool-output blob entry so persisted
 // outputs reach the allow-list; foreign/missing cases aren't exercised here.
-// The output reservation resolves the endpoint per model — only the Anthropic
-// endpoint puts max_tokens on the wire, so only it shrinks the input room.
+// Output reservations depend on the endpoint as well as the model configuration.
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getByProviderId: mockGetProviderById }
 }))
@@ -273,7 +272,7 @@ async function makeHistory(
   anchorId: string,
   models = [DEFAULT_MODEL_ID],
   /** Patch the resolved Model rows (e.g. drop or widen `contextWindow`). */
-  modelPatch?: Partial<ReturnType<typeof makeModel>>
+  modelPatch?: Partial<ReturnType<typeof makeModel>> & Pick<Model, 'customParameters'>
 ) {
   const { resolveModels } = await import('../modelResolution')
   vi.mocked(resolveModels).mockReturnValueOnce(models.map((id) => ({ ...makeModel(id), ...modelPatch })))
@@ -494,6 +493,26 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(prepared.models[0].request.retainedContext?.fileAttachments).toEqual([
       { fileEntryId: 'fe-folded', handle: 'folded.txt', displayName: 'folded.txt' }
     ])
+  })
+
+  it('persists and reuses a summary when a custom completion limit reduces the input room', async () => {
+    const rows = ['u1', 'a1', 'u2', 'a2', 'u3'].map((id, i) =>
+      fakeMsg(id, i % 2 === 0 ? 'user' : 'assistant', 'token '.repeat(400))
+    )
+    mockGetPathToNode.mockReturnValue(rows)
+    compressionOn()
+    const customParameters = [{ name: 'max_completion_tokens', type: 'number' as const, value: 2000 }]
+
+    const first = await makeHistory('u3', [DEFAULT_MODEL_ID], { customParameters })
+    expect(first.messages[0].id).toMatch(/^compaction:/)
+    const [boundaryId, summary] = mockSetCompactionSummary.mock.calls[0]
+    expect(summary).toBe('SUMMARY_TEXT')
+    expect(first.messages[0].id).toBe(`compaction:${boundaryId}`)
+
+    rows.find((row) => row.id === boundaryId)!.compactionSummary = summary
+    const next = await makeHistory('u3', [DEFAULT_MODEL_ID], { customParameters })
+    expect(next.messages[0]).toEqual(first.messages[0])
+    expect(mockSetCompactionSummary).toHaveBeenCalledTimes(1)
   })
 
   // Providers bill `input + max_tokens`, so a request that declares max_tokens

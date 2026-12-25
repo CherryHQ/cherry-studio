@@ -51,6 +51,7 @@ import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
+import type { RequestFeature } from '../feature'
 
 const {
   preferenceGetMock,
@@ -149,6 +150,16 @@ it('keeps custom wire parameters with the selected provider model on an A → B 
     { model: 'model-a', route_hint: 'A' }
   ])
 })
+
+function captureReservations(reservations: (number | undefined)[]): RequestFeature {
+  return {
+    name: 'capture-output-reservation',
+    contributeHooks: (scope) => {
+      reservations.push(scope.requestedMaxOutputTokens)
+      return {}
+    }
+  }
+}
 
 describe('buildAgentParams provider resolution', () => {
   it('keeps the resolved replay route across credential and fetch changes and changes it for a new endpoint URL', async () => {
@@ -1431,13 +1442,15 @@ describe('buildAgentParams provider resolution', () => {
       providerId: 'openai',
       apiModelId: 'gpt-test'
     })
+    const reservations: (number | undefined)[] = []
     for (const customParameters of modelCustomParameterSets) {
       const result = await buildAgentParams({
         request: { conversation: CONVERSATION },
         signal: undefined,
         provider,
         model: { ...model, customParameters },
-        assistant: makeAssistant({ settings: { enableMaxTokens: true, maxTokens: 4096 } })
+        assistant: makeAssistant({ settings: { enableMaxTokens: true, maxTokens: 4096 } }),
+        extraFeatures: [captureReservations(reservations)]
       })
       requestFetches.push(result.sdkConfig.providerSettings.fetch as typeof globalThis.fetch)
       await aiCoreGenerateText<AppProviderSettingsMap>(result.sdkConfig.providerId, result.sdkConfig.providerSettings, {
@@ -1455,6 +1468,7 @@ describe('buildAgentParams provider resolution', () => {
     expect(receivedBodies[1]).toHaveProperty('max_tokens', 4096)
     expect(receivedBodies[1]).not.toHaveProperty('max_completion_tokens')
     expect(receivedCustomParameterSets).toEqual(expectedCustomParameterSets)
+    expect(reservations).toEqual([8192, 4096, 8192])
   })
 })
 
@@ -2075,6 +2089,54 @@ describe('buildAgentParams standard model parameters', () => {
 
     expect(result.options.maxOutputTokens).toBe(32_000)
   })
+
+  it.each([
+    { callLimit: undefined, expected: 24_000 },
+    { callLimit: 32_000, expected: 32_000 }
+  ])('shares the resolved output reservation with request features ($callLimit)', async ({ callLimit, expected }) => {
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 65_536)
+    const reservations: (number | undefined)[] = []
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, callOverrides: { maxOutputTokens: callLimit } },
+      signal: undefined,
+      provider,
+      model: { ...model, customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }] },
+      assistant: makeAssistant({ settings: { enableMaxTokens: true, maxTokens: 12_000 } }),
+      extraFeatures: [captureReservations(reservations)]
+    })
+
+    expect(result.options.maxOutputTokens).toBe(expected)
+    expect(reservations).toEqual([expected])
+  })
+
+  it.each([
+    { endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, raw: 8192, call: undefined, expected: 8192 },
+    { endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, raw: 8192, call: 2048, expected: 8192 },
+    { endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, raw: 8192, call: 16384, expected: 16384 },
+    { endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, raw: 8192.5, call: undefined, expected: 4096 },
+    { endpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES, raw: 8192, call: undefined, expected: 4096 }
+  ])(
+    'reserves Chat completion room without rewriting SDK limits ($endpoint, $raw, $call)',
+    async ({ endpoint, raw, call, expected }) => {
+      const { provider, model } = makeSetup(endpoint)
+      const reservations: (number | undefined)[] = []
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION, callOverrides: { maxOutputTokens: call } },
+        signal: undefined,
+        provider,
+        model: {
+          ...model,
+          customParameters: [
+            { name: 'maxOutputTokens', type: 'number', value: 4096 },
+            { name: 'max_completion_tokens', type: 'number', value: raw }
+          ]
+        },
+        extraFeatures: [captureReservations(reservations)]
+      })
+      expect(result.options.maxOutputTokens).toBe(call ?? 4096)
+      expect(reservations).toEqual([expected])
+    }
+  )
 
   describe('DashScope serialized temperatures', () => {
     it.each([

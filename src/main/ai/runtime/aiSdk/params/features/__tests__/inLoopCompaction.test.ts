@@ -57,6 +57,7 @@ const scope = (overrides: {
   enabled?: boolean
   compressEnabled?: boolean
   thresholdPercent?: number
+  requestedMaxOutputTokens?: number
   compressionModel?: unknown
   adapterFamily?: string
 }) =>
@@ -65,6 +66,7 @@ const scope = (overrides: {
       conversation: { id: overrides.chatId ?? 'no-topic', topicId: overrides.chatId },
       contextOwner: overrides.contextOwner
     },
+    requestedMaxOutputTokens: overrides.requestedMaxOutputTokens,
     model: { id: 'prov::model', contextWindow: overrides.contextWindow },
     provider: provider(overrides.adapterFamily),
     contextSettings: {
@@ -316,6 +318,17 @@ describe('inLoopCompactionFeature', () => {
     // under the trigger. A window-relative budget (0.3 x 100k = 30k) would have
     // swallowed all 30 and handed back a prompt still over budget.
     expect(compactModelMessages.mock.calls[0][2].keepRecentTurns).toBeLessThan(20)
+  })
+
+  it('compacts when a resolved output limit leaves less room for the prompt', async () => {
+    const compacted = [userMessage(10)]
+    compactModelMessages.mockResolvedValue(compacted)
+    const prepareStep = getPrepareStep(
+      scope({ chatId: 'topic-1', contextWindow: CONTEXT_WINDOW, requestedMaxOutputTokens: 40_000 })
+    )
+
+    // 60k fits below 80% of the raw 100k window, but exceeds 80% of the 60k input room.
+    expect(await prepareStep({ messages: [userMessage(60_000)] } as any)).toEqual({ messages: compacted })
   })
 
   it('honors a configured threshold below the default', async () => {

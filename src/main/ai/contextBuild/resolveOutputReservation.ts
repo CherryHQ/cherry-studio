@@ -17,6 +17,7 @@ import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 
 import { resolveEffectiveEndpoint } from '../provider/endpoint'
+import { getCustomParameters } from '../utils/reasoning'
 
 const logger = loggerService.withContext('ai:outputReservation')
 
@@ -63,11 +64,25 @@ export function resolveRequestedMaxOutputTokens(
   return boundAnthropicDefaultMaxOutputTokens(model)
 }
 
+/** Reserve conservatively when Chat Completions can carry either output limit. */
+export function resolveCompactionOutputReservation(
+  requestedMaxOutputTokens: number | undefined,
+  completionLimit: unknown,
+  endpointType: EndpointType | undefined
+): number | undefined {
+  return endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    typeof completionLimit === 'number' &&
+    Number.isSafeInteger(completionLimit) &&
+    completionLimit > 0
+    ? Math.max(requestedMaxOutputTokens ?? 0, completionLimit)
+    : requestedMaxOutputTokens
+}
+
 /**
  * Reservation for a turn that may run against several models at once (the
  * multi-model compare path). Takes the LARGEST reservation while the caller
  * takes the smallest window, so the derived input room is conservative at both
- * ends. `undefined` only when no model would send `max_tokens`.
+ * ends. `undefined` only when no model would send an output limit.
  *
  * Used by the durable compaction path, which runs before `buildAgentParams` and
  * so has to resolve the assistant and endpoint itself. Both lookups are
@@ -81,7 +96,10 @@ export function resolveOutputReservation(
   const assistant = loadAssistant(assistantId)
   let largest: number | undefined
   for (const model of models) {
-    const reservation = resolveRequestedMaxOutputTokens(undefined, undefined, assistant, model, endpointTypeOf(model))
+    const endpointType = endpointTypeOf(model)
+    const custom = getCustomParameters(model)
+    const requested = resolveRequestedMaxOutputTokens(undefined, custom.maxOutputTokens, assistant, model, endpointType)
+    const reservation = resolveCompactionOutputReservation(requested, custom.max_completion_tokens, endpointType)
     if (reservation !== undefined && (largest === undefined || reservation > largest)) largest = reservation
   }
   return largest
