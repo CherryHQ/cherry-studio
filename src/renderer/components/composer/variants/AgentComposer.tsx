@@ -273,6 +273,7 @@ type Props = {
   sendDisabled?: boolean
   compactWhenSingleLine?: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   /** Sends during a running turn steer it instead of queueing, for windows that cannot keep a queue alive. */
@@ -314,6 +315,7 @@ const AgentComposerRoot = ({
   sendDisabled = false,
   compactWhenSingleLine = false,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
@@ -553,6 +555,7 @@ const AgentComposerRoot = ({
         sendDisabled={sendDisabled}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={previewInputFile}
+        onLocateFileRange={onLocateFileRange}
         launchOptions={launchOptions}
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
@@ -613,6 +616,7 @@ interface InnerProps {
   sendDisabled: boolean
   compactWhenSingleLine: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
@@ -718,6 +722,7 @@ const AgentComposerInner = ({
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
@@ -2697,6 +2702,7 @@ const AgentComposerInner = ({
           renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
+          onLocateFileRange={onLocateFileRange}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
           renderAboveControls={aboveControls ? () => aboveControls : undefined}

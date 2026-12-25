@@ -201,6 +201,7 @@ function AgentComposerSlot({
         previewInputFile={
           rightPaneActions?.canPreviewInputFileInRightPane ? rightPaneActions.previewInputFileInRightPane : undefined
         }
+        onLocateFileRange={rightPaneActions?.canOpenArtifactFile ? rightPaneActions.openArtifactFile : undefined}
         launchOptions={isEditing ? editLaunchOptions : composerLaunchOptions}
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
