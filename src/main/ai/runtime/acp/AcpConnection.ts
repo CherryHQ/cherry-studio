@@ -111,7 +111,8 @@ import {
   isHostBrowserControlAllowed,
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentMcpLease } from '../../mcp/localAgentMcpLease'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -630,7 +631,8 @@ async function runPrewarmAcpConnection(input: {
 export class AcpConnection extends LocalConnection {
   private gatewayLease?: AcpChatGateway
   private authorizedGatewayModel?: string
-  private browserLease?: LocalAgentBrowserLease
+  private browserLease?: LocalAgentMcpLease
+  private redactionLease?: LocalAgentMcpLease
   private readonly process = new AcpProcess()
   private activeProcess: AcpProcess = this.process
   private promptCapabilities: AcpPromptCapabilities = {}
@@ -1033,9 +1035,26 @@ export class AcpConnection extends LocalConnection {
         signal: this.abort.signal,
         permissionMode: () => this.hostPermissionMode
       })
+    const acquireRedaction = () =>
+      acquireLocalAgentMcpLease(
+        {
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          headless: this.headless,
+          signal: this.abort.signal,
+          permissionMode: () => this.hostPermissionMode
+        },
+        (bridge, input) => bridge.issueRedactionLease(input)
+      )
     const tBrowserStart = performance.now()
-    if (canShare) this.browserLease = await acquireBrowser()
-    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
+    if (canShare) {
+      this.browserLease = await acquireBrowser()
+      if (preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
+    }
+    const shared =
+      canShare &&
+      !resumeNeedsFreshProcess &&
+      (sharing !== 'without-mcp' || (!this.browserLease && !this.redactionLease))
     // Overlap browser MCP bridge lease acquisition with child process spawn and ACP initialize.
     const pendingBrowserLease =
       !canShare && preset?.sessionMcp !== 'unsupported'
@@ -1238,7 +1257,8 @@ export class AcpConnection extends LocalConnection {
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
     const tBrowserReady = performance.now()
-    const mcpServers = this.buildBrowserMcpServers(
+    if (!canShare && preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
+    const mcpServers = this.buildSessionMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
       shared && sharing === 'unique-session-mcp'
     )
@@ -1905,28 +1925,21 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private buildBrowserMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
-    if (!this.browserLease) return []
-    // AGY aliases duplicate names and Vibe can lose access to the first server.
-    const name = uniqueName
-      ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
-      : LOCAL_AGENT_AUTOMATION_SERVER_NAME
-    if (supportsHttp) {
-      return [
-        {
-          type: 'http',
-          name,
-          url: this.browserLease.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${this.browserLease.token}` }]
-        }
-      ]
+  private buildSessionMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
+    const servers: AcpMcpServer[] = []
+    const add = (base: string, lease?: LocalAgentMcpLease) => {
+      if (!lease) return
+      // AGY aliases duplicate names and Vibe can lose access to the first server.
+      const name = uniqueName ? `${base}_${randomUUID().replaceAll('-', '')}` : base
+      servers.push(
+        supportsHttp
+          ? { type: 'http', name, url: lease.url, headers: [{ name: 'Authorization', value: `Bearer ${lease.token}` }] }
+          : { name, ...buildStdioHttpMcpShimConfig(lease.url, lease.token) }
+      )
     }
-    return [
-      {
-        name,
-        ...buildStdioHttpMcpShimConfig(this.browserLease.url, this.browserLease.token)
-      }
-    ]
+    add(LOCAL_AGENT_AUTOMATION_SERVER_NAME, this.browserLease)
+    add('cherry_redaction', this.redactionLease)
+    return servers
   }
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
@@ -3539,6 +3552,8 @@ export class AcpConnection extends LocalConnection {
     this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
+    void this.redactionLease?.dispose().catch(() => {})
+    this.redactionLease = undefined
     void this.gatewayLease?.dispose()
     this.gatewayLease = undefined
     super.dispose()

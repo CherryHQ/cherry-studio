@@ -2,10 +2,11 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
-import { createMcpHandler, type McpHttpHandler } from '@modelcontextprotocol/server'
+import { createMcpHandler, type McpHttpHandler, type McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
-import { type AutomationReplController, createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { createRedactionController, redactionLeaseTools } from '@main/ai/mcp/servers/redactionServer'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -13,15 +14,21 @@ const logger = loggerService.withContext('LocalAgentMcpBridgeService')
 const MCP_ROUTE_PREFIX = '/mcp/'
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024
 
-export interface LocalAgentBrowserLeaseInput {
+export interface LocalAgentLeaseInput {
   sessionId: string
   agentId: string
+  permissionMode: () => AgentPermissionMode | undefined
+}
+
+export interface LocalAgentBrowserLeaseInput extends Omit<LocalAgentLeaseInput, 'permissionMode'> {
   isBrowserAllowed?: () => boolean
-  permissionMode?: () => AgentPermissionMode | undefined
+  permissionMode?: LocalAgentLeaseInput['permissionMode']
   isReadOnly?: () => boolean
 }
 
-export interface LocalAgentBrowserLease {
+export type LocalAgentBrowserLease = LocalAgentMcpLease
+
+export interface LocalAgentMcpLease {
   readonly url: string
   readonly token: string
   readonly headers: Readonly<Record<string, string>>
@@ -29,7 +36,7 @@ export interface LocalAgentBrowserLease {
 }
 
 interface ActiveLease {
-  readonly controller: AutomationReplController
+  readonly controller: { createServer(): McpServer; dispose(): Promise<void> }
   readonly handler: McpHttpHandler
   readonly tokenHash: Buffer
   disposed: boolean
@@ -105,20 +112,31 @@ export class LocalAgentMcpBridgeService extends BaseService {
   }
 
   async issueBrowserLease(input: LocalAgentBrowserLeaseInput): Promise<LocalAgentBrowserLease> {
-    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
     if (!input.agentId) throw new Error('Browser lease requires an agentId')
+    return this.issueLease(() =>
+      createAutomationReplController(input.sessionId, input.agentId, {
+        browserOnly: true,
+        permissionMode: input.permissionMode,
+        isBrowserAllowed: input.isBrowserAllowed,
+        isReadOnly: input.isReadOnly
+      })
+    )
+  }
 
+  async issueRedactionLease(input: LocalAgentLeaseInput): Promise<LocalAgentMcpLease | undefined> {
+    const scope = redactionLeaseTools(input)
+    if (!scope.size) return undefined
+    return this.issueLease(() => createRedactionController(input, scope))
+  }
+
+  private async issueLease(createController: () => ActiveLease['controller']): Promise<LocalAgentMcpLease> {
+    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
     const port = await this.ensureServer()
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
 
     const leaseId = randomUUID()
     const token = randomBytes(32).toString('hex')
-    const controller = createAutomationReplController(input.sessionId, input.agentId, {
-      browserOnly: true,
-      permissionMode: input.permissionMode,
-      isBrowserAllowed: input.isBrowserAllowed,
-      isReadOnly: input.isReadOnly
-    })
+    const controller = createController()
     const handler = createMcpHandler(() => controller.createServer(), {
       legacy: 'stateless',
       maxRequestBodySize: MAX_REQUEST_BODY_BYTES

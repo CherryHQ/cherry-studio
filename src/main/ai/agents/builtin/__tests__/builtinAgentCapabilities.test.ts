@@ -98,6 +98,35 @@ describe('hostToolsEnabled', () => {
   })
 })
 
+describe('Redaction tools', () => {
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'limits ordinary %s sessions to the redaction subset of app',
+    (type) => {
+      const agent = agentOf(type)
+      const local = { sourceChannel: null, channels: [], allowAnyOwnedChannel: false }
+      const context = builtinMcpContext(agent, [], local)
+      expect(context.toolsByServer.get('app')).toEqual(
+        new Set(['redaction_status', 'redaction_overview', 'redaction_update'])
+      )
+      expect(
+        builtinMcpContext(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), [], local).allowsTool('app', 'redaction_update')
+      ).toBe(true)
+      expect(resolveAgentMcpToolExposure(agent, { channelLinked: true }).allowsTool('app', 'redaction_status')).toBe(
+        false
+      )
+      expect(
+        builtinMcpContext(agentOf(type, BUILTIN_AGENT_ROLE.DOCTOR), [], local).allowsTool('app', 'redaction_update')
+      ).toBe(false)
+      expect(
+        builtinMcpContext({ type, disabledTools: ['mcp__app__redaction_update'] } as never, [], local).allowsTool(
+          'app',
+          'redaction_update'
+        )
+      ).toBe(false)
+    }
+  )
+})
+
 describe('Agent browser mounting', () => {
   it.each(AGENT_TYPES)('honors the built-in browser opt-out on %s', (type) => {
     expect(
