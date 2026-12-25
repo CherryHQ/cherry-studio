@@ -35,9 +35,12 @@ import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
 import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
+import { agentWorkdirSessionLogos } from '../scenarios/agentWorkdirSessionLogos'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
+import { queuedTaskRunStatus } from '../scenarios/queuedTaskRunStatus'
+import { scheduledRunInPlaceOpen } from '../scenarios/scheduledRunInPlaceOpen'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -190,4 +193,19 @@ test(...caseDefinition('MP-185'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-189'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await boundTaskNameDialogs(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-198'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await queuedTaskRunStatus(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-199'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentWorkdirSessionLogos(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-201'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await scheduledRunInPlaceOpen(app, page, testInfo)
 })

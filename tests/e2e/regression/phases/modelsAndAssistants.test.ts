@@ -20,6 +20,7 @@ import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/model
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
+import { builtinDefaultAvatars } from '../scenarios/builtinDefaultAvatars'
 import { clearChatMessages } from '../scenarios/clearChatMessages'
 import { errorRecovery } from '../scenarios/errorRecovery'
 import { manualAddKeepsCatalogClassification } from '../scenarios/manualAddCatalogCapabilities'
@@ -603,4 +604,8 @@ test(...caseDefinition('MP-184'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-187'), async ({ app, mainWindow }, testInfo) => {
   await modelDetailReasoningEfforts(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-200'), async ({ app, mainWindow }, testInfo) => {
+  await builtinDefaultAvatars(app, mainWindow, testInfo)
 })
