@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-25-ai-markdown-engine.md
-2026-12-25-ai-markdown-engine.md: 4f04a2d63e353314a53756baf47e4736312590aa
-2026-12-25-ai-markdown-engine.zh.md: 281b7b205f7081f2ccf4f7c7b444dc804ec23d20
+2026-12-25-ai-markdown-engine.md: 0f782b67ce885c06acc6af058001f4bc1ab7ee70
+2026-12-25-ai-markdown-engine.zh.md: 12139becf37b99842dc18a52d161d9146c505627
