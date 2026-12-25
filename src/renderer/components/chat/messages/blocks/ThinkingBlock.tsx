@@ -106,6 +106,13 @@ const ThinkingBlock: React.FC<Props> = ({
     `reasoning-preference:${id}`,
     thoughtAutoCollapse
   )
+  const prevIsStreamingRef = useRef(isStreaming)
+  useEffect(() => {
+    if (prevIsStreamingRef.current && !isStreaming && thoughtAutoCollapse) {
+      setIsExpanded(false)
+    }
+    prevIsStreamingRef.current = isStreaming
+  }, [isStreaming, thoughtAutoCollapse, setIsExpanded])
 
   const toggleExpanded = useCallback(() => {
     setIsExpanded((expanded) => !expanded)

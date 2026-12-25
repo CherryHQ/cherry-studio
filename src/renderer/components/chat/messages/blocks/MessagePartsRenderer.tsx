@@ -174,6 +174,9 @@ const MessageVideo = React.lazy(() => import('../frame/MessageVideo'))
 // a render-budget guard, independent of the default.
 const COMPLETED_HISTORY_AUTO_EXPAND_MAX_ENTRIES = 80
 const COMPLETED_HISTORY_AUTO_EXPAND_MAX_TEXT_CHARS = 100 * 1024
+// Armed in the message UI store while the turn is active, consumed on
+// completion, so a background turn end still collapses on the next mount.
+const THOUGHT_AUTO_COLLAPSE_ARMED_KEY = 'thought-auto-collapse-armed'
 
 /**
  * Bounded string-length estimate for a tool part payload. Walks objects without
@@ -1987,6 +1990,101 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     openAgentToolFlow,
     ownSubagentIds,
     subagentEntries
+  ])
+  React.useEffect(() => {
+    if (!thoughtAutoCollapse) {
+      const cached = getCachedMessageUiState(message.id)
+      if (cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) {
+        updateCachedMessageUiState(message.id, (current) => {
+          if (!current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+          const disclosures = { ...current.disclosures }
+          delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]
+          return { ...current, disclosures }
+        })
+      }
+      return
+    }
+    if (isActiveTurnProcessing) {
+      const cached = getCachedMessageUiState(message.id)
+      if (!cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) {
+        updateCachedMessageUiState(message.id, (current) => {
+          if (current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+          return {
+            ...current,
+            disclosures: { ...current.disclosures, [THOUGHT_AUTO_COLLAPSE_ARMED_KEY]: true }
+          }
+        })
+      }
+      return
+    }
+    // Simplified presentation filters reasoning out of displayEntries, so it
+    // cannot identify the disclosures to fold; keep the arm until reasoning is
+    // rendered again instead of consuming it as a no-op.
+    if (hideProcessDetails) return
+    const cached = getCachedMessageUiState(message.id)
+    if (!cached.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return
+    try {
+      const completed = projectCompletedMessageParts(displayEntries, { keepIntermediateAssistantText })
+      const reasoningLeafKey = (entry: PartEntry) => `reasoning:${entry.partId ?? `${message.id}-part-${entry.index}`}`
+      const processReasoningGroups: { outerLeafKey: string; reasoningLeafKeys: string[] }[] = []
+      const groupedEntries = new Set<PartEntry>()
+      for (const item of completed.items) {
+        if (item.kind !== 'process') continue
+        for (const entry of item.entries) groupedEntries.add(entry)
+        const reasoningEntries = item.entries.filter(
+          (entry) => isPotentiallyVisibleEntry(entry, message.id) && isReasoningMessagePart(entry.part)
+        )
+        if (!reasoningEntries.length) continue
+        processReasoningGroups.push({
+          outerLeafKey: `completed-process:${String(item.key)}`,
+          reasoningLeafKeys: reasoningEntries.map(reasoningLeafKey)
+        })
+      }
+      const standaloneReasoningLeafKeys = displayEntries
+        .filter(
+          (entry) =>
+            !groupedEntries.has(entry) &&
+            isPotentiallyVisibleEntry(entry, message.id) &&
+            isReasoningMessagePart(entry.part)
+        )
+        .map(reasoningLeafKey)
+      updateCachedMessageUiState(message.id, (current) => {
+        if (!current.disclosures?.[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]) return current
+        const disclosures = { ...current.disclosures }
+        // Disclosure choices may be stored under a scope path; resolve the
+        // leaf the same way useMessageDisclosureState does, and only fold
+        // keys the user actually opened. Absent keys keep the mount default.
+        const resolveKey = (leafKey: string) =>
+          disclosures[leafKey] !== undefined
+            ? leafKey
+            : Object.keys(disclosures).find((candidate) => candidate.endsWith('\0' + leafKey))
+        const foldLeaf = (leafKey: string) => {
+          const key = resolveKey(leafKey)
+          if (key && disclosures[key] === true) disclosures[key] = false
+        }
+        for (const leafKey of standaloneReasoningLeafKeys) foldLeaf(leafKey)
+        for (const group of processReasoningGroups) {
+          const outerKey = resolveKey(group.outerLeafKey)
+          // Only fold a group the user opened themselves. An inner expand that
+          // keeps a consolidated group open (no explicit outer choice) is the
+          // settled-group lifecycle upstream owns, so leave it intact.
+          if (!outerKey || disclosures[outerKey] !== true) continue
+          disclosures[outerKey] = false
+          for (const leafKey of group.reasoningLeafKeys) foldLeaf(leafKey)
+        }
+        delete disclosures[THOUGHT_AUTO_COLLAPSE_ARMED_KEY]
+        return { ...current, disclosures }
+      })
+    } catch {
+      // Ignore layout errors during turn finalization; defaults already collapse.
+    }
+  }, [
+    displayEntries,
+    hideProcessDetails,
+    isActiveTurnProcessing,
+    keepIntermediateAssistantText,
+    message.id,
+    thoughtAutoCollapse
   ])
   const hasVisibleNonArtifactEntry = useMemo(
     () =>
