@@ -29,6 +29,7 @@ function response(value: unknown): string {
   return `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(${JSON.stringify(JSON.stringify(value))}))`
 }
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These tests launch POSIX executable fixtures.
 describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POSIX executable fixtures', () => {
   it('runs a writable scenario without executing its writable inode', async () => {
     const value = { operation: 'resolve_voice', result: { voice: null } }

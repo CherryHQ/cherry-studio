@@ -3,6 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { formatCellValue } from '../worker/numberFormat'
 
 describe('formatCellValue', () => {
+  it('selects conditional calendar and elapsed formats using the original 1904 serial', () => {
+    const sixHours = new Date('1904-01-01T06:00:00Z')
+    expect(formatCellValue(sixHours, '[<1]yyyy-mm-dd;[ss]', true)).toBe('1904-01-01')
+    expect(formatCellValue(sixHours, '[<1][ss];yyyy-mm-dd', true)).toBe('21600')
+    expect(formatCellValue(sixHours, '[ss]', true)).toBe('21600')
+    expect(formatCellValue(sixHours.toISOString(), '[h]:mm;[Red]-[h]:mm', true)).toBe('6:00')
+  })
+
   it('null/undefined -> empty string', () => {
     expect(formatCellValue(null, undefined, false)).toBe('')
     expect(formatCellValue(undefined, undefined, false)).toBe('')

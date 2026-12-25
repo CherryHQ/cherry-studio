@@ -259,6 +259,71 @@ describe('expandDirectoryOwnerToTree', () => {
     )
   })
 
+  it('skips common development dependency directories from copying and progress', async () => {
+    tempRoot = createTempRoot()
+    const rootDir = path.join(tempRoot, 'workspace')
+    const dependencyDirectories = [
+      'node_modules',
+      'bower_components',
+      'jspm_packages',
+      'vendor',
+      'Pods',
+      'Carthage',
+      'venv',
+      '__pypackages__'
+    ]
+    realFs.mkdirSync(rootDir, { recursive: true })
+    realFs.writeFileSync(path.join(rootDir, 'readme.md'), '# readme')
+    for (const directory of dependencyDirectories) {
+      const dependencyDir = path.join(rootDir, directory)
+      realFs.mkdirSync(dependencyDir, { recursive: true })
+      realFs.writeFileSync(path.join(dependencyDir, 'dependency.md'), '# dependency')
+    }
+
+    copyFileIntoKnowledgeBaseAtMock.mockClear()
+    const onCopyProgress = vi.fn()
+    const owner = createDirectoryOwner(rootDir)
+    const children = await expandDirectoryOwnerToTree(
+      owner,
+      'kb-1',
+      chooseDirectoryPathPrefix(owner, new Set()),
+      createSignal(),
+      onCopyProgress
+    )
+
+    expect(children).toEqual([
+      {
+        type: 'file',
+        data: {
+          source: path.join(rootDir, 'readme.md'),
+          relativePath: 'workspace/readme.md'
+        }
+      }
+    ])
+    expect(copyFileIntoKnowledgeBaseAtMock).toHaveBeenCalledTimes(1)
+    expect(onCopyProgress.mock.calls.map(([percent]) => percent)).toEqual([0, 100])
+  })
+
+  it('does not import a dependency directory selected as the root', async () => {
+    tempRoot = createTempRoot()
+    const rootDir = path.join(tempRoot, 'NODE_MODULES')
+    realFs.mkdirSync(rootDir, { recursive: true })
+    realFs.writeFileSync(path.join(rootDir, 'dependency.md'), '# dependency')
+
+    copyFileIntoKnowledgeBaseAtMock.mockClear()
+    const owner = createDirectoryOwner(rootDir)
+    const children = await expandDirectoryOwnerToTree(
+      owner,
+      'kb-1',
+      chooseDirectoryPathPrefix(owner, new Set()),
+      createSignal(),
+      ignoreCopyProgress
+    )
+
+    expect(children).toEqual([])
+    expect(copyFileIntoKnowledgeBaseAtMock).not.toHaveBeenCalled()
+  })
+
   it('reports copied files against the supported-file total', async () => {
     tempRoot = createTempRoot()
     const rootDir = path.join(tempRoot, 'workspace')
@@ -361,5 +426,29 @@ describe('expandDirectoryOwnerToTree', () => {
     await expect(
       expandDirectoryOwnerToTree(createDirectoryOwner(tempRoot), 'kb-1', 'root', controller.signal, ignoreCopyProgress)
     ).rejects.toBe(abortError)
+  })
+})
+
+describe('explicit hidden additions cannot be reconstructed', () => {
+  it('does not expand an explicit hidden file or a file under a hidden directory', async () => {
+    const root = createTempRoot()
+    try {
+      realFs.writeFileSync(realPath.join(root, '.independent.md'), 'authoritative hidden file')
+      realFs.mkdirSync(realPath.join(root, '.private'))
+      realFs.writeFileSync(realPath.join(root, '.private', 'independent.md'), 'authoritative nested file')
+      realFs.writeFileSync(realPath.join(root, 'visible.md'), 'visible file')
+      const tree = await expandDirectoryOwnerToTree(
+        createDirectoryOwner(root),
+        'kb-1',
+        'docs',
+        createSignal(),
+        ignoreCopyProgress
+      )
+      expect(tree).toHaveLength(1)
+      expect(tree[0]).toMatchObject({ type: 'file', data: { source: realPath.join(root, 'visible.md') } })
+      expect(realFs.readFileSync(realPath.join(root, '.independent.md'), 'utf8')).toBe('authoritative hidden file')
+    } finally {
+      realFs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })

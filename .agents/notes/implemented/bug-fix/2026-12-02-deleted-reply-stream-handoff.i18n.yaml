@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-deleted-reply-stream-handoff.md
+2026-12-02-deleted-reply-stream-handoff.md: 0fa82d86329bb92e00278d76b19f7b1af0c546c1
+2026-12-02-deleted-reply-stream-handoff.zh.md: 3f379fb8cc2f9ae2e82e0e1ced0e9ceab03dcb5a

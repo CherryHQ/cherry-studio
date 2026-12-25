@@ -120,6 +120,36 @@ describe('ModelCheckDialog', () => {
     )
   })
 
+  it('offers only enabled models and preselects the first enabled model', async () => {
+    const user = userEvent.setup()
+    const disabledModel: Model = {
+      id: 'openai::aaa-disabled',
+      providerId: 'openai',
+      name: 'AAA Disabled',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: false,
+      isHidden: false
+    }
+    health.models = [chatModel, disabledModel]
+
+    render(<ModelCheckDialog />)
+
+    // Alphabetically first but disabled: the default selection must skip it.
+    await user.click(screen.getByRole('button', { name: 'settings.models.check.start' }))
+    await waitFor(() =>
+      expect(startSingleModelCheck).toHaveBeenCalledWith({
+        model: chatModel,
+        keySelection: { mode: 'single', keyId: 'key-1' }
+      })
+    )
+
+    // The disabled model is not listed in the model picker at all.
+    await user.click(screen.getByRole('button', { name: /^button\.select_model/ }))
+    expect(screen.getByRole('option', { name: /Chat/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /AAA Disabled/ })).not.toBeInTheDocument()
+  })
+
   it('selects one enabled key for a single-model check', async () => {
     const user = userEvent.setup()
     health.apiKeyEntries = [

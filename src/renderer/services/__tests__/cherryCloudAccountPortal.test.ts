@@ -13,17 +13,15 @@ function useAccountOrigin(origin: string) {
 describe('openCherryCloudAccountPortal', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('sends current scope and attribution through the trusted portal command', async () => {
+  it('sends current scope through the trusted portal command', async () => {
     request.mockImplementation(async (route) =>
       route === 'cherry_cloud.status.get'
         ? { ok: true, data: { scopeId: 'account-scope' } }
         : { ok: true, data: { outcome: 'opened' } }
     )
-    await openCherryCloudAccountPortal({ entrySource: 'quota_notice', flowId: '00000000-0000-4000-8000-000000000001' })
+    await openCherryCloudAccountPortal()
     expect(request).toHaveBeenCalledWith('cherry_cloud.account_portal.open', {
-      scopeId: 'account-scope',
-      entrySource: 'quota_notice',
-      flowId: '00000000-0000-4000-8000-000000000001'
+      scopeId: 'account-scope'
     })
   })
   it('preserves the login scope supplied by an asynchronous continuation', async () => {
@@ -52,7 +50,7 @@ describe('openCherryCloudAccountPortal', () => {
 
     expect(request).toHaveBeenCalledWith(
       'system.shell.open_external_website',
-      'https://cloud.cherryai.com.cn/account/faq?entry=desktop'
+      'https://cloud.cherryai.com.cn/account/faq'
     )
   })
 })

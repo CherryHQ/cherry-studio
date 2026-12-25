@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 
@@ -100,19 +99,11 @@ describe('createBuiltinSupportSession', () => {
       originalCreateTx(tx, id, dto)
       throw new Error('forced session creation failure')
     })
-    const onAgentCreated = vi.fn()
-    const listener = agentService.onAgentCreated(onAgentCreated)
-
-    try {
-      expect(() => createBuiltinSupportSession()).toThrow('forced session creation failure')
-    } finally {
-      listener.dispose()
-    }
+    expect(() => createBuiltinSupportSession()).toThrow('forced session creation failure')
 
     expect(dbh.db.select().from(agentTable).all()).toHaveLength(0)
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(0)
     expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(0)
-    expect(onAgentCreated).not.toHaveBeenCalled()
     expect(mocks.notifyDataApiDataChange).not.toHaveBeenCalled()
   })
 

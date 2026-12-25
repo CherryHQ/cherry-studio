@@ -18,6 +18,7 @@
   --cs-success: var(--cs-green-500);
   --cs-warning: var(--cs-amber-500);
   --cs-info: var(--cs-blue-500);
+  --cs-error: var(--cs-red-600);
 
   /* Background & Foreground */
   --cs-background: var(--cs-white);
@@ -36,9 +37,6 @@
   --cs-border-subtle: oklch(0 0 0 / 0.04);
   --cs-border-strong: oklch(0 0 0 / 0.2);
   --cs-border-selected: oklch(0 0 0 / 0.3);
-
-  /* Ring (Focus) */
-  --cs-ring: color-mix(in srgb, var(--cs-primary) 40%, transparent);
 
   /* UI Element Colors */
   --cs-secondary: oklch(0 0 0 / 0.05); /* Secondary Button Background */
@@ -79,7 +77,6 @@
   /* Canonical Cherry Studio feedback contract.
    * Base intents are defined above; subtle/border pairs draw from the frozen
    * legacy status palette in status-legacy.css during migration. */
-  --cs-error: var(--cs-error-base);
   --cs-error-subtle: var(--cs-error-bg);
   --cs-error-subtle-foreground: var(--cs-error-text);
 
@@ -101,6 +98,7 @@
   --cs-success: var(--cs-green-400);
   --cs-warning: var(--cs-amber-400);
   --cs-info: var(--cs-blue-400);
+  --cs-error: var(--cs-red-400);
 
   /* Background & Foreground */
   --cs-background: oklch(0.209 0 0 / 0.55);
@@ -120,9 +118,6 @@
   --cs-border-strong: oklch(1 0 0 / 0.2);
   --cs-border-selected: oklch(1 0 0 / 0.3);
 
-  /* Ring (Focus) - 保持不变 */
-  --cs-ring: oklch(0.76 0.204 131 / 0.4);
-
   /* UI Element Colors - Dark Mode */
   --cs-secondary: oklch(1 0 0 / 0.1); /* Secondary Button Background */
   --cs-secondary-hover: oklch(1 0 0 / 0.2);
@@ -137,7 +132,7 @@
 
   /* Surface-paired foregrounds */
   --cs-card-foreground: oklch(0.985 0 0);
-  --cs-popover-foreground: oklch(0.985 0 0);
+  --cs-popover-foreground: var(--cs-foreground);
   --cs-secondary-foreground: oklch(0.985 0 0);
   --cs-accent-foreground: oklch(0.985 0 0);
 

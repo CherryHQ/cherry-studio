@@ -24,10 +24,10 @@ PR #21595 有意选择了粘贴后自动适配，包括手动调整之后。manu
 
 ## 后果
 
-手动调大的 frame 在粘贴短文本后不再自动缩小；显式还原可使其回到 auto-fit。`maxHeight` 的动态夹取及 expanded/restore 状态转换保持不变。auto 模式没有行为变化。
+手动调大的 frame 在粘贴短文本后不再自动缩小；显式还原可使其回到 auto-fit。`maxHeight` 的动态夹取及 expanded/restore 状态转换保持不变。会话中的自动高度上限由[输入框自动高度上限](../feature/2026-12-02-composer-auto-height-cap.md)定义。手动高度的决策继续适用。
 
 ## 验证
 
 - Regression — `src/renderer/components/composer/__tests__/useComposerEditorFrameSizing.test.tsx`：适配内容时保留首次、连续手动调整和手动设定的最大高度；expanded 下粘贴仍回到 auto，包括先手动调整再展开的情况。可用高度缩小时仍会夹取手动 frame 的高度。
 - Regression — `src/renderer/components/composer/__tests__/ComposerSurface.test.tsx`：真实编辑器保留完整的大文本粘贴和选区替换结果，长文本粘贴后手动还原控件仍然可用。
-- Regression — `tests/e2e/smoke/composerManualHeight.test.ts`：一条真实 Electron smoke 使用鼠标拖动把手、原生剪贴板粘贴和键盘输入；frame 的高度与顶部位置相对手动基线的偏差均不超过 1 px，与参考消息的相对位置保持稳定，内部 viewport 可用滚轮滚动。反例是还原并清空草稿后，在无手动高度时粘贴相同长文本，frame 仍会长高至上限，之后在框内滚动。
+- Regression — `tests/e2e/smoke/composerManualHeight.test.ts`：一条真实 Electron smoke 使用鼠标拖动把手、原生剪贴板粘贴和键盘输入；frame 的高度与顶部位置相对手动基线的偏差均不超过 1 px，与参考消息的相对位置保持稳定，内部 viewport 可用滚轮滚动。反例是还原并清空草稿后，在无手动高度时粘贴相同长文本，frame 增长到会话自动高度上限后在框内滚动。

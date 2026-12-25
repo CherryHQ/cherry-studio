@@ -57,24 +57,27 @@ function makeDeps() {
 
 describe('entryCleanup', () => {
   const dbh = setupTestDatabase()
+  let tmp: string
   let filesDir: string
 
   beforeEach(async () => {
     hasPendingRestoreMock.mockReturnValue(false)
     MockMainDbServiceUtils.setDb(dbh.db)
     MockMainCacheServiceUtils.resetMocks()
-    filesDir = await mkdtemp(path.join(tmpdir(), 'cherry-fm-entrycleanup-'))
+    tmp = await mkdtemp(path.join(tmpdir(), 'cherry-fm-entrycleanup-'))
+    filesDir = path.join(tmp, 'Files')
+    await mkdir(filesDir)
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') {
         return filename ? path.join(filesDir, filename) : filesDir
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
-    await rm(filesDir, { recursive: true, force: true })
+    await rm(tmp, { recursive: true, force: true })
   })
 
   async function seedInternal(

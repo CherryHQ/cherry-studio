@@ -28,12 +28,14 @@ import {
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { translateLanguageService } from '@main/data/services/TranslateLanguageService'
+import { deriveThinkingOptions, resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { Model } from '@shared/data/types/model'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { isQwenMTModel } from '@shared/utils/model'
+import { isNonChatModel, isQwenMTModel } from '@shared/utils/model'
+import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 import { WebContentsListener } from '../../ai/streamManager'
 
@@ -115,6 +117,7 @@ export class TranslateService {
     streamManager.streamPrompt({
       streamId: req.streamId,
       uniqueModelId,
+      utilityTask: true,
       prompt: content,
       listener: wcListener,
       reasoningEffort,
@@ -152,7 +155,10 @@ export class TranslateService {
    */
   resolveRequestParameters(model: Model): { reasoningEffort: ReasoningEffortOption; callOverrides: CallOverrides } {
     const preferenceService = application.get('PreferenceService')
-    const reasoningEffort = preferenceService.get('feature.translate.reasoning_effort')
+    const storedEffort = preferenceService.get('feature.translate.reasoning_effort')
+    const reasoningEffort = deriveThinkingOptions(model)?.length
+      ? resolveSupportedReasoningEffort(model, storedEffort)
+      : storedEffort
     const settings = {
       temperature: preferenceService.get('feature.translate.temperature'),
       enableTemperature: preferenceService.get('feature.translate.enable_temperature'),
@@ -197,7 +203,14 @@ export class TranslateService {
       provider = undefined
       model = undefined
     }
-    if (!provider || !model) {
+    if (
+      !provider ||
+      !model ||
+      !provider.isEnabled ||
+      isAgentOnlyProvider(provider) ||
+      !model.isEnabled ||
+      isNonChatModel(model)
+    ) {
       throw new Error(NOT_CONFIGURED_ERROR)
     }
     const uniqueModelId = createUniqueModelId(providerId, modelId)

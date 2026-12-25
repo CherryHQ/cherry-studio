@@ -259,6 +259,7 @@ export interface InvalidOperationErrorDetails {
  * Details for CONFLICT - resource conflict information.
  */
 export interface ConflictErrorDetails {
+  identifiers?: string[]
   resource?: string
   description?: string
 }

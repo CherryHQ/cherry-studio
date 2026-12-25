@@ -1,4 +1,5 @@
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, type Mocked, vi } from 'vitest'
 
 import type { JobContext } from '@main/core/job/types'
@@ -411,6 +412,7 @@ export const ingestionService: Mocked<KnowledgeItemScheduler> = {
 beforeEach(() => {
   vi.clearAllMocks()
   MockMainCacheServiceUtils.resetMocks()
+  MockMainPreferenceServiceUtils.resetMocks()
   knowledgeLockManager.runExclusive.mockImplementation(
     async (_key: string, task: () => Promise<unknown>) => await task()
   )

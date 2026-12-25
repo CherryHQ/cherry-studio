@@ -1,8 +1,6 @@
 import type { BaseConfigItem } from './baseConfigItem'
 
-function acceptConfigItem(item: BaseConfigItem): void {
-  void item
-}
+function acceptConfigItem(_item: BaseConfigItem): void {}
 
 // @ts-expect-error slider defaults must be numeric
 acceptConfigItem({ type: 'slider', key: 'strength', min: 0, max: 1, initialValue: '0.5' })
@@ -19,26 +17,22 @@ acceptConfigItem({ type: 'select', key: 'quality' })
 // @ts-expect-error custom-size fields require their backing keys and validation
 acceptConfigItem({ type: 'customSize', key: 'customSize' })
 
-function assertDiscriminatedFields(item: BaseConfigItem): void {
+export function assertDiscriminatedFields(item: BaseConfigItem): void {
   if (item.type === 'slider') {
-    const initialValue: number = item.initialValue
-    const min: number = item.min
-    const max: number = item.max
-    void [initialValue, min, max]
+    item.initialValue satisfies number
+    item.min satisfies number
+    item.max satisfies number
   }
 
   if (item.type === 'select') {
-    const options = item.options
-    const initialValue: string | undefined = item.initialValue
-    void [options, initialValue]
+    item.options
+    item.initialValue satisfies string | undefined
   }
 
   if (item.type === 'customSize') {
-    const widthKey: string = item.widthKey
-    const heightKey: string = item.heightKey
-    const sizeKey: string = item.sizeKey
-    void [widthKey, heightKey, sizeKey, item.validation]
+    item.widthKey satisfies string
+    item.heightKey satisfies string
+    item.sizeKey satisfies string
+    item.validation
   }
 }
-
-void assertDiscriminatedFields

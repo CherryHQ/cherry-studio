@@ -26,7 +26,7 @@ const model = registry.findModel('gpt-6.1-sol')
 const override = registry.findOverride('cherryin', 'qwen/qwen3.5-9b')
 ```
 
-The bundle contains all three validated catalogs and is usable offline, including
+The bundle contains all four validated catalogs and is usable offline, including
 on first launch. Importing the core alone does not load any catalog JSON.
 
 | Entry | Exports |
@@ -38,8 +38,8 @@ on first launch. Importing the core alone does not load any catalog JSON.
 | `@cherrystudio/provider-registry/data/provider-models` | `bundledProviderModels` |
 | `@cherrystudio/provider-registry/node` | File readers, `RegistryLoader` and Desktop manifest compatibility policy |
 
-Raw JSON is also exported as `/data/providers.json`, `/data/models.json`, and
-`/data/provider-models.json`. Each file retains its content-hash `version`.
+Raw JSON is also exported as `/data/providers.json`, `/data/models.json`,
+`/data/provider-models.json`, `/data/local-models.json` and `/data/local-runtimes.json`. Each file retains its content-hash `version`.
 The JavaScript data entries avoid platform-specific JSON import syntax.
 
 ## Query contract
@@ -124,7 +124,10 @@ loader.invalidate()
 
 The Node loader reads lazily, shares the portable lookup indexes, and releases cached
 data after its idle timeout. `readModelRegistry`, `readProviderRegistry`, and
-`readProviderModelRegistry` remain available for one-shot reads.
+`readProviderModelRegistry` remain available for one-shot reads. When the loader
+receives in-memory `fallbacks`, it retries a failed file on the first access after
+`idleTtlMs`. The optional `onFallback` and `onDiskLoad` hooks report fallback
+attempts and successful reads from disk, respectively.
 
 ## Compatibility and platform boundaries
 
@@ -141,7 +144,17 @@ data after its idle timeout. `readModelRegistry`, `readProviderRegistry`, and
 
 ## Development
 
-The three `data/*.json` files are generated. Edit `src/creators/` or `src/providers/`
+The data entry also exports `bundledModelAssets` for embedding, OCR, ASR and TTS. Edit `src/localModelAssets.ts` for these app-bundled files. Desktop owns installation paths and platform selection.
+
+Edit `src/localRuntimes.ts` to change native runtime pins. The same `generate:local` command produces `data/local-runtimes.json`. The app uses `bundledLocalRuntimes` for JS bindings. Edit `src/engines/` for independently distributed executables. The updater reads only `engineRuntimes` from the remote runtime file.
+
+Edit model families in `src/local-models/` and hardware recommendations in `src/hardware-profiles/`. Register new families in `src/localModels.ts`. Declare identity and capabilities once per model, then group weight files by format and quantization under `variants`. Each variant has one or more `bindings` with an engine and release ID. A binding that uses a downloadable executable supplies an ID prefix and a compatible major.minor line. Generation expands the binding for matching platforms and fails if none match. Run `pnpm --filter @cherrystudio/provider-registry generate:local` to regenerate `data/local-models.json` offline. Use `registry.listLocalModels()` to enumerate GGUF and MLX releases and `bundledLocalModels.officialProfiles` from the data entry for hardware recommendations. Generation resolves shared input modalities and context limits from `models.json` before writing the offline snapshot. A release ID identifies a specific binding and, where applicable, its platform. Its `modelId` identifies the underlying model and may be absent from the general catalog.
+
+In a hardware profile, use `variant: { modelId, format, quant }` to select one release across both v5 lists. Add `engine` to disambiguate bindings and specify the platform and architecture in the profile match for native targets. Generation rejects missing or ambiguous matches and writes both the logical model ID and the release ID required by v5 clients. Desktop can rank another supported quantization or engine of the same model when the preferred release is unavailable or fits less well.
+
+Use `LocalModelReleaseSchema.parse` for a raw GGUF release. The parsed release includes ordered weight keys, the projector role, complete source paths and revisions, repository links, an engine, sampling defaults and a context size capped by the model's context window. A projector requires `llama-server`. Text-only releases can explicitly select either engine.
+
+The remaining `data/*.json` files are generated. Edit `src/creators/` or `src/providers/`
 and run the generator; never hand-edit catalog data. Contributor instructions and
 architecture documentation live in this package's source repository.
 
@@ -165,6 +178,14 @@ pnpm exec oxfmt --write packages/provider-registry/data/*.json packages/provider
 
 The selected model must exist in the newly generated catalog; unknown IDs fail
 without writing artifacts. Omit `--model` for the usual full upstream refresh.
+
+For a provider whose offers are declared in source, refresh its offers and
+tool eligibility with `--provider`.
+
+```bash
+pnpm --filter @cherrystudio/provider-registry exec tsx scripts/generate-catalog.ts --write --provider cherryin
+pnpm exec oxfmt --write packages/provider-registry/data/provider-models.json packages/provider-registry/src/patterns/server-tool-models.gen.ts
+```
 
 From the monorepo root:
 

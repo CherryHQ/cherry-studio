@@ -172,7 +172,7 @@ export function useArtifactPanePreviewNavigation({
 
         if (previewPath === input.previewPath && input.fileEntryId) {
           try {
-            const managedPath = await window.api.file.getPhysicalPath({ id: input.fileEntryId })
+            const managedPath = await ipcApi.request('file.get_physical_path', { id: input.fileEntryId })
             if (!isCurrentRequest(requestId)) return
             previewPath = AbsoluteFilePathSchema.safeParse(managedPath).data ?? input.previewPath
           } catch {

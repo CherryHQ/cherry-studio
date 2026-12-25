@@ -24,10 +24,10 @@ A manually chosen height is a user constraint. Typing and every paste preserve i
 
 ## Consequences
 
-A large manually sized frame no longer shrinks automatically after a short paste; explicit restore returns it to auto-fit. Dynamic clamping to `maxHeight` and the expanded/restore state transitions remain unchanged. Auto mode has no behavior change.
+A large manually sized frame no longer shrinks automatically after a short paste; explicit restore returns it to auto-fit. Dynamic clamping to `maxHeight` and the expanded/restore state transitions remain unchanged. The conversation auto-fit limit is defined by the [composer auto-height cap](../feature/2026-12-02-composer-auto-height-cap.md). The manual height decision still applies.
 
 ## Verification
 
 - Regression — `src/renderer/components/composer/__tests__/useComposerEditorFrameSizing.test.tsx`: fitting preserves the first and successive manual adjustments and a manually chosen maximum; expanded paste returns to auto even after manual sizing followed by expansion. Available-height shrinkage still clamps the manual frame.
 - Regression — `src/renderer/components/composer/__tests__/ComposerSurface.test.tsx`: a real editor preserves the complete large pasted text and selection replacement, while the manual restore control remains available after the long paste.
-- Regression — `tests/e2e/smoke/composerManualHeight.test.ts`: one real Electron smoke uses the mouse resize handle, native clipboard paste and keyboard input; the frame's height and top stay within 1 px of the manual baseline, its position relative to a reference message stays stable, and the internal viewport scrolls with the wheel. As a counterexample, after restore and clearing the draft, pasting the same long text without a manual height still grows the frame to its maximum and then scrolls inside it.
+- Regression — `tests/e2e/smoke/composerManualHeight.test.ts`: one real Electron smoke uses the mouse resize handle, native clipboard paste and keyboard input; the frame's height and top stay within 1 px of the manual baseline, its position relative to a reference message stays stable, and the internal viewport scrolls with the wheel. As a counterexample, after restore and clearing the draft, pasting the same long text without a manual height grows the frame to the conversation auto-height cap, then scrolls inside it.

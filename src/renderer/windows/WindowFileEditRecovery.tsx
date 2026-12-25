@@ -10,7 +10,7 @@ export function WindowFileEditRecovery() {
   return (
     <FileEditRecovery
       getReopenAction={(session) => {
-        if (session.ownerId !== 'notes' || session.readError) return undefined
+        if (session.ownerId !== 'notes') return undefined
         return () => {
           setActiveFilePath(AbsoluteFilePathSchema.parse(session.locator))
           openTab('/app/notes')

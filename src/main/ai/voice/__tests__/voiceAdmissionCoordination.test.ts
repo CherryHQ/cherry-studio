@@ -62,6 +62,7 @@ vi.mock('../localAdapters', async (importOriginal) => {
   }
 })
 vi.mock('@renderer/data/PreferenceService', async () => {
+  // oxlint-disable-next-line no-restricted-imports -- This full-path test supplies the renderer voice settings.
   const { createMockPreferenceService } = await import('@test-mocks/renderer/PreferenceService')
   return {
     preferenceService: createMockPreferenceService({ 'feature.voice.recognition.model_id': APPLE_ASR_MODEL_ID })
@@ -78,9 +79,11 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
+/* oxlint-disable no-restricted-imports -- Exercise the renderer admission flow against Main. */
 const { DictationService } = await import('@renderer/services/voice/DictationService')
 const { SpeechPlaybackService } = await import('@renderer/services/voice/SpeechPlaybackService')
 const { VoiceService } = await import('@renderer/services/voice/VoiceService')
+/* oxlint-enable no-restricted-imports */
 
 const managedWindows = new Map<string, { webContents: VoiceOwner['webContents']; type: WindowType }>()
 const powerEvents = new EventEmitter()

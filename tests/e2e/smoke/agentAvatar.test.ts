@@ -1,12 +1,6 @@
 import { rm, writeFile } from 'node:fs/promises'
 
-import {
-  _electron as electron,
-  type ElectronApplication,
-  type Locator,
-  type Page,
-  type TestInfo
-} from '@playwright/test'
+import { type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import sharp from 'sharp'
 
 import { AgentEntitySchema } from '../../../src/shared/data/api/schemas/agents'
@@ -15,8 +9,8 @@ import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/a
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { type MockChatServer, startMockChatServer } from '../../helpers/http/mockChatServer'
-import { selectSidebarApp } from '../regression/helpers/navigation'
-import { expect, test as base } from './fixtures/electron.fixture'
+import { openConversationListOptions, selectSidebarApp } from '../regression/helpers/navigation'
+import { expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { stickyWindow } from './utils/stickySmoke'
 
 type AvatarRuntime = { app?: ElectronApplication; pageErrors: string[]; consoleErrors: string[] }
@@ -24,7 +18,7 @@ type AvatarRuntime = { app?: ElectronApplication; pageErrors: string[]; consoleE
 async function launchProfile(profile: string, runtime: AvatarRuntime) {
   const env = { ...process.env, NODE_ENV: 'development', CS_DEV_PROFILE_ROOT: profile }
   Reflect.deleteProperty(env, 'ELECTRON_RENDERER_URL')
-  const app = await electron.launch({ args: ['.'], env, timeout: 60_000 })
+  const app = await launchSmokeElectron({ args: ['.'], env, timeout: 60_000 })
   runtime.app = app
   const watch = (page: Page) => {
     page.on('pageerror', (error) => runtime.pageErrors.push(error.stack ?? error.message))
@@ -125,17 +119,22 @@ async function readAgent(page: Page, id: string) {
 
 async function catalog(page: Page, name: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
-  await view.getByRole('button', { name: 'Display mode', exact: true }).click()
-  await page.getByText('Manage Agents', { exact: true }).click()
-  const card = view
-    .locator('[data-ui~="resource-catalog.card.button"]')
-    .and(view.getByRole('button', { name, exact: true }))
+  await openConversationListOptions(view)
+  await page.getByRole('menuitem', { name: 'Manage Agents', exact: true }).click()
+  const card = view.locator('[data-chat-app-shell-center]:visible').getByRole('button', { name, exact: true })
   await expect(card).toBeVisible()
   return card
 }
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
+  await selectSidebarApp(page, 'Work')
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
+  const back = view.getByRole('button', { name: 'Back', exact: true })
+  if (await back.isVisible()) {
+    await back.click()
+    await back.waitFor({ state: 'hidden' })
+  }
+
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()
@@ -149,7 +148,11 @@ async function openSession(page: Page, agentName: string, sessionName: string) {
 }
 
 function messageAvatar(page: Page, reply: string) {
-  return page.locator('[data-ui~="chat.message"]').filter({ hasText: reply }).locator('.message-header .message-avatar')
+  return page
+    .locator('[data-ui~="chat.message"]')
+    .filter({ has: page.getByText(reply, { exact: true }) })
+    .getByRole('button', { name: "View Avatar Agent Probe's profile", exact: true })
+    .locator(':scope > .message-avatar')
 }
 
 async function sendTurn(page: Page, server: MockChatServer, sessionId: string, prompt: string, reply: string) {
@@ -252,7 +255,7 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'
@@ -285,8 +288,12 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#ff2d9b"/><circle cx="64" cy="64" r="52" fill="none" stroke="white" stroke-width="8"/><text x="64" y="87" text-anchor="middle" font-family="sans-serif" font-size="64" fill="white">A</text></svg>`
   await sharp(Buffer.from(svg)).png().toFile(fixture)
   await testInfo.attach('avatar-fixture', { path: fixture, contentType: 'image/png' })
-  const input = page.getByLabel('Image Upload', { exact: true })
+  const input = dialog.locator('input[type="file"]').and(page.getByLabel('Upload image', { exact: true }))
   await input.setInputFiles(fixture)
+  await page
+    .getByRole('dialog', { name: 'Crop avatar', exact: true })
+    .getByRole('button', { name: 'Confirm', exact: true })
+    .click()
   await expectDecodedImage(picker.locator('img'))
   const uploaded = await readAgent(page, agent.id)
   expect(uploaded.avatarFileId).toBeTruthy()
@@ -298,16 +305,23 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await expectDecodedImage(card.locator('img'))
   await screenshot(page, testInfo, 'agent-avatar-catalog')
   let view = await openSession(page, agent.name, 'Avatar session')
-  const label = view.locator('[data-ui~="agent.composer.label"]').filter({ visible: true }).first()
-  await expectDecodedImage(label.locator('img'))
-  await expect(label.locator('img')).toHaveAttribute('src', uploaded.avatarSrc!)
-  await screenshot(page, testInfo, 'agent-avatar-label')
-  await label.click()
+  const switcher = view
+    .locator('[data-conversation-topbar-controls]')
+    .getByRole('button', { name: agent.name, exact: true })
+  await expect(switcher).toBeHidden()
+  await view.getByRole('button', { name: 'Hide Sidebar', exact: true }).click()
+  const avatar = switcher.locator('img')
+  await expectDecodedImage(avatar)
+  await expect(avatar).toHaveAttribute('src', uploaded.avatarSrc!)
+  await screenshot(page, testInfo, 'agent-avatar-switcher')
+  await avatar.click()
   const option = page.locator(`[data-option-row="${agent.id}"]`)
   await expectDecodedImage(option.locator('img'))
   await expect(option.locator('img')).toHaveAttribute('src', uploaded.avatarSrc!)
   await screenshot(page, testInfo, 'agent-avatar-selector')
   await page.keyboard.press('Escape')
+  await view.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
+  await expect(switcher).toBeHidden()
   const oldSnapshot = await sendTurn(page, server, session.id, 'Check uploaded agent avatar', 'agent avatar turn')
   expect(oldSnapshot?.avatarFileId).toBe(uploaded.avatarFileId)
   await expectDecodedImage(messageAvatar(page, 'agent avatar turn').locator('img'))
@@ -325,7 +339,10 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await card.click()
   dialog = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
   await dialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Reset avatar', exact: true }).click()
+  await dialog
+    .locator('[data-slot="popover-content"]')
+    .getByRole('button', { name: 'Remove image', exact: true })
+    .click()
   await expect.poll(async () => (await readAgent(page, agent.id)).avatarFileId).toBeUndefined()
   expect((await readAgent(page, agent.id)).configuration?.avatar?.trim() || '🤖').toBe(emoji)
   await closeAgentDialog(page)
@@ -389,7 +406,7 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'
@@ -410,13 +427,20 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   await sharp(Buffer.from(svg)).png().toFile(fixture)
   await testInfo.attach('avatar-fixture', { path: fixture, contentType: 'image/png' })
   await picker.click()
-  const upload = page.getByRole('button', { name: 'Image Upload', exact: true })
+  const upload = page.getByRole('button', { name: 'Upload image', exact: true })
   await expect(upload).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'Avatar and name', exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).click()
   await expect(upload).toBeHidden()
   // Before the fix, closing the popover removed its file input, silently dropping a late selection.
   // Re-resolving the locator after dismissal would fail because the input was gone.
-  await page.getByLabel('Image Upload', { exact: true }).setInputFiles(fixture)
+  await dialog
+    .locator('input[type="file"]')
+    .and(page.getByLabel('Upload image', { exact: true }))
+    .setInputFiles(fixture)
+  await page
+    .getByRole('dialog', { name: 'Crop avatar', exact: true })
+    .getByRole('button', { name: 'Confirm', exact: true })
+    .click()
   await expect
     .poll(
       async () => {

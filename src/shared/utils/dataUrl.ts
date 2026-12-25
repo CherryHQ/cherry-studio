@@ -27,7 +27,7 @@ export interface DataUrlParts {
  * // null
  */
 export function parseDataUrl(url: string): DataUrlParts | null {
-  if (!url.startsWith('data:')) {
+  if (url.slice(0, 5).toLowerCase() !== 'data:') {
     return null
   }
 
@@ -40,7 +40,7 @@ export function parseDataUrl(url: string): DataUrlParts | null {
   const [rawMediaType, ...parameters] = header.split(';')
 
   const isBase64 = parameters.some((parameter) => parameter.trim().toLowerCase() === 'base64')
-  const mediaType = rawMediaType.trim() || undefined
+  const mediaType = rawMediaType.trim().toLowerCase() || undefined
 
   const data = url.slice(commaIndex + 1)
 
@@ -54,7 +54,7 @@ export function parseDataUrl(url: string): DataUrlParts | null {
  * @returns true if the string is a valid data URL
  */
 export function isDataUrl(url: string): boolean {
-  return url.startsWith('data:') && url.includes(',')
+  return url.slice(0, 5).toLowerCase() === 'data:' && url.includes(',')
 }
 
 /**

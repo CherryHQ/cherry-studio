@@ -1,4 +1,5 @@
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,11 +18,13 @@ import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
+import { ComposerFollowupQueueService } from '../../../ComposerFollowupQueueService'
 import { startAiChildTurnSpan } from '../../../observability'
 import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
 import type { StreamListener } from '../../types'
-import type { MainSteerContinuationRequest } from '../dispatch'
+import type { MainDispatchRequest, MainSteerContinuationRequest } from '../dispatch'
+import type * as ModelResolution from '../modelResolution'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from '../modelResolution'
 
 // Stub model resolution + tracing so the test drives the REAL DB history path
@@ -31,7 +34,9 @@ const MODEL_ID = createUniqueModelId('openai', 'gpt-4o')
 const aiStreamManager = vi.hoisted(() => ({
   admitLiveExecutionChange: vi.fn(),
   awaitExecutionRetry: vi.fn(),
-  broadcastTopicError: vi.fn()
+  broadcastTopicError: vi.fn(),
+  dispatch: vi.fn(),
+  hasPendingSteerReply: vi.fn(() => false)
 }))
 
 vi.mock('@application', async () => {
@@ -168,6 +173,57 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     expect(messageService.getChildrenByParentId('a1')).toEqual(childrenBefore)
   })
 
+  it('resumes the main-owned paused queue on B after another window finishes X', async () => {
+    const topicId = 'topic-1'
+    const queue = new ComposerFollowupQueueService()
+    const dispatch = vi.fn(async (listener: StreamListener, request: MainDispatchRequest) => {
+      const prepared = await provider.prepareDispatch(listener, request, { hasLiveStream: false })
+      return { mode: 'started', reservedMessages: prepared.reservedMessages, prepared }
+    })
+    aiStreamManager.dispatch.mockImplementation(dispatch)
+    const enqueue = (text: string) =>
+      queue.enqueue({
+        topicId,
+        draft: { text, tokens: [] },
+        payload: {
+          text,
+          userMessageParts: [{ type: 'text', text }],
+          chatTarget: { mode: 'active-path', parentAnchorId: 'a1', fallbackParentAnchorId: 'u1' }
+        }
+      })
+    const b = enqueue('B')
+    const c = enqueue('C')
+    expect(await queue.send(topicId, b.id)).toBe(true)
+    const bReply = (await dispatch.mock.results[0].value).reservedMessages!.at(-1)!
+    messageService.update(bReply.id, { status: 'success', data: { parts: [{ type: 'text', text: 'B answer' }] } })
+    queue.setPaused(topicId, true)
+    const x = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        topicId,
+        trigger: 'submit-message',
+        parentAnchorId: 'a1',
+        userMessageParts: [{ type: 'text', text: 'X' }]
+      },
+      { hasLiveStream: false }
+    )
+    const xReply = x.reservedMessages!.at(-1)!
+    messageService.update(xReply.id, { status: 'success', data: { parts: [{ type: 'text', text: 'X answer' }] } })
+    queue.setPaused(topicId, false)
+    expect(await queue.send(topicId, c.id)).toBe(true)
+    const sent = await dispatch.mock.results[1].value
+    const cUser = sent.reservedMessages!.find((message) => message.role === 'user')!
+    expect(messageService.getById(cUser.id).parentId).toBe(bReply.id)
+    expect(flatten(sent.prepared.models[0].request.messages)).toEqual([
+      { role: 'user', text: 'first question' },
+      { role: 'assistant', text: PARTIAL },
+      { role: 'user', text: 'B' },
+      { role: 'assistant', text: 'B answer' },
+      { role: 'user', text: 'C' }
+    ])
+    expect(messageService.getChildrenByParentId(xReply.id)).toHaveLength(0)
+    expect(messageService.getById(xReply.id).data.parts).toEqual([{ type: 'text', text: 'X answer' }])
+  })
   it('persists an explicitly anchored follow-up on its original path when a sibling branch is active', async () => {
     const submit = (text: string, parentAnchorId: string) =>
       provider.prepareDispatch(
@@ -213,7 +269,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
           trigger: 'submit-message',
           topicId: 'topic-1',
           parentAnchorId,
-          fallbackParentAnchorId,
+          queuedFallbackParentAnchorId: fallbackParentAnchorId,
           targetMode: 'active-path',
           userMessageParts: [{ type: 'text', text }]
         },
@@ -223,7 +279,6 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const queued = await submit('surviving queued question', 'a1')
     const question = queued.reservedMessages!.find((message) => message.role === 'user')!
     const reply = queued.reservedMessages!.find((message) => message.role === 'assistant')!
-    expect(queued.submittedAssistantAnchorId).toBe(reply.id)
     messageService.update(reply.id, {
       status: 'success',
       data: { parts: [{ type: 'text', text: 'deleted queued answer' }] }
@@ -250,6 +305,54 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     expect(messageService.getChildrenByParentId(otherReply.id)).toHaveLength(0)
   })
 
+  it.each([false, true])(
+    'rejects invalid fallback anchors with live=%s without writing a message',
+    async (hasLiveStream) => {
+      const blank = messageService.reserveBranch('a1', false)
+      await dbh.db.insert(topicTable).values({ id: 'topic-2', orderKey: 'a1' })
+      await dbh.db.insert(messageTable).values(withRoot('topic-2', []))
+      const foreign = messageService.create('topic-2', {
+        role: 'user',
+        parentId: null,
+        data: { parts: [{ type: 'text', text: 'foreign' }] },
+        status: 'success'
+      })
+      const before = messageService.getChildrenByParentId('u1').map((message) => message.id)
+      for (const fallback of ['a1', blank.id, foreign.id, 'missing']) {
+        await expect(
+          provider.prepareDispatch(
+            makeSubscriber(),
+            {
+              trigger: 'submit-message',
+              topicId: 'topic-1',
+              parentAnchorId: 'missing-reply',
+              queuedFallbackParentAnchorId: fallback,
+              targetMode: 'active-path',
+              userMessageParts: [{ type: 'text', text: 'must not send' }]
+            },
+            { hasLiveStream }
+          )
+        ).rejects.toThrow('not found')
+      }
+      await expect(
+        provider.prepareDispatch(
+          makeSubscriber(),
+          {
+            trigger: 'submit-message',
+            topicId: 'topic-1',
+            parentAnchorId: foreign.id,
+            queuedFallbackParentAnchorId: 'u1',
+            targetMode: 'active-path',
+            userMessageParts: [{ type: 'text', text: 'must not send' }]
+          },
+          { hasLiveStream }
+        )
+      ).rejects.toThrow('does not belong')
+      expect(messageService.getChildrenByParentId('u1').map((message) => message.id)).toEqual(before)
+      expect(messageService.getChildrenByParentId(blank.id)).toEqual([])
+      expect(messageService.getChildrenByParentId(foreign.id)).toEqual([])
+    }
+  )
   it('reserves a live steer on its surviving question instead of the active unrelated branch', async () => {
     const other = messageService.create('topic-1', {
       role: 'user',
@@ -263,7 +366,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
         trigger: 'submit-message',
         topicId: 'topic-1',
         parentAnchorId: 'a1',
-        fallbackParentAnchorId: 'u1',
+        queuedFallbackParentAnchorId: 'u1',
         targetMode: 'active-path',
         userMessageParts: [{ type: 'text', text: 'steered question' }]
       },
@@ -361,6 +464,24 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
 
     expect(messageService.getById(reservedBranch.id).data.parts).toEqual([{ type: 'text', text: 'already filled' }])
     expect(messageService.getChildrenByParentId(reservedBranch.id)).toEqual([])
+  })
+
+  it('carries the persisted model of a completed assistant reply into the next request', async () => {
+    await dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, 'a1'))
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'a1',
+        userMessageParts: [{ type: 'text', text: 'follow up' }]
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.messages?.find((message) => message.id === 'a1')).toMatchObject({
+      metadata: { modelId: MODEL_ID }
+    })
   })
 
   it('sends only messages after the latest clear marker on the selected branch', async () => {
@@ -534,7 +655,6 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
         trigger: 'steer-continuation',
         topicId: 'topic-1',
         userMessageId: 'u2',
-        assistantMessageId: '019606a0-0000-7000-8000-00000000aa08',
         serviceTier: 'flex',
         fastMode: false
       } satisfies MainSteerContinuationRequest,
@@ -583,6 +703,125 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       { role: 'user', text: 'first question' },
       { role: 'user', text: 'retry from before' }
     ])
+  })
+
+  describe('persisted assistant model resolution', () => {
+    const modelB = createUniqueModelId('openai', 'model-b')
+    const modelC = createUniqueModelId('openai', 'model-c')
+    const regenerate = { trigger: 'regenerate-message', topicId: 'topic-1', parentAnchorId: 'u1' } as const
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof ModelResolution>('../modelResolution')
+      vi.mocked(resolveAssistantModelId).mockImplementation(actual.resolveAssistantModelId)
+      vi.mocked(resolveModels).mockImplementation(actual.resolveModels)
+      return () => {
+        vi.mocked(resolveAssistantModelId).mockReset()
+        vi.mocked(resolveModels).mockReset()
+        MockMainPreferenceServiceUtils.resetMocks()
+      }
+    })
+
+    function attachAssistant(modelId: typeof MODEL_ID | null) {
+      const config = { providerId: 'openai', capabilities: [], supportsStreaming: true, isEnabled: true }
+      const assistant = assistantDataService.create({ name: 'Topic assistant', modelId })
+      dbh.db.update(topicTable).set({ assistantId: assistant.id }).where(eq(topicTable.id, 'topic-1')).run()
+      dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, 'a1')).run()
+      dbh.db
+        .insert(userModelTable)
+        .values([
+          { ...config, id: modelB, modelId: 'model-b', name: 'Model B', orderKey: 'b0' },
+          { ...config, id: modelC, modelId: 'model-c', name: 'Model C', orderKey: 'b1' }
+        ])
+        .run()
+      return assistant
+    }
+
+    it('regenerates with the picked model repeatedly without binding the assistant', async () => {
+      const assistant = attachAssistant(null)
+      const request = { ...regenerate, appendToLiveGroupMessageId: 'a1', mentionedModelIds: [modelB] }
+      const prepared = await provider.prepareDispatch(makeSubscriber(), request, { hasLiveStream: false })
+
+      expect(prepared.models).toMatchObject([
+        { modelId: modelB, request: { uniqueModelId: modelB, assistantId: assistant.id } }
+      ])
+      const id = prepared.models[0].request.messageId!
+      expect(messageService.getById(id)).toMatchObject({
+        parentId: 'u1',
+        role: 'assistant',
+        status: 'pending',
+        modelId: modelB,
+        data: { modelSelection: 'explicit' },
+        messageSnapshot: {
+          id: assistant.id,
+          name: assistant.name,
+          model: { id: 'model-b', name: 'Model B', provider: 'openai' }
+        }
+      })
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+
+      const listener = prepared.listeners.find((entry) => entry instanceof PersistenceListener)!
+      await listener.onDone({
+        status: 'success',
+        modelId: modelB,
+        finalMessage: { id, role: 'assistant', parts: [{ type: 'text', text: 'answer B' }] }
+      })
+      const next = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...request, appendToLiveGroupMessageId: id, mentionedModelIds: [modelC] },
+        { hasLiveStream: false }
+      )
+      expect(next.models[0].request.uniqueModelId).toBe(modelC)
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
+
+    it.each([{}, { mentionedModelIds: [] }])(
+      'rejects selection %j without borrowing the global default',
+      async (selection) => {
+        const assistant = attachAssistant(null)
+        MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', MODEL_ID)
+        const children = messageService.getChildrenByParentId('u1')
+        await expect(
+          provider.prepareDispatch(makeSubscriber(), { ...regenerate, ...selection }, { hasLiveStream: false })
+        ).rejects.toThrow(new Error(`Assistant ${assistant.id} has no model configured`))
+        expect(messageService.getChildrenByParentId('u1')).toEqual(children)
+      }
+    )
+
+    it.each([
+      { selection: [modelB], expected: modelB },
+      { selection: undefined, expected: MODEL_ID }
+    ])('keeps the bound default on the user row when submitting with $selection', async ({ selection, expected }) => {
+      const assistant = attachAssistant(MODEL_ID)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          mentionedModelIds: selection,
+          userMessageParts: [{ type: 'text', text: 'next question' }]
+        },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models[0].request.uniqueModelId).toBe(expected)
+      expect(messageService.getChildrenByParentId('a1')).toMatchObject([{ role: 'user', modelId: MODEL_ID }])
+      expect(assistantDataService.getById(assistant.id).modelId).toBe(MODEL_ID)
+    })
+
+    it('reserves replies in selection order without a bound default', async () => {
+      const assistant = attachAssistant(null)
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        { ...regenerate, mentionedModelIds: [modelB, modelC] },
+        { hasLiveStream: false }
+      )
+      expect(prepared.models.map(({ request }) => request.uniqueModelId)).toEqual([modelB, modelC])
+      expect(prepared.models.map(({ request }) => messageService.getById(request.messageId!).modelId)).toEqual([
+        modelB,
+        modelC
+      ])
+      expect(assistantDataService.getById(assistant.id).modelId).toBeNull()
+    })
   })
 
   it('uses an explicit assistant-less model without reading the default preference', async () => {
@@ -695,13 +934,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       vi.mocked(resolveAssistantModelId).mockReturnValueOnce({ assistantId: assistant.id, defaultModelId: MODEL_ID })
       const request =
         trigger === 'steer-continuation'
-          ? {
-              topicId: 'topic-1',
-              trigger,
-              userMessageId: 'u1',
-              assistantMessageId: '019606a0-0000-7000-8000-00000000aa07',
-              fastMode: false
-            }
+          ? { topicId: 'topic-1', trigger, userMessageId: 'u1', fastMode: false }
           : { topicId: 'topic-1', trigger, userMessageParts: [{ type: 'text' as const, text: 'question' }] }
       const result = await provider.prepareDispatch(makeSubscriber(), request, { hasLiveStream: false })
       const placeholder = messageService.getById(result.models[0].request.messageId!)

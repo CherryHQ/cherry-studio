@@ -1,4 +1,4 @@
-import { and, asc, eq, type SQL } from 'drizzle-orm'
+import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -62,12 +62,11 @@ export class JobScheduleService {
           .orderBy(asc(jobScheduleTable.createdAt))
       : tx.select().from(jobScheduleTable).orderBy(asc(jobScheduleTable.createdAt))
 
-    const rows =
-      filter.limit !== undefined
-        ? filter.offset !== undefined
-          ? baseQuery.limit(filter.limit).offset(filter.offset).all()
-          : baseQuery.limit(filter.limit).all()
-        : baseQuery.all()
+    // SQLite uses LIMIT -1 for an unbounded offset. Drizzle omits a negative numeric limit unless it is bound.
+    const rows = baseQuery
+      .limit(sql.placeholder('limit'))
+      .offset(filter.offset ?? 0)
+      .all({ limit: filter.limit ?? -1 })
 
     return rows.map((r) => this.rowToSnapshot(r))
   }
@@ -236,6 +235,17 @@ export class JobScheduleService {
     const updateData: Partial<InsertJobScheduleRow> = { enabled, updatedAt: Date.now() }
     if (!enabled) updateData.nextRun = null
     const result = tx.update(jobScheduleTable).set(updateData).where(eq(jobScheduleTable.id, id)).run()
+    return result.changes > 0
+  }
+
+  /**
+   * Transactional metadata checkpoint write for schedule owners (e.g. externally
+   * driven triggers). `silent: true` updates only `metadata` without bumping
+   * `updatedAt` or logging on high-frequency cursor/occurrence checkpoints.
+   */
+  setMetadataTx(tx: DbOrTx, id: string, metadata: Record<string, unknown>, opts?: { silent?: boolean }): boolean {
+    const patch: Partial<InsertJobScheduleRow> = opts?.silent ? { metadata } : { metadata, updatedAt: Date.now() }
+    const result = tx.update(jobScheduleTable).set(patch).where(eq(jobScheduleTable.id, id)).run()
     return result.changes > 0
   }
 

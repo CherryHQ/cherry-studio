@@ -1,6 +1,10 @@
+import { Lightbulb } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { BeatLoader } from 'react-spinners'
+
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+
+const WAIT_SHOW_DELAY_MS = 300
 
 interface PlaceholderBlockProps {
   isProcessing: boolean
@@ -25,36 +29,32 @@ function getElapsedMs(createdAt: string): number {
   return Math.max(0, Date.now() - createdAtMs)
 }
 
-export function usePlaceholderElapsedMs(isProcessing: boolean, createdAt: string, updateIntervalMs = 100): number {
-  const [elapsedMs, setElapsedMs] = React.useState(() => (isProcessing ? getElapsedMs(createdAt) : 0))
+export function usePlaceholderElapsedMs(createdAt: string): number {
+  const [elapsedSeconds, setElapsedSeconds] = React.useState(() => Math.floor(getElapsedMs(createdAt) / 1000))
 
   React.useEffect(() => {
-    if (!isProcessing) return
-
-    const updateElapsed = () => setElapsedMs(getElapsedMs(createdAt))
-    updateElapsed()
-
-    const timer = setInterval(updateElapsed, updateIntervalMs)
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      const elapsedMs = getElapsedMs(createdAt)
+      setElapsedSeconds(Math.floor(elapsedMs / 1000))
+      timer = setTimeout(tick, 1000 - (elapsedMs % 1000))
+    }
+    tick()
 
     const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        updateElapsed()
-      }
+      if (document.visibilityState !== 'visible') return
+      clearTimeout(timer)
+      tick()
     }
-
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange)
-    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
-      clearInterval(timer)
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange)
-      }
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [createdAt, isProcessing, updateIntervalMs])
+  }, [createdAt])
 
-  return elapsedMs
+  return elapsedSeconds * 1000
 }
 
 export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): string {
@@ -73,17 +73,31 @@ export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): strin
 
 const PlaceholderBlock: React.FC<PlaceholderBlockProps> = ({ isProcessing, status = 'preparing' }) => {
   const { t } = useTranslation()
+  const [visible, setVisible] = React.useState(false)
 
-  if (isProcessing) {
-    return (
-      <div
-        className="flex min-h-7 flex-row items-center gap-1.5 py-0.5 text-[13px] leading-5 text-foreground-tertiary select-none"
-        data-testid="message-status-placeholder">
-        <span data-testid="message-status-text">{t(PLACEHOLDER_LABEL_KEYS[status])}</span>
-        <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
-      </div>
-    )
-  }
-  return null
+  React.useEffect(() => {
+    if (!isProcessing) {
+      setVisible(false)
+      return
+    }
+    const timer = setTimeout(() => setVisible(true), WAIT_SHOW_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [isProcessing])
+
+  if (!isProcessing || !visible) return null
+
+  const label = status === 'usingTools' ? t(PLACEHOLDER_LABEL_KEYS[status]) : t('stream.thinking')
+
+  return (
+    <div
+      role="status"
+      data-testid="message-status-placeholder"
+      className="flex min-h-7 w-fit max-w-full items-center gap-1.5 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground select-none">
+      <Lightbulb aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <PlaceholderShimmerText data-testid="message-status-text" className="truncate">
+        {label}
+      </PlaceholderShimmerText>
+    </div>
+  )
 }
 export default React.memo(PlaceholderBlock)

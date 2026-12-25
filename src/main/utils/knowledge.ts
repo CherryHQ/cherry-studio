@@ -1,8 +1,8 @@
 import path from 'node:path'
 
 import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
-export const DEFAULT_DOCUMENT_COUNT = 6
 export const DEFAULT_RELEVANT_SCORE = 0
 
 /**
@@ -31,9 +31,12 @@ export function nextFreeKnowledgeRelativePath(
 
   for (let suffix = 0; ; suffix += 1) {
     const suffixText = suffix === 0 ? '' : `_${suffix}`
-    const candidateStem = fileStem.slice(0, Math.max(0, FILE_NAME_MAX_LENGTH - ext.length - suffixText.length))
+    const candidateStem = fileStem.slice(
+      0,
+      clampSurrogateBoundary(fileStem, Math.max(0, FILE_NAME_MAX_LENGTH - ext.length - suffixText.length))
+    )
     const candidateExt = ext
-      .slice(0, FILE_NAME_MAX_LENGTH - candidateStem.length - suffixText.length)
+      .slice(0, clampSurrogateBoundary(ext, FILE_NAME_MAX_LENGTH - candidateStem.length - suffixText.length))
       .replace(/[\s.]+$/, '')
     const candidate = `${directory}${candidateStem}${suffixText}${candidateExt}`
     if (isFree(candidate)) {

@@ -8,7 +8,7 @@
  */
 
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
-import type { MessageSnapshot } from '@shared/data/types/message'
+import { type MessageSnapshot, withAnsweredModel } from '@shared/data/types/message'
 
 import type { PersistAssistantInput, PersistenceBackend } from '../PersistenceBackend'
 
@@ -19,13 +19,18 @@ export interface TemporaryChatBackendOptions {
   messageSnapshot?: MessageSnapshot
 }
 
-export class TemporaryChatBackend implements PersistenceBackend {
+export class TemporaryChatBackend implements PersistenceBackend<'temp'> {
   readonly kind = 'temp'
 
   constructor(private readonly opts: TemporaryChatBackendOptions) {}
 
-  async persistAssistant(input: PersistAssistantInput): Promise<void> {
+  persistAssistant(input: PersistAssistantInput): undefined {
     const { finalMessage, status, runtimeStats } = input
+    const answeredModel = finalMessage?.metadata?.answeredModel
+    const messageSnapshot =
+      answeredModel && this.opts.messageSnapshot
+        ? withAnsweredModel(this.opts.messageSnapshot, answeredModel)
+        : this.opts.messageSnapshot
     temporaryChatService.appendAssistantMessage(
       this.opts.topicId,
       {
@@ -33,7 +38,7 @@ export class TemporaryChatBackend implements PersistenceBackend {
         data: { parts: finalMessage?.parts ?? [] },
         status,
         modelId: this.opts.modelId,
-        messageSnapshot: this.opts.messageSnapshot
+        messageSnapshot
       },
       runtimeStats,
       this.opts.messageId

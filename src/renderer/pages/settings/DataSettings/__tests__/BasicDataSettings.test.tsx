@@ -31,6 +31,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
   SettingHelpText: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SettingRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SettingRowTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingsPageHeader: ({ title }: { title: React.ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }))
 
@@ -85,7 +86,7 @@ describe('BasicDataSettings', () => {
 
   it('continues non-v1 cleanup when the legacy retry marker cannot be written', async () => {
     await renderSettings()
-    fireEvent.click(screen.getByRole('button', { name: 'settings.data.clear_cache.button' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
     await waitFor(() => expect(clearCacheShowMock).toHaveBeenCalledOnce())
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('quota exceeded', 'QuotaExceededError')
@@ -95,14 +96,14 @@ describe('BasicDataSettings', () => {
     })
     const onClear = clearCacheShowMock.mock.calls[0][0].onClear as (
       groups: Array<'normal_cache' | 'legacy_v1'>
-    ) => Promise<boolean>
+    ) => Promise<Array<'normal_cache' | 'legacy_v1'>>
 
-    let succeeded: boolean | undefined
+    let remaining: Array<'normal_cache' | 'legacy_v1'> | undefined
     await act(async () => {
-      succeeded = await onClear(['normal_cache', 'legacy_v1'])
+      remaining = await onClear(['normal_cache', 'legacy_v1'])
     })
 
-    expect(succeeded).toBe(false)
+    expect(remaining).toEqual(['legacy_v1'])
     expect(requestMock).toHaveBeenCalledWith('app.cache_cleanup.run', { groups: ['normal_cache'] })
     expect(toast.warning).toHaveBeenCalledWith('settings.data.clear_cache.partial_success')
   })

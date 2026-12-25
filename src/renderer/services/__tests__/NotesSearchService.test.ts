@@ -4,7 +4,7 @@ import type { NotesTreeNode } from '@shared/types/note'
 
 import { searchFileContent } from '../NotesSearchService'
 
-const readExternal = vi.fn()
+const readNote = vi.fn()
 
 const node = (name: string): NotesTreeNode => ({
   id: name,
@@ -18,15 +18,22 @@ const node = (name: string): NotesTreeNode => ({
 
 describe('searchFileContent', () => {
   beforeEach(() => {
-    readExternal.mockReset()
+    readNote.mockReset()
     Object.defineProperty(window, 'api', {
       configurable: true,
-      value: { file: { readExternal } }
+      value: {
+        ipcApi: {
+          request: async (route: string, input: { path: string }) => {
+            if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await readNote(input.path) }
+          }
+        }
+      }
     })
   })
 
   it('finds a literal keyword on every line', async () => {
-    readExternal.mockResolvedValue('alpha beta\ngamma beta')
+    readNote.mockResolvedValue('alpha beta\ngamma beta')
 
     const result = await searchFileContent(node('note'), 'beta')
 
@@ -34,7 +41,7 @@ describe('searchFileContent', () => {
   })
 
   it('does not fill the result list with zero-width matches', async () => {
-    readExternal.mockResolvedValue('alpha\nbeta\ngamma')
+    readNote.mockResolvedValue('alpha\nbeta\ngamma')
 
     const result = await searchFileContent(node('note'), '.*', { useRegex: true })
 
@@ -45,7 +52,7 @@ describe('searchFileContent', () => {
   })
 
   it('returns no result when the pattern can only match an empty string', async () => {
-    readExternal.mockResolvedValue('alpha\nbeta')
+    readNote.mockResolvedValue('alpha\nbeta')
 
     const result = await searchFileContent(node('note'), '^', { useRegex: true })
 
@@ -53,7 +60,7 @@ describe('searchFileContent', () => {
   })
 
   it('advances past an empty match in the middle of a line', async () => {
-    readExternal.mockResolvedValue('ba')
+    readNote.mockResolvedValue('ba')
 
     const result = await searchFileContent(node('note'), 'a*', { useRegex: true })
 

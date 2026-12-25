@@ -11,6 +11,8 @@ import {
   interactionResponseSchema,
   workspaceSelectionSchema,
   messageListItemSchema,
+  modelOptionSchema,
+  modelSelectionSchema,
   modelSummarySchema,
   partSchema,
   sessionSchema
@@ -33,6 +35,14 @@ const method = <P extends z.ZodType, R extends z.ZodType>(params: P, result: R) 
 const session = { sessionId: opaqueId }
 const command = { commandId: opaqueId, ...session }
 const subscription = { subscriptionId: opaqueId }
+
+export const agentAvatarSchema = z.looseObject({
+  mediaType: z.enum(['image/webp', 'image/png']),
+  lightDigest: digest,
+  darkDigest: digest.optional()
+})
+export type AgentAvatar = z.infer<typeof agentAvatarSchema>
+
 export const agentMethods = {
   ...taskMethods,
   'agent.agents.list': method(
@@ -42,9 +52,23 @@ export const agentMethods = {
         agentId: opaqueId,
         name: unicodeText.max(4096),
         emoji: unicodeText.trim().min(1).max(64).optional(),
+        avatar: agentAvatarSchema.optional(),
         model: modelSummarySchema.nullable().optional()
       })
     )
+  ),
+  'agent.avatars.read': method(
+    z.strictObject({ digest }),
+    z.looseObject({
+      digest,
+      mediaType: z.enum(['image/webp', 'image/png']),
+      dataBase64: z.string().min(1).max(60_000),
+      byteLength: z.number().int().positive().max(45_000)
+    })
+  ),
+  'agent.models.list': method(
+    z.strictObject({ agentId: opaqueId, search: unicodeText.max(256).optional(), ...pageParams }),
+    pageOf(modelOptionSchema)
   ),
   'agent.workspaces.list': method(
     z.strictObject({ agentId: opaqueId, ...pageParams }),
@@ -68,12 +92,14 @@ export const agentMethods = {
         commandId: opaqueId,
         agentId: opaqueId,
         workspace: workspaceSelectionSchema,
+        model: modelSelectionSchema.optional(),
         title: unicodeText.max(4096).optional()
       }),
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspaceId: opaqueId,
+        model: modelSelectionSchema.optional(),
         title: unicodeText.max(4096).optional()
       })
     ]),
@@ -81,7 +107,7 @@ export const agentMethods = {
   ),
   'agent.messages.list': method(
     z.strictObject({ ...session, historyRevision: decimal, partsMode: z.literal('paged').optional(), ...pageParams }),
-    pageOf(messageListItemSchema)
+    pageOf(messageListItemSchema).extend({ userTurnCount: z.number().int().nonnegative().optional() })
   ),
   'agent.parts.list': method(
     z.strictObject({ ...session, messageId: opaqueId, messageRevision: decimal, ...pageParams }),

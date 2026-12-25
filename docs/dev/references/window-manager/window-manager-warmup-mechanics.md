@@ -52,7 +52,7 @@ The invariant `idle ⊆ managed` holds throughout. A window enters `managed` on 
 | `initialSize` | Producer | managed count | Warmup target. Defaults to `max(standbySize, recycleMinSize)`. |
 | `recycleMinSize` | Consumer | idle count | Decay floor — idle above this is subject to eviction. Meaningless without `recycleMaxSize`. |
 | `recycleMaxSize` | Consumer | managed count | Soft cap on recyclable managed. `close()` destroys when exceeded. `0`/`undefined` disables recycling entirely. |
-| `warmup` | Lifecycle | — | `'eager'` = pre-create at `onAllReady()`, `'lazy'` = backfill on first `close()`. Defaults to `'eager'` if `standbySize > 0` or `initialSize > 0`. |
+| `warmup` | Lifecycle | — | `'eager'` = pre-create at `onAllReady()` (deferred until any pending `gatesEagerWarmup` window emits `ready-to-show`), `'lazy'` = backfill on first `close()`. Defaults to `'eager'` if `standbySize > 0` or `initialSize > 0`. |
 | `decayInterval` | Timing | seconds | Interval between evicting one idle above `max(standbySize, recycleMinSize)`. `0` = no decay. |
 | `inactivityTimeout` | Timing | seconds | Seconds of no `open()` / `close()` activity before trimming idle down to `standbySize` (standby preserved). `0` = never. |
 
@@ -83,7 +83,7 @@ The timer is demand-driven: started on first `releaseToPool()` / `releaseSinglet
 
 ## Warmup Strategies
 
-**Eager** (`warmup: 'eager'`, default when `standbySize > 0`): Pre-creates `initialSize` hidden windows during `onAllReady()`, after all domain services have subscribed to `onWindowCreated`. First `open()` is zero-wait.
+**Eager** (`warmup: 'eager'`, default when `standbySize > 0`): Pre-creates `initialSize` hidden windows at startup, after all domain services have subscribed to `onWindowCreated`. When no window with `gatesEagerWarmup: true` is still awaiting `ready-to-show`, warmup runs synchronously inside `onAllReady()`; when a gating window (such as `Main`) has not yet emitted `ready-to-show`, warmup defers until `ready-to-show` settles (bounded by a `3000ms` unref'd fallback timer, skipped on quit/`onStop`) so background renderers do not compete with cold-start first paint. An `open()` after warmup settles is zero-wait; an `open()` before deferred warmup settles falls back to cold creation cleanly.
 
 **Lazy** (`warmup: 'lazy'`, default when neither `standbySize` nor `initialSize` is set): No pre-creation. First `open()` synchronously creates. With `standbySize > 0`, the first open also schedules a standby replenish, so subsequent opens are zero-wait. With `standbySize = 0`, the first `close()` backfills to `initialSize`.
 
@@ -126,7 +126,7 @@ For singleton, `eager` pre-creates exactly one hidden instance; `lazy` defers un
 
 `resumePool(type)` clears the flag, resets `lastActivityAt` (to prevent immediate GC), and triggers eager warmup if configured.
 
-Persistence is the caller's responsibility. On restart, the owning service should call `suspendPool()` in its `onInit()` if the pool should remain suspended — this is guaranteed to run before `onAllReady()` (where eager warmup fires).
+Persistence is the caller's responsibility. On restart, the owning service should call `suspendPool()` in its `onInit()` if the pool should remain suspended — this is guaranteed to run before `onAllReady()` (where eager warmup is scheduled).
 
 ## `window.reused` event
 

@@ -19,6 +19,7 @@ import {
 
 import type { FileObservationService } from '../observation/FileObservationService'
 import type { ObservationEvent, ObservationLease } from '../observation/WatchScope'
+import type { CreateDirectoryWatcherOptions } from '../watcher'
 import { type GitignorePredicate, loadGitignorePredicate } from './gitignore'
 import { listDirectory as searchListDirectory } from './search'
 
@@ -105,10 +106,11 @@ export interface DirectoryTreeBuilder extends Disposable {
   snapshot(): SerializedTreeNode
   /**
    * Apply a rename explicitly (caller already performed the FS rename).
-   * Mutates the existing node in place via the `TreeNode.path` setter so
-   * identity-based consumer caches (React keys, lookup maps) survive the
-   * rename, then emits a `renamed` mutation. The chokidar `unlink` + `add`
-   * events that arrive shortly after are suppressed by a short dedup window.
+   * A successful visible rename moves the same node to `newPath` and
+   * emits exactly one `renamed`. The follow-up chokidar `unlink(oldPath)`
+   * and `add(newPath)` leave membership unchanged, though `withStats` can
+   * refresh the destination's stats. Later observations on either path
+   * are processed normally, including an add when `oldPath` is recreated.
    *
    * Returns `false` when the node at `oldPath` is missing — typically a race
    * where chokidar's `unlink` fired before the explicit rename arrived. In
@@ -153,13 +155,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private initialEvents: ObservationEvent[] | null = []
   private rootMissingAtInit = false
   private readonly pendingAdds = new Map<string, symbol>()
-  // Paths recently affected by an explicit `rename()` — used to suppress the
-  // chokidar `unlink(oldPath)` + `add(newPath)` events that follow shortly
-  // after, so the renderer doesn't apply `removed` + `added` on top of the
-  // identity-preserving `renamed` it already received. Map value is the
-  // expiry timestamp (ms epoch); entries are purged lazily on lookup.
-  private readonly recentlyRenamed = new Map<string, number>()
-  private static readonly RENAME_DEDUP_MS = 1000
 
   constructor(
     rootPath: string,
@@ -232,6 +227,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         recursive: true,
         maxDepth: this.options.maxDepth,
         includeHidden: this.options.includeHidden,
+        respectGitignore: this.options.respectGitignore,
         includeFiles: true,
         includeDirectories: true,
         maxEntries: Number.MAX_SAFE_INTEGER
@@ -284,27 +280,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   }
 
   private attachWatcher(): Promise<void> {
-    // Let attach failures propagate too. A silently-failed watcher install
-    // produces a zombie builder: the initial snapshot looks fine but no
-    // mutation will ever fire — worse than failing init() outright because
-    // the renderer has no signal to retry.
-    //
-    // Pass the gitignore predicate to chokidar. Without it, chokidar
-    // installs an FSEvents (macOS) or inotify (linux) handle per
-    // directory and hits `ulimit -n` (EMFILE) the moment the workspace
-    // is a real code repo with a `node_modules` blob. The predicate
-    // fires before chokidar recurses into the dir, so the cost stays
-    // at "one Ignore.ignores() call per entry".
-    const watcherIgnore = (p: AbsoluteFilePath) => {
-      const normalized = normalizePath(p)
-      if (this.rootMissingAtInit) {
-        const isTargetPath = normalized === this.rootPath || normalized.startsWith(`${this.rootPath}/`)
-        const isTargetAncestor = normalized === this.watcherRootPath || this.rootPath.startsWith(`${normalized}/`)
-        if (!isTargetPath && !isTargetAncestor) return true
-        if (isTargetAncestor && !isTargetPath) return false
-      }
-      return this.shouldIgnorePath(normalized)
-    }
     const rootDepthOffset = path.posix.relative(this.watcherRootPath, this.rootPath).split('/').filter(Boolean).length
     const watcherMaxDepth =
       this.options.maxDepth === Number.MAX_SAFE_INTEGER
@@ -319,8 +294,14 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       // the new directory. Emit that first scan so the builder cannot miss
       // files created in the same burst as the root.
       emitInitial: this.rootMissingAtInit,
-      ignore: watcherIgnore
-    }
+      filter: {
+        kind: 'tree',
+        root: this.rootPath,
+        includeHidden: this.options.includeHidden,
+        gitignoreRules: this.ignorePredicate?.rules,
+        missingRoot: this.rootMissingAtInit
+      }
+    } satisfies CreateDirectoryWatcherOptions
     const key = JSON.stringify([
       'tree',
       this.watcherRootPath,
@@ -357,12 +338,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     // recursion, but in case of races (a `node_modules` event arrives
     // before chokidar processes the ignore for it), drop it here too.
     if (this.shouldIgnorePath(evPath)) return
-
-    // Suppress the chokidar `unlink(oldPath)` + `add(newPath)` pair that
-    // follows an explicit `rename()`. Without this the renderer would see
-    // `renamed` → `removed` → `added` and lose the identity preservation
-    // the explicit call existed to provide.
-    if (this.isRenameSuppressed(evPath)) return
 
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
@@ -424,7 +399,11 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     const existing = this.map.get(absPath)
     if (existing) {
       if (stats && this.options.withStats) {
+        const statsChanged = existing.stats?.mtime !== stats.mtime || existing.stats?.birthtime !== stats.birthtime
         existing.stats = stats
+        if (emit && statsChanged) {
+          this.emitter.fire({ type: 'updated', path: absPath, stats })
+        }
       }
       return existing
     }
@@ -523,7 +502,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.invalidatePendingAdds(oldNorm)
     this.pendingAdds.delete(newNorm)
     if (this.shouldIgnorePath(newNorm)) {
-      this.markRenamed(oldNorm, newNorm)
       this.removeNode(oldNorm, /* emit */ true)
       return true
     }
@@ -550,32 +528,12 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       })
     }
 
-    this.markRenamed(oldNorm, newNorm)
     this.emitter.fire({
       type: 'renamed',
       oldPath: oldNorm,
       newPath: newNorm,
       basename: node.basename
     })
-    return true
-  }
-
-  /** Mark `(oldPath, newPath)` so the immediately-following chokidar
-   *  `unlink(oldPath)` / `add(newPath)` events get dropped. */
-  private markRenamed(oldPath: string, newPath: string): void {
-    const expireAt = Date.now() + DirectoryTreeBuilderImpl.RENAME_DEDUP_MS
-    this.recentlyRenamed.set(oldPath, expireAt)
-    this.recentlyRenamed.set(newPath, expireAt)
-  }
-
-  /** True if `path` is inside the rename dedup window. Purges stale entries. */
-  private isRenameSuppressed(path: string): boolean {
-    const expireAt = this.recentlyRenamed.get(path)
-    if (expireAt === undefined) return false
-    if (Date.now() >= expireAt) {
-      this.recentlyRenamed.delete(path)
-      return false
-    }
     return true
   }
 

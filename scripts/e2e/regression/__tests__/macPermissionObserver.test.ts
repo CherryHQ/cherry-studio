@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 
 const script = fileURLToPath(new URL('../macPermissionObserver.jxa', import.meta.url))
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
 it.skipIf(process.platform !== 'darwin')('compiles the CI permission observer without opening applications', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cherry-permission-syntax-'))
   try {
@@ -18,6 +19,7 @@ it.skipIf(process.platform !== 'darwin')('compiles the CI permission observer wi
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
 it.skipIf(process.platform !== 'darwin').each([
   ['false', 'github-hosted'],
   ['true', 'self-hosted']
@@ -31,6 +33,7 @@ it.skipIf(process.platform !== 'darwin').each([
   expect(result.stderr).toContain('Disposable hosted runner required')
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
 it.skipIf(process.platform !== 'darwin')('rejects a run outside the disposable runner directory', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cherry-permission-boundary-'))
   try {

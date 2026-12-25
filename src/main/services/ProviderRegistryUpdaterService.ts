@@ -4,6 +4,8 @@ import {
   type CatalogManifest,
   CatalogManifestSchema,
   isCatalogManifestCompatible,
+  LocalRuntimeListSchema,
+  LocalModelListSchema,
   ModelListSchema,
   ProviderModelListSchema,
   REGISTRY_SCHEMA_VERSION,
@@ -11,10 +13,10 @@ import {
   type RemoteRegistryFileName
 } from '@cherrystudio/provider-registry/node'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { notifyDataApiDataChange } from '@main/data/dataApiDataChange'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
-import { readActiveOverrideManifest } from '@main/data/services/utils/registryDataPaths'
+import { probeOverrideSnapshot, readActiveOverrideManifest } from '@main/data/services/utils/registryDataPaths'
 import { writeProviderRegistrySnapshot } from '@main/services/providerRegistrySnapshot'
 import { regionService } from '@main/services/RegionService'
 import { generateUserAgent } from '@main/utils/systemInfo'
@@ -46,6 +48,8 @@ const MANIFEST_FILE = 'manifest.json'
 // read, so an accepted download is guaranteed loadable. Typed structurally
 // (only `version` is read here) to sidestep the schemas' distinct outputs.
 const SCHEMA_BY_FILE: Record<RemoteRegistryFileName, { parse: (data: unknown) => { version: string } }> = {
+  'local-models.json': LocalModelListSchema,
+  'local-runtimes.json': LocalRuntimeListSchema,
   'models.json': ModelListSchema,
   'provider-models.json': ProviderModelListSchema
 }
@@ -62,6 +66,10 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 // Short delay before the first check, letting boot I/O settle. registerInterval
 // only fires after one full interval, so the initial pull is scheduled separately.
 const INITIAL_CHECK_DELAY_MS = 30_000
+
+function hasOverrideFallback(): boolean {
+  return providerRegistryService.getRegistryFallbacks().some(({ namespace }) => namespace === 'override')
+}
 
 interface StagedFile {
   file: RemoteRegistryFileName
@@ -80,6 +88,9 @@ interface StagedFile {
 @Injectable('ProviderRegistryUpdaterService')
 @ServicePhase(Phase.WhenReady)
 export class ProviderRegistryUpdaterService extends BaseService {
+  private readonly updated = new Emitter<void>()
+  readonly onDidUpdate = this.updated.event
+
   protected onReady(): void {
     // Dev/test never auto-download — an override under userData would silently
     // shadow the source catalog a developer just regenerated. `check()` is still
@@ -100,12 +111,18 @@ export class ProviderRegistryUpdaterService extends BaseService {
       if (!result) return
       const { staged, manifest, manifestBody } = result
       const currentManifest = readActiveOverrideManifest()
-      if (!this.hasChanges(staged) && (!currentManifest || currentManifest.revision === manifest.revision)) {
+      if (
+        !this.hasChanges(staged) &&
+        !hasOverrideFallback() &&
+        !probeOverrideSnapshot() &&
+        (!currentManifest || currentManifest.revision === manifest.revision)
+      ) {
         logger.debug('registry update: catalog already current')
         return
       }
       const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
       await writeProviderRegistrySnapshot(files, manifestBody)
+      this.updated.fire()
       notifyDataApiDataChange(REGISTRY_DATA_CHANGE_EFFECTS)
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
@@ -148,7 +165,13 @@ export class ProviderRegistryUpdaterService extends BaseService {
       return null
     }
     const activeManifest = readActiveOverrideManifest()
-    if (activeManifest && manifest.revision <= activeManifest.revision) {
+    if (
+      activeManifest &&
+      (manifest.revision < activeManifest.revision ||
+        (manifest.revision === activeManifest.revision &&
+          providerRegistryService.getCatalogVersion('models.json') !== null &&
+          !hasOverrideFallback()))
+    ) {
       logger.debug(
         `registry update: remote revision ${manifest.revision} is not newer than active revision ${activeManifest.revision}, skipping`
       )
@@ -157,6 +180,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
 
     const staged: StagedFile[] = []
     for (const file of REMOTE_REGISTRY_FILES) {
+      if ((file === 'local-models.json' || file === 'local-runtimes.json') && !(file in manifest.files)) continue
       const body = await fetchText(file)
       if (body === null) return null
       let version: string

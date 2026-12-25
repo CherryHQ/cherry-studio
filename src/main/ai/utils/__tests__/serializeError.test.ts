@@ -1,9 +1,107 @@
 import { APICallError, JSONParseError, NoSuchToolError, RetryError, TypeValidationError } from 'ai'
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
+
+import { normalizeProviderError } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
+import { createLocalError } from '@shared/utils/localError'
 
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it('classifies a nested moderation code even when the vendor uses custom wording', () => {
+    const message = 'Request declined due to policy.'
+    const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message } })}\r\n\r\ndata: [DONE]`
+    const data = { message: 'Bad Request', error: { message: frame, code: 'bad_request' } }
+    const api = new APICallError({
+      message: data.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify(data)
+    })
+
+    for (const error of [serializeError(api), serializeError({ ...data, status: 400 })]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'content', message })
+      expect(error).not.toHaveProperty('providerErrorCodeCategory')
+    }
+  })
+
+  it('retains structured recovery categories without exposing provider fields', () => {
+    const payload = { message: 'Bad Request', code: 'invalid_api_key', prompt: 'private prompt' }
+    const api = new APICallError({
+      message: payload.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      data: payload
+    })
+    const retry = new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [api] })
+    for (const error of [
+      serializeError(api),
+      serializeError(retry).lastError,
+      serializeError({ ...payload, status: 400 })
+    ]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'auth', providerErrorCodeCategory: 'auth' })
+      expect(JSON.stringify(error)).not.toMatch(/invalid_api_key|private prompt/)
+    }
+  })
+
+  it.each([
+    [{ code: 400 }, 400, 'bad_request'],
+    [{ code: 429 }, 429, 'rate_limit'],
+    [{ status: 429 }, 429, 'rate_limit']
+  ] as const)('preserves inline image error priority for plain objects with %j', (status, statusCode, category) => {
+    const message = 'Too many requests (image/jpeg inlineData is not valid base64)'
+    const error = serializeError({ ...status, type: 'rate_limit_error', message })
+
+    expect(error).toStrictEqual({
+      name: null,
+      message,
+      stack: null,
+      statusCode,
+      providerErrorCategory: category,
+      providerErrorCodeCategory: 'rate_limit'
+    })
+  })
+
+  it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
+    const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
+    const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause
+    const result = JSON.parse(JSON.stringify(serializeError(error)))
+
+    expect(result).toMatchObject({
+      name: 'SqliteError',
+      message: '[SQLITE_ERROR] no such column: "created_at"',
+      errorSource: 'local',
+      stack: null
+    })
+    expect(JSON.stringify(result)).not.toContain('private SQL')
+  })
+
+  it('retains only the allowlisted local source distinction', () => {
+    const local = serializeError(createLocalError('[SQLITE_BUSY] database is locked'))
+    expect(JSON.parse(JSON.stringify(local))).toMatchObject({
+      errorSource: 'local',
+      message: '[SQLITE_BUSY] database is locked'
+    })
+    expect(
+      serializeError(Object.assign(new Error('ordinary failure'), { errorSource: 'arbitrary' }))
+    ).not.toHaveProperty('errorSource')
+  })
+
+  it('redacts local credentials before bounding diagnostic length', () => {
+    const error = createLocalError(
+      `[SQLITE_BUSY] database is locked; sk-${'a'.repeat(25)}; https://user:pass@example.com\napiKey=short-secret\n${'x'.repeat(600)}`
+    )
+    const serialized = serializeError(error)
+    expect(serialized.message).toContain('[SQLITE_BUSY] database is locked; <redacted>; https://<redacted>@example.com')
+    expect(serialized.message).toContain('apiKey="<redacted>"')
+    expect(serialized.message).toHaveLength(501)
+    expect(serialized.message?.endsWith('…')).toBe(true)
+    expect(JSON.stringify(serialized)).not.toMatch(/short-secret|user:pass|sk-aaaa/)
+    expect(serializeError(createLocalError('x'.repeat(16_385))).message).toBe('')
+  })
+
   it('preserves reporting ownership for API errors and structured stream events without leaking payloads', () => {
     for (const error of [
       new APICallError({
@@ -23,6 +121,102 @@ describe('serializeError', () => {
     }
   })
   describe('unknown thrown values', () => {
+    it('preserves the HTTP status from a string provider code without a type', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      expect(serializeError({ message, code: '400' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
+    it.each([
+      ['content_policy_violation', 'content'],
+      ['invalid_request_error', 'bad_request']
+    ] as const)('classifies provider type %s without exposing it or the raw code', (type, category) => {
+      const message = 'Request rejected by provider.'
+      const result = serializeError({ message, code: 400, type })
+
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: category
+      })
+      expect(result).not.toHaveProperty('code')
+      expect(result).not.toHaveProperty('type')
+    })
+
+    it.each([{ status: 429 }, { statusCode: 'bad', status: 429 }])(
+      'prefers valid explicit HTTP status fields %j over the code and message',
+      (fields) => {
+        const message = 'Error code: 400 - throttled'
+        expect(serializeError({ ...fields, code: 400, message })).toStrictEqual({
+          name: null,
+          message,
+          stack: null,
+          statusCode: 429,
+          providerErrorCategory: 'rate_limit'
+        })
+      }
+    )
+
+    it('preserves HTTP 200 over provider error code and text', () => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ status: 200, code: 400, message })).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 200
+      })
+    })
+
+    it.each([200, '200'])('ignores a vendor success code %j in an error record', (code) => {
+      const message = 'Error code: 400 - bad'
+      expect(serializeError({ code, message })).toStrictEqual({ name: null, message, stack: null })
+    })
+
+    it('keeps unrelated non-HTTP provider records statusless', () => {
+      const message = 'Upstream idle timeout exceeded'
+      expect(serializeError({ message, type: 'server_error', code: 'mock_error' })).toStrictEqual({
+        name: null,
+        message,
+        stack: null
+      })
+    })
+
+    it('omits metadata from opaque and local records even if they contain a provider code', () => {
+      expect(serializeError({ code: 400, apiKey: 'object-secret', prompt: 'private prompt' })).toStrictEqual({
+        name: null,
+        message: null,
+        stack: null
+      })
+      expect(
+        serializeError({ errorSource: 'local', code: 400, message: 'local detail', apiKey: 'object-secret' })
+      ).toStrictEqual({ name: null, message: 'local detail', stack: null })
+    })
+
+    it('preserves only the safe fields of a structured provider rejection', () => {
+      const message = 'At most 3 image(s) may be provided in one prompt.'
+      const result = serializeError({
+        message,
+        code: 400,
+        type: 'invalid_request_error',
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      })
+      expect(result).toStrictEqual({
+        name: null,
+        message,
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    })
+
     it('serializes only the safe message from a structured provider event', () => {
       const result = serializeError({
         type: 'error',
@@ -48,6 +242,41 @@ describe('serializeError', () => {
 
       expect(result).toEqual({ name: null, message: null, stack: null })
       expect(JSON.stringify(result)).not.toMatch(/object-secret|nested-secret|\[object Object\]/)
+    })
+
+    it('preserves validated status and category after the provider boundary classifies a code-only overflow', () => {
+      const providerError = {
+        type: 'error',
+        status: 400,
+        error: {
+          code: 'context_length_exceeded',
+          message: 'The request cannot be processed.'
+        },
+        apiKey: 'object-secret',
+        prompt: 'private prompt'
+      }
+      const result = serializeError(normalizeProviderError(providerError))
+
+      expect(result).toMatchObject({
+        message: 'The request cannot be processed.',
+        stack: null,
+        statusCode: 400,
+        providerErrorCategory: 'context_length'
+      })
+      expect(JSON.stringify(result)).not.toMatch(/object-secret|private prompt/)
+    })
+
+    it('preserves content classification for plain-object errors with standalone data_inspection_failed and no provider code', () => {
+      const result = serializeError({
+        status: 400,
+        message: 'Request declined.\ndata_inspection_failed'
+      })
+
+      expect(result).toMatchObject({
+        message: 'Request declined.\ndata_inspection_failed',
+        statusCode: 400,
+        providerErrorCategory: 'content'
+      })
     })
   })
 

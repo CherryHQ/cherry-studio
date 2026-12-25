@@ -17,21 +17,23 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import { getAppEdition } from '@renderer/utils/appEdition'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
   resolveNewlineShortcut,
   resolveSendShortcut
 } from '@renderer/utils/input'
+import { cn } from '@renderer/utils/style'
 
 import { useComposerLayerActive } from './ComposerContext'
 import { ComposerFocusShortcut } from './ComposerFocusShortcut'
 import { COMPOSER_INPUT_MAX_LENGTH } from './composerLimits'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { getComposerEditorMinHeight } from './composerSizing'
+import { ComposerSurfaceFrame, ComposerTools, ComposerTextInput } from './ComposerSurfaceFrame'
 import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from './ComposerSurfaceRuntime'
 import type { ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
 
@@ -46,15 +48,21 @@ export type {
   ComposerSurfaceProps
 } from './ComposerSurfaceRuntime'
 
-let runtimePromise: Promise<{ default: ComponentType<ComposerSurfaceProps> }> | undefined
+let runtimePromise: Promise<ComponentType<ComposerSurfaceProps>> | undefined
+let loadedRuntime: ComponentType<ComposerSurfaceProps> | undefined
 
 function loadRuntime() {
-  runtimePromise ??= import('./ComposerSurfaceRuntime').catch((error) => {
-    // Drop the rejected promise so the next interaction retries instead of replaying the failure.
-    runtimePromise = undefined
-    logger.error('Failed to load composer runtime', error as Error)
-    throw error
-  })
+  runtimePromise ??= import('./ComposerSurfaceRuntime')
+    .then(({ default: Runtime }) => {
+      loadedRuntime = Runtime
+      return Runtime
+    })
+    .catch((error) => {
+      // Drop the rejected promise so the next interaction retries instead of replaying the failure.
+      runtimePromise = undefined
+      logger.error('Failed to load composer runtime', error as Error)
+      throw error
+    })
   return runtimePromise
 }
 
@@ -71,7 +79,7 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
-  const showAiDisclaimer = props.showAiDisclaimer && getAppEdition() === 'cn'
+  const minimalHome = useIsMinimalHome()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
@@ -79,10 +87,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const sendMessageShortcut = props.sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
-  const [Runtime, setRuntime] = useState<ComponentType<ComposerSurfaceProps>>()
-  const [runtimeReady, setRuntimeReady] = useState(false)
+  // The regular fallback is taller than the compact editor and would flash on session switches.
+  const [Runtime, setRuntime] = useState(() => (props.compactWhenSingleLine ? loadedRuntime : undefined))
   const [isComposing, setIsComposing] = useState(false)
-  const ActiveRuntime = runtimeReady && !isComposing ? Runtime : undefined
+  const ActiveRuntime = !isComposing ? Runtime : undefined
   const layerActive = useComposerLayerActive()
   const [runtimeFocus, setRuntimeFocus] = useState<() => boolean>()
   const handleFocusTargetChange: NonNullable<ComposerSurfaceProps['onFocusTargetChange']> = useCallback(
@@ -164,10 +172,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
 
   const requestRuntime = useCallback(() => {
     void loadRuntime()
-      .then((module) => {
-        setRuntime(() => module.default)
-        setRuntimeReady(true)
-      })
+      .then((runtime) => setRuntime(() => runtime))
       .catch(() => {
         // Already logged; the fallback stays usable and a later interaction retries.
       })
@@ -193,8 +198,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     Boolean(props.compactWhenSingleLine) ||
     props.isExpanded
   useEffect(() => {
-    if (needsRuntime) requestRuntime()
-  }, [needsRuntime, requestRuntime])
+    if (needsRuntime && !Runtime) requestRuntime()
+  }, [needsRuntime, requestRuntime, Runtime])
 
   // Swap while the app is idle rather than under the user's first keystroke: a swap that lands
   // between a keydown and its character insertion drops that character, and no hand-off inside
@@ -243,10 +248,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       focus: focusTextarea,
       onTextChange: updateText,
       appendText: () => false,
-      replaceDraft: (draft) => {
+      replaceDraft: (draft, options) => {
         selectionRef.current = { start: draft.text.length, end: draft.text.length }
-        props.onTextChange(draft.text)
-        updateTokens(draft.tokens)
+        if (options?.emitUpdate !== false) {
+          props.onTextChange(draft.text)
+          updateTokens(draft.tokens)
+        }
+        return true
       },
       toggleExpanded: (expanded) => props.onExpandedChange(expanded ?? !props.isExpanded),
       removeToken: (tokenId) => updateTokens((props.draftTokens ?? []).filter((token) => token.id !== tokenId)),
@@ -276,7 +284,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <ActiveRuntime
         key={props.markdownLivePreview ? 'markdown' : 'plain'}
         {...props}
-        showAiDisclaimer={showAiDisclaimer}
         initialTextSelection={selectionRef.current}
         deferredIntent={intentRef.current}
         onInputAdapterChange={handleInputAdapterChange}
@@ -329,6 +336,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     }
   }
   const leftControls = props.renderLeftControls?.(undefined, pendingPanelControl)
+  const aboveControls = props.renderAboveControls?.(undefined, pendingPanelControl)
   const belowControls = props.renderBelowControls?.(undefined, pendingPanelControl)
   const sendAccessoryElement = typeof props.sendAccessory === 'function' ? props.sendAccessory() : props.sendAccessory
   const editorMinHeight = getComposerEditorMinHeight(props.fontSize)
@@ -337,7 +345,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <button
         data-ui="chat.composer.action.pause"
         type="button"
-        className="text-error flex size-7.5 items-center justify-center rounded-full hover:bg-accent"
+        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
         aria-label={t('chat.input.pause')}
         onClick={() => void props.onPause()}>
         <CirclePause size={20} />
@@ -350,168 +358,168 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         shortcutLabel={getComposerShortcutLabel(sendMessageShortcut)}
       />
     )
+  const primaryAction = props.renderPrimaryAction ? props.renderPrimaryAction(sendAction) : sendAction
   const inputbarElement = (
-    <div
-      id="inputbar"
-      data-ui="chat.composer"
-      data-composer-inputbar=""
+    <ComposerSurfaceFrame
+      embedded={props.embedded}
       data-voice-target-id={voiceTargetId}
       data-composer-presentation="regular"
       onPointerDownCapture={markVoiceTargetCurrent}
       onFocusCapture={markVoiceTargetCurrent}
-      className={
-        props.embedded
-          ? 'inputbar-container relative'
-          : `inputbar-container bg-composer-surface relative rounded-[20px] border-[0.5px] border-border pt-2 shadow-sm ${
-              belowControls ? 'mb-0.5' : 'mb-3'
-            }`
-      }>
+      className={cn(
+        !props.embedded && ['pt-2', belowControls ? 'mb-0.5' : 'mb-3'],
+        !props.embedded && minimalHome && 'focus-within:border-border-strong'
+      )}>
       {props.topContent}
-      <div className={props.leadingContent ? 'flex items-start' : 'contents'}>
-        {props.leadingContent ? <div className="shrink-0 pt-1.5 pl-3.5">{props.leadingContent}</div> : null}
-        <div className="group/composer-editor relative flex min-w-0 flex-1">
-          <ScrollArea
-            type="auto"
-            className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
-            style={{ height: editorMinHeight }}>
-            <textarea
-              dir="auto"
-              ref={textareaRef}
-              data-voice-target-id={voiceTargetId}
-              aria-label={props.placeholder}
-              value={props.text}
-              placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
-              rows={1}
-              readOnly={props.editable === false}
-              spellCheck={props.enableSpellCheck}
-              data-ui="part:composer-input"
-              className="box-border block field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-foreground outline-none"
-              style={{
-                minHeight: editorMinHeight,
-                padding: '6px 15px 0',
-                fontSize: props.fontSize,
-                textAlign: 'start',
-                lineHeight: 1.4
-              }}
-              onChange={(event) => {
-                updateSelection()
-                props.onTextChange(event.currentTarget.value)
-                requestRuntime()
-              }}
-              onFocus={() => {
-                intentRef.current.hadFocus = true
-                markVoiceTargetCurrent()
-                props.onFocus?.()
-                // Start the rich runtime on focus, not on the first key: with a warm chunk the swap
-                // would otherwise commit before the keystroke's input event, dropping the character.
-                requestRuntime()
-              }}
-              onSelect={updateSelection}
-              onPaste={(event) => {
-                // Native insertion would keep only the plain text and drop files, HTML and token
-                // fragments, so hand the whole payload to the runtime instead.
-                event.preventDefault()
-                captureTransfer('paste', event.clipboardData)
-              }}
-              onCompositionStart={() => {
-                props.onDismissPromptSuggestion?.()
-                setIsComposing(true)
-              }}
-              onCompositionEnd={(event) => {
-                // Some IMEs only write the committed characters on compositionend, and the textarea is
-                // about to unmount, so read the final value here rather than waiting for `change`.
-                const input = event.currentTarget
-                selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-                if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
-                setIsComposing(false)
-              }}
-              onKeyDown={(event) => {
-                if (props.editable === false) return
-                requestRuntime()
-                if (props.promptSuggestion && !props.text && !event.nativeEvent.isComposing && !isComposing) {
-                  if (event.key === 'Escape') {
-                    props.onDismissPromptSuggestion?.()
-                    event.preventDefault()
-                    event.stopPropagation()
-                    return
-                  }
-                  if (
-                    (event.key === 'Tab' ||
-                      event.key ===
-                        (getComputedStyle(event.currentTarget).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')) &&
-                    !event.shiftKey &&
-                    !event.ctrlKey &&
-                    !event.metaKey &&
-                    !event.altKey
-                  ) {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    if (!event.repeat) props.onTextChange(props.promptSuggestion)
-                    props.onDismissPromptSuggestion?.()
-                    return
-                  }
-                }
-                if (navigateInputHistory(event)) {
-                  event.preventDefault()
-                  return
-                }
-                if (
-                  event.key === 'Tab' &&
-                  event.shiftKey &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.altKey &&
-                  !event.nativeEvent.isComposing &&
-                  props.onShiftTab
-                ) {
-                  if (!event.repeat) props.onShiftTab()
+      <div className="relative flex min-w-0 flex-1">
+        <ScrollArea
+          type="auto"
+          className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
+          style={{ height: editorMinHeight }}>
+          <ComposerTextInput
+            fontSize={props.fontSize}
+            className={cn('overflow-hidden', minimalHome && 'placeholder:text-muted-foreground')}
+            ref={textareaRef}
+            data-voice-target-id={voiceTargetId}
+            aria-label={props.placeholder}
+            value={props.text}
+            placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
+            readOnly={props.editable === false}
+            spellCheck={props.enableSpellCheck}
+            onChange={(event) => {
+              updateSelection()
+              props.onTextChange(event.currentTarget.value)
+              requestRuntime()
+            }}
+            onFocus={() => {
+              intentRef.current.hadFocus = true
+              markVoiceTargetCurrent()
+              props.onFocus?.()
+              // Start the rich runtime on focus, not on the first key: with a warm chunk the swap
+              // would otherwise commit before the keystroke's input event, dropping the character.
+              requestRuntime()
+            }}
+            onSelect={updateSelection}
+            onPaste={(event) => {
+              // Native insertion would keep only the plain text and drop files, HTML and token
+              // fragments, so hand the whole payload to the runtime instead.
+              event.preventDefault()
+              captureTransfer('paste', event.clipboardData)
+            }}
+            onCompositionStart={() => {
+              setIsComposing(true)
+            }}
+            onCompositionEnd={(event) => {
+              // Some IMEs only write the committed characters on compositionend, and the textarea is
+              // about to unmount, so read the final value here rather than waiting for `change`.
+              const input = event.currentTarget
+              selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
+              if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
+              setIsComposing(false)
+            }}
+            onKeyDown={(event) => {
+              if (props.editable === false) return
+              requestRuntime()
+              if (props.promptSuggestion && !props.text && !event.nativeEvent.isComposing && !isComposing) {
+                if (event.key === 'Escape') {
+                  props.onDismissPromptSuggestion?.()
                   event.preventDefault()
                   event.stopPropagation()
                   return
                 }
-                // Same priority order as the runtime surface, so the two never drift: steer wins over
-                // send, and every other Enter combination is swallowed rather than inserting a break.
-                const isEnterPressed =
-                  (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.nativeEvent.isComposing
-                if (!isEnterPressed) return
-
-                event.preventDefault()
-
-                const isSteerPressed = !!props.steerShortcut && matchesComposerShortcut(event, props.steerShortcut)
-                if (isSteerPressed || matchesComposerShortcut(event, sendMessageShortcut)) {
-                  // Holding the key must not send twice; holding the newline key still repeats.
-                  if (event.repeat) return
-                  if (props.sendDisabled) {
-                    showBlockedSendReason()
-                  } else if (isSteerPressed) {
-                    void props.onSendDraft(getFallbackDraft(), { steer: true })
-                  } else {
-                    void props.onSendDraft(getFallbackDraft())
-                  }
+                if (
+                  (event.key === 'Tab' ||
+                    event.key ===
+                      (getComputedStyle(event.currentTarget).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')) &&
+                  !event.shiftKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.altKey
+                ) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (!event.repeat) props.onTextChange(props.promptSuggestion)
                   return
                 }
+              }
+              if (navigateInputHistory(event)) {
+                event.preventDefault()
+                return
+              }
+              if (
+                event.key === 'Tab' &&
+                event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.nativeEvent.isComposing &&
+                props.onShiftTab
+              ) {
+                if (!event.repeat) props.onShiftTab()
+                event.preventDefault()
+                event.stopPropagation()
+                return
+              }
+              // Same priority order as the runtime surface, so the two never drift: steer wins over
+              // send, and every other Enter combination is swallowed rather than inserting a break.
+              const isEnterPressed =
+                (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.nativeEvent.isComposing
+              if (!isEnterPressed) return
 
-                if (matchesComposerShortcut(event, newlineShortcut)) insertFallbackNewline(event.currentTarget)
-              }}
-            />
-          </ScrollArea>
-          {!props.text && !isComposing && props.editable !== false && (
-            <ComposerPromptSuggestion text={props.promptSuggestion ?? ''} fontSize={props.fontSize} />
-          )}
-          <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
-        </div>
+              event.preventDefault()
+
+              const isSteerPressed = !!props.steerShortcut && matchesComposerShortcut(event, props.steerShortcut)
+              if (isSteerPressed || matchesComposerShortcut(event, sendMessageShortcut)) {
+                // Holding the key must not send twice; holding the newline key still repeats.
+                if (event.repeat) return
+                if (props.sendDisabled) {
+                  showBlockedSendReason()
+                } else if (isSteerPressed) {
+                  void props.onSendDraft(getFallbackDraft(), { steer: true })
+                } else {
+                  void props.onSendDraft(getFallbackDraft())
+                }
+                return
+              }
+
+              if (matchesComposerShortcut(event, newlineShortcut)) insertFallbackNewline(event.currentTarget)
+            }}
+          />
+        </ScrollArea>
+        {props.promptSuggestion && !props.text && !isComposing && props.editable !== false && (
+          <ComposerPromptSuggestion
+            text={props.promptSuggestion}
+            fontSize={props.fontSize}
+            onAccept={() => {
+              if (!props.promptSuggestion) return
+              props.onTextChange(props.promptSuggestion)
+              textareaRef.current?.focus()
+            }}
+          />
+        )}
+        <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
       </div>
+
       <div
         data-ui="part:composer-actions"
+        data-composer-actions=""
         data-composer-toolbar=""
         className="relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25">
-        <div className="flex min-w-0 flex-1 items-center overflow-hidden">{leftControls}</div>
-        <div className="flex flex-row items-center gap-1.5">
-          {sendAccessoryElement}
-          {sendAction}
-        </div>
+        <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+          <div data-composer-fit-group="" className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+            {leftControls}
+          </div>
+          <div className="flex min-w-0 shrink flex-row items-center gap-0.5">
+            <div
+              data-composer-fit-group=""
+              className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
+              {sendAccessoryElement}
+            </div>
+            <div className="flex shrink-0 items-center">{primaryAction}</div>
+          </div>
+        </ComposerTools>
       </div>
-    </div>
+    </ComposerSurfaceFrame>
   )
 
   const handleDragOver = props.enableDragDrop
@@ -543,23 +551,25 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }}>
       <div className="pointer-events-auto w-full">
         <div className="inputbar relative z-2 flex flex-col pt-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? props.queueContent : null}
+          {aboveControls ? (
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+              {aboveControls}
+            </div>
+          ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
-              <div className="min-w-0 overflow-hidden px-2 pt-0.5">{belowControls}</div>
+              {aboveControls ? null : props.queueContent}
+              <div className="relative z-1">{inputbarElement}</div>
+              <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {props.queueContent}
-              <div className="relative">{inputbarElement}</div>
+              {aboveControls ? null : props.queueContent}
+              <div className="relative z-1">{inputbarElement}</div>
             </>
           )}
-          {showAiDisclaimer ? (
-            <div className="text-muted-foreground -mt-3 pt-1.5 pb-2.5 text-center text-[11px]">
-              {t('chat.input.ai_disclaimer')}
-            </div>
-          ) : null}
         </div>
       </div>
     </NarrowLayout>

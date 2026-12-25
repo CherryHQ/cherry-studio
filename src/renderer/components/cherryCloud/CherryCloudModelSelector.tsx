@@ -1,9 +1,11 @@
 import { first } from 'es-toolkit/compat'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Pin } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Avatar, AvatarFallback } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import {
   ModelSelector,
   ModelSelectorDetailCardContent,
@@ -16,14 +18,18 @@ import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { getModelLogoRef } from '@renderer/utils/model'
-import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import type { Model } from '@shared/data/types/model'
-import type { SubscriptionEntrySource } from '@shared/ipc/schemas/cherryCloud'
+import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
+  CHERRY_CLOUD_PROVIDER_ID,
+  CHERRYAI_PROVIDER_ID,
+  isManagedCherryAiProviderId
+} from '@shared/data/presets/cherryai'
+import { type Model, parseUniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import { getAmdActionLabelKey, openAmdRegistration } from './amdFreeModels'
-import { signInForModel } from './signInForModel'
+import { signInForModel, signInFromPicker } from './signInForModel'
 import {
   CHERRY_CLOUD_SELECTOR_PROVIDER_IDS,
   type CherryCloudOfferKind,
@@ -37,13 +43,8 @@ type WithoutComposition<T> = T extends unknown ? Omit<T, 'composition'> : never
 export type CherryCloudModelSelectorProps = WithoutComposition<ModelSelectorProps> & {
   offerFilter?: CherryCloudOfferFilter
   showSubscriptionOffers?: boolean
-}
-
-function EntryView({ open, source }: { open: boolean; source: SubscriptionEntrySource }) {
-  useEffect(() => {
-    if (open) trackSubscriptionEntryView(source)
-  }, [open, source])
-  return null
+  /** The picked model serves only utility tasks, which may use the built-in CherryAI model signed out. */
+  forUtilityTask?: boolean
 }
 
 function OfferIcon({ id, name }: { id: string; name: string }) {
@@ -59,7 +60,12 @@ function OfferIcon({ id, name }: { id: string; name: string }) {
 
 /** Composes Cloud entitlement and subscription presentation around the domain-blind selector. */
 export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
-  const { offerFilter = isCherryCloudChatOffer, showSubscriptionOffers = true, ...selectorProps } = props
+  const {
+    offerFilter = isCherryCloudChatOffer,
+    showSubscriptionOffers = true,
+    forUtilityTask = false,
+    ...selectorProps
+  } = props
   const { filter, includeAgentOnlyModels } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const open = props.open ?? internalOpen
@@ -69,20 +75,21 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     if (open) setActivated(true)
   }, [open])
   const { t } = useTranslation()
-  const { modelFilter, getModelPresentation, availability, prioritizedProviderIds } = useCherryCloudModelSelectorPolicy(
-    {
-      enabled,
-      includeAgentOnlyModels: includeAgentOnlyModels,
-      filter: filter,
-      prioritizedProviderIds: props.prioritizedProviderIds
-    }
-  )
-  const { offers, paidPlan, canOfferSubscription, signedOut } = useCherryCloudModelSelectorOffers(
+  const {
+    modelFilter,
+    getModelPresentation,
+    availability,
+    prioritizedProviderIds,
+    isCherryAIPinned,
+    setCherryAIPinned
+  } = useCherryCloudModelSelectorPolicy({
     enabled,
-    includeAgentOnlyModels ?? false,
-    offerFilter,
-    showSubscriptionOffers
-  )
+    includeAgentOnlyModels: includeAgentOnlyModels,
+    filter: filter,
+    prioritizedProviderIds: props.prioritizedProviderIds
+  })
+  const { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut } =
+    useCherryCloudModelSelectorOffers(enabled, includeAgentOnlyModels ?? false, offerFilter, showSubscriptionOffers)
   const { isAvailabilityReady, isModelHidden } = availability
   const amdStatus = useCherryCloudAmdStatus(enabled && offers.some(({ kind }) => kind === 'amd'))
   const { providers } = useProviders({ enabled: true }, { enabled })
@@ -90,30 +97,36 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   const provider =
     providers.find((item) => item.id === CHERRY_CLOUD_PROVIDER_ID) ??
     providers.find((item) => item.id === CHERRYAI_PROVIDER_ID)
-  const onOpenChange = (next: boolean) => {
-    if (props.open === undefined) setInternalOpen(next)
-    props.onOpenChange?.(next)
-  }
-  const subscribe = () => {
+  const propsOnOpenChange = props.onOpenChange
+  const propsOpen = props.open
+  const onOpenChange = useCallback(
+    (next: boolean) => {
+      if (propsOpen === undefined) setInternalOpen(next)
+      propsOnOpenChange?.(next)
+    },
+    [propsOnOpenChange, propsOpen]
+  )
+  const subscribe = useCallback(() => {
     onOpenChange(false)
-    void startCherryCloudSubscription('selector_header')
-  }
-  // Signed out, the locked rows already lead to sign-in; a header link to subscribe comes after sign-in.
-  const subscribeEntry =
-    canOfferSubscription && !signedOut ? (
-      <>
-        <EntryView open={open} source="selector_header" />
+    void startCherryCloudSubscription()
+  }, [onOpenChange])
+  // An empty list offers Subscribe even signed out (Main signs in first); the header link waits for sign-in,
+  // since signed-out locked rows already lead there.
+  const subscribeEntry = useMemo(
+    () =>
+      canOfferSubscription ? (
         <button
           type="button"
-          className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline"
+          className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
           onClick={(event) => {
             event.stopPropagation()
             subscribe()
           }}>
           {t('settings.subscription.go_to_subscribe')}
         </button>
-      </>
-    ) : null
+      ) : null,
+    [canOfferSubscription, subscribe, t]
+  )
   const selectAfterSignIn = (model: Model) => {
     if (selectorProps.multiple) return
     if (selectorProps.selectionType === 'id') selectorProps.onSelect(model.id)
@@ -121,6 +134,37 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
   }
   const selectAfterSignInRef = useRef(selectAfterSignIn)
   selectAfterSignInRef.current = selectAfterSignIn
+  const presentModel = useCallback(
+    (model: Model, modelProvider: Provider) => {
+      const presentation = getModelPresentation(model, modelProvider)
+      // Main refuses conversations on the built-in CherryAI models while signed out, so they act like the sign-in rows.
+      if (signedOut && !forUtilityTask && isManagedCherryAiProviderId(model.providerId)) {
+        return {
+          ...presentation,
+          badge: <SubscriptionTag size={9} label={t('settings.subscription.sign_in')} className="h-full" />,
+          description: t('chat.input.quota_notice.sign_in_required'),
+          onAction: () => void signInFromPicker().then((signedIn) => signedIn && selectAfterSignInRef.current(model))
+        }
+      }
+      // A subscribed plan model ends its row with the plan's name, where a free model shows Free.
+      // Auto is in no plan's model list, so a paid Auto takes the plan's name whenever plan rows show it.
+      if (
+        activePaid &&
+        model.providerId === CHERRY_CLOUD_PROVIDER_ID &&
+        (model.id === CHERRY_CLOUD_AUTO_MODEL_ID
+          ? activePlanModelIds.size > 0
+          : activePlanModelIds.has(parseUniqueModelId(model.id).modelId)) &&
+        !presentation.tags.includes('free')
+      ) {
+        return {
+          ...presentation,
+          endBadge: <SubscriptionTag size={9} locked={false} label={activePaid.plan.display_name} className="h-full" />
+        }
+      }
+      return presentation
+    },
+    [activePaid, activePlanModelIds, forUtilityTask, getModelPresentation, signedOut, t]
+  )
   const actions = useMemo<ModelSelectorActionItem[]>(() => {
     const lockedRows = {
       sign_in: {
@@ -144,6 +188,8 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
           if (owned) return []
           const row = lockedRows[kind]
           const tags = kind === 'subscription' ? capabilityTags : (['free', ...capabilityTags] as const)
+          // Free ends the row, as on model rows; filters and the detail card keep the order above.
+          const rowTags = kind === 'subscription' ? capabilityTags : ([...capabilityTags, 'free'] as const)
           return [
             {
               key: `offer-${modelId}`,
@@ -156,9 +202,8 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
               leading: <OfferIcon id={modelId} name={offer.display_name} />,
               trailing: (
                 <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
-                  {kind === 'subscription' && <EntryView open={open} source="selector_locked_row" />}
                   <SubscriptionTag size={9} label={row.label} className="h-full" />
-                  {tags.map((tag) => (
+                  {rowTags.map((tag) => (
                     <ModelTag
                       key={tag}
                       tag={tag}
@@ -186,7 +231,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
                     (model) => model && selectAfterSignInRef.current(model)
                   )
                 } else if (kind === 'amd') void openAmdRegistration(offer.id)
-                else void startCherryCloudSubscription('selector_locked_row', { modelId })
+                else void startCherryCloudSubscription()
               }
             }
           ]
@@ -196,7 +241,6 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     isModelHidden,
     models,
     offers,
-    open,
     signedOut,
     filter,
     includeAgentOnlyModels,
@@ -204,24 +248,54 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     amdStatus,
     t
   ])
-  const composition = {
-    getModelPresentation,
-    actions,
-    providerGroups: [
-      {
-        id: CHERRYAI_PROVIDER_ID,
-        providerIds: CHERRY_CLOUD_SELECTOR_PROVIDER_IDS,
-        trailing: paidPlan ? (
-          <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
-            {paidPlan.plan.display_name}
-          </span>
-        ) : (
-          subscribeEntry
-        )
-      }
-    ],
-    emptyContent: subscribeEntry
-  }
+  const pinLabel = t(isCherryAIPinned ? 'selector.common.unpin' : 'selector.common.pin')
+  const composition = useMemo(
+    () => ({
+      getModelPresentation: presentModel,
+      actions,
+      providerGroups: [
+        {
+          id: CHERRYAI_PROVIDER_ID,
+          providerIds: CHERRY_CLOUD_SELECTOR_PROVIDER_IDS,
+          titleAction: (
+            <Tooltip content={pinLabel} delay={500}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={pinLabel}
+                aria-pressed={isCherryAIPinned}
+                className="size-4 shrink-0 p-0 text-muted-foreground opacity-0 transition hover:opacity-100! focus-visible:opacity-100! group-hover:opacity-60 [&>svg]:translate-y-[1.5px]"
+                onClick={() => setCherryAIPinned((pinned) => !pinned)}>
+                <Pin className={cn('block size-3', isCherryAIPinned && '-rotate-45')} />
+              </Button>
+            </Tooltip>
+          ),
+          // The header names the plan only when no row can: its models are unknown or not yet active.
+          trailing:
+            paidPlan && activePlanModelIds.size === 0 ? (
+              <span className="truncate rounded-full border border-border px-1.5 font-medium text-[10px] text-foreground leading-4">
+                {paidPlan.plan.display_name}
+              </span>
+            ) : paidPlan || signedOut ? null : (
+              subscribeEntry
+            )
+        }
+      ],
+      emptyContent: subscribeEntry
+    }),
+    [
+      actions,
+      activePlanModelIds,
+      isCherryAIPinned,
+      paidPlan,
+      pinLabel,
+      presentModel,
+      setCherryAIPinned,
+      signedOut,
+      subscribeEntry
+    ]
+  )
   return (
     <ModelSelector
       {...selectorProps}

@@ -4,6 +4,7 @@ import type { ChatTransport, streamText, ToolChoice, ToolSet, UIMessage } from '
 import type { RecordAiInvocationInput, SourceSnapshot } from '@data/services/AiUsageRecordService'
 import type { RetainedContext } from '@main/ai/messages/retainedContext'
 import type { AgentRuntimeTraceContext } from '@main/ai/observability'
+import type { ProviderExchangeAttempt } from '@main/ai/observability'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -18,7 +19,7 @@ export interface AiTransportOptions {
   headers?: Record<string, string | undefined>
   /** Idle-chunk timeout (ms); resets per chunk. Chat execution defaults to `CHAT_STREAM_IDLE_TIMEOUT_MS` (120 min). */
   timeout?: number
-  /** AI SDK transparent-retry override. Defaults to 0 — retries can duplicate stream state in tool loops. */
+  /** AI SDK transparent-retry override. Defaults to 0 (direct image requests default to the `image.retry.max_attempts` preference) — retries can duplicate stream state in tool loops. */
   maxRetries?: number
 }
 
@@ -29,6 +30,7 @@ export interface InProcessUsageContext {
   traceContext?: AgentRuntimeTraceContext
   /** Assistant message that owns this request: a reserved steer continuation or the active turn. */
   assistantMessageId?: string
+  providerExchangeAttempt?: ProviderExchangeAttempt
   /** Immutable source captured by the owning Agent turn. `null` means intentionally unavailable. */
   source: SourceSnapshot | null
   /** Native correlation can arrive after the provider finishes. Captured prices and credentials stay immutable. */
@@ -69,7 +71,11 @@ export interface CallOverrides {
  * party that knows its unit of work (a topic, an agent session, one probe).
  */
 export interface ConversationRef {
+  /** One-off probe with no subsequent turns to reuse a connection. */
+  singleShot?: boolean
   id: string
+  /** Latest chat clear boundary, independent of the provider selected for each attempt. */
+  clearContextMarkerId?: string
   /** The stream manager's topic key (a chat topic, or a prompt stream's own id); absent for probes. */
   topicId?: string
 }
@@ -89,12 +95,16 @@ export interface AiRequest {
 export interface AiChatRequest extends AiRequest {
   conversation: ConversationRef
   mcpToolIds?: string[]
+  /** A utility task (naming, translation, diagnosis, prompt helpers) rather than a conversation turn. */
+  utilityTask?: boolean
   /** Canonical per-turn reasoning selection captured when the message was submitted. */
   reasoningEffort?: ReasoningEffortOption
   /** Canonical provider request tier captured when the message was submitted. */
   serviceTier?: ServiceTierSelection
   /** Whether the turn requests the provider-model pair's Fast transport. */
   fastMode?: boolean
+  /** The window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
   /**
    * Knowledge bases selected for this turn. Scope is resolved by `resolveKnowledgeBaseScope`: when
    * the assistant has its own bound bases they are a ceiling — these ids may narrow that binding but
@@ -109,6 +119,12 @@ export interface AiChatRequest extends AiRequest {
    * This field is intentionally absent from renderer IPC schemas.
    */
   contextOwner?: ContextOwner
+  /** Gateway-backed Claude Code supplies replay provenance while retaining history ownership. */
+  replayProviderState?: boolean
+  /** Trusted desktop gateway caller opting into model request repair. */
+  repairRejectedRequest?: boolean
+  /** Trusted caller-owned request opting into API-key failover and configured fallback models. */
+  allowCallerFallbacks?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
   /** In-process caller identity used only for targeted embedded MCP authorization. */

@@ -102,6 +102,22 @@ export const MockCherrystudioUI = {
     </button>
   ),
   ContextMenuTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  ControlRow: ({ as = 'label', control, slotClassName, children, ...props }: any) => {
+    const Comp = as === 'div' ? 'div' : 'label'
+    return (
+      <Comp data-slot="control-row" {...props}>
+        <span data-slot="control-slot" className={slotClassName}>
+          {control}
+        </span>
+        {children}
+      </Comp>
+    )
+  },
+  ControlSlot: ({ children, ...props }: any) => (
+    <span data-slot="control-slot" {...props}>
+      {children}
+    </span>
+  ),
   CustomTag: ({ children, ...props }: { children?: ReactNode }) => <span {...props}>{children}</span>,
   DescriptionSwitch: ({ checked, description, disabled, label, onCheckedChange, position = 'right' }: any) => (
     <label data-position={position}>
@@ -127,9 +143,10 @@ export const MockCherrystudioUI = {
     />
   ),
   Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
-  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, ...props }: any) => {
+  DialogContent: ({ children, closeOnOverlayClick, showCloseButton, surface, ...props }: any) => {
     void closeOnOverlayClick
     void showCloseButton
+    void surface
     return (
       <div role="dialog" {...props}>
         {children}
@@ -147,6 +164,11 @@ export const MockCherrystudioUI = {
     </div>
   ),
   FieldError: ({ children, ...props }: { children?: ReactNode }) => <p {...props}>{children}</p>,
+  FloatingSurface: ({ children, ...props }: ComponentProps<'div'>) => (
+    <div data-slot="floating-surface" {...props}>
+      {children}
+    </div>
+  ),
   Input: (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
   Label: ({ children, ...props }: { children?: ReactNode }) => <label {...props}>{children}</label>,
   // Content deliberately dropped: a tooltip is not an accessible name, so a trigger that
@@ -154,6 +176,25 @@ export const MockCherrystudioUI = {
   NormalTooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
   HelpTooltip: ({ content }: { content?: ReactNode }) => (
     <span role="img" aria-label={typeof content === 'string' ? content : undefined} tabIndex={0} />
+  ),
+  PageHeader: ({
+    title,
+    subtitle,
+    actions,
+    titleClassName,
+    ...props
+  }: {
+    title?: ReactNode
+    subtitle?: ReactNode
+    actions?: ReactNode
+    titleClassName?: string
+    className?: string
+  }) => (
+    <div {...props}>
+      <h1 className={titleClassName}>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+      {actions}
+    </div>
   ),
   RowFlex: ({ children, ...props }: { children?: ReactNode }) => <div {...props}>{children}</div>,
   ScrollArea: ({
@@ -257,5 +298,46 @@ export const MockCherrystudioUI = {
       ))}
     </div>
   ),
-  Skeleton: (props: Record<string, unknown>) => <div {...props} />
+  Skeleton: (props: Record<string, unknown>) => <div {...props} />,
+  ToggleGroup: ({ children, value, onValueChange, type, variant, size, ...props }: any) => {
+    void variant
+    void size
+    return (
+      <div data-slot="toggle-group" data-value={Array.isArray(value) ? value.join(',') : value} {...props}>
+        {React.Children.map(children, (child) =>
+          React.isValidElement(child)
+            ? React.cloneElement(child as React.ReactElement<any>, {
+                __groupValue: value,
+                __groupType: type,
+                __onGroupChange: onValueChange
+              })
+            : child
+        )}
+      </div>
+    )
+  },
+  ToggleGroupItem: ({ children, value, __groupValue, __groupType, __onGroupChange, variant, size, ...props }: any) => {
+    void variant
+    void size
+    const isSelected = Array.isArray(__groupValue) ? __groupValue.includes(value) : __groupValue === value
+    return (
+      <button
+        type="button"
+        role={__groupType === 'single' ? 'radio' : 'button'}
+        aria-checked={__groupType === 'single' ? isSelected : undefined}
+        aria-pressed={__groupType === 'multiple' ? isSelected : undefined}
+        data-state={isSelected ? 'on' : 'off'}
+        onClick={() => {
+          if (__groupType === 'multiple') {
+            const current = Array.isArray(__groupValue) ? __groupValue : []
+            __onGroupChange?.(isSelected ? current.filter((item: string) => item !== value) : [...current, value])
+          } else {
+            __onGroupChange?.(isSelected ? '' : value)
+          }
+        }}
+        {...props}>
+        {children}
+      </button>
+    )
+  }
 }

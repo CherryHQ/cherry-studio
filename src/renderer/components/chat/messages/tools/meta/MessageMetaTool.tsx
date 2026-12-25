@@ -1,102 +1,115 @@
 import type { ComponentPropsWithoutRef, FC } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
-import type { NormalToolResponse } from '@renderer/types/mcpTool'
+import { ipcApi } from '@renderer/ipc'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, formatArgValue } from '../shared/ArgsTable'
-import { getEffectiveStatus, ToolStatusIndicator } from '../shared/GenericTools'
-import { ToolDisclosure } from '../shared/ToolDisclosure'
-import type { MetaToolName } from './metaToolNames'
+import { toolPhaseToStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { useToolCallPreview } from '../useToolCallPreview'
+import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
 export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
 
 interface Props {
-  toolResponse: NormalToolResponse
+  view: ToolCallView
 }
 
-const MessageMetaTool: FC<Props> = ({ toolResponse }) => {
-  const { id, tool, status, response } = toolResponse
-  const [activeKeys, setActiveKeys] = useState<string[]>([])
+const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
+  const { view: preview, deferredOutput } = useToolCallPreview(originalView)
+  const { id, execution } = preview
+  const previewOutput = getToolCallRawOutput(preview)
+  const compactPreview = use(CompactLivePreviewContext)
   const [copied, setCopied] = useState(false)
   const { setTimeoutTimer } = useTimer()
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
 
-  const isStreaming = status === 'streaming'
-  const isDone = status === 'done'
-  const isError = status === 'error'
-  const hasError = response?.isError === true
+  const isStreaming = execution.phase === 'streaming-input'
+  const isInFlight = isStreaming || execution.phase === 'running' || execution.phase === 'awaiting-approval'
+  const isDone = execution.phase === 'done'
+  const isError = execution.phase === 'error'
+  const hasError = isToolCallError(preview)
 
-  // Auto-expand while the call is in flight; collapse once finished.
-  useEffect(() => {
-    if (isStreaming || status === 'invoking' || status === 'pending') {
-      setActiveKeys((prev) => (prev.includes(id) ? prev : [...prev, id]))
-    } else if (isDone || isError) {
-      setActiveKeys((prev) => prev.filter((k) => k !== id))
-    }
-  }, [isStreaming, isDone, isError, status, id])
+  const resolvedMetaToolName = resolveMetaToolName(originalView)
+  const titleLabel = useTitleLabel(originalView, resolvedMetaToolName)
 
-  const titleLabel = useTitleLabel(toolResponse)
-
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    const payload = JSON.stringify({ args: toolResponse.arguments, response: toolResponse.response }, null, 2)
     if (!copyText) return
-    Promise.resolve(copyText(payload, { successMessage: t('message.copied') }))
-      .then(() => {
-        setCopied(true)
-        setTimeoutTimer('copyMetaTool', () => setCopied(false), 2000)
+    try {
+      let response = getToolCallRawOutput(originalView)
+      if (deferredOutput) {
+        const result = await ipcApi.request('ai.tool.get_result', {
+          ...deferredOutput.$deferredToolResult,
+          purpose: 'full'
+        })
+        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
+        response = result.output
+      }
+      await copyText(JSON.stringify({ args: originalView.input, response }, null, 2), {
+        successMessage: t('message.copied')
       })
-      .catch(() => {
-        notifyError?.(t('message.copy.failed'))
-      })
+      setCopied(true)
+      setTimeoutTimer('copyMetaTool', () => setCopied(false), 2000)
+    } catch {
+      notifyError?.(t('message.copy.failed'))
+    }
   }
 
   return (
     <Container>
-      <CollapseShell
-        activeKey={activeKeys}
-        onActiveKeyChange={setActiveKeys}
-        className="message-tools-container"
-        items={[
-          {
-            key: id,
-            label: (
-              <MessageTitleLabel>
-                <TitleContent>
-                  <ToolName>{titleLabel}</ToolName>
-                </TitleContent>
-                <TitleActions>
-                  <ToolStatusIndicator status={getEffectiveStatus(status, false)} hasError={hasError} />
-                </TitleActions>
-              </MessageTitleLabel>
-            ),
-            extra: (isDone || isError) && copyText && (
-              <CopyButton
-                className="message-action-button invisible opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
-                onClick={handleCopy}
-                aria-label={t('common.copy')}>
-                {copied ? t('common.copied') : t('common.copy')}
-              </CopyButton>
-            ),
-            children: <Body toolResponse={toolResponse} toolName={tool.name as MetaToolName} />
-          }
-        ]}
+      <ToolRowFrame
+        phase={execution.phase}
+        variant="light"
+        chevron="none"
+        disclosureKey={`meta-tool:${id}`}
+        defaultExpanded={!compactPreview && isInFlight}
+        contentTestId={`collapse-content-${id}`}
+        className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
+        header={
+          <MessageTitleLabel>
+            <TitleContent>
+              <ToolName>{titleLabel}</ToolName>
+            </TitleContent>
+            <TitleActions>
+              <ToolStatusIndicator status={toolPhaseToStatus(execution.phase)} hasError={hasError} />
+            </TitleActions>
+          </MessageTitleLabel>
+        }
+        actions={
+          (isDone || isError) &&
+          copyText && (
+            <CopyButton
+              className="message-action-button invisible opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+              onClick={handleCopy}
+              aria-label={t('common.copy')}>
+              {copied ? t('common.copied') : t('common.copy')}
+            </CopyButton>
+          )
+        }
+        renderBody={() => <Body view={preview} rawOutput={previewOutput} toolName={resolvedMetaToolName} />}
       />
     </Container>
   )
 }
 
-function useTitleLabel(toolResponse: NormalToolResponse): string {
-  const { tool, arguments: args } = toolResponse
-  const name = tool.name as MetaToolName
-  const argRecord = isRecord(args) ? args : undefined
+function resolveMetaToolName(view: ToolCallView): MetaToolName {
+  if (isMetaToolName(view.identity.displayName)) return view.identity.displayName
+  if (view.canonical?.kind === 'custom' && view.canonical.customType === 'pi:codemode') return 'codemode'
+  return view.identity.displayName as MetaToolName
+}
+
+function useTitleLabel(view: ToolCallView, name: MetaToolName): string {
+  const argRecord = isRecord(view.input) ? view.input : undefined
 
   switch (name) {
     case 'tool_search': {
@@ -114,24 +127,30 @@ function useTitleLabel(toolResponse: NormalToolResponse): string {
       return `tool_invoke · ${targetName}`
     }
     case 'tool_exec':
-    case 'codemode':
-      return name
+    case 'codemode': {
+      const desc = typeof argRecord?.description === 'string' ? argRecord.description.trim() : ''
+      return desc ? `${name} · ${desc}` : name
+    }
   }
 }
 
 // ── Body dispatcher ────────────────────────────────────────────────
 
-const Body: FC<{ toolResponse: NormalToolResponse; toolName: MetaToolName }> = ({ toolResponse, toolName }) => {
+const Body: FC<{ view: ToolCallView; rawOutput: unknown; toolName: MetaToolName }> = ({
+  view,
+  rawOutput,
+  toolName
+}) => {
   switch (toolName) {
     case 'tool_search':
-      return <ToolSearchBody toolResponse={toolResponse} />
+      return <ToolSearchBody view={view} rawOutput={rawOutput} />
     case 'tool_inspect':
-      return <ToolInspectBody toolResponse={toolResponse} />
+      return <ToolInspectBody view={view} rawOutput={rawOutput} />
     case 'tool_invoke':
-      return <ToolInvokeBody toolResponse={toolResponse} />
+      return <ToolInvokeBody view={view} rawOutput={rawOutput} />
     case 'tool_exec':
     case 'codemode':
-      return <ToolExecBody toolResponse={toolResponse} />
+      return <ToolExecBody view={view} rawOutput={rawOutput} />
   }
 }
 
@@ -150,10 +169,10 @@ interface SearchOutput {
  * the UI only needs the names — descriptions are noisy for humans browsing
  * a multi-namespace match. Group by namespace, list names as chips.
  */
-const ToolSearchBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse }) => {
+const ToolSearchBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
   const { t } = useTranslation()
-  const args = isRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
-  const out = (toolResponse.response ?? undefined) as SearchOutput | undefined
+  const args = isRecord(view.input) ? view.input : undefined
+  const out = isRecord(rawOutput) ? (rawOutput as SearchOutput) : undefined
   const matchedNamespaces =
     out?.matchedNamespaces ??
     (out?.loaded?.length ? [{ namespace: 'pi', tools: out.loaded.map((name) => ({ name })) }] : [])
@@ -161,7 +180,7 @@ const ToolSearchBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse
   return (
     <BodyContainer>
       <ArgsBlock args={args} />
-      {toolResponse.status === 'done' && matchedNamespaces.length === 0 && (
+      {view.execution.phase === 'done' && matchedNamespaces.length === 0 && (
         <Empty>{t('message.tools.meta.no_tools_matched')}</Empty>
       )}
       {matchedNamespaces.map((group) => (
@@ -182,10 +201,10 @@ const ToolSearchBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse
 
 // ── tool_inspect ───────────────────────────────────────────────────
 
-const ToolInspectBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse }) => {
+const ToolInspectBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
   const { t } = useTranslation()
-  const args = isRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
-  const jsDoc = typeof toolResponse.response === 'string' ? toolResponse.response : undefined
+  const args = isRecord(view.input) ? view.input : undefined
+  const jsDoc = typeof rawOutput === 'string' ? rawOutput : undefined
   return (
     <BodyContainer>
       <ArgsBlock args={args} />
@@ -206,12 +225,11 @@ const ToolInspectBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolRespons
  * shows the call's input + output flat — not a second nested collapsible card,
  * which duplicated the name/status and buried the params an extra expand deep.
  */
-const ToolInvokeBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse }) => {
+const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
   const { t } = useTranslation()
-  const args = isRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
+  const args = isRecord(view.input) ? view.input : undefined
   const innerName = typeof args?.name === 'string' ? args.name : undefined
   const innerParams = isRecord(args?.params) ? args.params : undefined
-  const response = toolResponse.response
 
   if (!innerName) {
     return (
@@ -224,9 +242,9 @@ const ToolInvokeBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse
   return (
     <BodyContainer>
       <ArgsBlock args={innerParams} />
-      {response !== undefined && response !== null && (
+      {rawOutput !== undefined && rawOutput !== null && (
         <ResponseBlock title={t('message.tools.sections.output')}>
-          <CodeBlock>{stringifyResponse(response)}</CodeBlock>
+          <CodeBlock>{stringifyResponse(rawOutput)}</CodeBlock>
         </ResponseBlock>
       )}
     </BodyContainer>
@@ -242,13 +260,12 @@ interface ExecOutput {
   isError?: boolean
 }
 
-const ToolExecBody: FC<{ toolResponse: NormalToolResponse }> = ({ toolResponse }) => {
+const ToolExecBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
   const { t } = useTranslation()
-  const args = isRecord(toolResponse.arguments) ? toolResponse.arguments : undefined
+  const args = isRecord(view.input) ? view.input : undefined
   const code = typeof args?.code === 'string' ? args.code : ''
-  const out = (
-    typeof toolResponse.response === 'string' ? { result: toolResponse.response } : (toolResponse.response ?? undefined)
-  ) as ExecOutput | undefined
+  const out: ExecOutput | undefined =
+    typeof rawOutput === 'string' ? { result: rawOutput } : isRecord(rawOutput) ? rawOutput : undefined
 
   const { highlightCode } = useCodeStyle()
   const [highlighted, setHighlighted] = useState<string>('')
@@ -346,19 +363,6 @@ const Container = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => 
   <div className={['group/tool my-px first:mt-0 first:pt-0', className].filter(Boolean).join(' ')} {...props} />
 )
 
-const CollapseShell = ({ className, ...props }: ComponentPropsWithoutRef<typeof ToolDisclosure>) => (
-  <ToolDisclosure
-    variant="light"
-    className={[
-      'border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]',
-      className
-    ]
-      .filter(Boolean)
-      .join(' ')}
-    {...props}
-  />
-)
-
 const MessageTitleLabel = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
   <div
     className={['flex w-full flex-row items-center justify-between gap-2 p-0', className].filter(Boolean).join(' ')}
@@ -393,7 +397,7 @@ const CopyButton = ({ className, type = 'button', ...props }: ComponentPropsWith
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 focus-visible:outline-none',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

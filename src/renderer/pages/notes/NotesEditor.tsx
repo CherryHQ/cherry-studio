@@ -40,6 +40,8 @@ export function NotesEditorLoading({ label }: { label: string }) {
 
 interface NotesEditorProps {
   activeNodeId?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   voiceNoteId?: string
   currentContent: string
   readOnly?: boolean
@@ -54,6 +56,7 @@ interface NotesEditorProps {
 const NotesEditor: FC<NotesEditorProps> = memo(
   ({
     activeNodeId,
+    imageBaseDir,
     voiceNoteId,
     currentContent,
     readOnly = false,
@@ -256,6 +259,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   key={`${activeNodeId}-${tmpViewMode === 'preview' ? 'preview' : 'read'}`}
                   ref={setRichEditorRef}
                   initialContent={currentContent}
+                  imageBaseDir={imageBaseDir}
                   onMarkdownChange={tmpViewMode === 'preview' ? acceptMarkdown : undefined}
                   showToolbar={tmpViewMode === 'preview' && !readOnly}
                   editable={tmpViewMode === 'preview' && !readOnly}
@@ -277,7 +281,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
         </div>
         <div
           data-ui="notes.editor-footer"
-          className="flex min-h-12 shrink-0 items-center border-t border-border px-4 py-2"
+          className="flex min-h-12 shrink-0 items-center border-t-[0.5px] border-border px-4 py-2"
           onFocusCapture={markVoiceTargetCurrent}
           onPointerDownCapture={markVoiceTargetCurrent}>
           <SpaceBetweenRowFlex className="w-full flex-wrap items-center gap-2">

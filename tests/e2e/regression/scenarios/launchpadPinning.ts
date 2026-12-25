@@ -79,7 +79,7 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
     const appsSection = page
       .locator('section')
       .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
-    await expect(appsSection.getByRole('button', { name: 'MiniApp', exact: true }).last()).toBeVisible()
+    await expect(appsSection.getByRole('button', { name: 'Mini Apps', exact: true }).last()).toBeVisible()
     await expect(appsSection.getByRole('button', { name: 'Notes', exact: true }).last()).toBeVisible()
     await expect(tile()).toBeVisible()
     await expect(appsSection.getByRole('button', { name: 'DeepSeek', exact: true })).toHaveCount(0)

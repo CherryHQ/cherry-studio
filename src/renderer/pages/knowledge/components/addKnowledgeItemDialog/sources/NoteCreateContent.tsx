@@ -40,7 +40,7 @@ const NoteCreateContent = ({ draft, onTitleChange, onContentChange }: NoteCreate
           value={draft.title}
           onChange={(event) => onTitleChange(event.target.value)}
           placeholder={t('knowledge.data_source.add_dialog.note.create.title_placeholder')}
-          className="w-full rounded-md border-border-subtle bg-background px-2.5 py-1.25 text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-0"
+          className="w-full rounded-md border-border-subtle bg-background px-2.5 py-1.25 text-foreground transition-colors focus-visible:border-ring focus-visible:ring-0"
         />
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

@@ -34,12 +34,6 @@ describe('ensureDir with Windows root mkdir failures', () => {
     expect((await stat(root)).isDirectory()).toBe(true)
   })
 
-  it.runIf(process.platform === 'win32')('accepts a native Windows volume root', async () => {
-    const actual = await vi.importActual<typeof NodeFsPromises>('node:fs/promises')
-    mockMkdir.mockImplementation(actual.mkdir)
-    await expect(ensureDir(root)).resolves.toBeUndefined()
-  })
-
   it.each(['ENOENT', 'EACCES'])('rejects a volume root that cannot be accessed (%s)', async (code) => {
     const error = Object.assign(new Error('Volume unavailable'), { code })
     mockStat.mockRejectedValueOnce(error)

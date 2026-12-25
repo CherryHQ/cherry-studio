@@ -104,7 +104,7 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, ...
           data-resource-list-presentation={presentation}
           data-resource-list-variant={meta.variant}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden bg-background p-1.5 text-foreground',
+            'flex min-h-0 flex-1 flex-col overflow-hidden py-1.5 text-foreground',
             presentationClassNames.frame,
             className
           )}
@@ -166,7 +166,10 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
   const presentationClassNames = RESOURCE_LIST_PRESENTATION_CLASS_NAMES[presentation]
 
   return (
-    <div ref={ref} className={cn('flex shrink-0 flex-col gap-1', presentationClassNames.header, className)} {...props}>
+    <div
+      ref={ref}
+      className={cn('flex shrink-0 flex-col gap-1 px-1.5', presentationClassNames.header, className)}
+      {...props}>
       {(title || actions) && (
         <div className="flex h-5 items-center gap-1.5">
           {icon && (
@@ -180,7 +183,9 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
               </span>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">{actions}</div>}
+          {actions && (
+            <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground empty:hidden">{actions}</div>
+          )}
         </div>
       )}
       {children}
@@ -208,8 +213,8 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         ref={ref}
         variant={variant}
         className={cn(
-          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg py-1 text-sm shadow-none outline-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
-          icon ? 'px-1.5' : 'px-2.5',
+          'group min-h-8 min-w-0 justify-start gap-1.5 rounded-lg text-sm shadow-none transition-all duration-150 hover:bg-accent/60 focus-visible:bg-accent/60 [&_svg]:size-4 [&_svg]:shrink-0',
+          icon ? 'px-1.5 py-0.5' : 'px-2.5 py-1',
           command ? 'w-full shrink' : 'flex-1',
           className
         )}
@@ -220,7 +225,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         </span>
         {command && <CommandHint command={command} className="font-normal text-muted-foreground text-xs" />}
       </Button>
-      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground empty:hidden">{actions}</div>}
     </div>
   )
 }
@@ -238,7 +243,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
+        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
         className
       )}
       {...props}
@@ -259,7 +264,7 @@ function GroupHeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 text-muted-foreground! leading-none shadow-none hover:bg-muted hover:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
+        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 text-muted-foreground! leading-none shadow-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
         className
       )}
       {...props}
@@ -331,7 +336,6 @@ function SectionCollapseActionButton({
   type = 'button',
   ...props
 }: SectionCollapseActionButtonProps) {
-  void alwaysVisible
   const actions = useResourceListActions()
   const view = useResourceListView()
   const section = view.sections.find((candidate) => candidate.section.id === sectionId)
@@ -440,13 +444,15 @@ function Item<T extends ResourceListItemBase>({
       data-dragging={rowState.dragging || undefined}
       tabIndex={tabIndex ?? -1}
       className={cn(
-        'group relative flex w-full cursor-pointer items-center gap-1.5 px-2.5 text-foreground outline-none transition-all duration-150 has-[[data-resource-list-leading-slot=true]]:px-1.5',
+        'group relative flex w-full cursor-pointer items-center gap-1.5 px-2.5 text-foreground transition-[color] duration-150 has-[[data-resource-list-leading-slot=true]]:px-1.5',
         RESOURCE_LIST_LABEL_CLASS,
         RESOURCE_LIST_VISUAL_ROW_CLASS,
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
         !rowState.active && !rowState.selected && RESOURCE_LIST_DESCENDANT_FOCUS_ROW_CLASS,
         rowState.active && !rowState.selected && RESOURCE_LIST_ACTIVE_ROW_CLASS,
         rowState.selected && RESOURCE_LIST_SELECTED_ROW_CLASS,
+        // Focus stays on the listbox (aria-activedescendant), so the active option draws the halo for it.
+        rowState.active && 'in-[[role=listbox]:focus-visible]:outline-3',
         rowState.revealFocused && 'animation-resource-list-reveal-focus',
         className
       )}
@@ -537,7 +543,7 @@ function RenameField<T extends ResourceListItemBase>({
         // selecting the row, while selected rows still carry the paired product foreground.
         // `md:text-sm` on the shared Input wins over a plain `text-[13px]`, so the responsive variant
         // has to be restated — otherwise the title grows a size the moment editing starts.
-        'h-6 flex-1 border-none bg-transparent px-0 text-inherit shadow-none focus-visible:ring-0 md:text-[13px]',
+        'h-6 flex-1 border-none bg-transparent px-0 text-inherit shadow-none focus-visible:ring-0 focus-visible:outline-none md:text-[13px]',
         RESOURCE_LIST_LABEL_CLASS,
         'font-medium',
         className
@@ -550,8 +556,14 @@ function RenameField<T extends ResourceListItemBase>({
       onKeyDown={(event) => {
         // IME candidate confirmation still emits keydown; committing there would save the raw pinyin
         // buffer instead of the composed text. `keyCode === 229` is the legacy fallback.
+        // Stop propagation even while composing: a composing Space/Enter would otherwise
+        // bubble to the sortable keyboard sensor and start a keyboard drag, leaving a
+        // stuck DragOverlay that blocks the list (#18700). Never commit/cancel mid-composition.
         // oxlint-disable-next-line no-deprecated
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation()
+          return
+        }
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
@@ -611,7 +623,7 @@ function ItemAction({ className, ref, type = 'button', ...props }: ItemActionPro
       className={cn(
         'pointer-events-none flex size-5 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-all duration-150 [&_svg]:size-3.5 [&_svg]:shrink-0',
         'hover:bg-accent hover:text-accent-foreground!',
-        'focus-visible:pointer-events-auto focus-visible:bg-accent focus-visible:text-accent-foreground! focus-visible:opacity-100 focus-visible:outline-none',
+        'focus-visible:pointer-events-auto focus-visible:bg-accent focus-visible:text-accent-foreground! focus-visible:opacity-100',
         RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS,
         'group-hover:pointer-events-auto group-hover:opacity-100 data-[deleting=true]:pointer-events-auto data-[deleting=true]:opacity-100 aria-pressed:pointer-events-auto aria-pressed:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100',
         className
@@ -642,8 +654,133 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
         className
       )}
       {...props}>
-      <div className="flex min-w-0 items-center overflow-hidden">{children}</div>
+      {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+      <div className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">{children}</div>
     </div>
+  )
+}
+
+const ITEM_TRAILING_SLOT_LAYER_CLASS =
+  'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS =
+  'absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
+const ITEM_TRAILING_SLOT_BASE_YIELD_CLASS =
+  'group-hover:opacity-0 group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
+
+const ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS =
+  'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+
+const ITEM_TRAILING_SLOT_ACTIONS_CLASS = cn(
+  'absolute inset-0 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+const ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS =
+  'pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:grid-cols-[1fr] group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
+
+type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
+  active?: boolean
+  pinned?: boolean
+  /** Keep the base layer visible and hoverable, expanding row actions in-flow before it when base content exists. */
+  baseHoverPriority?: boolean
+  /** Replaces the base content and row actions while a shortcut hint is held. */
+  hint?: ReactNode
+  /** Persistent at-rest content such as a status indicator or a fallback icon. */
+  children?: ReactNode
+  /** Row actions revealed on hover, focus, or active state. */
+  actions?: ReactNode
+  ref?: Ref<HTMLSpanElement>
+}
+
+function ItemTrailingSlot({
+  active,
+  pinned,
+  baseHoverPriority = false,
+  hint,
+  children,
+  actions,
+  className,
+  ref,
+  ...props
+}: ItemTrailingSlotProps) {
+  const hasHint = hint != null
+  const hasBase = children != null
+  const hasActions = actions != null
+  // A pinned rail stays expanded at rest, so its base content sits beside it instead of beneath it.
+  const flowLayout = Boolean(pinned) && !hasHint
+  // Only reserve a before-base rail when base content is actually present; otherwise actions fill the slot directly.
+  const keepBaseOnHover = baseHoverPriority && hasBase && !flowLayout && !hasHint
+
+  return (
+    <span
+      ref={ref}
+      data-resource-list-trailing-slot="true"
+      className={cn(
+        'relative flex shrink-0 items-center justify-center',
+        flowLayout
+          ? 'gap-1'
+          : keepBaseOnHover
+            ? '-mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0'
+            : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
+        !keepBaseOnHover && 'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
+        className
+      )}
+      {...props}>
+      {hasHint ? (
+        <span
+          data-resource-list-trailing-slot-layer="hint"
+          className={cn(ITEM_TRAILING_SLOT_LAYER_CLASS, 'no-hover:w-auto')}>
+          {hint}
+        </span>
+      ) : keepBaseOnHover ? (
+        <>
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS}>
+              {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+              <span className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">
+                <span className="mr-0.5 flex shrink-0 items-center justify-center">{actions}</span>
+              </span>
+            </span>
+          )}
+          <span
+            data-resource-list-trailing-slot-layer="base"
+            className="flex size-5 shrink-0 items-center justify-center empty:hidden">
+            {children}
+          </span>
+        </>
+      ) : (
+        <>
+          {hasBase && (
+            <span
+              data-resource-list-trailing-slot-layer="base"
+              className={cn(
+                baseHoverPriority ? ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS : ITEM_TRAILING_SLOT_LAYER_CLASS,
+                !baseHoverPriority && hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
+                flowLayout && 'static'
+              )}>
+              {children}
+            </span>
+          )}
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={cn(ITEM_TRAILING_SLOT_ACTIONS_CLASS, flowLayout && 'static')}>
+              {actions}
+            </span>
+          )}
+        </>
+      )}
+    </span>
   )
 }
 
@@ -717,7 +854,7 @@ const RESOURCE_LIST_LOADING_GROUPS = [
 
 function LoadingState({ className, ref, ...props }: LoadingStateProps) {
   return (
-    <div ref={ref} className={cn('flex flex-col px-1 py-1.5', className)} {...props}>
+    <div ref={ref} className={cn('flex flex-col px-2.5 py-1.5', className)} {...props}>
       {RESOURCE_LIST_LOADING_GROUPS.map((group) => (
         <div key={group.id} data-resource-list-loading-group="true" className="flex flex-col pb-1">
           <div
@@ -790,6 +927,7 @@ const ResourceList = {
   Item,
   ItemAction,
   ItemActions,
+  ItemTrailingSlot,
   ItemLeadingSlot,
   ItemTitle,
   RenameField,

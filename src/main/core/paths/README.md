@@ -155,20 +155,10 @@ No object literals besides the registry itself — the ESLint rule validates eve
 
 ## Testing
 
-Mock `@main/core/paths/pathRegistry` (the deep path, not the public re-export) and inject via `__setPathMapForTesting`:
+Call `vi.unmock('@application')` to exercise the real `Application.getPath()`.
+Inject registry entries rooted in a per-test temporary directory using
+`__setPathMapForTesting`. Use `node:path` to build fixture paths and
+`node:fs` to check which directories were created. See the
+[Application.getPath tests](../application/__tests__/Application.getPath.test.ts).
 
-```ts
-vi.mock('@main/core/paths/pathRegistry', () => ({
-  buildPathRegistry: () =>
-    Object.freeze({ 'feature.files.data': '/mock/Data/Files' })
-}))
-
-import { buildPathRegistry } from '@main/core/paths/pathRegistry'
-import { Application } from '@main/core/application/Application'
-
-const app = Application.getInstance()
-app.__setPathMapForTesting(buildPathRegistry())
-```
-
-Import `Application` from the file path (not the directory) to bypass the global test mock.
 Use `pnpm typecheck` for type-level assertions — vitest's esbuild path doesn't enforce them.

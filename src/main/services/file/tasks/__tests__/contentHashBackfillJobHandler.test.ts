@@ -56,7 +56,7 @@ describe('contentHashBackfillJobHandler', () => {
     await mkdir(filesDir, { recursive: true })
     vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
       if (key === 'feature.files.data') return filename ? path.join(filesDir, filename) : filesDir
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     deps = {
       fileEntryService,

@@ -5,7 +5,7 @@ import { application } from '@application'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isPortable } from '@main/core/platform'
 import { agentService } from '@main/data/services/AgentService'
-import { getAppEdition } from '@main/utils/appEdition'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { DataApiErrorFactory, isDataApiNotFoundError } from '@shared/data/api/errors'
 import { createUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import {
@@ -472,7 +472,7 @@ export class DoctorService extends BaseService {
     const info = await collectDiagnosticSystemInfo(new Set<DiagnosticWarning>())
     return {
       version: info.application?.version ?? 'unknown',
-      edition: getAppEdition(),
+      edition: desktopRegionService.getEdition(),
       channel: preferences.get('app.dist.test_plan.enabled') ? preferences.get('app.dist.test_plan.channel') : 'latest',
       platform: info.operatingSystem.platform,
       arch: info.operatingSystem.arch,

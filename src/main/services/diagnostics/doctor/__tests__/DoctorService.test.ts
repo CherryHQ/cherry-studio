@@ -13,6 +13,7 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { BaseService } from '@main/core/lifecycle'
+import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import { doctorStateCacheKey } from '@shared/utils/doctor'
 
@@ -30,7 +31,8 @@ const registryMocks = vi.hoisted(() => ({
   modelListRun: vi.fn(),
   modelConversationRun: vi.fn(),
   modelConversationConfirm: vi.fn(),
-  providerApiKeyRun: vi.fn()
+  providerApiKeyRun: vi.fn(),
+  providerRegistryRun: vi.fn()
 }))
 
 vi.mock('../registry', async () => {
@@ -53,6 +55,11 @@ vi.mock('../registry', async () => {
         run: registryMocks.hardwareAccelerationRun,
         fixes: {}
       },
+      'install-provider-registry-readable': {
+        id: 'install-provider-registry-readable',
+        run: registryMocks.providerRegistryRun,
+        fixes: {}
+      },
       'mcp-servers-connected': {
         id: 'mcp-servers-connected',
         run: registryMocks.mcpConnectedRun,
@@ -73,7 +80,6 @@ vi.mock('../registry', async () => {
     }
   }
 })
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 
 const { DoctorService } = await import('../DoctorService')
 
@@ -103,6 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   MockMainCacheServiceUtils.resetMocks()
   BaseService.resetInstances()
+  vi.spyOn(desktopRegionService, 'getEdition').mockReturnValue('global')
   registryMocks.bootConfigRun.mockResolvedValue({ status: 'pass' })
   registryMocks.hardwareAccelerationRun.mockResolvedValue({ status: 'pass' })
   registryMocks.mcpConnectedRun.mockResolvedValue({ status: 'pass' })
@@ -112,6 +119,7 @@ beforeEach(() => {
   registryMocks.modelListRun.mockResolvedValue({ status: 'pass' })
   registryMocks.modelConversationRun.mockResolvedValue({ status: 'pass' })
   registryMocks.providerApiKeyRun.mockResolvedValue({ status: 'pass' })
+  registryMocks.providerRegistryRun.mockResolvedValue({ status: 'pass' })
   registryMocks.modelConversationConfirm.mockResolvedValue({
     confirmation: {
       messageKey: 'settings.doctor.checks.provider-model-conversation.confirmation',
@@ -324,14 +332,23 @@ describe('DoctorService scopes', () => {
   })
 
   it('adds model connectivity to a conversation diagnosis without a full live sweep', async () => {
+    registryMocks.providerRegistryRun.mockResolvedValue({
+      status: 'warn',
+      attribution: 'user-fixable',
+      detail: { variant: 'unreadable', params: { file: 'providers.json' } }
+    })
     const started = await createReadyService().runContextualDiagnosis(chat)
     if (started.status !== 'completed') throw new Error('expected report')
+    expect(started.report.results).toContainEqual(
+      expect.objectContaining({ id: 'install-provider-registry-readable', status: 'warn', attribution: 'user-fixable' })
+    )
     const ids = [
       ...started.report.results.map((entry) => entry.id),
       ...(started.report.pendingChecks ?? []).map((pending) => pending.checkId)
     ]
     expect(ids).toEqual(
       expect.arrayContaining([
+        'install-provider-registry-readable',
         'network-online',
         'network-model-endpoint',
         'provider-model-list',

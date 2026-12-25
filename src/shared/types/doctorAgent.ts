@@ -4,6 +4,7 @@ import type { DoctorFixRequest, DoctorFixResult, DoctorScopeKey } from './doctor
 export interface DoctorAgentIncident {
   readonly topicId: string
   readonly messageId: string
+  readonly traceAttemptId?: string
 }
 
 /** Identity of one analysis: a scope, or a scope narrowed to one failed message. */
@@ -70,6 +71,7 @@ export type DoctorAgentState =
   | ({ readonly status: 'failed'; readonly error: string } & DoctorAgentRun)
 
 export type DoctorAgentStartResult =
+  | { readonly status: 'disabled' }
   | { readonly status: 'started'; readonly runId: string }
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'busy'; readonly runId: string }

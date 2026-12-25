@@ -54,7 +54,6 @@ const MarkdownHyperlink: React.FC<MarkdownHyperlinkProps> = ({ children, href, o
       </HoverCardTrigger>
       <HoverCardContent
         className="w-auto max-w-none overflow-hidden rounded-lg p-0"
-        sideOffset={0}
         onClick={(event) => {
           if (
             !onOpenLink ||

@@ -19,9 +19,12 @@ renderer-side transport that connects to them.
 |---|---|
 | [Core Architecture](./core-architecture.md) | End-to-end call flow: `ai.stream.open` IpcApi route → context provider → AiStreamManager → runtime → broadcast / persist |
 | [Stream Manager](./stream-manager.md) | Active-stream registry, listeners, reconnect, abort, queue/yield/continuation steering, persistence backends |
-| [Agent Session Runtime](./agent-session-runtime.md) | Agent-session host/driver split, follow-up admission, resume persistence, and the registered Claude Code, Pi and Pi Durable drivers |
+| [Agent Session Architecture](./agent-session-architecture.md) | Product vs. Harness Thread ownership, SQLite schema, boundary enforcement, transition policy, handoff, and scoped autoGC |
+| [Agent Session Runtime](./agent-session-runtime.md) | Agent-session host/driver split, follow-up admission, resume persistence, and the registered Claude Code and Pi Durable drivers |
+| [Agent Runtime Packages](./agent-runtime-packages.md) | Standalone `@cherrystudio/agent-runtime*` SDK contracts: unified `create`/`open`, measured `RuntimeCapabilities`, MCP resume policy, and harness adapters |
+| [Local Agent Runtime](./local-agent-runtime.md) | Installed CLI discovery, ACP and native connections, model ownership, and compatibility |
 | [Agent Session Fork](./agent-session-fork.md) | Native fork behavior, service ownership, opaque checkpoints, workspace handling, publication, and recovery |
-| [Agent Lifecycle](./agent-lifecycle.md) | Archive, restore, purge, schedule recovery, ownership boundaries, and Agent-side backup quiescing |
+| [Agent Lifecycle](./agent-lifecycle.md) | Archive, restore, purge, workspace changes, schedule recovery, ownership boundaries, and Agent-side backup quiescing |
 | [Remote Agent API Design](./remote-agent-access.md) | Target network and package APIs: device-level authorization, complete incremental events, receipts, and weak-network recovery |
 | [Remote Agent Sequences and Modules](./remote-agent-sequences.md) | Target module map, connection states, and thirteen normal/failure sequence diagrams |
 | [Remote Protocol and Desktop Implementation Design](./remote-agent-implementation.md) | Proposed package/Desktop files, function contracts, atomic admission, recovery, and lifecycle ownership |
@@ -35,6 +38,7 @@ renderer-side transport that connects to them.
 | Document | What it covers |
 |---|---|
 | [Agent Loop](./agent-loop.md) | Main-process `Agent.stream()`: single-pass stream, hook composition, observer pattern, error/abort semantics |
+| [MCP Skills Client](./mcp-skills-client.md) | Remote skill discovery, verified lazy reads, tool approval, and Claude Code/Pi Durable integration |
 | [Agent Prompt Layers](./agent-prompt-layers.md) | Agent System Prompt, workspace `system.md`, `SOUL.md`, precedence, update boundary, and variable lifecycle |
 | [Params Pipeline](./params-pipeline.md) | `buildAgentParams` + `RequestFeature` model: how capabilities, plugins, tools, and provider-specific quirks are composed |
 | [Tool Registry](./tool-registry.md) | Built-in web/knowledge/file/image/MCP-resource tools, selected MCP tools, meta-tools, and deferred exposition |
@@ -42,7 +46,7 @@ renderer-side transport that connects to them.
 | [Provider Resolution](./provider-resolution.md) | `Provider.endpointConfigs` schema, endpoint resolution chain, variant suffixes, custom provider extensions (aihubmix, newapi) |
 | [Model Retry & Fallback](./model-retry.md) | `ai-retry` integration: same-model transient retry + user-configured fallback models, `wrapModel` hook, `chat.retry.*` preferences, embedding/rerank policies |
 | [Observability (trace / telemetry)](./observability.md) | `AiSdkSpanAdapter`, root span propagation, OTel attribute shape, local span projection, sinks |
-| [Local Models](./local-models.md) | The local embedding / OCR bundle catalog, on-disk registry, and verified acquisition of models and shared native runtimes |
+| [Local Models](./local-models.md) | Local chat, embedding, OCR, ASR and TTS. Model installation, runtime dependencies and the AI SDK to worker path |
 | [AI Usage Records](./ai-usage-records.md) | Best-effort per-provider-invocation usage/cost analytics: capture ownership, immutable attribution snapshots, message projection, bounded query API, migration, freshness |
 | [Browser Use Design](./browser-use-design.md) | Browser automation ownership, capability gaps, and delivery roadmap |
 | [Browser Use Implementation](./browser-use-implementation.md) | Session engine, MCP contracts, and implementation plan |
@@ -54,7 +58,7 @@ renderer-side transport that connects to them.
 | [IPC Transport](./ipc-transport.md) | Commands, dispatch results, root/child projection subscriptions and topic-status mirror |
 | [Execution Overlay](./execution-overlay.md) | Shared message snapshots/patches, bounded reconnect recovery, independent child views and root DB handoff |
 | [Text Translation](./translation.md) | `translate.open` prompt streams, renderer-owned result handling, and Home `data-translation` persistence |
-| [Tool Approval](./tool-approval.md) | Approval registry, Main-as-writer model, persistent decisions, `useToolApproval` hook |
+| [Tool Approval](./tool-approval.md) | Approval registry, Main-as-writer model, MCP auto-approve decisions |
 
 ## Where the code lives
 
@@ -71,11 +75,17 @@ src/main/ai/
 ├── runtime/                      ← AI execution backends + agent-session runtime registry
 │   ├── aiSdk/                    ← Agent class, loop, observers, params/features
 │   ├── claudeCode/               ← Claude Code driver, warm query, SDK adapter
-│   ├── pi/                       ← Pi runtime connection and shared behavior host
-│   └── piDurable/                ← Durable native storage, execution and child projection wiring
-├── agentSession/                 ← agent-session topic host
-│   └── AgentSessionRuntimeService.ts
-├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, heartbeat, builtin/
+│   ├── piDurable/                ← Durable native storage, execution and child projection wiring
+│   ├── registerDrivers.ts        ← driver registration and lazy Claude Code wrapper + scoped GC
+│   └── verifiedStorageUnlink.ts  ← capability-gated native storage unlinking
+├── agentSession/                 ← agent-session topic host and thread-ownership model
+│   ├── AgentSessionRuntimeService.ts
+│   ├── threadOwnership.ts        ← branded IDs, narrowed HarnessContext state, pure transition policy
+│   ├── sessionHistory.ts         ← clamped pre-admission reference-history handoff reader
+│   ├── nativeSubmission.ts       ← input-to-context admission and outcome state transitions
+│   ├── fork/                     ← independent fork publication & edit/fork action resolution
+│   └── persistence/              ← AgentSessionMessageBackend (reply + checkpoint writes)
+├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, builtin/
 ├── channels/                     ← ChannelManager + IM adapters (discord/feishu/qq/slack/telegram/wechat/wecom) + security/
 ├── streamManager/                ← AiStreamManager + listeners + persistence backends
 │   ├── AiStreamManager.ts        ← active-stream registry and dispatch owner

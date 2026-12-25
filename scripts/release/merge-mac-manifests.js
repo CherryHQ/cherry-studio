@@ -2,7 +2,7 @@ const fs = require('node:fs')
 const { parse, stringify } = require('yaml')
 const { z } = require('zod')
 
-const { getExpectedReleaseArtifacts } = require('./edition')
+const { getExpectedReleaseArtifacts } = require('./artifacts')
 
 const manifestSchema = z.looseObject({
   version: z.string(),
@@ -10,8 +10,8 @@ const manifestSchema = z.looseObject({
   files: z.array(z.looseObject({ url: z.string(), sha512: z.string().min(1), size: z.number().positive() }))
 })
 
-function mergeMacManifests({ edition, version, manifests }) {
-  const expected = getExpectedReleaseArtifacts({ edition, platform: 'mac', productName: 'Cherry Studio', version })
+function mergeMacManifests({ version, manifests }) {
+  const expected = getExpectedReleaseArtifacts({ platform: 'mac', productName: 'Cherry Studio', version })
   const [target] = expected.manifests
   const allowed = new Set(expected.files.filter((file) => !file.endsWith('.blockmap')))
   const files = new Map()

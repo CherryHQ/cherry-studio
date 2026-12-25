@@ -1,3 +1,5 @@
+import type { Key } from 'react'
+
 import i18n from '@renderer/i18n/resolver'
 import { formatFileSize } from '@renderer/utils/file'
 import {
@@ -8,6 +10,11 @@ import {
   BACKUP_OPERATION_BUSY_ERROR_CODE,
   BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE
 } from '@shared/types/backup'
+
+export function retainListedBackupKeys(keys: Key[], files: ReadonlyArray<{ fileName: string }>): Key[] {
+  const listed = new Set(files.map((file) => file.fileName))
+  return keys.filter((key) => listed.has(String(key)))
+}
 
 type BackupErrorFallbackKey =
   | 'error.backup.file_format'

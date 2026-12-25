@@ -30,6 +30,8 @@ export const FILE_IPC_MAX_BATCH_IDS = 500
 export const FILE_IPC_MAX_BATCH_CREATE_ITEMS = 100
 /** Maximum bytes returned by one range-read IPC call. */
 export const FILE_IPC_MAX_READ_CHUNK_BYTES = 4 * 1024 * 1024
+/** Maximum bytes accepted by one file.save_stream.write IPC call. */
+export const FILE_IPC_MAX_SAVE_CHUNK_BYTES = 4 * 1024 * 1024
 
 const fileEntryIdsInputSchema = z.strictObject({
   ids: z.array(FileEntryIdSchema).max(FILE_IPC_MAX_BATCH_IDS)
@@ -98,8 +100,7 @@ const createInternalEntryBaseSchema = z.strictObject({ cleanupPolicy: CleanupPol
 // `UrlString`, `Base64String`), so the two can finally be collapsed onto one
 // source of truth; see the matching TODO there for what remains to check.
 //
-// Exported: the legacy single-create channel (`File_CreateInternalEntry`,
-// registered in FileManager) parses with this same schema — one source of truth.
+// Shared by the single and batch create routes — one source of truth.
 export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
   createInternalEntryBaseSchema.extend({ source: z.literal('path'), path: AbsoluteFilePathSchema }),
   createInternalEntryBaseSchema.extend({ source: z.literal('url'), url: UrlStringSchema }),
@@ -118,6 +119,11 @@ export const createInternalEntryInputSchema = z.discriminatedUnion('source', [
 
 export type CreateInternalEntryInput = z.infer<typeof createInternalEntryInputSchema>
 
+const ensureExternalEntryInputSchema = z.strictObject({
+  externalPath: AbsoluteFilePathSchema,
+  cleanupPolicy: CleanupPolicySchema
+})
+
 const batchCreateInternalEntriesInputSchema = z.strictObject({
   items: z.array(createInternalEntryInputSchema).min(1).max(FILE_IPC_MAX_BATCH_CREATE_ITEMS)
 })
@@ -130,6 +136,31 @@ const clipboardCopyStatusSchema = z.union([
   z.strictObject({ ok: z.literal(false), reason: z.enum(['missing', 'inaccessible']) })
 ])
 
+const saveFileFilterSchema = z.strictObject({
+  name: z.string().min(1).max(128),
+  extensions: z.array(z.string().min(1).max(32)).min(1).max(32)
+})
+
+const saveFileStreamIdSchema = z.string().min(1).max(128)
+
+const saveFileStreamOpenInputSchema = z.strictObject({
+  name: SafeNameSchema,
+  title: z.string().min(1).max(256).optional(),
+  filters: z.array(saveFileFilterSchema).max(16).optional()
+})
+
+const saveFileStreamWriteInputSchema = z.strictObject({
+  streamId: saveFileStreamIdSchema,
+  chunk: uint8ArraySchema.refine(
+    (value) => value.byteLength <= FILE_IPC_MAX_SAVE_CHUNK_BYTES,
+    'File save chunk exceeds limit'
+  )
+})
+
+const saveFileStreamIdInputSchema = z.strictObject({
+  streamId: saveFileStreamIdSchema
+})
+
 /**
  * File IPC schemas — filesystem-backed FileManager operations.
  *
@@ -138,7 +169,34 @@ const clipboardCopyStatusSchema = z.union([
  */
 export const fileRequestSchemas = {
   ...fileEditRequestSchemas,
+  'file.save_stream.open': defineRoute({
+    input: saveFileStreamOpenInputSchema,
+    output: z.strictObject({ streamId: saveFileStreamIdSchema }).nullable()
+  }),
+  'file.save_stream.write': defineRoute({
+    input: saveFileStreamWriteInputSchema,
+    output: z.void()
+  }),
+  'file.save_stream.finish': defineRoute({
+    input: saveFileStreamIdInputSchema,
+    output: AbsoluteFilePathSchema
+  }),
+  'file.save_stream.abort': defineRoute({
+    input: saveFileStreamIdInputSchema,
+    output: z.void()
+  }),
+  'file.save_text': defineRoute({
+    input: z.strictObject({ name: SafeNameSchema, content: z.string().max(1024 * 1024) }),
+    output: z.boolean()
+  }),
   'file.read': defineRoute({ input: binaryReadInputSchema, output: binaryReadResultSchema }),
+  // Plain-text read of an arbitrary path: UTF-8, or the detected encoding when asked.
+  'file.read_text': defineRoute({
+    input: z.strictObject({ path: AbsoluteFilePathSchema, detectEncoding: z.boolean().optional() }),
+    output: z.string()
+  }),
+  // Text of an office or PDF document; any other file is read as text in its detected encoding.
+  'file.extract_text': defineRoute({ input: z.strictObject({ path: AbsoluteFilePathSchema }), output: z.string() }),
   'file.write_if_unchanged': defineRoute({ input: writeIfUnchangedInputSchema, output: FileVersionSchema }),
   'file.batch_get_metadata': defineRoute({
     input: batchGetMetadataInputSchema,
@@ -153,6 +211,14 @@ export const fileRequestSchemas = {
     input: fileEntryIdsInputSchema,
     output: z.record(z.string(), DanglingStateSchema)
   }),
+  // Throws for an unknown id; the batch form maps it to `null` instead.
+  'file.get_physical_path': defineRoute({
+    input: z.strictObject({ id: FileEntryIdSchema }),
+    output: AbsoluteFilePathSchema
+  }),
+  'file.create_internal_entry': defineRoute({ input: createInternalEntryInputSchema, output: FileEntrySchema }),
+  // Pure upsert keyed by `externalPath`; an absent file yields a dangling entry.
+  'file.ensure_external_entry': defineRoute({ input: ensureExternalEntryInputSchema, output: FileEntrySchema }),
   'file.batch_create_internal_entries': defineRoute({
     input: batchCreateInternalEntriesInputSchema,
     output: batchCreateResultSchema
@@ -178,6 +244,14 @@ export const fileRequestSchemas = {
     output: z.void()
   }),
   'file.open': defineRoute({ input: FileHandleSchema, output: z.void() }),
+  'file.select_folder': defineRoute({
+    input: z.strictObject({
+      defaultPath: AbsoluteFilePathSchema.optional(),
+      title: z.string().min(1).optional(),
+      canCreateDirectory: z.boolean().optional()
+    }),
+    output: AbsoluteFilePathSchema.nullable()
+  }),
   'file.show_in_folder': defineRoute({ input: FileHandleSchema, output: z.void() }),
   'file.get_clipboard_status': defineRoute({ input: FileHandleSchema, output: clipboardCopyStatusSchema }),
   'file.copy_to_clipboard': defineRoute({ input: FileHandleSchema, output: z.void() }),

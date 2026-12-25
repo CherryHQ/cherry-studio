@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-compatible-model-health-probe.md
+2026-12-01-compatible-model-health-probe.md: fbc776ae5916a9e5b4b97cfb5c05b25919890fd2
+2026-12-01-compatible-model-health-probe.zh.md: 25878d97cf1bdd32648dfba5701e739c69581fcb

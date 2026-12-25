@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-local-agent-attachment-paths.md
+2026-12-08-local-agent-attachment-paths.md: 7ac3473a70b889952b46f98cc9dd5d8b349adc78
+2026-12-08-local-agent-attachment-paths.zh.md: 4172b5244e3d6f479f662ad044a8c306b6053de3

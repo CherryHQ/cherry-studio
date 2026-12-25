@@ -1,6 +1,7 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type ComposerContextValue, useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
 import type { Topic } from '@renderer/types/topic'
@@ -52,6 +53,7 @@ const baseProps = {
   placement: 'docked' as const,
   topic,
   contextUsage: { contextTokens: 42, modelId: 'provider::model' as const },
+  providerQuotaExhausted: false,
   onSend: vi.fn(),
   chatTarget
 }
@@ -80,5 +82,29 @@ describe('ChatComposerSlot', () => {
     expect(screen.getByTestId('chat-fallback-composer').closest('[data-composer-primary-layer]')).toHaveAttribute(
       'inert'
     )
+  })
+
+  it('keeps a composer-width override narrow on home even when wide mode is preferred', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', false)
+    const composerContext: ComposerContextValue = {
+      overrides: [
+        {
+          id: 'tool-permission:approval-2',
+          priority: 90,
+          composerWidth: true,
+          render: () => <div data-testid="permission-card">approve?</div>
+        }
+      ]
+    }
+
+    render(<ChatComposerSlot {...baseProps} placement="home" composerContext={composerContext} />)
+
+    expect(screen.getByTestId('permission-card').closest('.narrow-mode')).toHaveClass(
+      'max-w-[calc(var(--chat-narrow-width,800px)+3rem)]'
+    )
+  })
+
+  afterEach(() => {
+    MockUsePreferenceUtils.resetMocks()
   })
 })

@@ -34,6 +34,7 @@ export type ResourceSelectorShellItem = {
   name: string
   emoji?: string
   avatarSrc?: string
+  icon?: ReactNode
   description?: string
   groupId?: string
   groupName?: string
@@ -222,11 +223,13 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
   renderEditAction,
   renderPinAction
 }: ResourceSelectorOptionRowProps<T>) {
-  const leading = item.emoji ? (
-    <span className="flex size-5 shrink-0 items-center justify-center text-base leading-none">{item.emoji}</span>
-  ) : fallbackIcon ? (
-    <span className="flex size-5 shrink-0 items-center justify-center">{fallbackIcon}</span>
-  ) : null
+  const leading =
+    item.icon ??
+    (item.emoji ? (
+      <span className="flex size-5 shrink-0 items-center justify-center text-base leading-none">{item.emoji}</span>
+    ) : fallbackIcon ? (
+      <span className="flex size-5 shrink-0 items-center justify-center">{fallbackIcon}</span>
+    ) : null)
 
   const trailing = item.groupName ? (
     <div
@@ -257,6 +260,8 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
           <AssistantAvatarImage
             src={item.avatarSrc}
             alt={item.name}
+            size={20}
+            animated={false}
             className="size-5 shrink-0 rounded-full object-cover"
             fallback={leading}
           />
@@ -487,7 +492,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange(id)
       }
     },
-    [isItemType, isMulti, items, props.onChange]
+    [isItemType, isMulti, items, props]
   )
 
   const handleSelectItem = useCallback(
@@ -654,7 +659,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
         props.onChange([firstId])
       }
     },
-    [isItemType, isMulti, items, props.onChange, valueIds]
+    [isItemType, isMulti, items, props, valueIds]
   )
 
   const filterContent =

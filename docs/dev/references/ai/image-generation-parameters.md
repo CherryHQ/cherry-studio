@@ -184,9 +184,15 @@ registryOverride.imageGeneration  ??  presetModel.imageGeneration  ??  null   //
 
 3. **Label** — `KEY_LABELS` (same file) maps each `CanonicalParamKey` → i18n title/tooltip (exhaustive over the key set).
 
-Form edits write into **`painting.params`** — a flat canonical-keyed bag. Defaults
-are committed when the model is selected by `computeModelFieldReset`
+A `size` enum that offers `auto` defaults to Auto in Paintings. Other fields
+use their registry defaults.
+
+Form edits write into **`painting.params`** — a flat canonical-keyed bag. Other
+defaults are committed when the model is selected by `computeModelFieldReset`
 ([`.../utils/computeModelFieldReset.ts`](../../../../src/renderer/pages/paintings/utils/computeModelFieldReset.ts)).
+An untouched size stays unset across model changes. At submit, `canonicalGenerate`
+uses the same field default as the form. An explicitly selected size is retained
+while the next model supports it. An unsupported size returns to the implicit default.
 
 For models declaring `frameCount`, GIF output shows frame count and frame duration
 instead of the static-image size control. `canonicalGenerate` submits `size: 'auto'`
@@ -200,7 +206,7 @@ and merge modes retain their meaning. Controls come from the resulting mode's
 support, so generation-only animation settings disappear when reference images
 select an edit mode without them. Submit drops stale GIF format and timing for such a static-only edit mode.
 
-The public catalog retains API capabilities. Main projects support through each selected endpoint adapter before returning it to Desktop consumers: OpenAI 3.0.137 allows GIF generation with 20–2000 ms timing but rejects GIF edits. This projection never mutates the catalog or narrows other adapters. GIF export preserves original bytes even after display-only preview rotation or flipping.
+The public catalog retains API capabilities. Main projects support through each selected endpoint adapter before returning it to Desktop consumers: OpenAI 3.0.149 allows GIF generation with 20–2000 ms timing but rejects GIF edits. This projection never mutates the catalog or narrows other adapters. GIF export preserves original bytes even after display-only preview rotation or flipping.
 
 ---
 
@@ -290,7 +296,7 @@ cross-field contract at the renderer and main boundaries:
 1. **Registry → form.** The ByteDance creator declares generate/edit, at most ten
    reference images in either mode, `imageResolution` tiers `1K`/`1.5K`/`2K`
    (default `1K`), and `customSize` paired with `imageResolution`. Watermark
-   defaults to `true`, background to `auto`, and output format to `jpeg`
+   defaults to `false`, background to `auto`, and output format to `jpeg`
    (`jpeg`/`png`). The renderer's transparent-asset preset atomically sets and
    locks `background=transparent` plus `outputFormat=png`; other setting edits
    preserve both. Disabling it restores `auto`, keeps PNG and unlocks the
@@ -316,8 +322,8 @@ cross-field contract at the renderer and main boundaries:
    Main validates incoming size/background combinations, then sanitizes the
    bag, removing `numImages`, `sequentialImageGeneration`, `maxImages`,
    `webSearch`, `stream` and `tools`. Missing values become `1K` (unless explicit
-   dimensions are supplied), `jpeg`, `auto` and watermark `true`; watermark
-   `false` survives. Both SDK and job delivery consume this sanitized bag and
+   dimensions are supplied), `jpeg`, `auto` and watermark `false`. An explicit
+   watermark choice is preserved. Both SDK and job delivery consume this sanitized bag and
    default to one image. Main failures reuse `REMOTE_ERROR` with actionable
    messages. Neither the global `buildParamsSchema` nor the DMXAPI transport
    implements this model-specific gate.

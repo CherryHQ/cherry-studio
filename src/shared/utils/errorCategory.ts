@@ -4,6 +4,9 @@ import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
 
+const LOCAL_MEMORY_EXHAUSTION_RE =
+  /too large for the available (?:vram|ram|resources)\b|\b(?:not enough|insufficient)\s+(?:vram|memory to (?:load|fit|run))\b|\bout of video memory\b|\b(?:cuda|vulkan|metal|hip|rocm|ggml|gpu)\s+out of memory\b|\b(?:vk::outofdevicememoryerror|error_out_of_device_memory|cudaerrormemoryallocation)\b|\bfailed to allocate\b.{0,60}\b(?:buffer|memory|vram|kv cache)\b/
+
 export const ERROR_CATEGORIES = [
   'auth',
   'bad_request',
@@ -13,6 +16,7 @@ export const ERROR_CATEGORIES = [
   'quota',
   'rate_limit',
   'context_length',
+  'prefill_memory',
   'payload',
   'network',
   'proxy',
@@ -23,6 +27,7 @@ export const ERROR_CATEGORIES = [
   'knowledge',
   'ocr',
   'mcp',
+  'dsh',
   'parse',
   'unknown'
 ] as const
@@ -37,11 +42,52 @@ export function isErrorCategory(value: unknown): value is ErrorCategory {
 
 /**
  * Recover an HTTP status from free text. Only for sources without a structured status
- * (CLI stderr); callers holding a real status field must pass that instead.
+ * (CLI stderr, stored job errors); callers holding a real status field must pass that instead.
+ * The number must sit in HTTP syntax (`HTTP 429`, `API Error: 403`, `Request rejected (429)`,
+ * `API error (401)`, a leading `403:` or a leading `Error code: 400`), so durations are ignored.
  */
 export function extractHttpStatus(text: string): number | undefined {
-  const match = /\b([45]\d\d)\b/.exec(text)
-  return match ? Number(match[1]) : undefined
+  const match =
+    /(?:\bHTTP(?:\/\d+(?:\.\d+)?)?\s+|\bAPI Error:\s*)([45]\d{2})\b|\b(?:Request rejected|API error) \(([45]\d{2})\)|^\s*(?:([45]\d{2}):|Error code:\s*([45]\d{2})(?=\s|:|$))/i.exec(
+      text
+    )
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4]) : undefined
+}
+
+/** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
+export function extractProviderRequestStatus(text: string): 400 | undefined {
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+    text
+  )
+    ? 400
+    : undefined
+}
+
+export function isIncompleteMaxOutputTokensError(error: unknown): error is { message: string } {
+  if (!error || typeof error !== 'object' || !('message' in error) || typeof error.message !== 'string') return false
+  const { status, statusCode, providerErrorCategory } = error as Record<string, unknown>
+  if (providerErrorCategory != null && providerErrorCategory !== 'unknown') return false
+  const hasStatus = [status, statusCode].some(
+    (value) => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim()))
+  )
+  if (hasStatus) return false
+
+  const message = error.message.trim().replace(/^error:\s*/i, '')
+  return (
+    /^(?:response\s+)?incomplete\s*:\s*max_output_tokens\.?$/i.test(message) ||
+    /^(?:incomplete\s+response\s+returned|response\s+incomplete)\s*(?:[,:(]\s*)?reason\s*[:=]\s*max_output_tokens\)?\.?$/i.test(
+      message
+    )
+  )
+}
+
+/** Recover only a leading HTTP 5xx status prefix, never a status mentioned inside prose. */
+export function extractProviderServerStatus(text: string): number | undefined {
+  const match =
+    /^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))/i.exec(
+      text
+    )
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
 }
 
 // Groq's entitlement response links to billing; the host confines this exception
@@ -61,9 +107,35 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('insufficient balance') ||
     message.includes('insufficient_credit') ||
     message.includes('insufficient credit') ||
+    message.includes('credit balance is running low') ||
     message.includes('billing_hard_limit_reached') ||
+    message.includes('requires more credits') ||
+    message.includes('fewer max_tokens') ||
+    message.includes('fewer max tokens') ||
+    message.includes('can only afford') ||
     message.includes('余额不足')
   )
+}
+
+/**
+ * OpenRouter pre-authorises `input + max_tokens` at the output price and
+ * rejects with 402 when the remaining credit covers fewer output tokens than
+ * requested, e.g. "This request requires more credits, or fewer max_tokens.
+ * You requested up to 65536 tokens, but can only afford 64571."
+ * Returns the requested/affordable pair so callers can retry with the
+ * affordable budget and surface both numbers instead of a generic
+ * "quota exhausted" message (#25536).
+ */
+export function parseInsufficientCreditMaxTokens(text: string): { requested: number; affordable: number } | undefined {
+  const msg = text.toLowerCase()
+  if (!msg.includes('requires more credits') && !msg.includes('can only afford')) return undefined
+  const match = /you requested up to\s+(\d+)[\s\S]{0,120}?can only afford\s+(\d+)/i.exec(text)
+  if (!match) return undefined
+  const requested = Number(match[1])
+  const affordable = Number(match[2])
+  if (!Number.isSafeInteger(requested) || !Number.isSafeInteger(affordable) || requested <= 0 || affordable < 0)
+    return undefined
+  return { requested, affordable }
 }
 
 export function isQuotaErrorMessage(message: string): boolean {
@@ -74,7 +146,13 @@ export function isQuotaErrorMessage(message: string): boolean {
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
 
-  return (
+  // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
+  // request-validation failures, not connection failures (#26754).
+  if (msg.includes('cannot be removed safely') || msg.includes('has an invalid maxlength')) {
+    return false
+  }
+
+  if (
     msg.includes('mcp server') ||
     msg.includes('mcp connection') ||
     msg.includes('mcp error') ||
@@ -82,8 +160,39 @@ export function isMcpErrorMessage(message: string): boolean {
     msg.includes('mcp transport') ||
     msg.includes('mcp client') ||
     msg.startsWith('mcp:') ||
-    msg.startsWith('[mcp]') ||
-    msg.includes('mcp_')
+    msg.startsWith('[mcp]')
+  ) {
+    return true
+  }
+
+  // Bare tool ids appear in unrelated errors; require failure semantics.
+  if (!msg.includes('mcp_')) return false
+  return (
+    msg.includes('fail') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('connection') ||
+    msg.includes('transport') ||
+    msg.includes('unavailable') ||
+    msg.includes('disconnected') ||
+    msg.includes('refused') ||
+    msg.includes('reset') ||
+    msg.includes('closed') ||
+    msg.includes('not connected') ||
+    msg.includes('error')
+  )
+}
+
+export function isDshErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  // The harness service has its own startup failure family; these are runtime-local, never network.
+  // Config-class failures (not installed, model disabled, user-cancelled) are deliberately NOT
+  // matched: retry/restart guidance would mislead there.
+  return (
+    msg.includes('deepseek harness startup timed out') ||
+    msg.includes('deepseek harness web ui is unavailable') ||
+    msg.includes('deepseek harness exited before it was ready') ||
+    msg.includes('deepseek harness failed during startup')
   )
 }
 
@@ -111,14 +220,376 @@ export function isProxyErrorMessage(message: string): boolean {
   )
 }
 
+const QUOTE_PAIRS = new Map([
+  ['"', '"'],
+  ["'", "'"],
+  ['`', '`'],
+  ['“', '”'],
+  ['‘', '’']
+])
+
+const JSON_ENVELOPE_PREFIX =
+  /^\s*(?:data:[ \t]*|(?:(?:(?:compaction|summarization) failed|api error|error code|ai_apicallerror|error):\s*)*(?:http(?:\/\d+(?:\.\d+)?)?\s+)?[45]\d{2}(?:\s*[-:]\s*|\s+)|(?:ai_apicallerror|error):\s*)(?=[{[])/i
+
+const VALIDATION_ADJECTIVES = '(?:invalid|unknown|unsupported|unexpected|unrecognized|disallowed|illegal|forbidden)'
+const VALIDATION_NOUNS =
+  '(?:request|input|body|json|schema|parameter|param|argument|arg|field|name|key|property|option|setting|value)'
+const VALIDATION_TARGET = `(?:['"\`“‘]_['"\`”’]|[a-z0-9_.$[\\]-]+)`
+
+const DIRECT_PARAMETER_QUOTE_PREFIX = new RegExp(
+  `(?:^|[\\s(,;:/-])${VALIDATION_ADJECTIVES}\\s+(?:${VALIDATION_NOUNS}\\s+)+(?:(?:for|at|in|of|to)\\s+)?[:=]?\\s*$`,
+  'i'
+)
+
+const ADJECTIVE_ONLY_QUOTE_PREFIX = new RegExp(`(?:^|[\\s(,;:/-])${VALIDATION_ADJECTIVES}\\s+$`, 'i')
+const PARAMETER_NOUN_SUFFIX = new RegExp(`^\\s+(?:request\\s+)?${VALIDATION_NOUNS}\\b`, 'i')
+
+const PARAMETER_TARGET_PREFIX = new RegExp(`(?:^|[\\s(,;:/-])${VALIDATION_NOUNS}\\s+$`, 'i')
+const VALIDATION_TRAILING_SUFFIX = new RegExp(
+  `^\\s+(?:is\\s+)?(?:${VALIDATION_ADJECTIVES}|not\\s+(?:valid|supported|allowed|recognized|found))\\b`,
+  'i'
+)
+
+const PARAMETER_VALUE_DIAGNOSTIC_CLAUSE = new RegExp(
+  `^\\s*(?:(?:api error|error(?: code)?|http(?:\\/\\d+(?:\\.\\d+)?)?)\\s*:?\\s*[45]?\\d{0,3}\\s*[-:]?\\s*)*(?:${VALIDATION_ADJECTIVES}\\s+(?:${VALIDATION_NOUNS}\\s+)+(?:(?:for|at|in|of|to)\\s+)?${VALIDATION_TARGET}(?:\\s*\\([^()\\r\\n]*\\))?|(?:${VALIDATION_NOUNS}\\s+(?:(?:for|of)\\s+)?)?${VALIDATION_TARGET}\\s+(?:is\\s+)?(?:${VALIDATION_ADJECTIVES}|not\\s+(?:valid|supported|allowed|recognized)))\\s*(?:[:：,=]\\s*|[:：]\\s*(?:['"\`“‘]_['"\`”’]\\s*,\\s*)+)$`,
+  'i'
+)
+
+const VALUE_FOR_PARAMETER_CLAUSE = new RegExp(
+  `^\\s*${VALIDATION_ADJECTIVES}\\s+(?:request\\s+)?value\\s+${VALIDATION_TARGET}\\s+(?:for|of|in|at)\\s+(?:${VALIDATION_NOUNS}\\s+)?$`,
+  'i'
+)
+
+const ZH_PARAMETER_VALIDATION_CLAUSE = new RegExp(
+  `^\\s*(?:参数(?:\\s*${VALIDATION_TARGET})?\\s*无效|无效(?:的)?参数(?:值)?)\\s*[:：]\\s*$`,
+  'i'
+)
+
+const STRUCTURED_CODE_PARAM_COLON =
+  /^\s*(?!(?:finish_?reason|reason|error|message|status|detail|warning)\b)[a-z_][a-z0-9_.$[\]-]*\s*[:：]\s*$/i
+const STRUCTURED_CODE_VALUE_PREFIX =
+  /(?:^|[\s(,;:])(?:received|got|actual|provided|given|input|param|parameter|field)\s*[:=]?\s*$/i
+
+const PARAMETER_VALIDATION_DIAGNOSTIC_PATTERN = new RegExp(
+  `\\b${VALIDATION_ADJECTIVES}\\s+(?:(?:request\\s+)?(?:value|parameter|param|argument|field|name)\\b|["'\`“‘][^\\s"'\`”’]+["'\`”’]\\s+value\\b)|\\b(?:invalid_value|invalid_parameter)\\b`,
+  'i'
+)
+
+const PARAMETER_VALIDATION_CODE_PATTERN = /^(?:invalid_value|invalid_parameter)$/i
+
+const SKIPPED_CONTENT_JSON_KEYS = new Set([
+  'id',
+  'request_id',
+  'requestid',
+  'model',
+  'object',
+  'param',
+  'parameter',
+  'loc',
+  'input',
+  'input_value',
+  'value',
+  'received',
+  'actual',
+  'requestbody',
+  'requestbodyvalues'
+])
+
+const MAX_CONTENT_JSON_DEPTH = 5
+
+function scanClauseStart(prefix: string, fromIndex: number): number {
+  for (let i = fromIndex; i >= 0; i--) {
+    const ch = prefix[i]
+    if (ch === '\n' || ch === '\r' || ch === ';') {
+      return i + 1
+    }
+    if (ch === '.' && (i === prefix.length - 1 || /\s/.test(prefix[i + 1])) && !(i > 0 && /\d/.test(prefix[i - 1]))) {
+      return i + 1
+    }
+  }
+  return 0
+}
+
+function currentDiagnosticClause(prefix: string): { clause: string; precedingPrefix: string } {
+  const lineStart = Math.max(prefix.lastIndexOf('\n'), prefix.lastIndexOf('\r')) + 1
+  if (prefix.slice(lineStart).trim().length > 0) {
+    const clauseStart = scanClauseStart(prefix, prefix.length - 1)
+    return { clause: prefix.slice(clauseStart), precedingPrefix: prefix.slice(0, clauseStart) }
+  }
+  // Preserve value-expectation context across line breaks after a value delimiter (e.g. ":\n  ").
+  let lastNonWs = prefix.length - 1
+  while (lastNonWs >= 0 && /\s/.test(prefix[lastNonWs])) lastNonWs--
+  if (
+    lastNonWs >= 0 &&
+    (prefix[lastNonWs] === ':' || prefix[lastNonWs] === '：' || prefix[lastNonWs] === '=' || prefix[lastNonWs] === ',')
+  ) {
+    const clauseStart = scanClauseStart(prefix, lastNonWs)
+    return { clause: prefix.slice(clauseStart), precedingPrefix: prefix.slice(0, clauseStart) }
+  }
+  return { clause: prefix.slice(lineStart), precedingPrefix: prefix.slice(0, lineStart) }
+}
+
+const VALUE_CONTINUATION_LABEL = /^\s*(?:received|got|actual|provided|given|input)\s*[:=]\s*$/i
+
+function isParameterEchoQuote(
+  clause: string,
+  suffix: string,
+  hasParameterValidationCode: boolean,
+  precedingPrefix = ''
+): boolean {
+  if (DIRECT_PARAMETER_QUOTE_PREFIX.test(clause)) return true
+  if (ADJECTIVE_ONLY_QUOTE_PREFIX.test(clause) && PARAMETER_NOUN_SUFFIX.test(suffix)) return true
+  if (PARAMETER_TARGET_PREFIX.test(clause) && VALIDATION_TRAILING_SUFFIX.test(suffix)) return true
+  if (
+    PARAMETER_VALUE_DIAGNOSTIC_CLAUSE.test(clause) ||
+    VALUE_FOR_PARAMETER_CLAUSE.test(clause) ||
+    ZH_PARAMETER_VALIDATION_CLAUSE.test(clause)
+  ) {
+    return true
+  }
+  if (
+    (hasParameterValidationCode || PARAMETER_VALIDATION_DIAGNOSTIC_PATTERN.test(clause)) &&
+    STRUCTURED_CODE_VALUE_PREFIX.test(clause)
+  ) {
+    return true
+  }
+  if (VALUE_CONTINUATION_LABEL.test(clause)) {
+    let prevEnd = precedingPrefix.length - 1
+    while (prevEnd >= 0 && /\s/.test(precedingPrefix[prevEnd])) prevEnd--
+    if (
+      prevEnd >= 0 &&
+      (precedingPrefix[prevEnd] === ';' ||
+        (precedingPrefix[prevEnd] === '.' && !(prevEnd > 0 && /\d/.test(precedingPrefix[prevEnd - 1]))))
+    ) {
+      prevEnd--
+    }
+    while (prevEnd >= 0 && /\s/.test(precedingPrefix[prevEnd])) prevEnd--
+    if (prevEnd >= 0) {
+      const prevPrefix = precedingPrefix.slice(0, prevEnd + 1)
+      const prevStart = scanClauseStart(prevPrefix, prevEnd)
+      if (PARAMETER_VALIDATION_DIAGNOSTIC_PATTERN.test(prevPrefix.slice(prevStart))) {
+        return true
+      }
+    }
+  }
+  return hasParameterValidationCode && STRUCTURED_CODE_PARAM_COLON.test(clause)
+}
+
+function maskParameterEchoQuotes(text: string, hasParameterValidationCode = false): string {
+  // Cache nested quote matches so unmatched outer quotes never rescan the tail.
+  const ends = new Map<number, number>()
+  let result = ''
+  let start = 0
+
+  for (let i = 0; i < text.length; i++) {
+    const open = text[i]
+    if (open === '\\' && i + 1 < text.length) {
+      i++
+      continue
+    }
+    const close = QUOTE_PAIRS.get(open)
+    if (!close) continue
+    const single = open === "'" || open === '‘'
+    if (single && i > 0 && /\w/.test(text[i - 1])) continue
+
+    if (!ends.has(i)) {
+      const stack = [i]
+      for (let j = i + 1; j < text.length; j++) {
+        if (text[j] === '\\' && j + 1 < text.length) {
+          j++
+          continue
+        }
+        if (text[j] === close) {
+          if (single && /\w/.test(text[j - 1]) && /\w/.test(text[j + 1] ?? '')) continue
+          const openIndex = stack.pop()
+          if (openIndex !== undefined) ends.set(openIndex, j)
+          if (!stack.length) break
+        } else if (text[j] === open && !(single && /\w/.test(text[j - 1]))) {
+          stack.push(j)
+        }
+      }
+      for (const unmatched of stack) ends.set(unmatched, -1)
+    }
+
+    const end = ends.get(i) ?? -1
+    if (end === -1) continue
+    const { clause, precedingPrefix } = currentDiagnosticClause(result + text.slice(start, i))
+    if (isParameterEchoQuote(clause, text.slice(end + 1), hasParameterValidationCode, precedingPrefix)) {
+      result += `${text.slice(start, i + 1)}_${close}`
+      start = end + 1
+    }
+    i = end
+  }
+
+  return result + text.slice(start)
+}
+
+function tryParseJsonEnvelope(text: string): { prefix: string; parsed: unknown } | undefined {
+  const trimmed = text.trim()
+  let prefix = ''
+  let candidate = trimmed
+
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    const match = JSON_ENVELOPE_PREFIX.exec(trimmed)
+    if (!match) return undefined
+    prefix = match[0]
+    candidate = trimmed.slice(prefix.length)
+  }
+
+  if (!candidate.startsWith('{') && !candidate.startsWith('[')) return undefined
+  try {
+    return { prefix, parsed: JSON.parse(candidate) }
+  } catch {
+    return undefined
+  }
+}
+
+interface ContentClassificationEvidence {
+  prose: string
+  unparsedProse: string
+  structuredCodes: string[]
+}
+
+function collectJsonContentText(
+  value: unknown,
+  proseOut: string[],
+  structuredCodes: string[],
+  depth: number,
+  hasParameterValidationCode: boolean,
+  key?: string
+): void {
+  if (depth > MAX_CONTENT_JSON_DEPTH) return
+  if (typeof value === 'string') {
+    if (depth < MAX_CONTENT_JSON_DEPTH) {
+      const nested = tryParseJsonEnvelope(value)
+      if (nested) {
+        const maskedPrefix = nested.prefix
+          ? maskParameterEchoQuotes(nested.prefix, hasParameterValidationCode).trim()
+          : ''
+        if (maskedPrefix) proseOut.push(maskedPrefix)
+        collectJsonContentText(nested.parsed, proseOut, structuredCodes, depth + 1, hasParameterValidationCode)
+        return
+      }
+    }
+    const masked = maskParameterEchoQuotes(value, hasParameterValidationCode)
+    if (!masked) return
+    if (key === 'code' || key === 'type') {
+      structuredCodes.push(masked.trim())
+      proseOut.push(`"${key}":"${masked}"`)
+    } else {
+      // Prevent embedded lines in decoded message fields from masquerading as standalone codes.
+      proseOut.push(masked.replace(/^([ \t]*data_inspection_failed[ \t]*)$/gm, ': $1'))
+    }
+    return
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectJsonContentText(item, proseOut, structuredCodes, depth + 1, hasParameterValidationCode)
+    }
+    return
+  }
+
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const nextHasCode =
+      hasParameterValidationCode ||
+      [record.code, record.type].some(
+        (entry) => typeof entry === 'string' && PARAMETER_VALIDATION_CODE_PATTERN.test(entry.trim())
+      )
+    for (const [entryKey, entryValue] of Object.entries(record)) {
+      const lowerKey = entryKey.toLowerCase()
+      if (SKIPPED_CONTENT_JSON_KEYS.has(lowerKey)) continue
+      collectJsonContentText(entryValue, proseOut, structuredCodes, depth + 1, nextHasCode, lowerKey)
+    }
+  }
+}
+
+function analyzeContentClassificationText(
+  msg: string,
+  hasParameterValidationCode = false
+): ContentClassificationEvidence {
+  const whole = tryParseJsonEnvelope(msg)
+  if (whole) {
+    const proseOut: string[] = []
+    const structuredCodes: string[] = []
+    if (whole.prefix) proseOut.push(maskParameterEchoQuotes(whole.prefix, hasParameterValidationCode).trim())
+    collectJsonContentText(whole.parsed, proseOut, structuredCodes, 0, hasParameterValidationCode)
+    return {
+      prose: proseOut.filter(Boolean).join('\n'),
+      unparsedProse: '',
+      structuredCodes
+    }
+  }
+
+  if (!msg.includes('\n')) {
+    const masked = maskParameterEchoQuotes(msg, hasParameterValidationCode)
+    return { prose: masked, unparsedProse: masked, structuredCodes: [] }
+  }
+
+  const proseOut: string[] = []
+  const unparsedOut: string[] = []
+  const structuredCodes: string[] = []
+  let proseLines: string[] = []
+  const flushProse = () => {
+    if (!proseLines.length) return
+    const masked = maskParameterEchoQuotes(proseLines.join('\n'), hasParameterValidationCode)
+    proseOut.push(masked)
+    unparsedOut.push(masked)
+    proseLines = []
+  }
+
+  for (const line of msg.split(/\r?\n/)) {
+    const lineEnvelope = tryParseJsonEnvelope(line)
+    if (lineEnvelope) {
+      flushProse()
+      if (lineEnvelope.prefix)
+        proseOut.push(maskParameterEchoQuotes(lineEnvelope.prefix, hasParameterValidationCode).trim())
+      collectJsonContentText(lineEnvelope.parsed, proseOut, structuredCodes, 0, hasParameterValidationCode)
+    } else {
+      proseLines.push(line)
+    }
+  }
+  flushProse()
+
+  return {
+    prose: proseOut.filter(Boolean).join('\n'),
+    unparsedProse: unparsedOut.filter(Boolean).join('\n'),
+    structuredCodes
+  }
+}
+
+function isDashScopeModerationEvidence(
+  evidence: ContentClassificationEvidence,
+  suppressUnparsedStandaloneCode: boolean
+): boolean {
+  if (/\binput text data may contain inappropriate content\b/.test(evidence.prose)) {
+    return true
+  }
+  if (evidence.structuredCodes.includes('data_inspection_failed')) {
+    return true
+  }
+  // Only structured validation codes suppress standalone embedded data_inspection_failed text.
+  return (
+    !suppressUnparsedStandaloneCode &&
+    /(?:^|"(?:code|type)\\?"\s*:\s*\\?")data_inspection_failed(?=$|\\?")/m.test(evidence.unparsedProse)
+  )
+}
+
+export function isDashScopeModerationError(msg: string): boolean {
+  return isDashScopeModerationEvidence(analyzeContentClassificationText(msg.toLowerCase()), false)
+}
+
 export interface ErrorCategoryInput {
   /** Message, response body and provider data joined; case-insensitive. */
   text?: string
+  /** Structured provider `code`/`type` values, kept distinct from ordinary message text. */
+  codes?: string
   status?: number
   finishReason?: string
 }
 
-export function classifyErrorCategory({ text, status, finishReason }: ErrorCategoryInput): ErrorCategory {
+export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
     case 'content_filter':
@@ -127,12 +598,25 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
       return 'content'
   }
 
-  // A structured HTTP status outranks message-only category signals.
-  if (status !== undefined && status >= 500 && status < 600) {
+  const effectiveStatus = status ?? (text ? extractProviderServerStatus(text) : undefined)
+  // A structured HTTP status (or leading 5xx response prefix) outranks message-only category signals.
+  if (effectiveStatus !== undefined && effectiveStatus >= 500 && effectiveStatus < 600) {
     return 'server'
   }
 
-  const msg = (text ?? '').toLowerCase()
+  const rawText = (text ?? '').toLowerCase()
+  const rawCodes = (codes ?? '').toLowerCase()
+  const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
+
+  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
+  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
+  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
+  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
+  // Keeping this before transport branches distinguishes truncated tool output from a network
+  // interruption (#25401).
+  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+    return 'parse'
+  }
 
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
   if (
@@ -186,11 +670,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'auth'
   }
 
-  // Model not found (404)
+  // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
-    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg)
+    /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
+    (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
   }
@@ -216,30 +701,64 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'rate_limit'
   }
 
+  // oMLX and local runtimes (node-llama-cpp / llama.cpp) can fail when available VRAM or RAM is exhausted.
+  if (
+    (status === undefined || status === 400) &&
+    (msg.includes('omlx prefill memory guard rejected this prompt:') ||
+      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg) ||
+      LOCAL_MEMORY_EXHAUSTION_RE.test(msg))
+  ) {
+    return 'prefill_memory'
+  }
+
   // Context length exceeded
   if (isContextOverflowMessage(msg)) {
     return 'context_length'
   }
 
   // Payload too large (413)
-  if (status === 413 || msg.includes('payload too large') || msg.includes('request entity too large')) {
+  if (
+    status === 413 ||
+    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
+    msg.includes('request entity too large') ||
+    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
+    msg.includes('failed to buffer the request body: length limit exceeded')
+  ) {
     return 'payload'
   }
 
   // Content filter signals are provider-specific and do not consistently use HTTP 400.
+  const codeLines = rawCodes
+    ? rawCodes
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : []
+  const hasParameterCode = codeLines.some((line) => PARAMETER_VALIDATION_CODE_PATTERN.test(line))
+  const contentEvidence = analyzeContentClassificationText(rawText, hasParameterCode)
+  if (codeLines.length) contentEvidence.structuredCodes.push(...codeLines)
+  const contentMsg = [contentEvidence.prose, ...codeLines].filter(Boolean).join('\n')
   if (
-    msg.includes('content_filter') ||
-    msg.includes('content_policy') ||
-    msg.includes('content_policy_violation') ||
-    msg.includes('safety') ||
-    msg.includes('prohibited_content') ||
-    msg.includes('responsible_ai') ||
-    msg.includes('output_blocked') ||
-    msg.includes('finishreason: safety') ||
-    msg.includes('"safety"') ||
-    msg.includes('recitation') ||
-    msg.includes('blocked by safety') ||
-    /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
+    contentMsg.includes('content_filter') ||
+    contentMsg.includes('content_policy') ||
+    contentMsg.includes('content_policy_violation') ||
+    /safety(?![_ ]?settings?\b)/.test(contentMsg) ||
+    // Bare `safety_settings` / `safety settings` usually names a rejected request field;
+    // match only explicit request/response block declarations (optional reason or request id).
+    /\b(?:request|response) was blocked due to safety[_ ]settings(?:\.?(?:$|"\s*[,}]| \(request id:)|:)/m.test(
+      contentMsg
+    ) ||
+    contentMsg.includes('prohibited_content') ||
+    contentMsg.includes('responsible_ai') ||
+    contentMsg.includes('output_blocked') ||
+    isDashScopeModerationEvidence(contentEvidence, hasParameterCode) ||
+    contentMsg.includes('finishreason: safety') ||
+    contentMsg.includes('"safety"') ||
+    contentMsg.includes('recitation') ||
+    contentMsg.includes('blocked by safety') ||
+    contentMsg.includes('inappropriate input/output rejected for security reasons') ||
+    /\bcontent exists risk\b/.test(contentMsg) ||
+    /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
   ) {
     return 'content'
   }
@@ -247,6 +766,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   // Feature-specific timeouts must win over generic network classification.
   if (isMcpErrorMessage(msg)) {
     return 'mcp'
+  }
+
+  if (isDshErrorMessage(msg)) {
+    return 'dsh'
   }
 
   if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
@@ -262,6 +785,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('connection reset') ||
     msg.includes('err_connection_reset') ||
     msg.includes('err_connection_closed') ||
+    /err_http2_[a-z0-9_]+/.test(msg) ||
     msg.includes('stream interrupted') ||
     msg.includes('stream closed') ||
     msg.includes('stream aborted') ||
@@ -387,7 +911,8 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||
-    msg.includes('invalid json') ||
+    // Upstream "Invalid JSON payload received" (e.g. Google field rejections) is a request error, not a response parse failure.
+    (msg.includes('invalid json') && !msg.includes('invalid json payload received')) ||
     msg.includes('malformed json') ||
     msg.includes('invalid input: expected object, received undefined') ||
     msg.includes('type validation failed:') ||
@@ -398,7 +923,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     return 'parse'
   }
 
-  // A provider's validation type marks a rejected request when no structured status survived
-  // (`Unexpected role "tool"` — #24238), so it must not fall through to the stream-interruption label.
-  return status === 400 || (status === undefined && msg.includes('invalid_request_error')) ? 'bad_request' : 'unknown'
+  // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
+  // Without structured status, the provider's invalid_request_error type remains a request rejection.
+  const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
+  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+    ? 'bad_request'
+    : 'unknown'
 }

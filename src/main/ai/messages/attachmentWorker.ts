@@ -17,7 +17,7 @@ switch (task.type) {
   case 'decode': {
     const buffer = Buffer.from(task.input.content)
     const text = task.input.conservative ? decodeTextBufferIfText(buffer) : decodeTextWithAutoEncoding(buffer, logger)
-    port.postMessage({ type: 'result', value: text?.trim() ?? null })
+    port.postMessage({ type: 'result', value: text })
     break
   }
   case 'allocate':
