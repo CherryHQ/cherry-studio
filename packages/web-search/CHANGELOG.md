@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.10.0
+
+### Minor Changes
+
+- [#30140](https://github.com/CherryHQ/cherry-studio/pull/30140) [`21e00a5`](https://github.com/CherryHQ/cherry-studio/commit/21e00a564112deed57bd54768f1cbddfffef670f) Thanks [@ilyazub](https://github.com/ilyazub)! - Add SerpApi web search provider protocol.
+
 ## 0.9.6
 
 ### Patch Changes
