@@ -34,7 +34,7 @@ export function rowToAgentWorkspaceEnvironment(row: AgentWorkspaceEnvironmentRow
   }
 }
 
-function normalizeEnvironmentPath(rawPath: string): string {
+export function normalizeEnvironmentPath(rawPath: string): string {
   const trimmed = rawPath.trim()
   if (!trimmed) {
     throw DataApiErrorFactory.validation({ path: ['Workspace environment path is required'] })
@@ -85,6 +85,18 @@ export function containsResolvedPath(container: SafePathVariants, candidate: Saf
 
 export class AgentWorkspaceEnvironmentService {
   private readonly releasingIds = new Set<string>()
+
+  hasTrackedPath(directory: string): boolean {
+    return Boolean(
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: agentWorkspaceEnvironmentTable.id })
+        .from(agentWorkspaceEnvironmentTable)
+        .where(eq(agentWorkspaceEnvironmentTable.path, normalizeEnvironmentPath(directory)))
+        .get()
+    )
+  }
 
   acquireReleaseReservation(id: string): (() => void) | null {
     if (this.releasingIds.has(id)) return null

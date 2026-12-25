@@ -42,7 +42,7 @@ After uploading a PDF with extractable text, the page will detect BabelDOC. On f
 {% step %}
 #### 1. Upload PDF and Check Dependencies
 
-Click **Drag or click to upload image/document** to select a PDF. If the page indicates missing or outdated versions, install or update BabelDOC. Installation is managed uniformly by Cherry Studio's **Environment Dependencies**.
+Click **Drag or click to upload image/document** to select a PDF. If the page indicates missing or outdated versions, install or update BabelDOC. Installation is managed uniformly by Cherry Studio's **Local Tools**.
 {% endstep %}
 
 {% step %}

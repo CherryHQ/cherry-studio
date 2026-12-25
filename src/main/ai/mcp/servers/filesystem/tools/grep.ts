@@ -6,6 +6,7 @@ import * as z from 'zod'
 
 import { isTextByContent } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { GrepMatch } from '../types'
 import {
@@ -30,6 +31,7 @@ export const GrepToolSchema = z.object({
 
 // Tool definition with detailed description
 export const grepToolDefinition = {
+  title: 'Search file contents',
   description: `Search file contents by regex, returning paths and line numbers, max 100. Narrow with include and path.`,
   inputSchema: GrepToolSchema
 }
@@ -218,7 +220,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     const truncatedLine =
       parsedMatch.content.length > MAX_LINE_LENGTH
-        ? parsedMatch.content.substring(0, MAX_LINE_LENGTH) + '...'
+        ? parsedMatch.content.substring(0, clampSurrogateBoundary(parsedMatch.content, MAX_LINE_LENGTH)) + '...'
         : parsedMatch.content
 
     matches.push({

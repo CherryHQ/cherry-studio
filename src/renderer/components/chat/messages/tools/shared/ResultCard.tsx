@@ -11,6 +11,7 @@ import {
   ItemTitle,
   Tooltip
 } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 
 type ResultCardProps = Omit<ComponentProps<'div'>, 'title' | 'onClick'> & {
@@ -69,9 +70,9 @@ export function ResultCard({
       <ItemMedia>{media}</ItemMedia>
       <ItemContent className="min-w-0 gap-0.5">
         <ItemTitle className="w-full min-w-0 gap-1.5 leading-5">
-          <span className="truncate" title={title}>
-            {title}
-          </span>
+          <OverflowTitle title={title}>
+            <span className="truncate">{title}</span>
+          </OverflowTitle>
           {tag ? <span className="shrink-0 font-normal text-foreground-tertiary text-xs">{tag}</span> : null}
           {badge}
         </ItemTitle>
@@ -79,9 +80,9 @@ export function ResultCard({
           <ItemDescription className="line-clamp-1 text-wrap text-[13px] leading-5">{description}</ItemDescription>
         ) : null}
         {meta ? (
-          <div className="truncate text-foreground-tertiary text-xs leading-4" title={meta}>
-            {meta}
-          </div>
+          <OverflowTitle title={meta}>
+            <div className="truncate text-foreground-tertiary text-xs leading-4">{meta}</div>
+          </OverflowTitle>
         ) : null}
       </ItemContent>
       <ItemActions className="gap-1" onClick={stop}>

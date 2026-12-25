@@ -8,7 +8,7 @@ import JSZip from 'jszip'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
-import { createAgent, openAgentPane, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
+import { createAgent, openAgentFiles, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
 import { openAttachmentPicker } from '../helpers/chat'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
@@ -35,7 +35,7 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
     await Packer.toBuffer(
       new Document({
         sections: [
-          { children: Array.from({ length: 60 }, (_, i) => new Paragraph(`MP19 selectable document paragraph ${i}`)) }
+          { children: Array.from({ length: 180 }, (_, i) => new Paragraph(`MP19 selectable document paragraph ${i}`)) }
         ]
       })
     )
@@ -71,15 +71,15 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
   await rm(join(app.paths.workspace, 'TASK.md'), { force: true })
   await selectAgentWorkspace(app, page)
-  await openAgentPane(page, 'Files')
+  const pane = await openAgentFiles(page)
   await screenshot('MP-19 initial preview panel')
-  await expect(page.getByTestId('artifact-pane-header')).toBeVisible()
-  await expect(page.getByRole('complementary').getByRole('tree')).toBeVisible()
+  await expect(pane.getByRole('complementary').getByRole('tree')).toBeVisible()
   const composer = view.locator('[data-ui~="chat.composer"]:visible')
   const editor = composer.locator('[contenteditable="true"]').first()
   const messages = view.locator('[data-ui~="chat.message"]:visible')
-  const overlay = page.getByTestId('artifact-file-preview-overlay')
-  const header = page.getByTestId('artifact-pane-header')
+  const overlay = pane.getByTestId('artifact-file-preview-overlay')
+  const header = pane.getByTestId('agent-resource-header')
+  const fileTab = (name: string) => header.getByRole('tab', { name: parse(name).name, exact: true })
   const attachment = (name: string) => messages.getByRole('button', { name: parse(name).name, exact: true })
   const attachAndSend = async (name: string) => {
     await openAttachmentPicker(page, composer)
@@ -94,14 +94,12 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   const open = async (name: string) => {
     await attachment(name).click()
     await expect(overlay).toBeVisible()
-    await expect(header.getByRole('tab', { name: parse(name).name, exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    await expect(fileTab(name)).toHaveAttribute('aria-selected', 'true')
     await expect(overlay.locator('[contenteditable="true"], textarea')).toHaveCount(0)
   }
   const closePreview = async (name: string) => {
-    await header.getByRole('button', { name: `Close preview ${parse(name).name}`, exact: true }).click()
+    await header.getByRole('button', { name: `Close ${parse(name).name}`, exact: true }).click()
+    await expect(fileTab(name)).toHaveCount(0)
   }
   await attachAndSend(markdownName)
   await open(markdownName)
@@ -114,7 +112,7 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   const menuMode = await page.evaluate(() => window.api.preference.get('menu.presentation_mode'))
   try {
     await page.evaluate(() => window.api.preference.set('menu.presentation_mode', 'cherry'))
-    await header.getByRole('tab', { name: parse(markdownName).name, exact: true }).click({ button: 'right' })
+    await fileTab(markdownName).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Copy', exact: true }).hover()
     await page.getByRole('menuitem', { name: 'File Content', exact: true }).click()
   } finally {
@@ -132,14 +130,20 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   await attachAndSend(secondName)
   await open(markdownName)
   await open(secondName)
+  await open(markdownName)
   await open(secondName)
-  await expect(header.getByRole('tab', { name: parse(secondName).name, exact: true })).toHaveCount(1)
+  await expect(fileTab(secondName)).toHaveCount(1)
+  const overflow = header.getByRole('button', { name: 'All tabs', exact: true })
+  if (await overflow.isVisible()) {
+    await overflow.click()
+    const menu = page.getByRole('menu')
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: parse(secondName).name, exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
   await screenshot('MP-19 two file tabs')
   await closePreview(secondName)
-  await expect(header.getByRole('tab', { name: parse(markdownName).name, exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  )
+  await expect(fileTab(markdownName)).toHaveAttribute('aria-selected', 'true')
   await closePreview(markdownName)
   await expect(overlay).toBeHidden()
 
@@ -155,6 +159,10 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   })
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('MP19 selectable document paragraph 0')
   const docxScroll = overlay.getByRole('region', { name: docxName, exact: true })
+  expect(
+    await docxScroll.evaluate((el) => el.scrollHeight - el.clientHeight),
+    'DOCX fixture should overflow the preview before scrolling'
+  ).toBeGreaterThan(0)
   await docxScroll.hover()
   await page.mouse.wheel(0, 300)
   await expect.poll(() => docxScroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
@@ -217,7 +225,7 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
     await page.mouse.up()
     await page.keyboard.press('ControlOrMeta+c')
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(selected)
-    await header.getByRole('button', { name: /^Close preview .*Pasted Text/ }).click()
+    await header.getByRole('button', { name: /^Close .*Pasted Text/ }).click()
     await editor.click()
     await editor.press('ControlOrMeta+v')
     await expect(composer).toContainText(selected)

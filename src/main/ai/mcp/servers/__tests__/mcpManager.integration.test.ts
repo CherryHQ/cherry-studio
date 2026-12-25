@@ -2,6 +2,7 @@ import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { eq } from 'drizzle-orm'
@@ -14,8 +15,10 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
-import { createMcpManagerServer } from '../mcpManager'
+import { registerMcpManager } from '../mcpManager'
 
 describe('mcp manager integration', () => {
   const dbh = setupTestDatabase()
@@ -25,7 +28,7 @@ describe('mcp manager integration', () => {
     vi.useRealTimers()
   })
 
-  it('persists one shared definition for identical installs by two agents and an agent retry', async () => {
+  it.each([undefined, '/work/app'])('reuses one definition across agents and retries with cwd %s', async (cwd) => {
     dbh.db
       .insert(userProviderTable)
       .values({ providerId: 'anthropic', name: 'anthropic', orderKey: generateOrderKeyBetween(null, null) })
@@ -55,8 +58,13 @@ describe('mcp manager integration', () => {
       model: 'anthropic::claude-3-5-sonnet',
       mcps: [other.id]
     })
-    const clientA = await connectMcpTestClient(() => createMcpManagerServer(a.id))
-    const clientB = await connectMcpTestClient(() => createMcpManagerServer(b.id))
+    const makeServer = (agentId: string) => {
+      const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+      registerMcpManager(server, agentId)
+      return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+    }
+    const clientA = await connectMcpTestClient(() => makeServer(a.id))
+    const clientB = await connectMcpTestClient(() => makeServer(b.id))
     clients.push(clientA, clientB)
     const args = {
       name: 'shared',
@@ -72,6 +80,7 @@ describe('mcp manager integration', () => {
     vi.setSystemTime(new Date('2025-01-01T00:00:00Z'))
     const first = await call(clientA, args)
     const initial = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, 'shared')).all()[0]
+    if (cwd) mcpServerService.update(initial.id, { cwd })
     vi.setSystemTime(new Date('2025-01-02T00:00:00Z'))
     const second = await call(clientB, args)
     const third = await call(clientB, args)
@@ -84,6 +93,7 @@ describe('mcp manager integration', () => {
     expect(JSON.stringify(third.content)).toContain('already registered')
     expect(rows[0]).toMatchObject({
       id: initial.id,
+      cwd: cwd ?? null,
       installedAt: initial.installedAt,
       installSource: 'ai_assisted',
       isActive: false,

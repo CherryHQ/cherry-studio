@@ -43,6 +43,21 @@ describe('useLocalModel', () => {
     mockRequest.mockResolvedValue(undefined)
   })
 
+  it('does not render for another bundle’s progress even when snapshots are cloned', () => {
+    const snapshot = { status: 'ready', percent: 100 } as const
+    publish(EMBEDDING, snapshot)
+    const render = vi.fn(() => useLocalModel(EMBEDDING))
+    const { result } = renderHook(render)
+    render.mockClear()
+    act(() => {
+      publish(EMBEDDING, { ...snapshot })
+      publish(OCR, { status: 'downloading', percent: 42 })
+    })
+    expect(render).not.toHaveBeenCalled()
+    act(() => publish(EMBEDDING, { status: 'downloading', percent: 20 }))
+    expect(result.current.percent).toBe(20)
+  })
+
   it('stays unresolved until Main publishes a snapshot and ignores the RPC response body', async () => {
     const statusResponse = deferred<{ status: 'not_downloaded' }>()
     mockRequest.mockReturnValueOnce(statusResponse.promise)

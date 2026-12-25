@@ -8,9 +8,7 @@ describe('CherryCloudLoopbackCallback', () => {
   afterEach(() => receiver?.dispose())
 
   it('accepts one callback on an ephemeral 127.0.0.1 port', async () => {
-    const callback = vi.fn(async (url: URL): Promise<void> => {
-      void url
-    })
+    const callback = vi.fn(async (_url: URL): Promise<void> => {})
     receiver = await CherryCloudLoopbackCallback.open(callback, 'http://127.0.0.1:8084')
 
     const ignored = await fetch(`http://127.0.0.1:${receiver.port}/other`)

@@ -6,13 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { PopupHost } from '@renderer/components/PopupHost'
+import McpProtocolInstallDialog from '@renderer/pages/extensions/mcp/McpProtocolInstallDialog'
 import type * as PopupModule from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { WebSearchProviderMenuEntry } from '@renderer/utils/webSearchProviderMeta'
 import type { WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import type { ProtocolMcpServerInstall } from '@shared/data/types/mcpProtocolInstall'
 
-import McpProtocolInstallDialog from '../../McpSettings/McpProtocolInstallDialog'
 import { WebSearchProviderSetting } from '../components/WebSearchProviderSetting'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())

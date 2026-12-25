@@ -223,7 +223,11 @@ function githubFixture() {
   }
 }
 
-describe('coordinator against Git repositories and the GitHub API contract', () => {
+// Every test below spawns real Git repositories and runs repeated reconciles
+// (hundreds of synchronous git subprocesses). The heaviest tests exceed the
+// default 20s timeout under parallel CI load (and 60s on Windows dev machines,
+// where each git spawn is far more expensive), so allow 120s.
+describe('coordinator against Git repositories and the GitHub API contract', { timeout: 120_000 }, () => {
   it('dry-runs without repository writes, then imports through a PR and checkpoints only after merge', async () => {
     const f = githubFixture()
     const original = { desktop: f.revision('desktop'), website: f.revision('website') }
@@ -322,7 +326,7 @@ describe('coordinator against Git repositories and the GitHub API contract', () 
     ).toBe(1)
   })
 
-  it('refreshes one sync PR and resumes after manual closure', { timeout: 40_000 }, async () => {
+  it('refreshes one sync PR and resumes after manual closure', async () => {
     const f = githubFixture()
     await reconcile({ bootstrap: true, apply: true })
     f.edit('website', 'content/first.md', 'first')

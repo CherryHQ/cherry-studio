@@ -114,7 +114,6 @@ export type SelectorShellProps = {
   presentation?: 'popover' | 'dialog'
   dialogLabel?: string
   footerEnd?: ReactNode
-  sideContent?: ReactNode | ((layout: Pick<SelectorShellLayout, 'contentElement'>) => ReactNode)
   bottomAction?: SelectorShellBottomAction | SelectorShellBottomAction[]
   children: ReactNode | ((layout: SelectorShellLayout) => ReactNode)
   contentClassName?: string
@@ -202,7 +201,6 @@ export function SelectorShell({
   presentation = 'popover',
   dialogLabel,
   footerEnd,
-  sideContent,
   children,
   contentClassName,
   width,
@@ -613,8 +611,6 @@ export function SelectorShell({
     </FloatingSurface>
   )
 
-  const resolvedSideContent = typeof sideContent === 'function' ? sideContent({ contentElement }) : sideContent
-
   return (
     <div ref={setLocalPortalRootElement} className="contents" data-selector-shell-root="true">
       {isDialog ? (
@@ -649,7 +645,6 @@ export function SelectorShell({
             data-testid={dataTestId}>
             <DialogTitle className="sr-only">{dialogLabel}</DialogTitle>
             {panel}
-            {resolvedSideContent}
           </DialogContent>
         </Dialog>
       ) : (
@@ -677,7 +672,7 @@ export function SelectorShell({
               onInteractOutside={(event) => {
                 const originalEvent = event.detail?.originalEvent
                 const originalTarget = (originalEvent?.target ?? event.target) as Element | null
-                if (originalTarget?.closest?.('[data-entity-context-menu-root], [data-selector-shell-submenu]')) {
+                if (originalTarget?.closest?.('[data-entity-context-menu-root]')) {
                   event.preventDefault()
                 }
                 // Kept-mounted content defers dismissal to the click, so a press that opened it from outside must not close it.
@@ -708,7 +703,6 @@ export function SelectorShell({
               ref={setContentElement}
               data-testid={dataTestId}>
               {panel}
-              {resolvedSideContent}
             </PopoverContent>
           ) : null}
         </Popover>

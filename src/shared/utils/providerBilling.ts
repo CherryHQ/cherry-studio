@@ -123,8 +123,24 @@ export function settleCherryInPricingSnapshot(
   const { billing } = resolveProviderBilling(null, CHERRYIN_WEEKDAY_BILLING, modelId, new Date(completedAt))
   const settled = { ...snapshot, billing }
   const multiplier = billing?.multiplier ?? 1
-  for (const key of ['inputPerMillionTokens', 'outputPerMillionTokens', 'cacheReadPerMillionTokens'] as const) {
+  const tokenRateKeys = [
+    'inputPerMillionTokens',
+    'outputPerMillionTokens',
+    'cacheReadPerMillionTokens',
+    'cacheWritePerMillionTokens'
+  ] as const
+  for (const key of tokenRateKeys) {
     if (settled[key] !== undefined) settled[key] *= multiplier
   }
+  if (settled.inputTokenTiers) {
+    settled.inputTokenTiers = settled.inputTokenTiers.map((tier) => {
+      const scaled = { ...tier }
+      for (const key of tokenRateKeys) {
+        if (scaled[key] !== undefined) scaled[key] *= multiplier
+      }
+      return scaled
+    })
+  }
+  if (settled.perImage) settled.perImage = { ...settled.perImage, price: settled.perImage.price * multiplier }
   return settled
 }

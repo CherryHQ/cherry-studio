@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-empty-project-section.md
+2026-12-25-empty-project-section.md: 3e9477d8f7c8916a2c78fa3a4e36c81453b020cd
+2026-12-25-empty-project-section.zh.md: 3c368758cf74e48e72dee79aae933d75730ade04

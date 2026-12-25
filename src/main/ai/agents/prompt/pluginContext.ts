@@ -14,10 +14,9 @@ export async function collectAgentPluginContext(workspacePath: string): Promise<
   const registry = application.getExisting('PluginRegistryService')
   if (!registry) return undefined
 
-  const items = await registry.getHooks().runCollector(
+  const items = await registry.collect(
     agentContextProviderHook,
     { workspacePath },
-    (pluginId, generation, signal) => registry.makeHookContext(pluginId, generation, signal),
     (pluginId, error) => logger.warn(`Agent context from plugin "${pluginId}" failed`, error as Error),
     {
       timeoutMs: PLUGIN_CONTEXT_TIMEOUT_MS,

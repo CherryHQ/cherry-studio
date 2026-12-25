@@ -887,7 +887,7 @@ export default function PdfFilePreview({
             closeLabel={t('common.close')}
             motion="fade-scale"
             overlayClassName="absolute"
-            className="absolute top-0 left-0 h-full w-64 max-w-[calc(100%-2rem)] translate-x-0 translate-y-0 gap-0 rounded-none p-0 sm:max-w-64"
+            className="absolute top-0 left-0 h-full w-64 max-w-[calc(100%-2rem)] translate-x-0 translate-y-0 gap-0 rounded-none p-0 [--dialog-close-top:0.3125rem] sm:max-w-64"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
               if (outlineNavigatedRef.current) focusContainer()

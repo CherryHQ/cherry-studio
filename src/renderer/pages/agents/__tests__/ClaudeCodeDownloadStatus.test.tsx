@@ -121,3 +121,20 @@ it('does not overwrite a completed download with a stale ensure response', async
   await act(async () => resolve({ ok: true, data: state('downloading') }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
 })
+
+it('renders error states as a bordered notice card with a warning icon and omits retry when unsupported', async () => {
+  vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+    ok: true,
+    data: { version: '', phase: 'error', receivedBytes: 0, error: 'unsupported' }
+  })
+  render(<AgentComposerSlot {...props} />)
+
+  const status = await screen.findByRole('status')
+  expect(status).toHaveClass('rounded-2xl', 'border-border')
+  expect(status.querySelector('svg')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /retry|重试/i })).not.toBeInTheDocument()
+
+  act(() => publish({ ...state('error'), error: 'network' }))
+  expect(status.querySelector('svg')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /retry|重试/i })).toBeInTheDocument()
+})

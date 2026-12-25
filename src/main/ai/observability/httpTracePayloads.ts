@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { SpanContext } from '@opentelemetry/api'
 
+import { MB } from '@shared/utils/constants'
 import { isSensitiveKey, REDACTED } from '@shared/utils/redaction'
 
 interface BodyCapture {
@@ -27,6 +28,9 @@ export interface ProviderExchangeAttempt {
   state: 'active' | 'parked' | 'failed' | 'released'
 }
 
+export const MAX_RETAINED_ATTEMPTS = 32
+export const MAX_RETAINED_BYTES = 64 * MB
+
 const attempts = new Map<string, ProviderExchangeAttempt>()
 const executionContext = new AsyncLocalStorage<ProviderExchangeAttempt>()
 const keyFor = (topicId: string, messageId: string) => JSON.stringify([topicId, messageId])
@@ -40,6 +44,38 @@ function release(attempt: ProviderExchangeAttempt) {
     exchange.response.chunks.length = 0
   }
   attempt.exchanges.length = 0
+}
+
+const exchangeBytes = ({ request, response }: Exchange) => request.length + response.length
+
+function capturedBytes(attempt: ProviderExchangeAttempt) {
+  return attempt.exchanges.reduce((sum, exchange) => sum + exchangeBytes(exchange), 0)
+}
+
+function retain(attempt: ProviderExchangeAttempt) {
+  // Keep the exchanges closest to the failure; diagnostic reports pack newest-first too.
+  let attemptBytes = capturedBytes(attempt)
+  let dropped = 0
+  while (attemptBytes > MAX_RETAINED_BYTES && dropped < attempt.exchanges.length) {
+    attemptBytes -= exchangeBytes(attempt.exchanges[dropped++])
+  }
+  attempt.exchanges.splice(0, dropped)
+  if (attempt.exchanges.length === 0) {
+    release(attempt)
+    return
+  }
+  const key = keyFor(attempt.topicId, attempt.messageId)
+  attempts.delete(key)
+  attempts.set(key, attempt)
+  const retained = [...attempts.values()].filter(({ state }) => state === 'failed' || state === 'parked')
+  let count = retained.length
+  let bytes = retained.reduce((sum, item) => sum + capturedBytes(item), 0)
+  for (const oldest of retained) {
+    if (count <= MAX_RETAINED_ATTEMPTS && bytes <= MAX_RETAINED_BYTES) break
+    count -= 1
+    bytes -= capturedBytes(oldest)
+    release(oldest)
+  }
 }
 
 export function beginProviderExchangeAttempt(
@@ -67,7 +103,9 @@ export function beginProviderExchangeAttempt(
 }
 
 export function parkProviderExchangeAttempt(attempt: ProviderExchangeAttempt | undefined) {
-  if (attempt?.state === 'active') attempt.state = 'parked'
+  if (attempt?.state !== 'active') return
+  attempt.state = 'parked'
+  retain(attempt)
 }
 
 export function finishProviderExchangeAttempt(attempt: ProviderExchangeAttempt | undefined, failed: boolean) {
@@ -77,6 +115,7 @@ export function finishProviderExchangeAttempt(attempt: ProviderExchangeAttempt |
     return
   }
   attempt.state = 'failed'
+  retain(attempt)
 }
 
 export function findProviderExchangeAttempt(topicId: string, messageId: string) {

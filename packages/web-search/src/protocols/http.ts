@@ -38,7 +38,10 @@ function safeText(context: ProtocolContext, value: unknown, limit: number): stri
   for (const secret of [context.call.credentials?.apiKey, context.call.credentials?.basicAuth?.password]) {
     if (secret) text = text.split(secret).join('[redacted]')
   }
-  return text.trim().slice(0, limit)
+  return text
+    .trim()
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF]$/, '')
 }
 
 const errorSchema = z.looseObject({
@@ -61,6 +64,16 @@ export async function requestText(
   })
   if (context.call.signal?.aborted) throw context.call.signal.reason
   if (response.status < 200 || response.status >= 300) {
+    if (context.call.providerId === 'serpapi') {
+      // The upstream may echo the authenticated URL in its body or headers.
+      throw new WebSearchError({
+        ...context.call,
+        kind: 'http',
+        code: 'http_error',
+        status: response.status,
+        message: `SerpApi request failed: HTTP ${response.status}`
+      })
+    }
     let decoded: z.infer<typeof errorSchema> | undefined
     try {
       const parsed = errorSchema.safeParse(JSON.parse(response.bodyText))

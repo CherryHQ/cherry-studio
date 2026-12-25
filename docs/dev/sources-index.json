@@ -35,7 +35,11 @@
     },
     {
       "path": "docs/dev/references/ai/agent-prompt-layers.md",
-      "sources": ["packages/plugin-sdk/src/server/agent/index.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/bootstrap.ts","src/main/ai/agents/prompt","src/main/ai/mcp/servers/agentMemory.ts","src/main/ai/runtime","src/main/ai/runtime/claudeCode/identityHooks.ts","src/main/ai/runtime/claudeCode/settingsBuilder.ts","src/main/ai/runtime/piDurable/durableDesktop.ts"]
+      "sources": ["packages/plugin-sdk/src/server/agent/index.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agents/bootstrap.ts","src/main/ai/agents/prompt","src/main/ai/mcp/servers/agentMemory.ts","src/main/ai/runtime","src/main/ai/runtime/claudeCode/identityHooks.ts","src/main/ai/runtime/claudeCode/settingsBuilder.ts","src/main/ai/runtime/piDurable/durableDesktop.ts","src/main/services/plugins/builtin","src/main/services/plugins/builtinAgentPlugins.ts"]
+    },
+    {
+      "path": "docs/dev/references/ai/agent-runtime-packages.md",
+      "sources": ["packages/agent-runtime-acp/src","packages/agent-runtime-claude-code/src","packages/agent-runtime-codex/src","packages/agent-runtime-cursor/src","packages/agent-runtime-pi-durable/src","packages/agent-runtime-pi/src","packages/agent-runtime/src"]
     },
     {
       "path": "docs/dev/references/ai/agent-session-architecture.md",
@@ -47,7 +51,7 @@
     },
     {
       "path": "docs/dev/references/ai/agent-session-runtime.md",
-      "sources": ["migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql","packages/agent-behavior/src","packages/agent-runtime-pi-durable/src","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/durableNativeContext.ts","src/main/ai/agentSession/import","src/main/ai/agentSession/relocateSystemWorkspaces.ts","src/main/ai/agentSession/sessionHistory.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/heartbeatSchedule.ts","src/main/ai/agents/prompt","src/main/ai/agents/runAgentTask.ts","src/main/ai/mcp/servers/cherryAutonomyTools.ts","src/main/ai/messages/readConversation.ts","src/main/ai/runtime/claudeCode","src/main/ai/runtime/piDurable","src/main/ai/runtime/types.ts","src/main/ai/runtime/workspaceRelocation.ts","src/main/ai/toolApproval/userDataSqliteGuard.ts","src/main/data/db/schemas/agentSession.ts","src/main/data/services/AgentSessionService.ts","src/renderer/pages/agents/messages","src/shared/ai/agentHeartbeat.ts","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/piBuiltinTools.ts","src/shared/ai/promptSuggestion.ts"]
+      "sources": ["migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql","packages/agent-runtime-pi-durable/src","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/durableNativeContext.ts","src/main/ai/agentSession/import","src/main/ai/agentSession/relocateSystemWorkspaces.ts","src/main/ai/agentSession/sessionHistory.ts","src/main/ai/agents/AgentWorkspaceStorageService.ts","src/main/ai/agents/agentTaskRunRetentionJobHandler.ts","src/main/ai/agents/heartbeatConversion.ts","src/main/ai/agents/prompt","src/main/ai/agents/prompt/pluginTurnHooks.ts","src/main/ai/agents/runAgentTask.ts","src/main/ai/agents/taskRunResult.ts","src/main/ai/agents/taskRunSession.ts","src/main/ai/mcp/servers/agentCollaboration.ts","src/main/ai/mcp/servers/cherryAutonomyTools.ts","src/main/ai/messages/readConversation.ts","src/main/ai/runtime/claudeCode","src/main/ai/runtime/piDurable","src/main/ai/runtime/types.ts","src/main/ai/runtime/workspaceRelocation.ts","src/main/ai/toolApproval/piToolGate.ts","src/main/ai/toolApproval/userDataSqliteGuard.ts","src/main/data/db/schemas/agentSession.ts","src/main/data/services/AgentSessionService.ts","src/main/data/services/AgentTaskRunService.ts","src/renderer/pages/agents/messages","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/piBuiltinTools.ts","src/shared/ai/promptSuggestion.ts"]
     },
     {
       "path": "docs/dev/references/ai/ai-usage-records.md",
@@ -63,7 +67,7 @@
     },
     {
       "path": "docs/dev/references/ai/chat-attachments.md",
-      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts","src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
+      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/runtime/aiSdk/params/features/cherryInImageCompression.ts","src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts","src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
     },
     {
       "path": "docs/dev/references/ai/core-architecture.md",
@@ -83,19 +87,19 @@
     },
     {
       "path": "docs/dev/references/ai/local-agent-runtime.md",
-      "sources": ["packages/agent-runtime-acp/src","packages/agent-runtime-amp-acp/src","packages/agent-runtime-antigravity-acp/src","packages/agent-runtime-claude-code/src/localLaunch.ts","packages/agent-runtime-codebuddy-acp/src/cli.ts","packages/agent-runtime-codex/src","packages/agent-runtime-cursor/src","packages/agent-runtime-deepagents-acp/src","packages/agent-runtime-deepseek-harness-acp/src","packages/agent-runtime-grok-acp/src","packages/agent-runtime-junie-acp/src","packages/agent-runtime-kiro-acp/src","packages/agent-runtime-qwen-acp/src","packages/agent-runtime-vibe-acp/src","packages/agent-runtime/src/cliLogin.ts","packages/agent-runtime/src/permissionMode.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/mcp/LocalAgentMcpBridgeService.ts","src/main/ai/runtime/LocalRuntimeDriver.ts","src/main/ai/runtime/acp","src/main/ai/runtime/claudeCode/LocalClaudeConnection.ts","src/main/ai/runtime/cli","src/main/ai/runtime/codex","src/main/ai/runtime/cursor","src/main/data/db/schemas/agentProvider.ts","src/main/data/services/AgentProviderService.ts","src/main/features/apiGateway/proxyStream.ts","src/main/services/OpenClawService.ts","src/main/services/cliHost","src/main/services/deepSeekHarness","src/main/services/localAgentCredentials.ts","src/main/services/localRuntime","src/renderer/pages/localAgents/LocalAgentsPage.tsx","src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx","src/shared/ai/agentPermissionMode.ts","src/shared/ai/agentSessionCost.ts","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/executionIdentity.ts","src/shared/ai/localAgent.ts","src/shared/ai/localAgentModel.ts","src/shared/ai/localAgentUsage.ts","src/shared/ai/promptSuggestion.ts","src/shared/data/presets/localAgents.ts"]
+      "sources": ["packages/agent-runtime-acp/src","packages/agent-runtime-amp-acp/src","packages/agent-runtime-antigravity-acp/src","packages/agent-runtime-claude-code/src/localLaunch.ts","packages/agent-runtime-codebuddy-acp/src/cli.ts","packages/agent-runtime-codex/src","packages/agent-runtime-cursor/src","packages/agent-runtime-deepagents-acp/src","packages/agent-runtime-deepseek-harness-acp/src","packages/agent-runtime-grok-acp/src","packages/agent-runtime-junie-acp/src","packages/agent-runtime-kiro-acp/src","packages/agent-runtime-qwen-acp/src","packages/agent-runtime-vibe-acp/src","packages/agent-runtime/src/cliLogin.ts","packages/agent-runtime/src/permissionMode.ts","packages/agent-runtime/src/process.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/mcp/LocalAgentMcpBridgeService.ts","src/main/ai/runtime/LocalRuntimeDriver.ts","src/main/ai/runtime/acp","src/main/ai/runtime/claudeCode/LocalClaudeConnection.ts","src/main/ai/runtime/cli","src/main/ai/runtime/codex","src/main/ai/runtime/cursor","src/main/data/db/schemas/agentProvider.ts","src/main/data/services/AgentProviderService.ts","src/main/features/apiGateway/proxyStream.ts","src/main/services/OpenClawService.ts","src/main/services/cliHost","src/main/services/deepSeekHarness","src/main/services/localAgentCredentials.ts","src/main/services/localRuntime","src/renderer/pages/localAgents/LocalAgentsPage.tsx","src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx","src/shared/ai/agentPermissionMode.ts","src/shared/ai/agentSessionCost.ts","src/shared/ai/agentSessionRuntimeControls.ts","src/shared/ai/executionIdentity.ts","src/shared/ai/localAgent.ts","src/shared/ai/localAgentModel.ts","src/shared/ai/localAgentUsage.ts","src/shared/ai/promptSuggestion.ts","src/shared/data/presets/localAgents.ts"]
     },
     {
       "path": "docs/dev/references/ai/local-models.md",
-      "sources": ["src/main/ai/localModel","src/renderer/hooks/useLocalModel.ts","src/shared/data/cache/cacheSchemas.ts","src/shared/data/presets/localModel.ts","src/shared/ipc/schemas/localModel.ts"]
+      "sources": ["src/main/ai/localModel","src/main/ai/provider/custom/localLlm","src/renderer/hooks/useLocalModel.ts","src/renderer/hooks/useLocalModelCatalog.ts","src/renderer/hooks/useLocalModelResidency.ts","src/renderer/pages/settings/DependenciesSettings","src/shared/data/cache/cacheSchemas.ts","src/shared/data/presets/localLlm.ts","src/shared/data/presets/localModel.ts","src/shared/ipc/schemas/localModel.ts"]
     },
     {
       "path": "docs/dev/references/ai/mcp-skills-client.md",
-      "sources": ["src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/servers/skills.ts","src/main/ai/skills/mcpSkillContent.ts","src/renderer/components/composer/variants/AgentComposer.tsx","src/renderer/hooks/useMcpSkills.ts","src/renderer/pages/settings/McpSettings/McpSkill.tsx","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/types/mcpSkills.ts"]
+      "sources": ["src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/servers/skills.ts","src/main/ai/skills/mcpSkillContent.ts","src/renderer/components/composer/variants/AgentComposer.tsx","src/renderer/hooks/useMcpSkills.ts","src/renderer/pages/extensions/mcp/McpSkill.tsx","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/types/mcpSkills.ts"]
     },
     {
       "path": "docs/dev/references/ai/model-retry.md",
-      "sources": ["src/main/ai/provider/deepseekOutputBudget.ts","src/main/ai/runtime/aiSdk/retry","src/renderer/pages/settings/ModelSettings/ModelSettings.tsx"]
+      "sources": ["src/main/ai/provider/deepseekOutputBudget.ts","src/main/ai/runtime/aiSdk/retry","src/main/services/cherryCloud/auto","src/renderer/pages/settings/ModelSettings/ModelSettings.tsx"]
     },
     {
       "path": "docs/dev/references/ai/observability.md",
@@ -139,11 +143,11 @@
     },
     {
       "path": "docs/dev/references/ai/tool-approval.md",
-      "sources": ["packages/agent-behavior/src/orchestration/gate.ts","src/main/ai/AiService.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/RootMessageProjection.ts","src/main/ai/mcp/McpRuntimeService.ts","src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/connections/ExternalMcpConnection.ts","src/main/ai/mcp/createMcpBridgeServer.ts","src/main/ai/mcp/mcpRequestOptions.ts","src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts","src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts","src/main/ai/runtime/claudeCode/hooks.ts","src/main/ai/runtime/claudeCode/sandboxSettings.ts","src/main/ai/runtime/claudeCode/settingsBuilder.ts","src/main/ai/runtime/piDurable/durableSandbox.ts","src/main/ai/runtime/piDurable/piApprovalFacts.ts","src/main/ai/toolApproval/ToolApprovalRegistry.ts","src/main/ai/toolApproval/builtinToolPolicy.ts","src/main/ai/toolApproval/builtinToolPolicyRegistry.ts","src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts","src/main/ai/toolApproval/commandPolicy/checkCommand.ts","src/main/ai/toolApproval/commandPolicy/command-policy.json","src/main/ai/toolApproval/commandPolicy/commandParser.ts","src/main/ai/toolApproval/commandPolicy/commandSemantics.ts","src/main/ai/toolApproval/commandPolicy/index.ts","src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts","src/main/ai/toolApproval/commandPolicy/policySchema.ts","src/main/ai/toolApproval/commandPolicy/readOnlyCommand.ts","src/main/ai/toolApproval/sandboxPolicy.ts","src/main/ai/tools/adapters/claudeCode/agentTools.ts","src/main/ipc/handlers/ai.ts","src/main/ipc/handlers/computerUse.ts","src/main/services/ComputerUseApproval.ts","src/main/services/ComputerUseService.ts","src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts","src/renderer/components/chat/messages/tools/model/projectToolCall.ts","src/renderer/components/chat/messages/tools/shared/ArgsTable.tsx","src/renderer/components/composer/variants/ComputerUseApprovalComposer.tsx","src/renderer/components/composer/variants/PermissionRequestComposer.tsx","src/renderer/pages/home/hooks/useToolApprovalBridge.ts","src/renderer/pages/settings/McpSettings/McpSettings.tsx","src/shared/ai/claudecode/toolRules.ts","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/ipc/schemas/ai.ts","src/shared/ipc/schemas/computerUse.ts"]
+      "sources": ["packages/agent-runtime-pi-durable/src/behavior/harness.ts","packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts","src/main/ai/AiService.ts","src/main/ai/agentSession/AgentSessionRuntimeService.ts","src/main/ai/agentSession/RootMessageProjection.ts","src/main/ai/mcp/McpRuntimeService.ts","src/main/ai/mcp/connections/ClientMcpConnection.ts","src/main/ai/mcp/connections/ExternalMcpConnection.ts","src/main/ai/mcp/createMcpBridgeServer.ts","src/main/ai/mcp/mcpRequestOptions.ts","src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts","src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts","src/main/ai/runtime/claudeCode/guardRules.ts","src/main/ai/runtime/claudeCode/hooks.ts","src/main/ai/runtime/claudeCode/sandboxSettings.ts","src/main/ai/runtime/claudeCode/settingsBuilder.ts","src/main/ai/runtime/piDurable/durableMcp.ts","src/main/ai/runtime/piDurable/durableSandbox.ts","src/main/ai/toolApproval/ToolApprovalRegistry.ts","src/main/ai/toolApproval/chatGate.ts","src/main/ai/toolApproval/claudeGate.ts","src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts","src/main/ai/toolApproval/commandPolicy/checkCommand.ts","src/main/ai/toolApproval/commandPolicy/command-policy.json","src/main/ai/toolApproval/commandPolicy/commandParser.ts","src/main/ai/toolApproval/commandPolicy/commandSemantics.ts","src/main/ai/toolApproval/commandPolicy/index.ts","src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts","src/main/ai/toolApproval/commandPolicy/policySchema.ts","src/main/ai/toolApproval/commandPolicy/readOnlyCommand.ts","src/main/ai/toolApproval/dependencyGuard.ts","src/main/ai/toolApproval/mcpAccess.ts","src/main/ai/toolApproval/mcpApproval.ts","src/main/ai/toolApproval/nativeDecision.ts","src/main/ai/toolApproval/nativeInspection.ts","src/main/ai/toolApproval/pathContainment.ts","src/main/ai/toolApproval/piToolGate.ts","src/main/ai/toolApproval/sandboxPolicy.ts","src/main/ai/toolApproval/toolDecision.ts","src/main/ai/toolApproval/toolGuards.ts","src/main/ai/toolApproval/userDataSqliteGuard.ts","src/main/ai/tools/adapters/claudeCode/agentTools.ts","src/main/data/services/McpToolService.ts","src/main/data/services/PluginService.ts","src/main/ipc/handlers/ai.ts","src/main/ipc/handlers/computerUse.ts","src/main/services/ComputerUseApproval.ts","src/main/services/ComputerUseService.ts","src/main/services/plugins/builtinAgentPlugins.ts","src/main/services/plugins/builtinPluginAccess.ts","src/main/services/plugins/builtinPluginCatalog.ts","src/main/services/plugins/builtinPluginState.ts","src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts","src/renderer/components/chat/messages/tools/model/projectToolCall.ts","src/renderer/components/chat/messages/tools/shared/ArgsTable.tsx","src/renderer/components/composer/variants/ComputerUseApprovalComposer.tsx","src/renderer/components/composer/variants/PermissionRequestComposer.tsx","src/renderer/pages/extensions/mcp/McpSettings.tsx","src/renderer/pages/home/hooks/useToolApprovalBridge.ts","src/shared/ai/claudecode/toolRules.ts","src/shared/ai/tools/mcpSourcePolicy.ts","src/shared/ipc/schemas/ai.ts","src/shared/ipc/schemas/computerUse.ts"]
     },
     {
       "path": "docs/dev/references/ai/tool-registry.md",
-      "sources": ["src/main/ai/tools/adapters/aiSdk","src/main/ai/tools/adapters/claudeCode/agentTools.ts"]
+      "sources": ["src/main/ai/tools/adapters/aiSdk","src/main/ai/tools/adapters/claudeCode/agentTools.ts","src/main/services/plugins/builtin","src/main/services/plugins/builtinAgentPlugins.ts"]
     },
     {
       "path": "docs/dev/references/ai/translation.md",
@@ -151,7 +155,7 @@
     },
     {
       "path": "docs/dev/references/api-gateway/README.md",
-      "sources": ["src/main/ai/runtime/agentApiGateway.ts","src/main/features/apiGateway","src/main/services/PdfTranslationService.ts","src/renderer/components/ApiGatewayPanel.tsx","src/renderer/hooks/useApiGateway.ts","src/renderer/pages/apiGateway","src/renderer/pages/launchpad/LaunchpadPage.tsx","src/renderer/pages/settings/DeviceConnectionsSettings","src/renderer/pages/settings/ToolSettings/ApiGatewaySettings","src/renderer/routes/app/api-gateway.tsx"]
+      "sources": ["src/main/ai/runtime/agentApiGateway.ts","src/main/features/apiGateway","src/main/services/PdfTranslationService.ts","src/renderer/components/ApiGatewayPanel.tsx","src/renderer/components/DeviceConnectionsPanel","src/renderer/hooks/useApiGateway.ts","src/renderer/pages/apiGateway","src/renderer/pages/launchpad/LaunchpadPage.tsx","src/renderer/pages/phoneRemote","src/renderer/pages/settings/ToolSettings/ApiGatewaySettings","src/renderer/routes/app/api-gateway.tsx","src/renderer/routes/app/phone-remote.tsx","src/renderer/routes/settings/device-connections.tsx"]
     },
     {
       "path": "docs/dev/references/api-gateway/remote-agent-access.md",
@@ -207,7 +211,7 @@
     },
     {
       "path": "docs/dev/references/command/README.md",
-      "sources": ["src/main/services/AppMenuService.ts","src/main/services/CommandService.ts","src/main/services/ShortcutService.ts","src/main/services/nativePopupMenu.ts","src/renderer/components/command","src/renderer/hooks/command","src/renderer/utils/command.ts","src/shared/types/command.ts","src/shared/types/shortcut.ts","src/shared/utils/command","src/shared/utils/shortcut.ts"]
+      "sources": ["src/main/services/AppMenuService.ts","src/main/services/CommandService.ts","src/main/services/ShortcutService.ts","src/main/services/nativePopupMenu.ts","src/renderer/components/command","src/renderer/hooks/command","src/renderer/services/command","src/renderer/utils/command.ts","src/shared/types/command.ts","src/shared/types/shortcut.ts","src/shared/utils/command","src/shared/utils/shortcut.ts"]
     },
     {
       "path": "docs/dev/references/components/code-block-view.md",
@@ -363,7 +367,7 @@
     },
     {
       "path": "docs/dev/references/i18n/README.md",
-      "sources": ["scripts/i18n-check.ts","scripts/i18n-glossary.json","scripts/i18n-key-format.ts","scripts/i18n-plurals.ts","scripts/i18n-sync.ts","src/main/i18n/locales","src/renderer/i18n"]
+      "sources": ["scripts/i18n-check.ts","scripts/i18n-glossary.json","scripts/i18n-key-format.ts","scripts/i18n-plurals.ts","scripts/i18n-renderer-keys.ts","scripts/i18n-sync.ts","src/main/i18n/locales","src/renderer/i18n"]
     },
     {
       "path": "docs/dev/references/ipc/ipc-migration-guide.md",
@@ -407,7 +411,7 @@
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduled-tasks-page.md",
-      "sources": ["src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts","src/main/data/services/AgentTaskService.ts","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskConversation.ts","src/renderer/pages/agents/AgentChat.tsx","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/services/taskConversation.ts"]
+      "sources": ["src/main/data/services/AgentTaskRunService.ts","src/main/data/services/AgentTaskService.ts","src/main/data/services/NotificationRecordService.ts","src/renderer/components/ScheduledTask/BoundConversationDelete.tsx","src/renderer/components/app/sidebarIcons.tsx","src/renderer/hooks/agent/useTaskRuns.ts","src/renderer/pages/agents/ScheduledTasksPage.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx","src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx","src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx","src/renderer/pages/agents/components/ScheduledTaskConversation.tsx","src/renderer/pages/agents/components/ScheduledTaskRuns.tsx","src/renderer/pages/agents/components/ScheduledTaskSidebar.tsx","src/renderer/pages/agents/components/ScheduledTaskViews.tsx"]
     },
     {
       "path": "docs/dev/references/job-and-scheduler/scheduler-usage.md",
@@ -504,6 +508,10 @@
     {
       "path": "docs/dev/references/mini-app/theming.md",
       "sources": ["packages/ui/scripts/build-theme-css.ts","packages/ui/scripts/theme-contract.ts","src/main/features/miniApp/runtime/protocol.ts"]
+    },
+    {
+      "path": "docs/dev/references/plugin/README.md",
+      "sources": ["packages/plugin-sdk/src/ui/scope.ts","packages/ui/src/components/primitives/portal-container.tsx","plugins/github/package.json","plugins/vcs/package.json","src/main/features/plugins/PluginManagerService.ts","src/main/services/plugins/registerBuiltinPlugins.ts","src/renderer/services/plugins/registerBuiltinUiPlugins.ts"]
     },
     {
       "path": "docs/dev/references/process-manager/README.md",

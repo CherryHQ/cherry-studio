@@ -36,8 +36,10 @@ import {
   Label,
   Tooltip
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import {
   getLocalAgentPreset,
@@ -199,7 +201,7 @@ export function LocalAgentLogin({
   }>()
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
-  const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
+  const status = authFailed ? 'signed-out' : (currentAccount?.status ?? 'unknown')
   const signedIn = status === 'signed-in'
   const identity = signedIn && currentAccount?.status === 'signed-in' ? currentAccount.account : undefined
   const accountLabel = identity?.email || identity?.displayName || identity?.id
@@ -651,14 +653,14 @@ export function LocalAgentLogin({
             {(accountLabel || identity?.workspace?.name) && (
               <DropdownMenuLabel className="max-w-72">
                 {accountLabel && (
-                  <Tooltip content={accountLabel} asChild>
+                  <OverflowTooltip content={accountLabel} asChild>
                     <div className="truncate">{accountLabel}</div>
-                  </Tooltip>
+                  </OverflowTooltip>
                 )}
                 {identity?.workspace?.name && (
-                  <Tooltip content={identity.workspace.name} asChild>
+                  <OverflowTooltip content={identity.workspace.name} asChild>
                     <div className="truncate text-xs text-muted-foreground">{identity.workspace.name}</div>
-                  </Tooltip>
+                  </OverflowTooltip>
                 )}
               </DropdownMenuLabel>
             )}
@@ -757,7 +759,10 @@ export function LocalAgentLogin({
               )}
               {authPrompt?.url && (
                 <Button asChild variant="outline" className="w-full justify-center gap-2">
-                  <a href={authPrompt.url} target="_blank" rel="noreferrer">
+                  <a
+                    href={authPrompt.url}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     <ArrowUpRight className="size-4" />
                     {t('local_agents.auth_open_browser')}
                   </a>
@@ -977,7 +982,7 @@ export function LocalAgentLogin({
             )}
             {helpUrl && !method && !busy && (
               <Button asChild variant="ghost" size="sm">
-                <a href={helpUrl} target="_blank" rel="noreferrer">
+                <a href={helpUrl} onClick={openExternalWebsiteFromLink} onAuxClick={openExternalWebsiteFromLink}>
                   {t('local_agents.login_help')}
                   <ArrowUpRight className="size-3.5" />
                 </a>

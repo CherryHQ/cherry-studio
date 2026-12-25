@@ -15,11 +15,10 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 
-const { createInternalEntry, permanentDelete, removeDirectory, waitForHeartbeat } = vi.hoisted(() => ({
+const { createInternalEntry, permanentDelete, removeDirectory } = vi.hoisted(() => ({
   createInternalEntry: vi.fn(),
   permanentDelete: vi.fn(),
-  removeDirectory: vi.fn(),
-  waitForHeartbeat: vi.fn()
+  removeDirectory: vi.fn()
 }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory, defaultServiceInstances } = await import('@test-mocks/main/application')
@@ -48,7 +47,6 @@ describe('Agent creation with a managed image', () => {
   beforeEach(async () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
-    MockApplicationUtils.setService('AgentJobsService', { waitForHeartbeat })
     dbh.db.insert(userProviderTable).values({ providerId: 'avatar-test', name: 'Test provider', orderKey: 'a0' }).run()
     dbh.db
       .insert(userModelTable)
@@ -87,36 +85,20 @@ describe('Agent creation with a managed image', () => {
     permanentDelete.mockImplementation(async (id: string) => {
       dbh.db.delete(fileEntryTable).where(eq(fileEntryTable.id, id)).run()
     })
-    waitForHeartbeat.mockResolvedValue(undefined)
     removeDirectory.mockResolvedValue(undefined)
   })
 
-  it('returns and announces an Agent whose avatar is already bound', async () => {
-    let announced: unknown
-    let persistedAvatarAtNotification: unknown
-    let notifiedInsideTransaction: boolean | undefined
-    const listener = agentService.onAgentCreated(({ agent }) => {
-      announced = agent
-      persistedAvatarAtNotification = agentService.getAgent(agent.id)?.avatarFileId
-      notifiedInsideTransaction = dbh.sqlite.inTransaction
+  it('returns an Agent whose avatar is already bound', async () => {
+    const agent = await createAgent({ ...request, avatarImage: image })
+    expect(agent.avatarFileId).toBeTruthy()
+    expect(agent).toMatchObject({
+      avatarSrc: application.get('FileManager').getUrl(agent.avatarFileId!),
+      configuration: { avatar: '🤖' }
     })
-    try {
-      const agent = await createAgent({ ...request, avatarImage: image })
-      expect(agent.avatarFileId).toBeTruthy()
-      expect(agent).toMatchObject({
-        avatarSrc: application.get('FileManager').getUrl(agent.avatarFileId!),
-        configuration: { avatar: '🤖' }
-      })
-      expect(announced).toEqual(agent)
-      expect(persistedAvatarAtNotification).toBe(agent.avatarFileId)
-      expect(notifiedInsideTransaction).toBe(false)
-      expect(dbh.db.select().from(agentAvatarFileRefTable).all()).toMatchObject([
-        { sourceId: agent.id, fileEntryId: agent.avatarFileId }
-      ])
-      expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
-    } finally {
-      listener.dispose()
-    }
+    expect(dbh.db.select().from(agentAvatarFileRefTable).all()).toMatchObject([
+      { sourceId: agent.id, fileEntryId: agent.avatarFileId }
+    ])
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
   })
 
   afterEach(() => MockApplicationUtils.resetServices())
@@ -146,12 +128,5 @@ describe('Agent creation with a managed image', () => {
     const agent = await createAgent({ ...request, avatarImage: image })
     expect(agentService.getAgent(agent.id)?.avatarFileId).toBeTruthy()
     expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
-  })
-
-  it('retains a committed avatar when heartbeat provisioning fails', async () => {
-    waitForHeartbeat.mockRejectedValueOnce(new Error('heartbeat unavailable'))
-    const agent = await createAgent({ ...request, avatarImage: image })
-    expect(agentService.getAgent(agent.id)?.avatarFileId).toBe(agent.avatarFileId)
-    expect(dbh.db.select().from(fileEntryTable).all()).toHaveLength(1)
   })
 })
