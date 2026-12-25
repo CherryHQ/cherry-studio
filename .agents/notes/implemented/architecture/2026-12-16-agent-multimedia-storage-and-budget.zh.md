@@ -38,17 +38,17 @@ Status: implemented
 
 ### L2 — 共享双区出站压缩与确定性缓存
 
-- `src/main/ai/messages/outboundMediaBudget.ts` 与 `src/main/utils/image.ts`（`reencodeImageSameDimensions`、`compactHistoricalImage`）按 `resolveProtectedMessageIndex` 区分两个区域：
-  - **当前轮：** 保持原始像素宽高不变；仅当图片超过 `currentTurnMaxBytes`（`min(1.5 MiB, bodyLimit / 8)`）时以质量 `80` 同尺寸重编码（不透明转 JPEG、含透明通道转 WebP），仅在更小时替换。
+- `src/main/ai/messages/outboundMediaBudget.ts` 与 `src/main/utils/image.ts`（`reencodeImageSameDimensions`、`compactHistoricalImage`、`fitImageToWireBudget`）按 `resolveProtectedMessageIndex` 区分两个区域：
+  - **当前轮：** 在仅使用默认规划预算的提供商（`declaredUpstreamBodyLimit === undefined`）上保持原始像素宽高不变，仅当图片超过 `currentTurnMaxBytes`（`min(1.5 MiB, bodyLimit / 8)`）时以质量 `80` 同尺寸重编码（不透明转 JPEG、含透明通道转 WebP）且仅在更小时替换；当提供商声明显式硬请求体上限（`declaredUpstreamBodyLimit`，例如 Radeon Cloud `5 MiB` -> `hardOutboundPayloadCapFor` 线载荷上限）且当前轮媒体超出硬上限时，执行两阶段注水分配（`allocateImageWireBudgets`）：带点击坐标的自动化观察截图（`PRESERVE_IMAGE_GEOMETRY_OPTION`）按 `80 -> 65 -> 50 -> 35` 同尺寸质量阶梯压缩（`fitOutboundImageSameDimensionsBase64`），普通可缩放图片按 `fitImageToWireBudget`（`2048 px` 质量 `75` 直至 `512 px` 质量 `45`）阶梯缩图，仍无法装入硬上限的负载按从旧到新顺序（单个超大不可压缩负载则立即）降级为 `formatRejectedMediaPlaceholder`。
   - **历史轮：** 对超出 `HISTORICAL_IMAGE_COMPACT_THRESHOLD`（线上 `256 KiB`）的图片按 `1568 px` 最长边缩小并按质量阶梯 `75 -> 60` 重编码（目标 `<= 384 KiB`），仅在更小时替换。
-- 以 `${sha256(base64)}_${profile}` 为键在 64 项内存 LRU 与 `src/main/core/paths/pathRegistry.ts` 注册的可丢弃磁盘目录 `feature.ai.media_cache`（`Cache/AiMedia`）间确定性缓存变体，保障多轮重放 KV 缓存前缀一致。
+- 确定性变体（`cur-q80`、`hist-1568-384k` 以及按 64 KiB 分桶的 `fit-*` / `samedim-*`）以 `${sha256(base64)}_${profile}` 为键在 128 项内存 LRU（同时记忆派生变体哈希以防止二次有损重编码）与 `src/main/core/paths/pathRegistry.ts` 注册的可丢弃磁盘目录 `feature.ai.media_cache`（`Cache/AiMedia`）间确定性缓存，保障多轮重放 KV 缓存前缀一致。
 
 ### L3 — `pi-durable` 原生 `ContextEdit` 卸载、Chat 侧预算与无状态网关兜底
 
-- `outboundMediaBudgetFor` 统一执行双水位（32 MiB 默认上游：`12 -> 6 MiB` 步长 `3 MiB`，Radeon 5 MiB：`3 -> 1.5 MiB` 步长 `768 KiB`；图片数默认 `20 -> 10` 步长 `5`，Mistral/Pixtral `8 -> 4` 步长 `2`），`inlineMediaWireBytes` 计入全部内联 `data:` 图片、PDF、视频与音频负载，且永不主动裁剪当前轮媒体。
-- **Pi Durable（`src/main/ai/runtime/piDurable/durableMediaExtension.ts`）：** `createDurableMediaTasksExtension()` 在 `DurableBackend.ts` 注册一次 `cherry.image_offload` 任务；`createDurableMediaExtension()` 在 `durableDesktop.ts` 安装 `cherry.media` 扩展并在 `reconcile` 更新路由策略。`afterTools` 超水位时追加不可变 `EntryRecord.edits`（`ContextEdit` `replace`），将最老历史图片原地替换为带 `sourcePath` 的确定性占位符；`beforeRequest` 执行非视觉切模型降级（`!supportsImage`）、双区压缩与单轮多图入口保护。
-- **Chat 侧（`src/main/ai/AiService.ts`）：** 当 `request.contextOwner !== 'caller'` 时执行 `compactOutboundMedia` + `pruneOutboundMedia(..., { recoveryHint: 'read_file' })`。
-- **无状态网关兜底（`src/main/features/apiGateway/utils/imageHistoryBudget.ts` + `prepareGatewayMessage.ts`）：** 无状态委派给 `outboundMediaBudget.ts`，为外部 CLI（`claude-code`、`codex`、`acp`）守住请求体红线。
+- `outboundMediaBudgetFor` 统一执行双水位（32 MiB 默认上游：`12 -> 6 MiB` 步长 `3 MiB`，Radeon 5 MiB：`3 -> 1.5 MiB` 步长 `768 KiB`；图片数默认 `20 -> 10` 步长 `5`，Mistral/Pixtral `8 -> 4` 步长 `2`），`inlineMediaWireBytes` 计入全部内联 `data:` 图片、PDF、视频与音频负载，且 `computeBudgetOmissionTargets` 将软预算历史淘汰上限对齐到可裁剪历史媒体的 `stepBytes` 整数倍（`PrunableMediaTotals`），避免较重的当前轮负载导致每轮反复挪动提示词缓存前缀。
+- **Pi Durable（`src/main/ai/runtime/piDurable/durableMediaExtension.ts`）：** `createDurableMediaTasksExtension()` 在 `DurableBackend.ts` 注册一次 `cherry.image_offload` 任务；`createDurableMediaExtension()` 在 `durableDesktop.ts` 安装 `cherry.media` 扩展并在 `reconcile` 与子智能体路由解析时同步包含 `hardBodyLimit` 的策略。`afterTools` 按历史静态图片的压缩后出站字节数核算水位再调度 `cherry.image_offload` 追加不可变 `EntryRecord.edits`（`ContextEdit` `replace`，将最老历史图片原地替换为带 `sourcePath` 的确定性占位符）；`beforeRequest` 执行非视觉切模型降级（`!supportsImage`）、计入 `SystemMessage` 提示词分段与工具 Schema 字节开销，并执行双区压缩、观察截图几何保护硬上限拟合与从旧到新兜底淘汰。
+- **Chat 与 AI SDK 执行层（`src/main/ai/AiService.ts`、`src/main/ai/messages/messageRules.ts`、`src/main/ai/runtime/aiSdk/Agent.ts`、`src/main/ai/utils/requestBodyLimitGuard.ts`）：** 当 `request.contextOwner !== 'caller'` 时，在 `streamText` 前执行 `compactOutboundMedia` + `pruneOutboundMedia`，在 `toModelMessages` 水合外置 `*_ref` 工具输出时按历史压缩后字节与 `hardBodyLimit` 核算预算，在工具循环 `prepareStep` 与 `Agent.generate`（`generateTextWithMode`）中执行 `fitModelMessagesToHardBodyLimit`，并为声明硬上限的上游包裹 `withRequestBodyLimitGuard`（若序列化请求体仍超限，在发包前本地直接抛出不可重试的 HTTP `413` `APICallError`）。
+- **无状态网关兜底（`src/main/features/apiGateway/utils/imageHistoryBudget.ts` + `prepareGatewayMessage.ts`）：** 无状态委派给 `outboundMediaBudget.ts`（含 `hardBodyLimit` 与观察截图几何尺寸保护），为外部 CLI（`claude-code`、`codex`、`acp`）守住请求体红线，同时对已在上游完成预算的进程内 `pi-durable`（`agentContext`）调用跳过冗余软压缩（仅在仍突破硬上限时兜底介入）。
 
 ### L4 — 拒单后自适应重试恢复（`reactiveMediaRetry.ts`）
 
