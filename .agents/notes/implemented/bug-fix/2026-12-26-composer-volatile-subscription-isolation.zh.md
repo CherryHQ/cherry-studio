@@ -4,36 +4,120 @@ Status: implemented
 
 [English](2026-12-26-composer-volatile-subscription-isolation.md) | 中文
 
-## Problem
+## 问题
 
-即使在[流式回复期间保持智能体输入框的输入稳定](2026-12-25-agent-composer-streaming-rerender.md)之后，动态上下文用量更新、Cherry Cloud 可用性检查以及 ACP 本地智能体会话推送仍会在模型输出期间引起输入框重渲染或闪烁：
+即使在[流式回复期间保持智能体输入框的输入稳定](../../archived/bug-fix/2026-12-25-agent-composer-streaming-rerender.md)之后，动态上下文用量更新、Cherry Cloud 可用性检查以及 ACP 本地智能体会话推送仍会在模型输出期间从四条耦合路径引起输入框重渲染或闪烁：
 
-- 在普通 Chat 中，`ChatContent` 从 `runtime.activeLiveReply ?? savedReply` 派生 `contextUsage`，并一路经由 `ChatComposerSlot`、`ChatComposerRoot`、`ChatComposerInner` 和 `sendAccessory` 透传进 `ComposerSurfaceRuntime`，每次步骤用量变化都会触发整棵输入框子树重渲染。
-- 在使用 Cherry Cloud 模型的 Agent 与普通 Chat 中，只要 `availabilityFreshness !== 'fresh'`，`useCherryCloudQuotaExhaustion` 就会返回 `{ reason: 'unknown' }`；尽管 `quotaBlocksSend` 已排除 `'unknown'`，两侧输入框仍会在输入区上方挂载 `<CherryCloudQuotaNotice />`（闪出加载中/切换模型横幅）。同时 `useCherryCloudModelAvailability` 会在窗口重新聚焦时触发同步，且 `CherryCloudService.syncEntitledModels()` 在模型与账号快照未变化时仍无条件递增 `revision` 并广播 `cherry_cloud.account_changed`。
-- 在 ACP 本地智能体会话中，`AgentSessionRuntimeService.observeConnection` 在同模型重连时会先清空 `agent.session.context_usage.${sessionId}` 再刷新，`publishLocalSessionInfo` 未做去重会重复广播相同视图，`AcpConnection` 会为未变化的 `usage`/`cost` 附加新的 `usageRevision`/`reportedAt` 绕过 `CacheService.isEqual`，且 `AgentChat` 与 `AgentComposerInner` 直接订阅整包 `useLocalAgentSessionInfo` 并把 `localView` 放进了 `sendAccessory` 依赖。
-- `ComposerSurfaceRuntime` 在 `compactMeasurementInputsRef` 中按函数引用追踪 `sendAccessory`、`renderCompactControls` 和 `renderPrimaryAction`，导致无关重渲染或内联闭包（如 `renderMinimalPrimaryAction`）触发 `requestCompactMeasurement()` 并引起瞬态紧凑模式布局翻转。
+1. **普通 Chat 上下文用量属性透传**：`ChatContent` 从 `runtime.activeLiveReply ?? savedReply` 派生 `contextUsage`，并经由 `ChatComposerSlot`、`ChatComposerRoot`、`ChatComposerInner` 与 `sendAccessory` 透传进 `ComposerSurfaceRuntime`，每次步骤用量变化都会触发整棵输入框子树重渲染。
+2. **Cherry Cloud 瞬态可用性闪烁与冗余广播**：只要 `availabilityFreshness !== 'fresh'`，`useCherryCloudQuotaExhaustion` 就会返回 `{ reason: 'unknown' }`；尽管 `quotaBlocksSend` 已排除 `'unknown'`，`AgentComposer` 与 `ChatComposer` 仍会在输入区上方挂载 `<CherryCloudQuotaNotice />`（闪出加载中/切换模型横幅）。同时 `useCherryCloudModelAvailability`（`src/renderer/hooks/useCherryCloudModelAvailability.ts`）会在窗口重新聚焦时触发同步，且 `@ref src/main/services/cherryCloud/CherryCloudService.ts#CherryCloudService` 在同步快照未变化时仍无条件递增 `revision` 并广播 `cherry_cloud.account_changed`。
+3. **ACP 本地智能体高频扰动与整包订阅**：`@ref src/main/ai/agentSession/AgentSessionRuntimeService.ts#AgentSessionRuntimeService` 在同模型重连时会先清空 `agent.session.context_usage.${sessionId}` 再刷新，且未对 `publishLocalSessionInfo` 去重；`@ref src/main/ai/runtime/acp/AcpConnection.ts#AcpConnection` 会为未变化的 `usage`/`cost` 附加新的 `usageRevision`/`reportedAt` 绕过 `CacheService.isEqual`；同时 `AgentChat` 与 `AgentComposerInner` 直接订阅整包 `useLocalAgentSessionInfo` 并把 `localView` 传入 `sendAccessory`。
+4. **紧凑布局测量耦合 render-prop 函数引用**：`ComposerSurfaceRuntime` 在 `compactMeasurementInputsRef` 中按函数引用追踪 `src/renderer/components/composer/ComposerSurfaceRuntime.tsx` 中 `ComposerSurfaceProps` 上的 `sendAccessory`、`renderCompactControls` 与 `renderPrimaryAction`，导致无关重渲染或内联闭包（如 `renderMinimalPrimaryAction`）触发 `requestCompactMeasurement()` 并引起瞬态紧凑模式布局翻转。
 
-## Decision
+## 现状与证据
 
-将输入框易变状态收口到叶子订阅边界，去重主进程无变化广播，屏蔽非阻塞过渡态横幅，并通过 Oxlint 固化架构约束：
+修复前，每条易变数据路径都会穿透被 `memo` 包裹的输入框壳层，引发多余重渲染或视觉跳动：
 
-- 通过 `ChatContextUsageProvider`（位于 `src/renderer/components/composer/variants/chat/ChatContextUsageContext.tsx` 的引用稳定外部 store）向 `ChatComposerContextUsage` 叶子提供 Chat 上下文用量，不再经由 `ChatComposerSlot` 透传 `contextUsage`。
-- `AgentComposer` 与 `ChatComposer` 仅在已确认的非 `unknown` 障碍时渲染 `<CherryCloudQuotaNotice />`；在 `useCherryCloudModelAvailability` 中关闭 SWR 的 `revalidateOnFocus`；在 `CherryCloudService.syncEntitledModels()` 中对 `modelFact` 与 `accountFact` 做深比较，未变化时跳过 `publishAccountReceipt('models')`。
-- 新增 `useLocalAgentSessionInfoSelector`（在 `setState` 前用 ref + `isEqual` 拦截等价更新），让 `AgentChat` 与 `AgentComposerInner` 仅订阅所需窄切片；将本地智能体模型与思考强度控件下沉到 `AgentComposerModelAccessory` 叶子，使 `sendAccessory` 不再依赖 `localView`；在 `AgentSessionRuntimeService` 同模型重连及空闲断开时保留缓存的 `context_usage` 并对 `publishLocalSessionInfo` 去重；在 `AcpConnection` 中对未变化的 `usage`/`cost` 事件去重。
-- 从 `ComposerSurfaceRuntime` 的 `compactMeasurementInputsRef` 中移除 render-prop 函数引用比较，改由 `useCompactComposerPresentation` 通过 `ResizeObserver` 直接观察 `[data-composer-actions]` 像素宽度变化，并稳定 `AgentComposer` 的 `renderMinimalPrimaryAction`、`renderAboveControls` 与 `renderBelowControls`。
+| 路径 | 修复前观测现象 | 根因 |
+| --- | --- | --- |
+| 普通 Chat 上下文用量圆环 | 每次 `contextUsage` 变化（`null` -> `42` -> `57` -> `'pending'`）都会重渲染 `ChatPlacementComposer` 与 `ComposerSurfaceRuntime`。 | `contextUsage` 在 `ChatContent` 计算并经 `ChatComposerSlot` 与 `sendAccessory` 逐层透传。 |
+| Chat / Agent 中的 Cherry Cloud 模型 | 后台同步或窗口切换焦点时，输入框上方闪现加载中/切换模型的 `<CherryCloudQuotaNotice />` 横幅。 | 两侧输入框对 `reason === 'unknown'` 挂载横幅；SWR 启用了聚焦重验证；`syncEntitledModels()` 在快照未变时仍广播事件。 |
+| ACP 本地智能体会话 | 同模型重连、空闲断开及未变化的 `usage`/`cost` 心跳会清空上下文用量或重渲染 `AgentChat` 与 `AgentComposerInner`。 | `observeConnection` 无条件清空 `context_usage`；`publishLocalSessionInfo` 与 `AcpConnection` 缺少等价去重；渲染壳层订阅整包 `LocalAgentSessionView`。 |
+| 紧凑模式输入框布局 | 无关父级重渲染反复触发 `requestCompactMeasurement()`，造成瞬态紧凑/常规布局翻转风险。 | `compactMeasurementInputsRef` 比较 render-prop 函数引用，而非观察实际渲染的 `[data-composer-actions]` 像素宽度。 |
+
+## 限界上下文与领域模型
+
+输入框的易变状态横跨三个协同上下文，必须在壳层边界保持解耦：
+
+```mermaid
+flowchart LR
+  subgraph Main["1. Main-Process Producers"]
+    CC["CherryCloudService"]
+    ASR["AgentSessionRuntimeService"]
+    ACP["AcpConnection"]
+  end
+  subgraph Stores["2. Leaf Subscription Stores"]
+    CCU["ChatContextUsageProvider"]
+    LSI["useLocalAgentSessionInfoSelector"]
+    CCM["useCherryCloudModelAvailability"]
+  end
+  subgraph UI["3. Composer Shells & Leaf Islands"]
+    SHELL["ChatComposerSlot / AgentComposerInner / ComposerSurfaceRuntime"]
+    LEAVES["ChatComposerContextUsage / AgentComposerModelAccessory / CherryCloudQuotaNotice"]
+    MEASURE["useCompactComposerPresentation (ResizeObserver)"]
+  end
+
+  CC -- "deduped receipt" --> CCM
+  ACP -- "deduped usage/cost" --> ASR
+  ASR -- "deduped session_updated" --> LSI
+  CCU --> LEAVES
+  LSI -- "narrow slice" --> SHELL
+  LSI --> LEAVES
+  CCM -- "confirmed obstacle only" --> LEAVES
+  LEAVES -. "DOM width only" .-> MEASURE
+```
+
+- **易变读数（Volatile reading）**：高频或异步运行时状态（`contextUsage`、Cherry Cloud 可用性新鲜度、ACP `LocalAgentSessionView`、流式实时回复），其变化不得使富文本编辑器壳层失效。
+- **叶子岛组件（Leaf island）**：窄粒度子组件（`ChatComposerContextUsage`、`AgentComposerModelAccessory`、`CherryCloudQuotaNotice`），直接订阅自身所需的易变读数，仅重渲染本地 DOM 子树。
+- **稳定输入框壳层（Stable composer shell）**：高层容器（`ChatContent`、`ChatComposerSlot`、`AgentChat`、`AgentComposerInner`、`ComposerSurfaceRuntime`），跨 memo 边界仅传递稳定回调与结构标识。
+
+## 所有权与边界
+
+- **普通 Chat 上下文用量 Store（`@ref src/renderer/components/composer/variants/chat/ChatContextUsageContext.tsx#ChatContextUsageProvider`、`@ref src/renderer/components/composer/variants/chat/ChatContextUsageContext.tsx#useChatContextUsage`）**：负责把普通 Chat 的实时 `contextUsage` 从 `ChatContent` 传递至 `ChatComposerContextUsage` 叶子的唯一通道；`ChatComposerSlot` 不再接收或透传 `contextUsage`。
+- **ACP 本地智能体选择器（`@ref src/renderer/hooks/agent/useLocalAgentSessionInfo.ts#useLocalAgentSessionInfoSelector`）**：`AgentChat`、`AgentComposerInner` 与 `AgentComposerModelAccessory` 订阅 `LocalAgentSessionView` 切片的唯一边界；禁止在输入框与页面壳层调用整包 `useLocalAgentSessionInfo`。
+- **Cherry Cloud 可用性与额度横幅（`src/renderer/hooks/useCherryCloudModelAvailability.ts`、`@ref src/main/services/cherryCloud/CherryCloudService.ts#CherryCloudService`）**：`CherryCloudService.syncEntitledModels()` 在发布 `cherry_cloud.account_changed` 前负责快照深比较去重；`AgentComposer` 与 `ChatComposer` 仅在已确认的非 `unknown` 障碍时渲染 `<CherryCloudQuotaNotice />`。
+- **ACP 运行时用量与会话去重（`@ref src/main/ai/agentSession/AgentSessionRuntimeService.ts#AgentSessionRuntimeService`、`@ref src/main/ai/runtime/acp/AcpConnection.ts#AcpConnection`）**：`AcpConnection` 负责去重未变化的 `usage`/`cost` 通知并保护空 `contextUsageModel` 清理；`AgentSessionRuntimeService` 负责对 `publishLocalSessionInfo` 去重，并在同模型重连与空闲断开时保留缓存的 `context_usage`。
+- **紧凑布局测量（`@ref src/renderer/components/composer/useCompactComposerPresentation.ts#useCompactComposerPresentation`、`ComposerSurfaceRuntime`）**：仅响应真实 DOM/像素变化（`[data-composer-actions]` 的 `ResizeObserver`、编辑器文本与容器变更），不再响应 render-prop 闭包引用变化。
+- **静态边界门禁（`scripts/lint/composer-boundaries.mjs`，注册于 `oxlint.config.mts`）**：Oxlint 插件 `composer-boundaries` 在所有受守卫输入框与页面壳层文件中机械拦截回退。
+
+## 不变量
+
+- **普通 Chat 上下文用量叶子隔离**：`ChatContent` 通过 `ChatContextUsageProvider` 发布 `contextUsage`，动态用量变更只更新 `ChatComposerContextUsage`，`ChatPlacementComposer` 额外重渲染次数为 0。
+- **禁止推测性 Cherry Cloud 额度横幅**：`useCherryCloudQuotaExhaustion` 返回 `reason === 'unknown'` 时既不禁用发送也不挂载 `<CherryCloudQuotaNotice />`；结果相同的 `syncEntitledModels()` 保持 `revision` 不变且不广播 `cherry_cloud.account_changed`。
+- **React 状态提交前的选择器拦截**：`useLocalAgentSessionInfoSelector` 在调用 `setState` 前用已提交 ref 与 `equalityFn`（默认 `isEqual`）比对切片，等价广播或未选中字段变更产生 0 次重渲染。
+- **ACP 同模型上下文保留与去重**：同模型重连或空闲断开保留 `agent.session.context_usage.${sessionId}`，重复的 `publishLocalSessionInfo` 仅广播一次，未变化的 `usage`/`cost` 帧不递增 `usageRevision`/`reportedAt`。
+- **DOM 驱动的紧凑布局测量**：`ComposerSurfaceRuntime` 绝不因 render-prop 闭包引用变化触发 `requestCompactMeasurement()`，`[data-composer-actions]` 宽度变化由 `ResizeObserver` 观察。
+- **机械 Lint 守卫**：`composer-boundaries/no-volatile-composer-props`、`no-inline-surface-render-props`、`no-memo-defeated-props` 与 `no-unselected-volatile-subscriptions` 在受守卫文件上保持 0 warning、0 error。
+
+## 生命周期、故障与恢复
+
+- **外部 Store 挂载与更新（`ChatContextUsageProvider`）**：Store 实例在 Provider 首次挂载时经由 `useState(() => createChatContextUsageStore(value))` 创建一次，并在 `useLayoutEffect` 中同步最新值。当 `ChatComposer` 脱离 Provider 独立挂载时，`useChatContextUsage(override)` 回退到显式 `override` prop 或 `null`。
+- **Cherry Cloud 同步失败或陈旧快照**：后台同步失败或尚未完成（`availabilityFreshness !== 'fresh'`）时，输入框保持可交互且不闪现 `<CherryCloudQuotaNotice />`；一旦稳定快照确认具体障碍（如 `quota_exhausted`），立即阻断发送并展示横幅。窗口切回焦点不再触发后台模型同步（`revalidateOnFocus: false`）。
+- **ACP 重连、空闲断开与作用域切换**：`resetConnectionRuntimeState(..., { preserveContextUsage: true })` 在同模型重连与空闲断开期间保留缓存的 `context_usage`，切换模型或彻底销毁会话时仍清理旧用量。当 `useLocalAgentSessionInfoSelector` 的 `sessionId`/`bindingKey` 变化时，作用域比对会立即重置返回切片，避免串入上一会话数据。
+- **紧凑布局 `ResizeObserver` 生命周期**：`useCompactComposerPresentation` 随编辑器观察器同步挂载与断开 `[data-composer-actions]` 的 `ResizeObserver`，并在输入法组合态（`isComposing()`）期间跳过测量。
+
+## 可证伪假设与重审条件
+
+- **假设 1**：普通 Chat 的动态 `contextUsage` 更新不会改变 `ChatComposerSlot` 高度，也不需要父容器重算布局。*重审条件*：若未来上下文用量移出定高操作行或切换多行提示条显隐，需重新评估测量联动。
+- **假设 2**：将 `availabilityFreshness !== 'fresh'`（`reason === 'unknown'`）视为非阻塞且不展示横幅优于在瞬态网络/启动期弹出告警，因为服务端仍会校验真实请求。*重审条件*：若产品明确要求首次发送前必须展示内联“额度校验中”指示器。
+- **假设 3**：`scripts/lint/composer-boundaries.mjs` 中的显式清单（`COMPOSER_SHELL_COMPONENTS`、`VOLATILE_COMPOSER_PROPS`、`SHELL_OWNERS`）能够覆盖输入框热路径且不引入过高误报。*重审条件*：新增输入框壳层变体、易变订阅 hook 或 slot 包装器时，需同步登记进插件清单。
+
+## 考虑过的替代方案
+
+- **继续把 `contextUsage` 与 `localView` 当作 props 透传并叠加更多 `React.memo`**：落选，因为只要易变 prop 变化，`sendAccessory` 与输入框壳层仍会重渲染，且内联闭包会静默击穿 `React.memo`。
+- **保留 `reason: 'unknown'` 的 `<CherryCloudQuotaNotice />` 并加防抖延迟**：落选，因为后台同步偶发失败时仍会把未确认新鲜度耦合到输入框高度跳变，而业务本身并不阻塞发送。
+- **在全仓启用全局最大 props 数量规则**：落选，因为会对非热路径表单产生大量误报，不如精准守卫输入框与会话 slot 边界。
+
+## 决策
+
+将输入框易变状态收口到叶子订阅边界，去重主进程无变化广播，屏蔽非阻塞过渡态横幅，解除紧凑布局测量对 render-prop 引用的耦合，并通过 Oxlint 固化架构约束：
+
+- 通过 `@ref src/renderer/components/composer/variants/chat/ChatContextUsageContext.tsx#ChatContextUsageProvider` 向 `ChatComposerContextUsage` 叶子提供普通 Chat 上下文用量，不再经由 `ChatComposerSlot` 透传 `contextUsage`。
+- `AgentComposer` 与 `ChatComposer` 仅在已确认的非 `unknown` 障碍时渲染 `<CherryCloudQuotaNotice />`；在 `useCherryCloudModelAvailability`（`src/renderer/hooks/useCherryCloudModelAvailability.ts`）中关闭 SWR 的 `revalidateOnFocus`；在 `@ref src/main/services/cherryCloud/CherryCloudService.ts#CherryCloudService` 中对 `modelFact` 与 `accountFact` 做深比较，未变化时跳过 `publishAccountReceipt('models')`。
+- 新增 `@ref src/renderer/hooks/agent/useLocalAgentSessionInfo.ts#useLocalAgentSessionInfoSelector`（在 `setState` 前用 ref + `isEqual` 拦截等价更新），让 `AgentChat` 与 `AgentComposerInner` 仅订阅所需窄切片；将本地智能体模型与思考强度控件下沉到 `AgentComposerModelAccessory` 叶子，使 `sendAccessory` 不再依赖 `localView`；在 `@ref src/main/ai/agentSession/AgentSessionRuntimeService.ts#AgentSessionRuntimeService` 同模型重连及空闲断开时保留缓存的 `context_usage` 并对 `publishLocalSessionInfo` 去重；在 `@ref src/main/ai/runtime/acp/AcpConnection.ts#AcpConnection` 中对未变化的 `usage`/`cost` 事件去重。
+- 从 `ComposerSurfaceRuntime` 的 `compactMeasurementInputsRef` 中移除 render-prop 函数引用比较，改由 `@ref src/renderer/components/composer/useCompactComposerPresentation.ts#useCompactComposerPresentation` 通过 `ResizeObserver` 直接观察 `[data-composer-actions]` 像素宽度变化，并稳定 `AgentComposer` 的 `renderMinimalPrimaryAction`、`renderAboveControls` 与 `renderBelowControls`。
 - 新增 `composer-boundaries` Oxlint 插件（`scripts/lint/composer-boundaries.mjs`），强制检查 `no-volatile-composer-props`、`no-inline-surface-render-props`、`no-memo-defeated-props` 与 `no-unselected-volatile-subscriptions`。
 
-## Alternatives considered
+## 兼容性与迁移
 
-- 继续把 `contextUsage` 与 `localView` 当作 props 透传并叠加更多 `React.memo`：只要易变 prop 更新，`sendAccessory` 与输入框壳层仍会重渲染，内联闭包也会静默击穿 `memo`。
-- 保留 `reason: 'unknown'` 的 `<CherryCloudQuotaNotice />` 并加防抖延迟：后台同步偶发失败时仍会把未确认状态耦合到输入框高度跳变，而业务本身并不阻塞发送。
-- 在全仓启用全局最大 props 数量限制：会对非热路径表单产生大量误报，不如精准守卫输入框与会话 slot 边界。
+- `ChatComposer` 的独立调用方（含单元测试与非首页嵌入场景）保持向后兼容：显式传入的 `contextUsage` prop 仍会在 `useChatContextUsage(override)` 中覆盖外部 Store。
+- `useLocalAgentSessionInfo` 保留为 `useLocalAgentSessionInfoSelector` 的薄包装供非壳层调用方使用，输入框与页面壳层则统一迁移到窄切片选择器并受 `composer-boundaries/no-unselected-volatile-subscriptions` 守卫。
+- 不涉及数据库 schema、偏好键或 IPC 协议迁移。
 
-## Consequences
+## 影响
 
-普通 Chat 的动态上下文用量更新、无变化的 Cherry Cloud 同步，以及无变化或无关字段的 ACP 会话推送均不再触发输入框壳层重渲染或误触紧凑布局测量。`ChatComposer` 的独立调用方仍可通过显式 `contextUsage` prop 覆盖，而 `ChatContent` 改用 `ChatContextUsageProvider`。后续若有人把易变会话状态钻透进输入框 slot、向 `ComposerSurface` render props 或 memoized slot 传入内联闭包、或在输入框壳层调用整包易变订阅 hook，都会被 `pnpm lint` 拦截。
+普通 Chat 的动态上下文用量更新、无变化的 Cherry Cloud 同步，以及无变化或无关字段的 ACP 会话推送均不再触发输入框壳层重渲染或误触紧凑布局测量。后续若有人试图将易变会话状态钻透进输入框 slot、向 `ComposerSurface` render props 或 memoized slot 传入内联闭包、或在输入框壳层调用整包易变订阅 hook，都会被 `pnpm lint` 机械拦截。新增输入框壳层或易变 hook 时需同步更新 `scripts/lint/composer-boundaries.mjs`。
 
-## Verification
+## 验证
 
 - Regression — `src/renderer/pages/home/__tests__/ChatContent.test.tsx`：动态 `contextUsage` 变化（`null` -> `42` -> `57` -> `'pending'` -> `null`）只更新叶子圆环，`ChatPlacementComposer` 额外重渲染次数为 0。
 - Regression — `src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` 与 `ChatComposer.test.tsx`：`{ reason: 'unknown', state: 'loading' }` 既不禁用发送也不渲染 `<CherryCloudQuotaNotice />`，而已确认的 `quota_exhausted` 仍正常禁用发送并展示横幅。
