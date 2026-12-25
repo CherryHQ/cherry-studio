@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unli
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { PluginEventEmitter } from '@cherrystudio/plugin-sdk'
 import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import {
   type CloneProgressUpdate,
@@ -15,6 +16,7 @@ import {
   type VcsRemoteInfo
 } from '@cherrystudio/plugin-vcs/contract'
 
+import { githubEvents } from '../events'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -2583,6 +2585,7 @@ export function createGhCliGitHubAdapter(
     readonly memoryCache?: PluginCacheHandle
     readonly persistCache?: PluginCacheHandle
     readonly cache?: PluginCacheFactory
+    readonly events?: PluginEventEmitter
     readonly dataDir?: string
     readonly reposDir?: string
   }
@@ -2773,11 +2776,25 @@ export function createGhCliGitHubAdapter(
       return true
     }
     const identityChanged = prev !== undefined && prev.identity !== nextIdentity
-    if (identityChanged || (!authenticated && prev?.identity !== nextIdentity)) {
+    const changed = identityChanged || (!authenticated && prev?.identity !== nextIdentity)
+    if (changed) {
       invalidateCachesBefore(sourceSeq)
     }
     if (!authenticated || identityChanged) {
       clearPersistedRepoLists()
+    }
+    if (opts.events && changed) {
+      githubEvents.emit(
+        opts.events,
+        'auth.changed',
+        {
+          host: normalizedHost,
+          username: authenticated ? (username?.trim() ?? null) : null,
+          authenticated
+        },
+        { source: 'mutation' }
+      )
+      githubEvents.emit(opts.events, 'repo_list.updated', { host: normalizedHost }, { source: 'mutation' })
     }
     lastAuthIdentityByHost.set(normalizedHost, { identity: nextIdentity, seq: sourceSeq })
     return true

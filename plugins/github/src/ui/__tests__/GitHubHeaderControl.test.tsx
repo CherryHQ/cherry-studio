@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes
+} from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorkspaceGitHubStatus } from '../../server/rpcContract'
@@ -22,9 +30,59 @@ const mockRpcClient = {
   }
 }
 
+const mockQueryStore = vi.hoisted(() => new Map<string, { data?: unknown; error?: unknown }>())
+
+function useMockPluginQuery<T>(options: {
+  key: string
+  fetcher: (context: { signal: AbortSignal; force: boolean }) => Promise<T>
+}) {
+  const [, force] = useReducer((value: number) => value + 1, 0)
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    void options
+      .fetcher({ signal: controller.signal, force: false })
+      .then((data) => {
+        if (!active) return
+        mockQueryStore.set(options.key, { data })
+        force()
+      })
+      .catch((error) => {
+        if (!active) return
+        mockQueryStore.set(options.key, { error })
+        force()
+      })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [options.key])
+  const refresh = useCallback(
+    async (refreshOptions?: { force?: boolean }) => {
+      const data = await options.fetcher({
+        signal: new AbortController().signal,
+        force: refreshOptions?.force !== false
+      })
+      mockQueryStore.set(options.key, { data })
+      force()
+      return data
+    },
+    [options.key]
+  )
+  const current = mockQueryStore.get(options.key)
+  return {
+    data: current?.data as T | undefined,
+    error: current?.error,
+    isLoading: false,
+    isFetching: false,
+    refresh
+  }
+}
+
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginEvent: () => {},
+  usePluginQuery: useMockPluginQuery,
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -114,6 +172,7 @@ function makeStatus(overrides?: Partial<WorkspaceGitHubStatus>): WorkspaceGitHub
 
 describe('GitHubHeaderControl', () => {
   beforeEach(() => {
+    mockQueryStore.clear()
     workspaceStatusCache.clear()
     mockWorkspaceStatus.mockReset()
     mockRunStacked.mockReset()
