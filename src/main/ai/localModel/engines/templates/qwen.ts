@@ -5,8 +5,8 @@ import type {
 } from '@ai-sdk/provider'
 import Ajv from 'ajv'
 
-import { messageText, thinking, toolCall, toolDefinition, toolResults } from '../../sdk'
-import type { LocalCallOptions } from '../../types'
+import { messageText, thinking, toolCall, toolDefinition, toolResults } from '../sdk'
+import type { LocalCallOptions } from '../types'
 
 const opening = '<tool_call>'
 

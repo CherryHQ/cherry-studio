@@ -127,7 +127,10 @@ function digest(value: unknown) {
 }
 
 // Mirrors, presentation and hardware recommendations can change without replacing an installation.
-function chatReleaseId(entry: LocalModelRelease) {
+function chatReleaseId(
+  entry: LocalModelRelease,
+  runtime?: Extract<LocalModelRelease, { runtime: unknown }>['runtime']
+) {
   const { temperature, topP, topK, presencePenalty } = entry.sampling
   return digest({
     id: entry.id,
@@ -137,7 +140,7 @@ function chatReleaseId(entry: LocalModelRelease) {
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
     ...('runtime' in entry && {
-      runtime: { ...entry.runtime, url: undefined },
+      runtime: { ...(runtime ?? entry.runtime), url: undefined },
       options: engineDefinitions[entry.engine].releaseOptions?.(entry)
     }),
     contextWindow: entry.contextWindow,
@@ -177,7 +180,7 @@ export function runtimeUpgrade(installed?: ChatBundle, available?: ChatBundle) {
     current.engine !== next.engine ||
     current.runtime.target !== next.runtime.target ||
     !gt(next.runtime.version, current.runtime.version) ||
-    chatReleaseId({ ...current, runtime: next.runtime }) !== available?.releaseId
+    chatReleaseId(current, next.runtime) !== available?.releaseId
   )
     return
   return materializeChatModel(next, installed.installSubdir).bundle
@@ -189,7 +192,17 @@ export function materializeChatModel(entry: LocalModelRelease, weightsDir?: stri
     minBytes: file.sizeBytes,
     weight: Math.ceil(file.sizeBytes / 1_000_000)
   }))
-  if ('runtime' in entry) files.push(runtimeBundleFile(entry.runtime, Boolean(weightsDir)))
+  if ('runtime' in entry) {
+    files.push(runtimeBundleFile(entry.runtime, Boolean(weightsDir)))
+    if ('preparer' in entry.runtime) {
+      const helper = entry.runtime.preparer
+      files.push({
+        ...runtimeBundleFile(helper, false),
+        key: 'preparer',
+        relPath: 'runtimes/' + helper.sha256 + '.tgz'
+      })
+    }
+  }
   const bundle: ChatBundle = {
     id: entry.id,
     task: 'llm',

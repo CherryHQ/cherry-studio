@@ -578,7 +578,10 @@ it('installs two models concurrently with one shared executable and keeps it aft
   const artifacts = await import('../../acquisition/runtimeArtifacts')
   const spy = vi.spyOn(artifacts, 'currentPlatformKey').mockReturnValue('linux-x64')
   try {
-    const source = bundledLocalModels.engineModels!.find((model) => model.runtime.target === 'linux-x64')!
+    const source = bundledLocalModels.engineModels!.find(
+      (model) => model.engine === 'ryzen-hybrid-bridge' && model.runtime.target === 'linux-x64'
+    )!
+    if (source.engine !== 'ryzen-hybrid-bridge') throw new Error('Missing Ryzen fixture')
     const digest = (text: string) => createHash('sha256').update(text).digest('hex')
     const make = (id: string) =>
       materializeChatModel({

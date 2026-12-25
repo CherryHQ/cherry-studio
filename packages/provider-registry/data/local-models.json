@@ -1,6 +1,105 @@
 {
   "engineModels": [
     {
+      "contextSize": 8192,
+      "contextWindow": 32768,
+      "engine": "strata",
+      "files": [
+        {
+          "relPath": "model-00001-of-00002.gguf",
+          "sha256": "69820c02ec7d0b45ef2ebb19d6620299db749fe2aded7f39f93c6b88b199b720",
+          "sizeBytes": 37623740192,
+          "sources": [
+            {
+              "remoteFile": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+              "revision": "c3e6af47c7b11706ce9e81bf93044468c696c2aa",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+              "revision": "c3e6af47c7b11706ce9e81bf93044468c696c2aa",
+              "source": "hf-mirror"
+            }
+          ]
+        },
+        {
+          "relPath": "model-00002-of-00002.gguf",
+          "sha256": "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113",
+          "sizeBytes": 28800138432,
+          "sources": [
+            {
+              "remoteFile": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+              "revision": "c3e6af47c7b11706ce9e81bf93044468c696c2aa",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+              "revision": "c3e6af47c7b11706ce9e81bf93044468c696c2aa",
+              "source": "hf-mirror"
+            }
+          ]
+        },
+        {
+          "relPath": "tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+          "sizeBytes": 12809320,
+          "sources": [
+            {
+              "remoteFile": "tokenizer.json",
+              "repo": "Qwen/Qwen3.8-Flash-Next",
+              "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "tokenizer.json",
+              "repo": "Qwen/Qwen3.8-Flash-Next",
+              "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+              "source": "hf-mirror"
+            }
+          ]
+        },
+        {
+          "relPath": "tokenizer_config.json",
+          "sha256": "207c03c41a06a9c3b0cc527d8a56115159c1eac6b59a4ffae85b646e773d074e",
+          "sizeBytes": 9984,
+          "sources": [
+            {
+              "remoteFile": "tokenizer_config.json",
+              "repo": "Qwen/Qwen3.8-Flash-Next",
+              "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+              "source": "huggingface"
+            },
+            {
+              "remoteFile": "tokenizer_config.json",
+              "repo": "Qwen/Qwen3.8-Flash-Next",
+              "revision": "812d96e10a0dd82b69d749e68693698cf6c36daa",
+              "source": "hf-mirror"
+            }
+          ]
+        }
+      ],
+      "format": "gguf",
+      "functionCall": true,
+      "group": "Strata",
+      "id": "strata-qwen3.8-flash-next-q2_0-darwin-arm64",
+      "inputModalities": ["text"],
+      "modelId": "qwen3-8-flash-next",
+      "name": "Qwen3.8-Flash-Next",
+      "quant": "Q2_0",
+      "repoLinks": ["ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"],
+      "runtime": {
+        "compatible": "0.1",
+        "target": "darwin-arm64"
+      },
+      "thinkingToggle": true,
+      "tunedFor": "apple",
+      "vendor": "Qwen"
+    },
+    {
       "contextWindow": 32768,
       "engine": "ryzen-hybrid-bridge",
       "files": [
@@ -2295,5 +2394,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "b56416f8b3aa28b3"
+  "version": "f3a680db78bfea2f"
 }

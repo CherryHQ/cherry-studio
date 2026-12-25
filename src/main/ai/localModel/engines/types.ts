@@ -4,6 +4,7 @@ import type { LocalModelRelease } from '@cherrystudio/provider-registry'
 import type { LocalLlmModel } from '@shared/data/presets/localLlm'
 
 import type { RuntimeAccelerator } from '../acquisition/runtimeArtifacts'
+import type { assessChatMemory } from '../capabilities/llm/memoryFit'
 import type { ChatBundle } from '../installation/modelBundles'
 import type { runtimeArtifactManager } from '../installation/RuntimeArtifactManager'
 import type { ChatModelRuntime } from '../runtime/modelRuntime'
@@ -40,6 +41,8 @@ export interface EngineDefinition<T extends GenerationRequest & { engine: LocalM
   target: (release: LocalModelRelease, profile: string | null) => ExecutionTarget
   releaseOptions?: (release: LocalModelRelease) => unknown
   abortDisposesSession?: boolean
+  minimumMacOS?: string
+  assessMemory?: typeof assessChatMemory
   artifacts: (projector?: string, video?: boolean) => readonly ChatArtifact[]
   capabilities?: (release: LocalModelRelease) => Partial<LocalLlmModel>
   profile?: (

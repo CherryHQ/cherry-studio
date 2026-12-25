@@ -10,7 +10,9 @@ type Binding<R extends Release> = Omit<R, keyof Family | keyof Weights | 'runtim
     engine: NonNullable<R['engine']>
   }
 
-type EngineBinding = Binding<Extract<Release, { runtime: unknown }>> & { compatible: string }
+type EngineBinding<R = Extract<Release, { runtime: unknown }>> = R extends Release
+  ? Binding<R> & { compatible: string }
+  : never
 type GgufBinding = Binding<Extract<Release, { format: 'gguf'; runtime?: never }>>
 type MlxBinding = Binding<Extract<Release, { format: 'safetensors' }>>
 

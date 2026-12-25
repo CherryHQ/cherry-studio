@@ -1,9 +1,10 @@
 import * as z from 'zod'
 
 import ryzen from './ryzen-hybrid-bridge'
+import strata from './strata'
 import type { EngineDefinition } from './types'
 
-const engines = [ryzen] satisfies EngineDefinition[]
+const engines = [ryzen, strata] satisfies EngineDefinition[]
 export const engineRuntimes = engines.flatMap(({ id, version, archiveUrl, platforms }) =>
   platforms.map((platform) => ({
     engine: id,

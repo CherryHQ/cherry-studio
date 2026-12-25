@@ -7,7 +7,8 @@ import { pipeline } from 'node:stream/promises'
 export async function unpackRuntime(
   input: { runtimePath: string; runtimeHash: string },
   root: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  accept: (name: string) => boolean = (name) => name.startsWith('package/')
 ) {
   const archive = join(root, 'runtime.tgz')
   const hash = createHash('sha256')
@@ -16,7 +17,7 @@ export async function unpackRuntime(
   await pipeline(source, createWriteStream(archive, { flags: 'wx' }), { signal })
   if (hash.digest('hex') !== input.runtimeHash) throw new Error('Engine archive digest mismatch')
   const { extract } = await import('tar')
-  // Only the verified private copy is extracted. The package contains regular files and directories.
+  // Only the verified private copy is extracted.
   await extract({
     cwd: root,
     file: archive,
@@ -24,7 +25,7 @@ export async function unpackRuntime(
     filter: (name, entry) =>
       'type' in entry &&
       (entry.type === 'File' || entry.type === 'Directory') &&
-      name.startsWith('package/') &&
+      accept(name) &&
       !name.split('/').includes('..')
   })
   await rm(archive)

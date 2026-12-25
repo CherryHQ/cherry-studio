@@ -268,7 +268,10 @@ it('groups vendor-specific builds under AMD and Apple', async () => {
     ['qwen3.5-4b-q4_0', 'amd'],
     ['qwen3.5-9b-q4_0', 'amd'],
     ['qwen3.6-35b-a3b-iq4_xs', 'amd'],
-    ['qwen3.5-0.8b-mlx-4bit', 'apple']
+    ['qwen3.5-0.8b-mlx-4bit', 'apple'],
+    ...(process.platform === 'darwin' && process.arch === 'arm64'
+      ? [['strata-qwen3.8-flash-next-q2_0-darwin-arm64', 'apple']]
+      : [])
   ])
 })
 
