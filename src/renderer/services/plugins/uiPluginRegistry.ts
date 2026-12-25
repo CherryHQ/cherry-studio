@@ -26,6 +26,7 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
+import { clearPluginUiPersistCache } from './pluginUiPersistCache'
 import { clearPluginUiSharedCache } from './pluginUiSharedCache'
 import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
@@ -254,6 +255,7 @@ export function clearPluginUiCaches(
     delete next[pluginId]
     return next
   })
+  clearPluginUiPersistCache(pluginId)
   clearPluginUiSharedCache(pluginId)
   registry.notifyStorageCleared(pluginId, scope)
 }

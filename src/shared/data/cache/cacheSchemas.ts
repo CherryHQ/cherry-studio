@@ -750,8 +750,6 @@ export type MainPersistCacheSchema = {
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
-  // Disposable main-process plugin persist cache partitioned by pluginId.
-  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
   'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
@@ -768,7 +766,6 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'window.bounds': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {},
   'agent.workbench.tab_groups': {}
 }
 

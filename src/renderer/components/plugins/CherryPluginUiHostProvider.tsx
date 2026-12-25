@@ -1,13 +1,18 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import { DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
 import type { UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
-import { usePersistCache as useCherryPersistCache, useSharedCache as useCherrySharedCache } from '@data/hooks/useCache'
+import { useSharedCache as useCherrySharedCache } from '@data/hooks/useCache'
 import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import {
+  readPluginUiPersistCacheValue,
+  setPluginUiPersistCacheValue,
+  subscribePluginUiPersistCache
+} from '@renderer/services/plugins/pluginUiPersistCache'
 import { pluginUiSharedCacheKey, readPluginUiCacheBucket } from '@renderer/services/plugins/pluginUiSharedCache'
 import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
@@ -23,39 +28,27 @@ import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
 const EMPTY_PLUGIN_SHARED_CACHE: Record<string, unknown> = {}
 
-function readPluginUiPersistBucket(
-  cacheMap: Record<string, Record<string, unknown>>,
-  pluginId: string
-): Record<string, unknown> {
-  if (!Object.prototype.hasOwnProperty.call(cacheMap, pluginId)) return {}
-  return readPluginUiCacheBucket(cacheMap[pluginId])
-}
-
 function usePluginPersistCacheBridge<T>(
   pluginId: string,
   key: string,
   initialValue: T
 ): readonly [T, (next: T | ((prev: T) => T)) => void] {
-  const [cacheMap, setCacheMap] = useCherryPersistCache('plugin.ui_persist_cache')
-  const bucket = readPluginUiPersistBucket(cacheMap, pluginId)
-  const value = (Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] : initialValue) as T
+  const getSnapshot = useCallback(() => readPluginUiPersistCacheValue(pluginId, key), [key, pluginId])
+  const storedValue = useSyncExternalStore(
+    useCallback((listener) => subscribePluginUiPersistCache(pluginId, listener), [pluginId]),
+    getSnapshot,
+    getSnapshot
+  )
+  const value = (storedValue === undefined ? initialValue : storedValue) as T
 
   const setValue = useCallback(
     (next: T | ((prev: T) => T)) => {
-      setCacheMap((prev) => {
-        const prevBucket = readPluginUiPersistBucket(prev, pluginId)
-        const current = (Object.prototype.hasOwnProperty.call(prevBucket, key) ? prevBucket[key] : initialValue) as T
-        const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
-        return {
-          ...prev,
-          [pluginId]: {
-            ...prevBucket,
-            [key]: resolved
-          }
-        }
-      })
+      const currentRaw = readPluginUiPersistCacheValue(pluginId, key)
+      const current = (currentRaw === undefined ? initialValue : currentRaw) as T
+      const resolved = typeof next === 'function' ? (next as (prev: T) => T)(current) : next
+      setPluginUiPersistCacheValue(pluginId, key, resolved)
     },
-    [initialValue, key, pluginId, setCacheMap]
+    [initialValue, key, pluginId]
   )
 
   return [value, setValue] as const

@@ -1267,7 +1267,7 @@ export class PluginManagerService extends BaseService {
     if (!existing) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    this.clearPersistedCacheEntries(pluginId)
+    registry.clearPluginCacheStorage(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
     registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
@@ -1296,7 +1296,7 @@ export class PluginManagerService extends BaseService {
       if (this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
-      this.clearPersistedCacheEntries(pluginId)
+      registry.clearPluginCacheStorage(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
       try {
         this.purgePluginDir('feature.plugins.cache', pluginId)
@@ -1520,7 +1520,7 @@ export class PluginManagerService extends BaseService {
 
   private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
-    this.clearPersistedCacheEntries(pluginId)
+    registry.clearPluginCacheStorage(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
     const dir = this.uninstallDir(pluginId)
     const paths = this.uninstallPaths(dir, pluginId, skills)
@@ -1874,14 +1874,6 @@ export class PluginManagerService extends BaseService {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
       throw error
     }
-  }
-
-  private clearPersistedCacheEntries(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
   }
 
   private purgePluginDir(pathKey: 'feature.plugins.cache' | 'feature.plugins.data', pluginId: string): void {

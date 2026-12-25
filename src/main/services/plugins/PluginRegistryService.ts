@@ -36,6 +36,11 @@ import { loggerService } from '@logger'
 import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { getShellEnv } from '@main/utils/shellEnv'
+import {
+  getJsonByteLength,
+  PLUGIN_MEMORY_CACHE_MAX_ENTRIES,
+  PLUGIN_PERSIST_CACHE_MAX_BYTES
+} from '@shared/data/cache/pluginCacheLimits'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
@@ -52,11 +57,22 @@ function toLogError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
 
-const MAX_PLUGIN_CACHE_ENTRIES = 500
+const PLUGIN_PERSIST_CACHE_FILE = 'persist-cache.json'
 
 interface MemoryCacheEntry {
   value: unknown
   expiresAt?: number
+}
+
+interface PersistCacheEntry {
+  readonly value: unknown
+  readonly expiresAt?: number
+  readonly sizeBytes: number
+}
+
+interface PluginPersistCacheState {
+  readonly entries: Map<string, PersistCacheEntry>
+  totalBytes: number
 }
 
 interface ActivationSession {
@@ -105,6 +121,7 @@ export class PluginRegistryService extends BaseService {
   private readonly activeCalls = new Map<string, AbortController>()
   private readonly hostApiDispatcher = createHostApiDispatcher()
   private readonly settingsGenerations = new Map<string, number>()
+  private readonly persistCacheStates = new Map<string, PluginPersistCacheState>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onDestroy(): Promise<void> {
@@ -115,6 +132,7 @@ export class PluginRegistryService extends BaseService {
     for (const pluginId of [...this.plugins.keys()]) {
       await this.deactivatePlugin(pluginId, 'disposed')
     }
+    this.persistCacheStates.clear()
   }
 
   async registerPlugin(mod: ServerPluginModule, { activate = true } = {}) {
@@ -157,8 +175,7 @@ export class PluginRegistryService extends BaseService {
     if (!record) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
+    this.clearPluginCacheStorage(pluginId)
     this.purgePluginDirectory('feature.plugins.cache', pluginId)
     this.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
@@ -190,8 +207,7 @@ export class PluginRegistryService extends BaseService {
     await this.deactivatePlugin(pluginId)
     const dirErrors: Error[] = []
     const protectedDataPaths = this.getProtectedDataPaths(pluginId)
-    record.memoryCache.clear()
-    this.clearPersistedPluginCache(pluginId)
+    this.clearPluginCacheStorage(pluginId)
     const generation = this.purgePluginStorage(pluginId, options?.includeSecrets === true)
     try {
       this.purgePluginDirectory('feature.plugins.cache', pluginId)
@@ -211,6 +227,12 @@ export class PluginRegistryService extends BaseService {
         `Plugin database storage was cleared; failed to clear plugin directory: ${dirErrors.map((err) => err.message).join('; ')}`
       )
     }
+  }
+
+  /** Clears in-memory/persisted disposable cache state without touching durable storage. */
+  clearPluginCacheStorage(pluginId: string): void {
+    this.plugins.get(pluginId)?.memoryCache.clear()
+    this.clearPersistedPluginCache(pluginId)
   }
 
   getProvider<TProvider>(token: ProviderToken<TProvider>, id: string, pluginId?: string): TProvider | undefined {
@@ -769,7 +791,7 @@ export class PluginRegistryService extends BaseService {
       },
       set: (key, value, opts) => {
         if (isStale()) return
-        if (record.memoryCache.size >= MAX_PLUGIN_CACHE_ENTRIES && !record.memoryCache.has(key)) {
+        if (record.memoryCache.size >= PLUGIN_MEMORY_CACHE_MAX_ENTRIES && !record.memoryCache.has(key)) {
           const oldest = record.memoryCache.keys().next().value
           if (oldest !== undefined) record.memoryCache.delete(oldest)
         }
@@ -789,50 +811,116 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
+  private pluginPersistCacheFile(pluginId: string): string {
+    return path.join(application.getPath('feature.plugins.cache', pluginId), PLUGIN_PERSIST_CACHE_FILE)
+  }
+
+  private ensurePersistCacheState(pluginId: string): PluginPersistCacheState {
+    const existing = this.persistCacheStates.get(pluginId)
+    if (existing) return existing
+    const state: PluginPersistCacheState = { entries: new Map(), totalBytes: 0 }
+    this.persistCacheStates.set(pluginId, state)
+    this.loadPersistedPluginCache(pluginId, state)
+    return state
+  }
+
+  private loadPersistedPluginCache(pluginId: string, state: PluginPersistCacheState): void {
+    try {
+      const file = this.pluginPersistCacheFile(pluginId)
+      if (!fs.existsSync(file)) return
+      if (fs.statSync(file).size > PLUGIN_PERSIST_CACHE_MAX_BYTES) {
+        logger.warn(`Ignored oversized plugin persist cache file for "${pluginId}"`)
+        return
+      }
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      for (const [key, raw] of Object.entries(parsed)) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+        const record = raw as { value?: unknown; expiresAt?: unknown }
+        if (!Object.prototype.hasOwnProperty.call(record, 'value')) continue
+        const expiresAt =
+          typeof record.expiresAt === 'number' && Number.isFinite(record.expiresAt) ? record.expiresAt : undefined
+        if (expiresAt !== undefined && expiresAt <= Date.now()) continue
+        const entry = { value: record.value, ...(expiresAt !== undefined ? { expiresAt } : {}) }
+        const sizeBytes = getJsonByteLength(entry)
+        if (sizeBytes === null) continue
+        state.entries.set(key, { ...entry, sizeBytes })
+        state.totalBytes += sizeBytes
+      }
+    } catch (error) {
+      logger.warn(`Failed to load plugin persist cache for "${pluginId}"`, error as Error)
+    }
+  }
+
+  private writePersistedPluginCache(pluginId: string, state: PluginPersistCacheState): void {
+    const file = this.pluginPersistCacheFile(pluginId)
+    try {
+      if (state.entries.size === 0) {
+        fs.rmSync(file, { force: true })
+        return
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const bucket: Record<string, { value: unknown; expiresAt?: number }> = {}
+      for (const [key, entry] of state.entries) {
+        bucket[key] = {
+          value: entry.value,
+          ...(entry.expiresAt !== undefined ? { expiresAt: entry.expiresAt } : {})
+        }
+      }
+      const tempFile = `${file}.tmp`
+      fs.writeFileSync(tempFile, JSON.stringify(bucket), 'utf8')
+      fs.renameSync(tempFile, file)
+    } catch (error) {
+      logger.warn(`Failed to save plugin persist cache for "${pluginId}"`, error as Error)
+    }
+  }
+
   private createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle {
-    const readBucket = (): Record<string, MemoryCacheEntry> => {
-      const all = application.get('CacheService').getPersist('plugin.persist_cache')
-      return { ...all?.[pluginId] }
-    }
-
-    const writeBucket = (bucket: Record<string, MemoryCacheEntry>): void => {
-      const cacheService = application.get('CacheService')
-      const all = { ...cacheService.getPersist('plugin.persist_cache') }
-      all[pluginId] = bucket
-      cacheService.setPersist('plugin.persist_cache', all)
-    }
-
     return {
       get: <T>(key: string): T | undefined => {
-        const bucket = readBucket()
-        const entry = bucket[key]
+        const state = this.ensurePersistCacheState(pluginId)
+        const entry = state.entries.get(key)
         if (!entry) return undefined
         if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
-          delete bucket[key]
-          writeBucket(bucket)
+          state.entries.delete(key)
+          state.totalBytes -= entry.sizeBytes
+          this.writePersistedPluginCache(pluginId, state)
           return undefined
         }
         return entry.value as T
       },
       set: (key, value, opts) => {
         if (isStale()) return
-        const bucket = readBucket()
-        const keys = Object.keys(bucket)
-        if (keys.length >= MAX_PLUGIN_CACHE_ENTRIES && !(key in bucket)) {
-          delete bucket[keys[0]]
+        const expiresAt = opts?.ttlMs !== undefined ? Date.now() + opts.ttlMs : undefined
+        const serialized = { value, ...(expiresAt !== undefined ? { expiresAt } : {}) }
+        const sizeBytes = getJsonByteLength(serialized)
+        if (sizeBytes === null) {
+          logger.warn(`Skipped non-serializable plugin persist cache write for "${pluginId}" key "${key}"`)
+          return
         }
-        bucket[key] = {
-          value,
-          ...(opts?.ttlMs !== undefined ? { expiresAt: Date.now() + opts.ttlMs } : {})
+        const state = this.ensurePersistCacheState(pluginId)
+        const existing = state.entries.get(key)
+        const nextTotalBytes = state.totalBytes - (existing?.sizeBytes ?? 0) + sizeBytes
+        if (nextTotalBytes > PLUGIN_PERSIST_CACHE_MAX_BYTES) {
+          logger.warn(`Plugin persist cache for "${pluginId}" exceeded the 1 GiB limit`)
+          return
         }
-        writeBucket(bucket)
+        if (existing) {
+          state.entries.delete(key)
+          state.totalBytes -= existing.sizeBytes
+        }
+        state.entries.set(key, { ...serialized, sizeBytes })
+        state.totalBytes = nextTotalBytes
+        this.writePersistedPluginCache(pluginId, state)
       },
       delete: (key) => {
         if (isStale()) return
-        const bucket = readBucket()
-        if (!(key in bucket)) return
-        delete bucket[key]
-        writeBucket(bucket)
+        const state = this.ensurePersistCacheState(pluginId)
+        const existing = state.entries.get(key)
+        if (!existing) return
+        state.entries.delete(key)
+        state.totalBytes -= existing.sizeBytes
+        this.writePersistedPluginCache(pluginId, state)
       },
       clear: () => {
         if (isStale()) return
@@ -902,11 +990,12 @@ export class PluginRegistryService extends BaseService {
   }
 
   private clearPersistedPluginCache(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
+    this.persistCacheStates.delete(pluginId)
+    try {
+      fs.rmSync(this.pluginPersistCacheFile(pluginId), { force: true })
+    } catch (error) {
+      logger.warn(`Failed to clear plugin persist cache for "${pluginId}"`, error as Error)
+    }
   }
 
   purgePluginStorage(pluginId: string, includeSecrets: boolean): number {

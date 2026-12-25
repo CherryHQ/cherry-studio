@@ -208,6 +208,7 @@ describe('PluginRegistryService', () => {
 
     capturedCtx.persistCache.set('entry:1', { value: 'saved' })
     expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
+    expect(fs.existsSync(path.join(capturedCtx.paths.cache, 'persist-cache.json'))).toBe(true)
 
     const inFlight = service.invokeRpc({
       pluginId: 'fixture.alpha',
@@ -241,15 +242,50 @@ describe('PluginRegistryService', () => {
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
-    expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
-    expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
+    expect(capturedCtx.persistCache.get('zombie')).toBeUndefined()
+    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
 
     service.clearPluginCache('fixture.alpha')
-    expect(persistStore['fixture.alpha']).toBeUndefined()
+    expect(capturedCtx.persistCache.get('entry:1')).toBeUndefined()
+    expect(fs.existsSync(capturedCtx.paths.cache)).toBe(false)
     expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
       pluginId: 'fixture.alpha',
       scope: 'cache'
     })
+  })
+
+  it('isolates persist caches per plugin, reloads them from disk, and has no entry or value-count eviction', async () => {
+    const contexts: Record<string, ServerPluginContext> = {}
+    for (const id of ['fixture.cache.a', 'fixture.cache.b']) {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id,
+          setup(ctx) {
+            contexts[id] = ctx
+          }
+        })
+      )
+    }
+    const ctxA = contexts['fixture.cache.a']
+    const ctxB = contexts['fixture.cache.b']
+
+    ctxA.persistCache.set('same-key', 'a-value')
+    ctxB.persistCache.set('same-key', 'b-value')
+    expect(ctxA.persistCache.get('same-key')).toBe('a-value')
+    expect(ctxB.persistCache.get('same-key')).toBe('b-value')
+    expect(fs.existsSync(path.join(ctxA.paths.cache, 'persist-cache.json'))).toBe(true)
+    expect(fs.existsSync(path.join(ctxB.paths.cache, 'persist-cache.json'))).toBe(true)
+
+    // Drop the in-memory mirror to prove the handle reloads from the per-plugin file.
+    ;(service as unknown as { persistCacheStates: Map<string, unknown> }).persistCacheStates.delete('fixture.cache.a')
+    expect(ctxA.persistCache.get('same-key')).toBe('a-value')
+
+    for (let index = 0; index < 600; index += 1) {
+      ctxA.persistCache.set(`entry:${index}`, index)
+    }
+    expect(ctxA.persistCache.get('entry:0')).toBe(0)
+    expect(ctxA.persistCache.get('entry:599')).toBe(599)
+    expect(ctxB.persistCache.get('entry:0')).toBeUndefined()
   })
 
   it('enforces defineEvent token ownership on events.emit', async () => {

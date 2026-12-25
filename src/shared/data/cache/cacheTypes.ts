@@ -18,12 +18,19 @@ export interface CacheEntry<T = any> {
 /**
  * Cache synchronization message for IPC communication
  */
-export interface CacheSyncMessage {
-  type: 'shared' | 'persist'
-  key: string
-  value: any
-  expireAt?: number // Absolute Unix timestamp for precise cross-window sync
-}
+export type CacheSyncMessage =
+  | {
+      type: 'shared' | 'persist'
+      key: string
+      value: any
+      expireAt?: number // Absolute Unix timestamp for precise cross-window sync
+    }
+  | {
+      // Renderer-only plugin UI persist bucket relayed per plugin storage key.
+      type: 'plugin-persist'
+      key: string
+      value: any
+    }
 
 /**
  * Batch cache synchronization message
