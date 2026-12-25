@@ -7404,6 +7404,7 @@
   "settings.skills.editor.unsupported.size": "超过 2 MiB 的文件仅支持预览",
   "settings.skills.enableToTry.confirm": "启用并试用",
   "settings.skills.enableToTry.description": "必须先全局启用 {{name}}，Cherry Assistant 才能使用它。",
+  "settings.skills.enableToTry.pluginDescription": "试用 {{name}} 将全局启用该技能，同时启用其所属的插件「{{plugin}}」。",
   "settings.skills.enableToTry.title": "启用此技能？",
   "settings.skills.enabledOnly": "仅显示已开启技能",
   "settings.skills.externalAgents": "供外部智能体使用",
