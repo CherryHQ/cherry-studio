@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 
+import { application } from '@application'
 import { runtimeId, type ItemRef, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
@@ -42,6 +43,16 @@ import type {
 
 export type LocalSource = { ref: ItemRef; contextId: string; nextPart: number }
 
+function isLocalAgentAuthenticationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  if ('code' in error && error.code === -32000) return true
+  if (error instanceof Error && error.name === 'AuthenticationError') return true
+  const message = error instanceof Error ? error.message : String(error)
+  return /^(?:(?:IpcError|Error):\s*)*(?:401\b[^\r\n]*)?(?:auth(?:entication)?[\s_-]+required|no authentication method selected|not authenticated|not logged in|login[\s_-]+required)\b/i.test(
+    message.trim()
+  )
+}
+
 export abstract class LocalConnection implements AgentRuntimeConnection {
   readonly sessionCostScope = 'native-session' as const
   readonly events = new AsyncEventQueue<AgentRuntimeEvent>()
@@ -66,6 +77,8 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
   protected active = false
   protected closed = false
+  private authFailed = false
+  private readonly accountGeneration: number
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
@@ -88,6 +101,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     protected readonly headless = false
   ) {
     if (target.kind === 'resume') this.context = target.context
+    this.accountGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(config) ?? 0
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -128,7 +142,9 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     if (headless !== this.headless) return 'rebuild'
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
-    if (this.closed) return 'rebuild'
+    if (this.closed || this.authFailed) return 'rebuild'
+    const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
+    if (currentGeneration !== this.accountGeneration) return 'rebuild'
     if (!this.headless) {
       let currentSubagentDelegation = this.target.subagentDelegation
       let loadedCurrentDelegation = false
@@ -324,9 +340,15 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.endContent()
     this.tools.clear()
     this.activeSource = undefined
+    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
+    if (error && isLocalAgentAuthenticationError(error)) {
+      this.authFailed = true
+      application.getExisting?.('LocalAgentAuthService')?.recordAuthenticationFailure(this.config)
+    } else if (!error && finishReason !== 'cancelled') {
+      application.getExisting?.('LocalAgentAuthService')?.clearAuthenticationFailure(this.config)
+    }
     if (!publish) return
     if (!error) this.confirmPendingAdmission(admittedProductInput)
-    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
     if (error) this.events.push({ type: 'error', error })
     else {
       this.events.push({

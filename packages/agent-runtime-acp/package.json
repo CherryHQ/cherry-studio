@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-acp",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "Stable ACP v1 execution and observation adapter.",
   "license": "MIT",
   "repository": {

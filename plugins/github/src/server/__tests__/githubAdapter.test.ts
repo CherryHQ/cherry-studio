@@ -576,6 +576,76 @@ describe('createGhCliGitHubAdapter', () => {
     ).toBeNull()
   })
 
+  it('invalidates agent PR context after host Clear Cache and account switches', async () => {
+    let viewer = 'dev'
+    let prNumber = 7
+    let prTitle = 'Support gh CLI'
+    const store = new Map<string, unknown>()
+    const memoryCache: PluginCacheHandle = {
+      get: <T>(key: string) => store.get(key) as T | undefined,
+      set: <T>(key: string, value: T) => {
+        store.set(key, value)
+      },
+      delete: (key: string) => {
+        store.delete(key)
+      },
+      clear: () => {
+        store.clear()
+      }
+    }
+    const { provider } = createMockVcs()
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: `Logged in to github.com account ${viewer}\n` }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequests: {
+                  nodes: [
+                    {
+                      number: prNumber,
+                      title: prTitle,
+                      state: 'OPEN',
+                      isDraft: false,
+                      url: `https://github.com/CherryHQ/cherry-studio/pull/${prNumber}`,
+                      headRefName: 'feat/test-pr',
+                      baseRefName: 'main',
+                      headRepositoryOwner: { login: 'CherryHQ' },
+                      commits: { nodes: [] }
+                    }
+                  ]
+                }
+              }
+            }
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, memoryCache })
+    const providerFn = createGitHubAgentContextProvider(adapter, { initialWaitMs: 5 })
+    const callCtx = {
+      signal: new AbortController().signal,
+      pluginId: 'builtin.github',
+      generation: 1
+    }
+
+    expect((await providerFn({ workspacePath: '/repo' }, callCtx))?.content).toContain('#7 "Support gh CLI"')
+
+    memoryCache.clear()
+    prNumber = 8
+    prTitle = 'After clear'
+    expect((await providerFn({ workspacePath: '/repo' }, callCtx))?.content).toContain('#8 "After clear"')
+
+    viewer = 'other-user'
+    prNumber = 9
+    prTitle = 'Other account'
+    await adapter.getAuthStatus(undefined, true)
+    expect((await providerFn({ workspacePath: '/repo' }, callCtx))?.content).toContain('#9 "Other account"')
+  })
+
   it('returns authenticated: false when gh auth status exits non-zero even if output contains login text', async () => {
     const { provider } = createMockVcs()
     const { runner } = createMockGh((args) => {

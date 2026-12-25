@@ -33,10 +33,12 @@ import {
 } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
+import { extractDelegationReceiptFromToolView, isDelegationToolCall } from '../agent/sessionToolResult'
 import { getAutomationReplKind } from '../automation/automationRepl'
 import { isChannelAuthQrRequest } from '../channelConfigTool'
-import { isMetaToolName } from '../meta/metaToolNames'
+import { isCodemodeToolName, isMetaToolName } from '../meta/metaToolNames'
 import { getAgentNavigateResult } from '../model/navigateResult'
 import { getPrepareDiagnosticReportResult } from '../model/prepareDiagnosticReportResult'
 import { getResourceIdentityResult } from '../model/resourceIdentityResult'
@@ -57,6 +59,7 @@ export type ToolRouteKind =
   | 'diagnostic-report-card'
   | 'resource-identity-card'
   | 'scheduled-task-card'
+  | 'agent-delegation-card'
   | 'report-artifacts'
   | 'channel-auth-qr'
   | 'automation-repl'
@@ -126,8 +129,20 @@ function isCherrySessionWireTool(
   )
 }
 
+function isCodemodeCanonicalTool(canonical: CanonicalToolCall): boolean {
+  if (canonical.kind !== 'custom') return false
+  if (canonical.customType === 'pi:codemode') return true
+  if (canonical.customType !== CHERRY_CUSTOM_TOOL_TYPE.META) return false
+  const payload = canonical.payload
+  if (!isPlainRecord(payload)) return false
+  return isCodemodeToolName(typeof payload.toolName === 'string' ? payload.toolName : undefined)
+}
+
 function routeCanonicalTool(canonical: CanonicalToolCall): ResolvedToolRoute | null {
   if (canonical.kind === 'custom') {
+    if (isCodemodeCanonicalTool(canonical)) {
+      return { kind: 'agent-tool', placement: 'timeline' }
+    }
     switch (canonical.customType) {
       case CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS:
         return { kind: 'report-artifacts', placement: 'hidden' }
@@ -144,8 +159,6 @@ function routeCanonicalTool(canonical: CanonicalToolCall): ResolvedToolRoute | n
         return { kind: 'cherry-session', placement: 'timeline' }
       case CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN:
         return { kind: 'agent-tool', placement: 'timeline' }
-      case 'pi:codemode':
-        return { kind: 'meta-tool', placement: 'timeline' }
       default:
         return null
     }
@@ -168,6 +181,9 @@ function routeDedicatedOrBuiltinTool(
   mcpToolName: string | undefined,
   hasCanonical: boolean
 ): ResolvedToolRoute | null {
+  if (isCodemodeToolName(wireName)) {
+    return { kind: 'agent-tool', placement: 'timeline' }
+  }
   if (isMetaToolName(wireName)) {
     return { kind: 'meta-tool', placement: 'timeline' }
   }
@@ -219,6 +235,14 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const rawServer = mcp?.serverId ?? parsed?.serverPart
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
   const normalizedServer = normalizeCherryMcpServerId(rawServer)
+
+  if (
+    view.execution.phase === 'done' &&
+    isDelegationToolCall(view) &&
+    (hasDeferredRawOutput(view) || extractDelegationReceiptFromToolView(view) !== undefined)
+  ) {
+    return { kind: 'agent-delegation-card', placement: 'inline-card' }
+  }
 
   // Unrelated servers can expose the same names and output shape as a local action.
   if (mcp && !canonical && !isKnownCherryMcpServer(normalizedServer ?? '')) {

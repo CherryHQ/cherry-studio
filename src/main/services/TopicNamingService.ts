@@ -11,6 +11,7 @@ import { messageService } from '@main/data/services/MessageService'
 import { getAppLanguage } from '@main/i18n'
 import { isLocalAgentPlaceholderTitle } from '@shared/ai/localAgent'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID } from '@shared/data/presets/cherryai'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Message, MessageData, UIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Topic } from '@shared/data/types/topic'
@@ -230,7 +231,8 @@ export class TopicNamingService {
         }
       ]
 
-      const uniqueModelId = this.resolveNamingModelId()
+      const parsedModelId = UniqueModelIdSchema.safeParse(userMessage.modelId)
+      const uniqueModelId = this.resolveNamingModelId(parsedModelId.success ? parsedModelId.data : undefined)
       const title = await this.generateSummaryTitle(
         uniqueModelId,
         topicId,
@@ -288,9 +290,7 @@ export class TopicNamingService {
    * Rename an agent session's name based on the first user+assistant exchange.
    *
    * Mirrors {@link maybeRenameFromConversationSummary} but targets the agents
-   * DB (`session.name`) rather than `topics.name`. Uses the shared topic
-   * quick-assistant model preference for summarization, matching normal chat
-   * topic naming behavior. The agent id is deliberately
+   * DB. Local turns reuse their model. The agent id is deliberately
    * NOT passed to the generation request — that would attach the agent's tool
    * configuration (MCP tools, web search, knowledge bases) to the title.
    *
@@ -327,7 +327,9 @@ export class TopicNamingService {
       if (!session || !session.agentId) return
       if (session.isNameManuallyEdited) return
       if (!canAutoRenameAgentSessionName(session, userText)) return
-      const uniqueModelId = this.resolveNamingModelId()
+      const uniqueModelId = this.resolveNamingModelId(
+        session.model ?? agentService.getAgent(session.agentId)?.model ?? undefined
+      )
 
       const structuredConversation: StructuredMessage[] = [
         { role: 'user', mainText: cleanMarkdownImages(userText) },
@@ -432,7 +434,9 @@ export class TopicNamingService {
     return (configuredPrompt || FALLBACK_PROMPT).replaceAll('{{language}}', language)
   }
 
-  private resolveNamingModelId(): UniqueModelId {
+  private resolveNamingModelId(sourceModelId?: UniqueModelId): UniqueModelId {
+    // Keep local turns on device, including when the default naming model is hosted.
+    if (sourceModelId && parseUniqueModelId(sourceModelId).providerId === LOCAL_LLM_PROVIDER_ID) return sourceModelId
     const preferenceService = application.get('PreferenceService')
 
     const configured =

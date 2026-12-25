@@ -1,5 +1,6 @@
 export type { AgentFileNavigationRequest, AgentToolFlowOpenInput, DelegatedSessionRenderProps } from './AgentRightPane'
 export {
+  AgentComposerStatusCapsule,
   AgentRightPane,
   AgentTaskProgressCapsule,
   useAgentRightPaneActions,

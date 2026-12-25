@@ -50,6 +50,7 @@ import {
 import type { AgentWorkbenchConfig, AgentWorkbenchHintsConfig } from '@shared/data/preference/preferenceTypes'
 import type { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
+import type { AgentRunTask } from './agentRightPaneProjection'
 import {
   computeToolbarPinOverflow,
   DEFAULT_AGENT_WORKBENCH_CONFIG,
@@ -150,6 +151,7 @@ export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
   readonly agentId?: string
+  readonly status?: AgentRunTask['status']
 }
 
 export type WorkbenchOpenTab =
@@ -182,6 +184,7 @@ export type WorkbenchOpenTab =
       readonly toolCallId: string
       readonly label: string
       readonly agentId?: string
+      readonly status?: AgentRunTask['status']
     }
   | {
       readonly kind: 'plugin'
@@ -930,7 +933,8 @@ export function AgentWorkbenchProvider({
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
         label: flowTab.title,
-        ...(flowTab.agentId ? { agentId: flowTab.agentId } : {})
+        ...(flowTab.agentId ? { agentId: flowTab.agentId } : {}),
+        status: flowTab.status
       })
     }
 

@@ -44,7 +44,7 @@ export const AgentSessionEntitySchema = z.strictObject({
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
-  /** List-only classification. A task link takes precedence over a channel association. */
+  /** List-only classification. `scheduled` means linked to tasks but bound by none, and takes precedence over a channel association. */
   linkedSource: z.enum(['scheduled', 'channel']).optional(),
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),

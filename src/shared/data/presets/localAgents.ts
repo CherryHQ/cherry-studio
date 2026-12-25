@@ -442,6 +442,20 @@ export const LOCAL_AGENT_PRESETS: readonly LocalAgentPreset[] = [
     helpUrl: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code'
   },
   {
+    id: 'maki',
+    compactionSummary: 'if-reported',
+    skillCommands: { source: 'unavailable', reason: 'ACP did not publish a Skill command catalog' },
+    promptSuggestion: ACP_PROMPT_SUGGESTION_UNAVAILABLE,
+    permissionMode: { values: { build: 'default', plan: 'plan' }, legacyPlan: true },
+    name: 'Maki',
+    protocol: 'acp',
+    executable: 'maki',
+    args: ['acp'],
+    terminalArgs: [],
+    loginArgs: ['auth', 'login'],
+    helpUrl: 'https://maki.sh/docs/acp/'
+  },
+  {
     ...poolsideCli,
     retired: true,
     compactionSummary: 'unavailable',

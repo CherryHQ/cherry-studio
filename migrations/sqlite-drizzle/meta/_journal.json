@@ -466,8 +466,15 @@
     {
       "idx": 66,
       "version": "6",
-      "when": 1798085499606,
-      "tag": "0066_agent_session_subagent_delegation",
+      "when": 1798105414017,
+      "tag": "0066_agent_session_message_pos_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798203879697,
+      "tag": "0067_fine_whizzer",
       "breakpoints": true
     }
   ],

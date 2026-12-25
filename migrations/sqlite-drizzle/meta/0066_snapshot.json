@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b057d492-6be8-4a7a-84b9-df6d4095f934",
+  "id": "e759f2af-1e32-46e3-a4ff-588143d93be9",
   "prevId": "826f6c7a-5990-4e85-8135-7214d2877755",
   "tables": {
     "agent": {
@@ -900,21 +900,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "delegated_by_session_id": {
-          "name": "delegated_by_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "is_delegated_subagent": {
-          "name": "is_delegated_subagent",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
         "type": {
           "name": "type",
           "type": "text",
@@ -946,13 +931,6 @@
         },
         "local_model": {
           "name": "local_model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "subagent_delegation": {
-          "name": "subagent_delegation",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1111,20 +1089,6 @@
           ],
           "isUnique": false
         },
-        "agent_session_delegated_by_idx": {
-          "name": "agent_session_delegated_by_idx",
-          "columns": [
-            "delegated_by_session_id"
-          ],
-          "isUnique": false
-        },
-        "agent_session_is_delegated_subagent_idx": {
-          "name": "agent_session_is_delegated_subagent_idx",
-          "columns": [
-            "is_delegated_subagent"
-          ],
-          "isUnique": false
-        },
         "agent_session_environment_idx": {
           "name": "agent_session_environment_idx",
           "columns": [
@@ -1265,19 +1229,6 @@
           "tableTo": "job_schedule",
           "columnsFrom": [
             "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "agent_session_delegated_by_session_id_agent_session_id_fk": {
-          "name": "agent_session_delegated_by_session_id_agent_session_id_fk",
-          "tableFrom": "agent_session",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "delegated_by_session_id"
           ],
           "columnsTo": [
             "id"
@@ -2048,6 +1999,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",

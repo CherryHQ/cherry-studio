@@ -34,21 +34,6 @@ export interface SessionCreateResult {
   }
 }
 
-export interface SessionToolTarget {
-  agentName?: string
-  /** Which surface the session opens on: `agent` via sessionId, `assistant` via topicId. */
-  conversationType: 'agent' | 'assistant'
-  kind: 'create' | 'send' | 'search' | 'read'
-  deliveryStatus?: string
-  outcome?: SessionSendResult['outcome']
-  renderKey: string
-  sessionId: string
-  sessionName: string
-}
-
-/** session_search may return many matches; that many cards keep the reply readable. */
-export const MAX_SESSION_SEARCH_RESULT_CARDS = 3
-
 function isSessionCreateToolName(toolName: string | undefined): boolean {
   if (!toolName) return false
   if (matchLocalSubagentToolName(toolName) === AGENT_DELEGATE_TOOL_NAME) return true
@@ -290,83 +275,82 @@ export interface SessionReadResult {
   sessionName: string
 }
 
-export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
+export interface SessionReadMessage {
+  id?: string
+  role?: string
+  text: string
+}
+
+export interface SessionReadDetail extends SessionReadResult {
+  messages: SessionReadMessage[]
+  toolResult?: unknown
+}
+
+function getReadCandidate(
+  value: unknown
+): { candidate: Record<string, unknown>; result: SessionReadResult } | undefined {
   const candidate = parseJsonResult(value)
   if (!isRecord(candidate) || typeof candidate.sessionId !== 'string') return undefined
   // Temporary conversations are ephemeral and have no addressable surface to open.
   if (candidate.source !== 'agent' && candidate.source !== 'topic') return undefined
   return {
-    conversationType: candidate.source === 'topic' ? 'assistant' : 'agent',
-    sessionId: candidate.sessionId,
-    sessionName: typeof candidate.sessionName === 'string' ? candidate.sessionName.trim() : ''
+    candidate,
+    result: {
+      conversationType: candidate.source === 'topic' ? 'assistant' : 'agent',
+      sessionId: candidate.sessionId,
+      sessionName: typeof candidate.sessionName === 'string' ? candidate.sessionName.trim() : ''
+    }
   }
 }
 
-export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
-  if (!isCherrySessionToolResponse(view)) return []
-  const toolName = view.identity.wireName
-  const args = view.input
-  const input = isRecord(args) ? args : undefined
-  const renderKey = view.identity.toolCallId || view.id
-  const rawOutput = getToolCallRawOutput(view)
+export function parseSessionReadResult(value: unknown): SessionReadResult | undefined {
+  return getReadCandidate(value)?.result
+}
 
-  if (isSessionCreateToolName(toolName)) {
-    const result = parseSessionCreateResult(rawOutput)
-    if (!result) return []
-    const title = typeof input?.title === 'string' ? input.title.trim() : ''
-    return [
-      {
-        agentName: getSessionCreateTargetAgentName(result),
-        conversationType: 'agent',
-        kind: 'create',
-        renderKey,
-        sessionId: result.sessionId,
-        sessionName: title
-      }
-    ]
+function extractEvidenceText(message: unknown): string {
+  const candidate = isRecord(message) && isRecord(message.message) ? message.message : message
+  if (!isRecord(candidate) || !isRecord(candidate.data) || !Array.isArray(candidate.data.parts)) return ''
+  return candidate.data.parts
+    .map((part) => {
+      if (!isRecord(part)) return ''
+      if (part.type === 'text' && typeof part.text === 'string') return part.text
+      if (part.type === 'dynamic-tool' && typeof part.toolName === 'string') return part.toolName
+      return ''
+    })
+    .filter((text) => text.trim())
+    .join('\n')
+    .trim()
+}
+
+function parseEvidenceMessage(message: unknown): SessionReadMessage | undefined {
+  const candidate = isRecord(message) && isRecord(message.message) ? message.message : message
+  if (!isRecord(candidate)) return undefined
+  const text = extractEvidenceText(candidate)
+  if (!text) return undefined
+  return {
+    id: typeof candidate.id === 'string' ? candidate.id : undefined,
+    role: typeof candidate.role === 'string' ? candidate.role : undefined,
+    text
   }
+}
 
-  if (isSessionSendToolName(toolName)) {
-    const result = parseSessionSendResult(rawOutput)
-    const sessionId = result?.delivery?.receiver?.sessionId
-    if (!sessionId) return []
-    return [
-      {
-        agentName: result.delivery?.receiverSnapshot?.agentName?.trim() || undefined,
-        conversationType: 'agent',
-        kind: 'send',
-        deliveryStatus: result.status,
-        outcome: result.outcome,
-        renderKey,
-        sessionId,
-        sessionName: result.delivery?.receiverSnapshot?.sessionName?.trim() || ''
-      }
-    ]
-  }
-
-  if (isSessionSearchToolName(toolName)) {
-    return parseSessionSearchResult(rawOutput)
-      .slice(0, MAX_SESSION_SEARCH_RESULT_CARDS)
-      .map((session) => ({
-        agentName: session.agentName?.trim() || undefined,
-        conversationType: 'agent' as const,
-        kind: 'search' as const,
-        renderKey: `${renderKey}:${session.sessionId}`,
-        sessionId: session.sessionId,
-        sessionName: session.sessionName.trim()
-      }))
-  }
-
-  if (!isSessionReadToolName(toolName)) return []
-  const result = parseSessionReadResult(rawOutput)
-  if (!result) return []
-  return [
-    {
-      conversationType: result.conversationType,
-      kind: 'read',
-      renderKey,
-      sessionId: result.sessionId,
-      sessionName: result.sessionName
+export function parseSessionReadDetail(value: unknown): SessionReadDetail | undefined {
+  const parsed = getReadCandidate(value)
+  if (!parsed) return undefined
+  const { candidate, result } = parsed
+  const messages: SessionReadMessage[] = []
+  if (Array.isArray(candidate.messages)) {
+    for (const message of candidate.messages) {
+      const evidence = parseEvidenceMessage(message)
+      if (evidence) messages.push(evidence)
     }
-  ]
+  } else if (isRecord(candidate.message)) {
+    const evidence = parseEvidenceMessage(candidate.message)
+    if (evidence) messages.push(evidence)
+  }
+  return {
+    ...result,
+    messages,
+    ...(candidate.toolResult !== undefined ? { toolResult: candidate.toolResult } : {})
+  }
 }

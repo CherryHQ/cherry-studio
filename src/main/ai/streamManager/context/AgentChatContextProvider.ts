@@ -40,6 +40,10 @@ import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } fro
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { validateEditedInput } from '../../agentSession/editInput'
+import {
+  saveMessageWithDeferredToolMedia,
+  saveMessagesTxWithoutToolMedia
+} from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { StreamListener } from '../types'
@@ -302,7 +306,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
   ): PersistedAgentDispatch {
     if (intent === 'append') this.assertAppendable(validated, tx)
     const assistantMessageId = uuidv7()
-    const savedMessages = agentSessionMessageService.saveMessagesTx(
+    const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
       {
         sessionId: validated.sessionId,
@@ -536,11 +540,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const resendUnsent = validated.resendUnsent
       const savedUserMessage = resendUnsent
         ? application.get('DbService').withWriteTx((tx) => {
-            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+            const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
             agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
             return saved
           })
-        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+        : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {

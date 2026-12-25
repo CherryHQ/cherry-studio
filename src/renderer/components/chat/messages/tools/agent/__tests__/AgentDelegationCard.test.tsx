@@ -9,7 +9,8 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { AgentDelegationCard } from '../../AgentDelegationCard'
 import { projectToolCall } from '../../model/projectToolCall'
-import { SessionResultCards } from '../../SessionResultCards'
+import { resolveToolRoute } from '../../registry/resolveToolRoute'
+import { agentInlineResultPresentationRegistry } from '../agentInlineResultPresentationRegistry'
 import { isCherrySessionPart } from '../sessionToolResult'
 
 const { navigateToRoute, openAgentToolFlow, cherryModelName, contextModel } = vi.hoisted(() => ({
@@ -182,7 +183,7 @@ describe('delegated task card', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
-  it('recognizes local-agent cherry-subagents delegation tool parts in SessionResultCards', async () => {
+  it('routes local-agent cherry-subagents delegation tool parts to the inline delegation card', async () => {
     const current = snapshot()
     current.approvals = []
     vi.spyOn(ipcApi, 'request').mockResolvedValue(current)
@@ -210,9 +211,10 @@ describe('delegated task card', () => {
 
     expect(isCherrySessionPart(part)).toBe(true)
     const view = projectToolCall(part)!
+    expect(resolveToolRoute(view)).toEqual({ kind: 'agent-delegation-card', placement: 'inline-card' })
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <SessionResultCards toolCalls={[view]} />
+        {agentInlineResultPresentationRegistry.renderResult(view)}
       </SWRConfig>
     )
     expect(await screen.findByTestId('agent-delegation-card')).toBeInTheDocument()
@@ -286,7 +288,7 @@ describe('delegated task card', () => {
     const view = projectToolCall(part)!
     const first = render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <SessionResultCards toolCalls={[view]} />
+        {agentInlineResultPresentationRegistry.renderResult(view)}
       </SWRConfig>
     )
     await waitFor(() => expect(ipcApi.request).toHaveBeenCalledTimes(1))
@@ -313,7 +315,7 @@ describe('delegated task card', () => {
     ]
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <SessionResultCards toolCalls={[view]} />
+        {agentInlineResultPresentationRegistry.renderResult(view)}
       </SWRConfig>
     )
     expect(await screen.findByTestId('agent-delegation-card')).toBeInTheDocument()
@@ -367,7 +369,7 @@ describe('delegated task card', () => {
     const view = projectToolCall(part)!
     const first = render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <SessionResultCards toolCalls={[view]} />
+        {agentInlineResultPresentationRegistry.renderResult(view)}
       </SWRConfig>
     )
 
@@ -386,7 +388,7 @@ describe('delegated task card', () => {
     })
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <SessionResultCards toolCalls={[view]} />
+        {agentInlineResultPresentationRegistry.renderResult(view)}
       </SWRConfig>
     )
     const summary = await screen.findByTestId('inline-delegation-summary')

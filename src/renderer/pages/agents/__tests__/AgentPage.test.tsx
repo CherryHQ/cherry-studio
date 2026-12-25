@@ -1573,7 +1573,7 @@ describe('AgentPage', () => {
         }
       })
     )
-    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker')
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker'))
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-picker')
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
   })

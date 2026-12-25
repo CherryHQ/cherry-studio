@@ -211,7 +211,7 @@ export default function DelegatedSubagentChatPane({
         sendMessage={runtime.sendMessage}
         stop={runtime.stop}
         isStreaming={runtime.isPending}
-        messages={messages}
+        promptSuggestionMessages={runtime.promptSuggestionMessages}
         sendDisabled={agentLoading || modelLoading}
         composerContext={runtime.composerContext}
         editing={runtime.editing}

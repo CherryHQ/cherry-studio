@@ -186,6 +186,8 @@ describe('GitBranchStatusPill', () => {
     fireEvent.click(screen.getByTestId('git-branch-switcher-trigger'))
     await act(async () => {})
     expect(mockListRefs).toHaveBeenCalledTimes(2)
+    expect(mockListRefs.mock.calls[1][0].activeRef).toBeUndefined()
     expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('feature/refreshed')
+    expect(screen.getByTitle('feature/refreshed').getAttribute('aria-pressed')).toBe('true')
   })
 })
