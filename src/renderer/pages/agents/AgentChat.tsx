@@ -1014,7 +1014,7 @@ const AgentChatSessionCenter = ({
       !historyOnly &&
       !checkingRestore &&
       !runtime.editing &&
-      !runtime.editBusy &&
+      !runtime.turnBusy &&
       !runtime.isLoading &&
       !runtime.isPending,
     runWithProvision: runTurnWithProvision
@@ -1030,7 +1030,7 @@ const AgentChatSessionCenter = ({
       !historyOnly &&
       !checkingRestore &&
       !runtime.editing &&
-      !runtime.editBusy &&
+      !runtime.turnBusy &&
       !runtime.isLoading &&
       !runtime.isPending,
     runWithProvision: runTurnWithProvision

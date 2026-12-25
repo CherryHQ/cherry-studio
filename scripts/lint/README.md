@@ -197,3 +197,13 @@ Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule f
 - Rejects untyped escape hatches across Main and Renderer: direct or statically resolved (`const`, template literal, concatenation, object property) `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` member/destructuring/import access anywhere in `src/main/**` or `src/renderer/**` outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
 
 Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.
+
+## Session readiness boundaries
+
+`session-readiness-boundary.mjs` keeps agent-session busy and idle checks routed through the single owner (`AgentSessionRuntimeService.getSessionBusyState(sessionId, { scope })` in Main and `useAgentSessionReadiness(sessionId)` in Renderer):
+
+- `session-readiness/no-deprecated-busy-shorthand` rejects `.isSessionBusy(...)` and `.isSessionBusyForArchive(...)` in production Main modules outside `AgentSessionRuntimeService.ts`.
+- `session-readiness/no-ad-hoc-busy-primitives` rejects direct calls to `isAgentSessionRuntimeBusy`, `hasAgentSessionRuntimeBackgroundWork`, `toolApprovalRegistry.hasSession`, and `.hasQueuedItemsForSession` outside their owning modules.
+- `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
+
+Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.

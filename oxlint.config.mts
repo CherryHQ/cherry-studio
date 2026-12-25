@@ -20,6 +20,7 @@ import {
 import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
+import { overrides as sessionReadinessBoundaryOverrides } from './scripts/lint/session-readiness-boundary.mjs'
 import { overrides as toolMediaBoundaryOverrides } from './scripts/lint/tool-media-boundary.mjs'
 import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
 import { overrides as uiCompositionOverrides } from './scripts/lint/ui-composition.mjs'
@@ -51,6 +52,7 @@ export default defineConfig({
     './scripts/lint/plugin-contract.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
+    './scripts/lint/session-readiness-boundary.mjs',
     './scripts/lint/tool-media-boundary.mjs',
     './scripts/lint/transaction-boundary.mjs',
     './scripts/lint/ui-composition.mjs',
@@ -107,6 +109,7 @@ export default defineConfig({
     ...namingOverrides,
     ...nativePlatformOverrides,
     ...scrollAreaOverrides,
+    ...sessionReadinessBoundaryOverrides,
     ...toolMediaBoundaryOverrides,
     ...transactionBoundaryOverrides,
     ...uiCompositionOverrides,
