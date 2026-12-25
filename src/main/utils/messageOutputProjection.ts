@@ -88,7 +88,10 @@ function toCitationGrepMatches(matches: KbGrepMatch[]): KbGrepMatch[] {
     remainingChars -= separatorChars
     const snippet = match.snippet.trim()
     if (snippet.length > remainingChars) {
-      projected.push({ ...match, snippet: `${snippet.slice(0, remainingChars)}…` })
+      projected.push({
+        ...match,
+        snippet: `${snippet.slice(0, clampSurrogateBoundary(snippet, remainingChars))}…`
+      })
       break
     }
 
