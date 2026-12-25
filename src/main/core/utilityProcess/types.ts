@@ -115,6 +115,9 @@ export interface UtilityProcessClient<Contract extends UtilityProcessContract> {
     >
   >
 
+  /** Change the idle deadline without starting a process. Undefined keeps it resident. */
+  setIdleTimeoutMs(timeoutMs: number | undefined): void
+
   request<M extends keyof Contract['methods'] & string>(
     method: M,
     input: Contract['methods'][M]['input'],

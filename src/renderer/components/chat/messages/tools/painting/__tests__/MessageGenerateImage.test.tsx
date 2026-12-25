@@ -92,8 +92,11 @@ describe('MessageGenerateImageToolTitle', () => {
     }
   })
 
-  it('renders the generated images resolved to file URLs', async () => {
-    render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [{ id: 'f1', name: 'a.png' }] })} />)
+  it.each([
+    { id: 'f1', name: 'a.png' },
+    { id: 'f1', name: 'a.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('renders historical and inspected generated images resolved to file URLs: %j', async (file) => {
+    render(<MessageGenerateImageToolTitle view={createImageView({ rawOutput: [file] })} />)
     await waitFor(() => expect(screen.getByTestId('image-viewer')).toHaveTextContent('file:///data/f1.png'))
     expect(mocks.getPhysicalPath).toHaveBeenCalledWith({ id: 'f1' })
   })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-terminal-admission-capacity.md
+2026-12-25-terminal-admission-capacity.md: 7fd8e53ec478f2aa6ed83d49ec7eb482ab81f1e2
+2026-12-25-terminal-admission-capacity.zh.md: 3b667d3e7725c605ee7aecca212e149bd34950d6

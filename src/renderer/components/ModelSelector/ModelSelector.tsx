@@ -27,10 +27,10 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, Button, Checkbox, DragDropRoot, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
@@ -39,7 +39,6 @@ import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { getInsertionSide } from '@renderer/utils/dragDrop'
-import { getModelLogoRef } from '@renderer/utils/model'
 import { isDev } from '@renderer/utils/platform'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -322,7 +321,7 @@ function ModelRow({
   detailPortalContainer?: SelectorShellLayout['portalContainer']
   t: (key: string) => string
 }) {
-  const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
+  const icon = useModelLogo(item.model, item.provider.id)
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>(item.model.name)
   const providerName = getProviderDisplayName(item.provider)
   // Two providers can serve the same model under the same API identifier.
@@ -380,7 +379,7 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId, item.key, item.groupKind)}>
-      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
+      <Star className={cn('size-3', item.isPinned && 'lucide-custom fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
   const actions =

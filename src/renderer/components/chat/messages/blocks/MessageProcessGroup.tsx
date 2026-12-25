@@ -9,7 +9,11 @@ import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart, MessageRuntimeTiming } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import { DisclosureScopeContext, useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import {
+  CompactLivePreviewContext,
+  DisclosureScopeContext,
+  useMessageDisclosureState
+} from '../hooks/useMessageDisclosureState'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 import { classifyToolActivity, digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
@@ -36,6 +40,8 @@ interface Props {
 }
 
 const PROCESS_GROUP_SPACING_CLASS_NAME = 'mb-2 [.block-wrapper+&]:mt-2'
+const PROCESS_TRIGGER_BASE_CLASS_NAME =
+  'group/tool-group-trigger h-auto w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0'
 const PROCESS_CONTENT_CLASS_NAME =
   'flex w-full flex-col gap-3 [&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
 
@@ -86,7 +92,17 @@ function ActiveTime({ createdAt, timing }: { createdAt: string; timing?: Message
   return <> · {formatPlaceholderElapsed(Math.max(0, elapsed - wait), t)}</>
 }
 
-function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; expanded: boolean; props: Props }) {
+function ProcessHeader({
+  digest,
+  expanded,
+  hasLivePreview = false,
+  props
+}: {
+  digest: ToolGroupDigest
+  expanded: boolean
+  hasLivePreview?: boolean
+  props: Props
+}) {
   const { t } = useTranslation()
   const { thinkingPart, phase, message, retry, showElapsed = true } = props
   const thinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThinkingPart)
@@ -128,7 +144,7 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
 
   let detail
   const activity = running ?? digest.lastCompletedItem?.view
-  if (!expanded && working && !retrying && activity) {
+  if (!expanded && working && !retrying && !hasLivePreview && activity) {
     const { bucket } = classifyToolActivity(activity)
     const actions = {
       read: 'message.tools.labels.readFile',
@@ -177,8 +193,9 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
   const active = props.phase === 'active'
   const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
-  const failure = active && message.status !== 'paused' && (props.outcome === 'error' || effectiveDigest.errorCount > 0)
+  const failure = active && message.status !== 'paused' && props.outcome === 'error'
   const retryReason = active && retry?.reason?.trim() ? retry.reason.trim() : undefined
+  const hasLivePreview = active && Boolean(props.collapsedContent)
   return (
     <ProcessDisclosure
       disclosureKey={disclosureKey}
@@ -187,7 +204,9 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
       syncReasoning={props.syncReasoning}
       defaultExpanded={props.defaultExpanded || failure}
       containsChild={props.containsChild}
-      header={(expanded) => <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} />}
+      header={(expanded) => (
+        <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} hasLivePreview={hasLivePreview} />
+      )}
       statusNote={
         retryReason ? (
           <div
@@ -208,6 +227,7 @@ export function ProcessDisclosure({
   disclosureKey,
   messageId,
   active,
+  variant = 'group',
   syncReasoning,
   defaultExpanded,
   containsChild,
@@ -219,6 +239,7 @@ export function ProcessDisclosure({
   disclosureKey: string
   messageId?: string
   active?: boolean
+  variant?: 'group' | 'subfold' | 'stretch'
   syncReasoning?: boolean
   defaultExpanded?: boolean
   containsChild?: (leafKey: string) => boolean
@@ -273,6 +294,10 @@ export function ProcessDisclosure({
     }
   }, [active, anchorRef, isExpanded])
 
+  const isSubfold = variant === 'subfold'
+  const isStretch = variant === 'stretch'
+  const isCompact = isSubfold || isStretch
+
   return (
     <div
       data-expands-down
@@ -281,8 +306,10 @@ export function ProcessDisclosure({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      data-testid={active ? 'live-tool-group' : undefined}
-      className={`message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}>
+      data-testid={isStretch ? 'tool-stretch' : isSubfold ? 'tool-subfold' : active ? 'live-tool-group' : undefined}
+      className={
+        isCompact ? 'w-full max-w-full' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`
+      }>
       <Accordion
         type="single"
         collapsible
@@ -290,14 +317,34 @@ export function ProcessDisclosure({
         onValueChange={(value) => withScrollAnchor(() => setIsExpanded(!!value), { settleAfterMs: 220 })}>
         <AccordionItem value="history" className="border-0 first:border-t-0">
           <AccordionTrigger
-            data-testid={active ? 'live-tool-group-header' : 'completed-process-trigger'}
-            className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
+            data-testid={
+              isStretch
+                ? 'tool-stretch-trigger'
+                : isSubfold
+                  ? 'tool-subfold-trigger'
+                  : active
+                    ? 'live-tool-group-header'
+                    : 'completed-process-trigger'
+            }
+            className={`${PROCESS_TRIGGER_BASE_CLASS_NAME} ${isCompact ? 'min-h-6' : 'min-h-7'}`}>
             {header(isExpanded)}
           </AccordionTrigger>
           {statusNote}
           <AccordionContent
-            data-testid={active ? 'live-tool-group-content' : 'tool-history-content'}
-            className={`${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`}
+            data-testid={
+              isStretch
+                ? 'tool-stretch-content'
+                : isSubfold
+                  ? 'tool-subfold-content'
+                  : active
+                    ? 'live-tool-group-content'
+                    : 'tool-history-content'
+            }
+            className={
+              isCompact
+                ? 'ml-[6.5px] flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3.5 pt-1.5 pb-0.5 text-inherit'
+                : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
+            }
             contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:180ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
             <DisclosureScopeContext value={scope}>
               <ProcessContent render={children} />
@@ -305,7 +352,19 @@ export function ProcessDisclosure({
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-      {!isExpanded && collapsedContent}
+      {!isExpanded &&
+        collapsedContent &&
+        (active ? (
+          <DisclosureScopeContext value={scope}>
+            <CompactLivePreviewContext value={true}>
+              <div data-testid="live-process-latest-row" className={`${PROCESS_CONTENT_CLASS_NAME} pt-1.5`}>
+                {collapsedContent}
+              </div>
+            </CompactLivePreviewContext>
+          </DisclosureScopeContext>
+        ) : (
+          collapsedContent
+        ))}
     </div>
   )
 }

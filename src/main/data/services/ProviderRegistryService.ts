@@ -371,7 +371,8 @@ const MODEL_NAME_ACRONYMS: Record<string, string> = {
 
 /** Title-case a single id token: acronyms upper-case, a leading lowercase letter capitalized, existing casing preserved. */
 function titleCaseIdToken(token: string): string {
-  const acronym = MODEL_NAME_ACRONYMS[token.toLowerCase()]
+  const key = token.toLowerCase()
+  const acronym = Object.hasOwn(MODEL_NAME_ACRONYMS, key) ? MODEL_NAME_ACRONYMS[key] : undefined
   if (acronym) return acronym
   if (/^[a-z]/.test(token)) return token.charAt(0).toUpperCase() + token.slice(1)
   return token
@@ -814,6 +815,7 @@ class ProviderRegistryService {
         {
           models,
           providers: paths.providers,
+          localModels: application.getPath('feature.provider_registry.data', 'local-models.json'),
           providerModels: application.getPath('feature.provider_registry.data', 'provider-models.json')
         },
         'bundled'
@@ -828,12 +830,16 @@ class ProviderRegistryService {
     if (!paths || Date.now() < this.retryOverrideAt) return bundled
 
     const override = (this.overrideLoader ??= this.createLoader(paths, 'override'))
-    // Load both files before exposing either one to model lookups.
+    // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localRuntimes) override.loadLocalRuntimes()
+    if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localRuntimes && this.registryFallbacks.has(paths.localRuntimes)) ||
+      (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
       override.invalidate()
@@ -869,6 +875,10 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-runtimes.json':
+          return this.getModelLoader().loadLocalRuntimes()?.version ?? null
+        case 'local-models.json':
+          return this.getLocalModels()?.version ?? null
         case 'models.json':
           return this.getModelLoader().getModelsVersion()
         case 'providers.json':
@@ -879,6 +889,14 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalRuntimes() {
+    return this.getModelLoader().loadLocalRuntimes()
+  }
+
+  getLocalModels() {
+    return this.getModelLoader().loadLocalModels()
   }
 
   private findRegistryProvider(providerId: string): ProtoProviderConfig | undefined {

@@ -14,6 +14,7 @@ import {
 } from '@data/services/McpAutomationReadService'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import type { McpTaskSummary } from '@shared/types/mcpTasks'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export {
   MCP_TASK_JOB_TYPE,
@@ -147,7 +148,7 @@ export function buildTaskWakeupMessage(row: McpTaskRecord): string {
       body =
         `\nResult preview (truncated to ${RESULT_PREVIEW_MAX_CHARS} of ${serialized.length} chars; ` +
         `call mcp_task_status({ task_id: "${row.id}" }) for full output):\n` +
-        serialized.slice(0, RESULT_PREVIEW_MAX_CHARS)
+        serialized.slice(0, clampSurrogateBoundary(serialized, RESULT_PREVIEW_MAX_CHARS))
     } else {
       body = `\nResult:\n${serialized}`
     }

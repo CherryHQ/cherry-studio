@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 34f6a23..73731ea 100644
+index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
 @@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
@@ -17,7 +17,7 @@ index 34f6a23..73731ea 100644
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 34f6a23..73731ea 100644
+index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
@@ -35,7 +35,7 @@ index 34f6a23..73731ea 100644
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.js b/dist/index.js
-index 7f7e5f6..64a3c14 100644
+index 7f7e5f688c5fc9f04e0bec46d6f0b9cec58c523a..565007eb3ea47d386ceff1b8f39d25946c1d7f0a 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -106,8 +106,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
@@ -172,6 +172,15 @@ index 7f7e5f6..64a3c14 100644
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
+@@ -5095,7 +5097,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
 @@ -5570,8 +5572,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
@@ -183,7 +192,43 @@ index 7f7e5f6..64a3c14 100644
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -6412,7 +6414,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5665,7 +5667,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -6122,7 +6124,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -6235,6 +6244,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -6412,7 +6425,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -194,7 +239,7 @@ index 7f7e5f6..64a3c14 100644
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -6524,6 +6528,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6524,6 +6539,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -203,7 +248,7 @@ index 7f7e5f6..64a3c14 100644
            message: error.message,
            url,
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 78820d6..de5aeb4 100644
+index 78820d6136f32609a3252d3823a23049bb294c17..cfc0358f6990c7fbbdaa060295fc04514a1f4574 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -18,7 +18,8 @@ var VERSION = true ? "3.0.150" : "0.0.0-test";
@@ -350,6 +395,15 @@ index 78820d6..de5aeb4 100644
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
+@@ -5156,7 +5159,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
 @@ -5631,8 +5634,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
@@ -361,7 +415,43 @@ index 78820d6..de5aeb4 100644
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -6473,7 +6476,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5726,7 +5729,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -6183,7 +6186,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -6296,6 +6306,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -6473,7 +6487,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -372,7 +462,7 @@ index 78820d6..de5aeb4 100644
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -6585,6 +6590,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6585,6 +6601,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -381,7 +471,7 @@ index 78820d6..de5aeb4 100644
            message: error.message,
            url,
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 9b40594..161feac 100644
+index 9b40594934f1bd7fd3cd0b624ac98ef6d39a9bd6..ec788e51ad53c168ce4d860079873b34731b9b3e 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
 @@ -102,8 +102,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
@@ -536,6 +626,15 @@ index 9b40594..161feac 100644
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
+@@ -5091,7 +5093,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
 @@ -5566,8 +5568,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
@@ -547,7 +646,43 @@ index 9b40594..161feac 100644
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -6408,7 +6410,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5661,7 +5663,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -6118,7 +6120,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -6231,6 +6240,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -6408,7 +6421,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -558,7 +693,7 @@ index 9b40594..161feac 100644
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -6520,6 +6524,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6520,6 +6535,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -567,7 +702,7 @@ index 9b40594..161feac 100644
            message: error.message,
            url,
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index c2f8430..99459a1 100644
+index c2f84304cfaa2037660432bd5d04055c773a7eb3..68a4309094fef802cf3ac0c7cc90517616c5e73d 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
 @@ -2,7 +2,8 @@
@@ -732,6 +867,15 @@ index c2f8430..99459a1 100644
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
+@@ -5140,7 +5143,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
 @@ -5615,8 +5618,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
@@ -743,7 +887,43 @@ index c2f8430..99459a1 100644
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -6457,7 +6460,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5710,7 +5713,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -6167,7 +6170,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -6280,6 +6290,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -6457,7 +6471,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -754,7 +934,7 @@ index c2f8430..99459a1 100644
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -6569,6 +6574,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6569,6 +6585,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -762,3 +942,65 @@ index c2f8430..99459a1 100644
          throw new APICallError({
            message: error.message,
            url,
+diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-language-model.ts
+index 74c5bda4aadb839fd3ae3f56b80f1628f34faa96..22b8f9e3b66555c9a111cd725c5b151016af8001 100644
+--- a/src/anthropic-messages-language-model.ts
++++ b/src/anthropic-messages-language-model.ts
+@@ -1466,7 +1466,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature,
++                signature: part.signature ?? '',
+               } satisfies AnthropicReasoningMetadata,
+             },
+           });
+@@ -2038,7 +2038,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+           };
+         }
+       | { type: 'text'; citations: Citation[] }
+-      | { type: 'reasoning' }
++      | { type: 'reasoning'; hasSignature?: boolean }
+     > = {};
+     const mcpToolCalls: Record<string, LanguageModelV3ToolCall> = {};
+     const serverToolCalls: Record<string, string> = {}; // tool_use_id -> provider tool name
+@@ -2181,7 +2181,10 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                 }
+ 
+                 case 'thinking': {
+-                  contentBlocks[value.index] = { type: 'reasoning' };
++                  contentBlocks[value.index] = {
++                    type: 'reasoning',
++                    hasSignature: false,
++                  };
+                   controller.enqueue({
+                     type: 'reasoning-start',
+                     id: String(value.index),
+@@ -2733,6 +2736,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                     controller.enqueue({
+                       type: 'reasoning-end',
+                       id: String(value.index),
++                      ...(contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: '',
++                          } satisfies AnthropicReasoningMetadata,
++                        },
++                      }),
+                     });
+                     break;
+                   }
+@@ -2885,6 +2895,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                 case 'signature_delta': {
+                   // signature are only supported on thinking blocks:
+                   if (blockType === 'thinking') {
++                    const contentBlock = contentBlocks[value.index];
++                    if (
++                      contentBlock != null &&
++                      contentBlock.type === 'reasoning'
++                    ) {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: 'reasoning-delta',
+                       id: String(value.index),

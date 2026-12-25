@@ -227,6 +227,7 @@ vi.mock('react-i18next', () => ({
         'knowledge.data_source.actions.preview_source': '预览原文',
         'knowledge.data_source.actions.view_chunks': '查看 Chunks',
         'knowledge.data_source.actions.reindex': '重新索引',
+        'knowledge.data_source.actions.force_reindex': '强制重新索引',
         'knowledge.data_source.actions.delete': '删除',
         'knowledge.data_source.delete_failed': '删除数据源失败',
         'knowledge.data_source.preview.failed': '预览原文失败',
@@ -1601,6 +1602,47 @@ describe('KnowledgeItemRow', () => {
       expect(handleReindex).toHaveBeenCalledTimes(1)
     })
     expect(handleClick).not.toHaveBeenCalled()
+  })
+
+  it('forces a reindex only from the force reindex action', async () => {
+    const handleReindex = vi.fn()
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        {...defaultHandlers}
+        onReindex={handleReindex}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith(undefined)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    fireEvent.click(screen.getByRole('button', { name: '强制重新索引' }))
+    expect(handleReindex).toHaveBeenLastCalledWith({ force: true })
+  })
+
+  it('offers no force reindex for a folder, whose reindex already embeds everything again', () => {
+    render(<KnowledgeItemRow item={createDirectoryItem({ id: 'directory-1' })} {...defaultHandlers} />)
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
+  })
+
+  it('offers no force reindex when canForceReindex is false (BM25-only base)', () => {
+    render(
+      <KnowledgeItemRow
+        item={createUrlItem({ id: 'url-1', source: 'https://example.com/product-docs' })}
+        canForceReindex={false}
+        {...defaultHandlers}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
   })
 
   it('shows a failure toast when reindex rejects', async () => {

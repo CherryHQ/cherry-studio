@@ -43,31 +43,36 @@ describe('getAgentBuiltinTools', () => {
     }
   )
 
-  it.each([
-    [
-      'pi-durable',
-      [
-        'read',
-        'bash',
-        'terminal_open',
-        'terminal_send',
-        'terminal_list',
-        'terminal_signal',
-        'terminal_read',
-        'terminal_close',
-        'shell_task_list',
-        'shell_task_read',
-        'shell_task_stop',
-        'edit',
-        'write',
-        'tool_search',
-        'codemode'
-      ],
-      17
+  it('preserves Pi native rows and their order on macOS and includes built-in plugin tools', () => {
+    const nativeIds = [
+      'read',
+      'bash',
+      'terminal_open',
+      'terminal_send',
+      'terminal_list',
+      'terminal_signal',
+      'terminal_read',
+      'terminal_close',
+      'shell_task_list',
+      'shell_task_read',
+      'shell_task_stop',
+      'edit',
+      'write',
+      'tool_search',
+      'codemode'
     ]
-  ] as const)('preserves native %s rows and their order on macOS', (runtime, nativeIds, boundTotal) => {
-    expect(getAgentBuiltinTools(runtime, false).map((tool) => tool.id)).toEqual(nativeIds)
-    expect(getAgentBuiltinTools(runtime, true)).toHaveLength(boundTotal)
+    const unbound = getAgentBuiltinTools('pi-durable', false)
+    expect(unbound.map((tool) => tool.id).filter((id) => !id.startsWith('mcp__'))).toEqual(nativeIds)
+    expect(unbound.map((tool) => tool.id)).toEqual(
+      expect.arrayContaining([
+        'mcp__browser',
+        'mcp__computer',
+        'mcp__web-search__web_search',
+        'mcp__image-generation__generate_image',
+        'mcp__gen-ui__render_ui'
+      ])
+    )
+    expect(getAgentBuiltinTools('pi-durable', true)).toHaveLength(unbound.length + 2)
   })
 
   it.each(['darwin', 'linux', 'win32'])('platform-gates Pi PowerShell on %s', (os) => {

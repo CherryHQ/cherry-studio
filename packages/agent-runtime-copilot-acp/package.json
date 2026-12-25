@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-copilot-acp",
-  "version": "0.1.2",
+  "version": "0.3.1",
   "description": "copilot ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

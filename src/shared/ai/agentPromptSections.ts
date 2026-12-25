@@ -6,6 +6,7 @@ import * as z from 'zod'
  */
 export const EDITABLE_PROMPT_SECTIONS = [
   'instruction_precedence',
+  'progress_commentary',
   'report_artifacts',
   'config_tools',
   'pictures',

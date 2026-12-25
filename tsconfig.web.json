@@ -30,6 +30,7 @@
       "@cherrystudio/cherry-avatar": ["./packages/cherry-avatar/src/index.ts"],
       "@cherrystudio/extension-table-plus": ["./packages/extension-table-plus/src/index.ts"],
       "@cherrystudio/provider-registry": ["./packages/provider-registry/src/index.ts"],
+      "@cherrystudio/provider-registry/data": ["./packages/provider-registry/src/bundled-catalog.ts"],
       "@cherrystudio/protocol/domain/agent-session": ["./packages/protocol/src/domain/agentSession.ts"],
       "@cherrystudio/protocol/domain/command-target": ["./packages/protocol/src/domain/commandTarget.ts"],
       "@cherrystudio/protocol/domain/entity": ["./packages/protocol/src/domain/entity.ts"],

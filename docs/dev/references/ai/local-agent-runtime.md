@@ -18,6 +18,7 @@ sources:
   - src/main/ai/runtime/cursor
   - packages/agent-runtime-acp/src
   - packages/agent-runtime/src/cliLogin.ts
+  - packages/agent-runtime/src/process.ts
   - packages/agent-runtime/src/permissionMode.ts
   - packages/agent-runtime-amp-acp/src
   - packages/agent-runtime-antigravity-acp/src
@@ -121,21 +122,43 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
+- Desktop Codex and verified ACP chats can share a live process for the same agent,
+  installation, working directory, arguments and environment. Gateway bindings,
+  executable overrides and unattended launches keep their own process.
+  ACP presets that share MCP-enabled sessions reuse a shared process on restore only
+  when their declared `capabilities.resumeSemantics.mcpServersMode` is `replace`;
+  `merge`, `reuse` and undeclared presets restore in a fresh process.
+  Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
+  When a server has used thread MCP, restore in place only if the server reports
+  the thread is unloaded. Otherwise the desktop starts a separate server to prevent
+  reuse of a previous browser credential.
+  OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
+  so browser-enabled OpenCode chats still require isolation. Copilot, Goose, Kimi,
+  MiniMax and Qwen accept separate HTTP MCP servers per session. Each browser
+  lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
+  automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
+  preset declares this capability in `processSharing`. Unmarked presets, Claude
+  Code and native Pi RPC stay isolated.
+  Native session IDs route events and approvals. Closing the last chat shuts down
+  the transport. A disconnected process is never reused.
+- Cursor SDK objects and Pi Durable
+  Harness instances use in-process leases. A lease covers the native resource even
+  when the host releases individual thread handles.
 - ACP chat and Settings use separate entries in `@cherrystudio/agent-runtime-acp/v1`.
   Chat binds prompt, configuration, cancel and close to the native session ID. Checks
   and sign-in only perform the handshake and the requested authentication. Model
   discovery opens a temporary session, reads its reported catalog and closes it when
   supported. Settings connections expose no host files, terminals or browser MCP.
-  The ACP package owns the stdio process lifecycle for chat and Settings. Main
-  supplies the platform spawn operation, releases desktop leases and reads history
-  from Cherry's archive.
+  The ACP package uses the common Node launcher for chat and Settings. The launcher
+  starts the process, terminates its process tree on shutdown and waits for exit.
+  Main releases desktop leases and reads history from Cherry's archive.
   For a harness with its own ACP adapter, settings and launch read its CLI declaration
   from the same package. Main binds desktop services in `acpPresets.ts`. The adapter
   translates the native model, permission and session formats it supports.
 - Codex chat and Settings share the [Codex App Server launcher](../../../../packages/agent-runtime-codex/README.md).
   Main resolves the executable with the same component selection used by installation and passes
-  the workspace, environment and cross-platform process operations. The Codex package assembles the
-  stdio command and owns the launched server. Connection checks only initialize, and model discovery
+  the workspace and environment. The Codex package assembles the stdio command,
+  starts it with the common Node launcher and owns the server. Connection checks only initialize, and model discovery
   follows the catalog cursor. Chat opens or resumes the thread. Main supplies attachments and browser
   access, routes approval decisions and publishes incremental updates to the Cherry run.
 - Local Claude Code and built-in Claude Code share the Claude Agent SDK session reader,
@@ -143,7 +166,8 @@ while retaining CLI installations and per-Agent skill choices.
   workspace and account configuration. When discovery finds no Claude CLI, Agent Services
   and Code CLI can use the verified executable already downloaded for the built-in
   Claude Agent SDK. The Claude runtime package derives SDK
-  spawn options from that installation for both chat and Settings. Permission mode
+  spawn options from that installation for both chat and Settings. The desktop process
+  manager uses the common child launcher and tracks diagnostics and exit for the SDK. Permission mode
   and effort apply to the current query. Settings reads the initialization catalog
   without sending a message or creating a transcript.
 - Streams use `runtime:<agent-id>` as execution identity. It belongs to the stream.
@@ -221,7 +245,7 @@ The ACP command format also permits entries without a type.
 Every local preset declares where its Skill identity comes from and how it is invoked.
 When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
 Grok Build distinguishes Skills, workflows, and plugin/user commands using ACP metadata: Skills insert Skill tokens, while workflows and plugin/user commands (even without arguments) route through ordinary user-message admission.
-Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
+Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Maki, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
 OpenCode and Amp offer namespaced selections from their native Skill catalogs.
 Cherry requests the selected Skill by name through the runtime's own Skill tool.
 
@@ -392,6 +416,9 @@ own executable names, arguments and package sources.
   Registry and runs `muse acp` with the runtime's ACP flag. Sign in from Settings
   by confirming the device sign-in link, run `muse login` in a terminal, or
   provide `META_API_KEY`.
+  Maki installs with its official script. `maki acp` exits at startup until a
+  model provider is configured, so run `maki auth login` in a terminal or provide
+  a key such as `ANTHROPIC_API_KEY` before checking the connection.
   Antigravity requires the official CLI with ACP support (v1.5.0 or later).
   Chat, connection checks and model discovery use `agy acp`. DeepAgents checks its Anthropic
   and OpenAI provider packages even when reusing its adapter. Kiro supplies

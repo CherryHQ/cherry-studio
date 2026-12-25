@@ -29,6 +29,7 @@ import { TerminalHost } from '../utilityEntries/TerminalHost'
 const { TerminalService } = await import('../TerminalService')
 const root = process.cwd()
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
+const realSetTimeout = setTimeout
 const launch = (script: string): TerminalLaunch => ({
   kind: 'pipe',
   shell: 'bash',
@@ -226,13 +227,89 @@ beforeEach(async () => {
       }
     }
   })
-  service = new TerminalService()
+  service = new TerminalService({ hostIdleGraceMs: 0 })
   await service._doInit()
 })
 afterEach(async () => {
   await service._doStop()
   await storage._doStop()
   await rm(home, { force: true, recursive: true })
+})
+
+describe('TerminalService start dispatch', () => {
+  it.each(['barrier', 'disconnect'])('releases only the unused reservation after a %s failure', async (failure) => {
+    const lease = await service.attachRuntime({ conversationId: 'pending', contextId: 'agent', bindingId: 'binding' })
+    const acquire = storage.acquireUsage.bind(storage)
+    const acquireSpy = vi.spyOn(storage, 'acquireUsage')
+    const release = vi.spyOn(storage, 'releaseUsage')
+    const ids: string[] = []
+    const mutations = vi.spyOn(TerminalHost.prototype, 'mutate')
+    try {
+      for (let i = 0; i < 5; i++) {
+        const entered = Promise.withResolvers<void>()
+        const proceed = Promise.withResolvers<void>()
+        acquireSpy.mockImplementationOnce(async (input) => {
+          const id = await acquire(input)
+          ids.push(id)
+          entered.resolve()
+          await proceed.promise
+          return id
+        })
+        const input = { lease, replayKey: String(i), turnId: 'turn', launch: launch('exit 0') }
+        const receipt = service.start(input)
+        try {
+          await entered.promise
+          if (failure === 'barrier') {
+            rejectNextAdmissionBarrier = true
+            await expect(service.changeWorkspace(lease.conversationId, () => {})).rejects.toThrow('transport failure')
+            rejectNextAdmissionBarrier = true
+          } else {
+            faults.get(lease.conversationId)!()
+            await expect.poll(() => stopRequests).toBe(i + 1)
+          }
+        } finally {
+          proceed.resolve()
+        }
+        const rejected = { kind: 'rejected', reason: 'admission_unavailable' }
+        expect(await receipt).toEqual(rejected)
+        expect(await service.start(input)).toEqual(rejected)
+        expect(service.list(lease.conversationId)).toEqual([])
+        expect(storage.cleanupStatus().count).toBe(0)
+      }
+      expect(release.mock.calls.map(([id]) => id)).toEqual(ids)
+      expect(mutations.mock.calls.some(([request]) => request.command.kind === 'start')).toBe(false)
+    } finally {
+      mutations.mockRestore()
+      acquireSpy.mockRestore()
+      release.mockRestore()
+    }
+  })
+
+  it('keeps the lease and does not replay when the start mutation may have reached the Host', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'sent', contextId: 'agent', bindingId: 'binding' })
+    const input = { lease, replayKey: 'sent', turnId: 'turn', launch: launch('exit 0') }
+    const mutate = TerminalHost.prototype.mutate
+    const release = vi.spyOn(storage, 'releaseUsage')
+    let starts = 0
+    const mutations = vi
+      .spyOn(TerminalHost.prototype, 'mutate')
+      .mockImplementation(function (this: TerminalHost, request) {
+        if (request.command.kind !== 'start') return mutate.call(this, request)
+        starts++
+        return Promise.reject(new Error('Start transport failed'))
+      })
+    try {
+      const result = await service.start(input)
+      expect(result).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+      expect(await service.start(input)).toEqual(result)
+      expect(starts).toBe(1)
+      expect(release).not.toHaveBeenCalled()
+      expect(service.hasActiveResources(lease.conversationId)).toBe(true)
+    } finally {
+      release.mockRestore()
+      mutations.mockRestore()
+    }
+  })
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
@@ -644,6 +721,109 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await service.closeView(view, 'window')
   })
 
+  it('evicts old completed captures while keeping replay receipts and resource state', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({
+      maxRetainedCompletedOutputs: 2,
+      maxRetainedCompletedOutputsPerConversation: 2,
+      hostIdleGraceMs: 0
+    })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'bounded', contextId: 'agent', bindingId: 'binding' })
+    const receipts: Array<{ receipt: Awaited<ReturnType<typeof service.start>>; ref: { host: any; id: any } }> = []
+    for (let i = 0; i < 3; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: `key-${i}`,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf OUT${i}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      receipts.push({ receipt, ref })
+    }
+    expect(service.readText(receipts[0].ref)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(receipts[1].ref).output).toBe('OUT1')
+    expect(service.readText(receipts[2].ref).output).toBe('OUT2')
+    expect(service.list(lease.conversationId).find((item) => item.id === receipts[0].ref.id)?.cleanup).toBe('confirmed')
+    expect(
+      await service.start({
+        lease,
+        replayKey: 'key-0',
+        turnId: 'turn',
+        background: true,
+        launch: launch('printf OUT0')
+      })
+    ).toEqual(receipts[0].receipt)
+  }, 30000)
+
+  it('evicts completed captures by the global budget across conversations', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({
+      maxRetainedCompletedOutputs: 2,
+      maxRetainedCompletedOutputsPerConversation: 10,
+      hostIdleGraceMs: 0
+    })
+    await service._doInit()
+    const run = async (conversationId: string, replayKey: string, output: string) => {
+      const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const a1 = await run('a', 'one', 'A1')
+    const b1 = await run('b', 'one', 'B1')
+    const a2 = await run('a', 'two', 'A2')
+    expect(service.readText(a1)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(b1).output).toBe('B1')
+    expect(service.readText(a2).output).toBe('A2')
+  }, 30000)
+
+  it('keeps captures protected by an open view while evicting other completed outputs', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({
+      maxRetainedCompletedOutputs: 2,
+      maxRetainedCompletedOutputsPerConversation: 2,
+      hostIdleGraceMs: 0
+    })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'viewed', contextId: 'agent', bindingId: 'binding' })
+    const run = async (replayKey: string, output: string) => {
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const first = await run('one', 'ONE')
+    const viewId = service.openView(first, 'window')
+    const second = await run('two', 'TWO')
+    const third = await run('three', 'THREE')
+    expect(service.readText(first).output).toBe('ONE')
+    expect(service.readText(second)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(third).output).toBe('THREE')
+    await service.closeView(viewId, 'window')
+  }, 30000)
+
   it('finds retained output by task and by tab after 33 executions', async () => {
     const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })
     for (let i = 0; i < 33; i++) {
@@ -865,21 +1045,305 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created).toHaveLength(2)
   })
 
-  it('returns a known refusal at Host capacity and replays it', async () => {
+  it('does not cap live Hosts across conversations', async () => {
+    const kinds: string[] = []
     for (let i = 0; i < 9; i++) {
       const lease = await service.attachRuntime({
         conversationId: 'capacity-' + i,
         contextId: 'runtime',
         bindingId: 'connection'
       })
-      const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') }
-      const receipt = await service.start(request)
-      if (i < 8) expect(receipt.kind).toBe('resource')
-      else {
-        expect(receipt).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
-        expect(await service.start(request)).toEqual(receipt)
-      }
+      const receipt = await service.start({
+        lease,
+        replayKey: 'one',
+        turnId: 'turn',
+        launch: launch('sleep 30')
+      })
+      kinds.push(receipt.kind)
     }
+    expect(kinds.every((kind) => kind === 'resource')).toBe(true)
+    expect(created).toHaveLength(9)
+    expect(stopRequests).toBe(0)
+  })
+
+  const configureIdleService = async (hostIdleGraceMs: number) => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ hostIdleGraceMs })
+    await service._doInit()
+  }
+
+  const waitUntil = async (predicate: () => boolean) => {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      if (predicate()) return
+      await new Promise<void>((resolve) => realSetTimeout(resolve, 5))
+    }
+    throw new Error('Terminal condition was not met')
+  }
+
+  const runPipe = async (
+    lease: Awaited<ReturnType<typeof service.attachRuntime>>,
+    replayKey: string,
+    script: string
+  ) => {
+    const receipt = await service.start({ lease, replayKey, turnId: replayKey, launch: launch(script) })
+    if (receipt.kind !== 'resource') throw new Error(`Pipe launch rejected: ${JSON.stringify(receipt)}`)
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    await service.wait(ref, {})
+    return receipt.resource
+  }
+
+  it('reuses an idle ready Host for another command in the same conversation during the grace period', async () => {
+    await configureIdleService(60_000)
+    const lease = await service.attachRuntime({
+      conversationId: 'reuse-host',
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const first = await runPipe(lease, 'first', 'printf FIRST')
+    expect(created).toHaveLength(1)
+    expect(stopRequests).toBe(0)
+
+    const second = await runPipe(lease, 'second', 'printf SECOND')
+    expect(second.host).toEqual(first.host)
+    expect(created).toHaveLength(1)
+    expect(stopRequests).toBe(0)
+    expect(service.readText({ host: second.host, id: second.id }).output).toBe('SECOND')
+  })
+
+  it('retires an idle ready Host after the idle grace period expires', async () => {
+    vi.useFakeTimers()
+    try {
+      await configureIdleService(1_000)
+      const lease = await service.attachRuntime({
+        conversationId: 'retire-grace',
+        contextId: 'agent',
+        bindingId: 'binding'
+      })
+      const receipts = await Promise.all([
+        service.start({ lease, replayKey: 'first', turnId: 'first', launch: launch('printf FIRST') }),
+        service.start({ lease, replayKey: 'second', turnId: 'second', launch: launch('printf SECOND') })
+      ])
+      for (const receipt of receipts) {
+        if (receipt.kind !== 'resource') throw new Error(`Pipe launch rejected: ${JSON.stringify(receipt)}`)
+        await service.wait({ host: receipt.resource.host, id: receipt.resource.id }, {})
+      }
+      await waitUntil(() => releasedCount === 2)
+      expect(created).toHaveLength(1)
+      expect(stopRequests).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(999)
+      expect(stopRequests).toBe(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stopRequests).toBe(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(stopRequests).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resets the idle grace period when new work arrives before retirement', async () => {
+    vi.useFakeTimers()
+    try {
+      await configureIdleService(1_000)
+      const lease = await service.attachRuntime({
+        conversationId: 'cancel-grace',
+        contextId: 'agent',
+        bindingId: 'binding'
+      })
+      const first = await runPipe(lease, 'first', 'printf FIRST')
+      await waitUntil(() => releasedCount === 1)
+      expect(stopRequests).toBe(0)
+
+      await vi.advanceTimersByTimeAsync(600)
+      const second = await runPipe(lease, 'second', 'printf SECOND')
+      await waitUntil(() => releasedCount === 2)
+      expect(second.host).toEqual(first.host)
+      expect(created).toHaveLength(1)
+
+      // The original deadline has passed, but the second command restarted the grace period.
+      await vi.advanceTimersByTimeAsync(500)
+      expect(stopRequests).toBe(0)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(stopRequests).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the idle grace active while workspace admission is in flight', async () => {
+    vi.useFakeTimers()
+    try {
+      await configureIdleService(1_000)
+      const conversationId = 'workspace-grace'
+      const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+      await runPipe(lease, 'first', 'printf FIRST')
+      await waitUntil(() => releasedCount === 1)
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      advancingAdmission = async () => {
+        entered.resolve()
+        await release.promise
+      }
+      const changing = service.changeWorkspace(conversationId, () => 'next')
+      await entered.promise
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stopRequests).toBe(0)
+      release.resolve()
+      await changing
+      expect(stopRequests).toBe(0)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(stopRequests).toBe(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stopRequests).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('replaces a Host whose idle grace expired while a new command is admitted', async () => {
+    vi.useFakeTimers()
+    try {
+      await configureIdleService(1_000)
+      const lease = await service.attachRuntime({
+        conversationId: 'race-grace',
+        contextId: 'agent',
+        bindingId: 'binding'
+      })
+      const first = await runPipe(lease, 'first', 'printf FIRST')
+      await waitUntil(() => releasedCount === 1)
+      const gate = Promise.withResolvers<void>()
+      stopping = gate.promise
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stopRequests).toBe(1)
+
+      const replacement = service.start({
+        lease,
+        replayKey: 'second',
+        turnId: 'second',
+        launch: launch('printf SECOND')
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(created).toHaveLength(1)
+      gate.resolve()
+      const receipt = await replacement
+      if (receipt.kind !== 'resource') throw new Error(`Replacement rejected: ${JSON.stringify(receipt)}`)
+      expect(receipt.resource.host.generation).not.toBe(first.host.generation)
+      expect(created).toHaveLength(2)
+      await service.wait({ host: receipt.resource.host, id: receipt.resource.id }, {})
+    } finally {
+      stopping = undefined
+      vi.useRealTimers()
+    }
+  })
+
+  it('returns unavailable semantic reads for a released PTY while its Host stays ready during grace', async () => {
+    await configureIdleService(60_000)
+    const conversationId = 'grace-released-read'
+    const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'pty',
+      turnId: 'turn',
+      launch: {
+        kind: 'pty',
+        shell: 'other',
+        file: '/bin/bash',
+        args: ['--noprofile', '--norc', '-c', 'printf GRACE_SCREEN'],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin' },
+        cols: 80,
+        rows: 24
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error(`PTY launch rejected: ${JSON.stringify(receipt)}`)
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    await expect.poll(() => service.list(lease.conversationId)[0]?.cleanup).toBe('confirmed')
+    await expect.poll(() => service.list(lease.conversationId)[0]?.screenAvailable).toBe(true)
+    await expect.poll(() => releasedCount).toBe(1)
+    expect(created).toHaveLength(1)
+    expect(stopRequests).toBe(0)
+
+    const view = service.openView(ref, 'window')
+    const frame = await service.viewFrame(view, 'window', 0, 0, null)
+    expect(frame.snapshot.rowData.some((row) => row.text.includes('GRACE_SCREEN'))).toBe(true)
+    expect(
+      await service.listBlocks(view, 'window', { cursor: null, expectedIndexRevision: null, limit: 32 })
+    ).toMatchObject({ kind: 'blocks', blocks: [], cursor: null })
+    expect(
+      await service.readBlock(view, 'window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).toEqual({ kind: 'unavailable' })
+    expect(
+      await service.setSearch(view, 'window', { queryRevision: 1, scope: { kind: 'terminal' }, needle: 'GRACE' })
+    ).toMatchObject({ status: 'unavailable', count: 0, matches: [] })
+    expect(
+      await service.navigateSearch(view, 'window', { queryRevision: 1, resultRevision: 0, direction: 'next' })
+    ).toBeNull()
+    await service.closeSearch(view, 'window', 1)
+    expect(await service.viewLink(view, 'window', { revision: 0, geometryEpoch: 0, x: 0, y: 0 })).toBeNull()
+    expect(
+      await service.userAction(view, 'window', 1, receipt.resource.controlRevision, { kind: 'take-control' })
+    ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
+    expect(stopRequests).toBe(0)
+
+    const next = await runPipe(lease, 'next', 'printf REUSED')
+    expect(next.host).toEqual(ref.host)
+    expect(created).toHaveLength(1)
+    await service.closeView(view, 'window')
+  })
+
+  it('retires immediately on close, reopen, Host loss, and service disposal', async () => {
+    await configureIdleService(60_000)
+    const lease = await service.attachRuntime({ conversationId: 'lifecycle', contextId: 'agent', bindingId: 'binding' })
+    const first = await runPipe(lease, 'first', 'printf FIRST')
+    expect(stopRequests).toBe(0)
+
+    await service.closeConversation(lease.conversationId)
+    expect(stopRequests).toBe(1)
+
+    await service.reopenConversation(lease.conversationId)
+    const reopened = await service.attachRuntime({
+      conversationId: lease.conversationId,
+      contextId: 'agent',
+      bindingId: 'binding'
+    })
+    const second = await runPipe(reopened, 'second', 'printf SECOND')
+    expect(second.host.generation).not.toBe(first.host.generation)
+    expect(created).toHaveLength(2)
+    expect(stopRequests).toBe(1)
+
+    faults.get(lease.conversationId)!()
+    await expect.poll(() => stopRequests, { timeout: 3000 }).toBe(2)
+    const third = await runPipe(reopened, 'third', 'printf THIRD')
+    expect(third.host.generation).not.toBe(second.host.generation)
+    expect(created).toHaveLength(3)
+    expect(stopRequests).toBe(2)
+
+    await service._doStop()
+    expect(stopRequests).toBe(3)
+  })
+
+  it('keeps separate Hosts for different conversations during the idle grace period', async () => {
+    await configureIdleService(60_000)
+    const aLease = await service.attachRuntime({ conversationId: 'grace-a', contextId: 'agent', bindingId: 'binding' })
+    const bLease = await service.attachRuntime({ conversationId: 'grace-b', contextId: 'agent', bindingId: 'binding' })
+    const firstA = await runPipe(aLease, 'first', 'printf A1')
+    const firstB = await runPipe(bLease, 'first', 'printf B1')
+    expect(firstA.host).not.toEqual(firstB.host)
+    expect(created).toHaveLength(2)
+    expect(stopRequests).toBe(0)
+
+    const secondA = await runPipe(aLease, 'second', 'printf A2')
+    expect(secondA.host).toEqual(firstA.host)
+    expect(created).toHaveLength(2)
+    await service.closeConversation(aLease.conversationId)
+    expect(stopRequests).toBe(1)
+
+    const secondB = await runPipe(bLease, 'second', 'printf B2')
+    expect(secondB.host).toEqual(firstB.host)
+    expect(created).toHaveLength(2)
+    expect(stopRequests).toBe(1)
   })
 
   it('seals startup admission before waiting for the Host handshake', async () => {
@@ -966,7 +1430,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 
-  it('reclaims exhausted pipe capacity on explicit retry without stopping sibling jobs', async () => {
+  it('admits more than four active pipes and reclaims unconfirmed cleanup on explicit retry', async () => {
     const lease = await service.attachRuntime({ conversationId: 'scope', contextId: 'agent', bindingId: 'binding' })
     const start = async (key: string, script: string) => {
       const result = await service.start({ lease, replayKey: key, turnId: 'turn', launch: launch(script) })
@@ -974,13 +1438,12 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       return result.resource
     }
     const jobs = await Promise.all(
-      Array.from({ length: 4 }, (_, i) => start(String(i), 'set -m; sleep 18 & sleep 18 & exit 0'))
+      Array.from({ length: 5 }, (_, i) => start(String(i), 'set -m; sleep 18 & sleep 18 & exit 0'))
     )
-    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId).length, { timeout: 8000 }).toBe(4)
-    expect(await service.start({ lease, replayKey: 'full', turnId: 'turn', launch: launch('true') })).toEqual({
-      kind: 'rejected',
-      reason: 'capacity_exceeded'
-    })
+    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId).length, { timeout: 8000 }).toBe(5)
+    const next = await start('next', 'printf recovered')
+    await service.wait({ host: next.host, id: next.id }, {})
+    expect(service.readText({ host: next.host, id: next.id }).output).toBe('recovered')
     const retry = async ({ host, id, controlRevision, cancelRevision }: (typeof jobs)[number]) => {
       const receipt = await service.mutate(
         { host, id },
@@ -991,12 +1454,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         resource: { cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0 } }
       })
     }
-    await retry(jobs[0])
-    expect(storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(3)
-    const next = await start('next', 'printf recovered')
-    await service.wait({ host: next.host, id: next.id }, {})
-    expect(service.readText({ host: next.host, id: next.id }).output).toBe('recovered')
-    await Promise.all(jobs.slice(1).map(retry))
+    await Promise.all(jobs.map(retry))
     expect(storage.cleanupStatus().count).toBe(0)
   }, 25000)
 
@@ -1027,7 +1485,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
     }
     expect(storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(4)
-    expect(await start('next')).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
+    expect((await start('next')).kind).toBe('resource')
   })
 
   it('recovers all four slots on observation loss without inventing command results', async () => {

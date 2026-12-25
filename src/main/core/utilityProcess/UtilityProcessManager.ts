@@ -63,6 +63,10 @@ export class UtilityProcessManager extends BaseService {
     this.definitions.set(definition.id, definition)
   }
 
+  isProcessReady(id: string): boolean {
+    return this.hosts.get(id)?.isReady ?? false
+  }
+
   /** Returns the cached client for a registered definition; accepts only the registered object itself. */
   client<Contract extends UtilityProcessContract, InitData>(
     definition: UtilityProcessDefinition<Contract, InitData>
@@ -75,6 +79,7 @@ export class UtilityProcessManager extends BaseService {
     const cached = this.clients.get(definition)
     if (cached !== undefined) return cached as UtilityProcessClient<Contract>
     const client: UtilityProcessClient<Contract> = {
+      setIdleTimeoutMs: (timeoutMs) => this.hostFor(definition).setIdleTimeoutMs(timeoutMs),
       request: async (method, input, options) => {
         if (!this.accepting) {
           throw new UtilityProcessError(
@@ -117,6 +122,7 @@ export class UtilityProcessManager extends BaseService {
     this.hosts.set(key, host)
     let disposed = false
     return {
+      setIdleTimeoutMs: (timeoutMs) => host.setIdleTimeoutMs(timeoutMs),
       request: async (method, input, options) => {
         if (disposed || !this.accepting) throw new Error('Utility process instance is closed')
         return host.request(method, input, options)
