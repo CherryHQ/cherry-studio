@@ -301,7 +301,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(readLink).toHaveTextContent('/src/range.ts')
+    expect(readLink).toHaveTextContent(/^range\.ts$/)
 
     rerender(
       <AgentToolCallCard
@@ -312,6 +312,18 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.getByText('replace_all')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="notebook-edit"
+        toolName={AgentToolsType.NotebookEdit}
+        input={{ notebook_path: '/workspace/notebooks/analysis.ipynb', new_source: 'print(1)' }}
+        status="done"
+      />
+    )
+    const notebookLink = screen.getByTestId('clickable-file-path')
+    expect(notebookLink).toHaveAttribute('data-path', '/workspace/notebooks/analysis.ipynb')
+    expect(notebookLink).toHaveTextContent(/^analysis\.ipynb$/)
 
     rerender(
       <AgentToolCallCard
