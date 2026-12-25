@@ -2443,7 +2443,6 @@ export class AcpConnection extends LocalConnection {
         this.resetPlans()
         this.events.push({ type: 'autonomous-turn-state', state: 'started', origin: { kind: 'native-turn' } })
         this.begin(event.id)
-        this.resetPublishedReadings()
       } else {
         if (event.usage)
           this.publishTurnUsage(event.usage, event.sessionId, this.localSessionInfo.activeModel?.id ?? null)
@@ -2988,7 +2987,6 @@ export class AcpConnection extends LocalConnection {
     await this.configChange?.catch(() => {})
     while (this.configChange) await this.configChange.catch(() => {})
     this.begin(input)
-    this.resetPublishedReadings()
     this.resetPlans()
     try {
       if (!this.session) throw new Error('ACP session is not connected')
@@ -3056,11 +3054,6 @@ export class AcpConnection extends LocalConnection {
     } finally {
       this.session?.acp.drainNativeTurn()
     }
-  }
-  private resetPublishedReadings() {
-    // Matching readings across turns are fresh data; only duplicate updates within a turn are dropped.
-    this.lastPublishedUsage = undefined
-    this.lastPublishedCost = undefined
   }
   private publishTurnUsage(usage: AcpTurnUsage, nativeSessionId: string, model: string | null): void {
     // ACP totals already include cached tokens.

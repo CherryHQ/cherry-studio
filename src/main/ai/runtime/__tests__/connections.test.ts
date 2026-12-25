@@ -1482,7 +1482,6 @@ describe('local protocol processes', () => {
       const snapshots = events.flatMap((event) => (event.type === 'session-cost' ? [event.snapshot] : []))
       expect(snapshots.map((snapshot) => snapshot.cost)).toEqual([
         { amount: 0.4, currency: 'EUR' },
-        { amount: 0.4, currency: 'EUR' },
         { amount: 0.25, currency: 'EUR' },
         { amount: 0, currency: 'CNY' }
       ])
@@ -3909,7 +3908,7 @@ describe('local protocol processes', () => {
     const readings = events.flatMap((event) =>
       event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
     )
-    expect(readings).toEqual(['', ''])
+    expect(readings).toEqual([''])
     expect(text()).toBe('turn 1: helloturn 2: hello')
   })
 
