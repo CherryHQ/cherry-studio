@@ -83,6 +83,21 @@ describe('splitTextWithOffsets', () => {
     expect(chunks.some((c) => c.text.startsWith('## '))).toBe(true)
   })
 
+  it('never splits a code fence that starts the document', () => {
+    const fence = '```js\nconst a = 1\nconst b = 2\n```'
+    const body = '\n\n' + Array.from({ length: 8 }, (_, i) => `## Section ${i}\nshort body ${i}.`).join('\n\n')
+    const text = fence + body
+    const chunks = splitTextWithOffsets(text, { chunkSize: 10, chunkOverlap: 0 })
+
+    expect(chunks.length).toBeGreaterThan(1)
+    expectVerbatimSlices(text, chunks)
+    for (const chunk of chunks) {
+      if (chunk.start < fence.length) {
+        expect(chunk.end).toBeGreaterThanOrEqual(fence.length)
+      }
+    }
+  })
+
   it('hard-splits a single oversized unpunctuated run', () => {
     const text = `${'x'.repeat(5000)}.`
     const chunks = splitTextWithOffsets(text, { chunkSize: 20, chunkOverlap: 0 })
