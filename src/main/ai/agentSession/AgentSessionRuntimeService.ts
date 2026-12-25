@@ -30,11 +30,17 @@ import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmissio
 import { assertOwnerScheduleWakeTx, ownerScheduleWakeRunIdTx } from '@main/ai/agents/paScheduleAwareness'
 import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  replaceMessagePartsWithDeferredToolMedia,
+  saveCompletedMessagePartsWithDeferredToolMedia,
+  saveMessageWithDeferredToolMedia
+} from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
-  externalizePersistedAgentSessionToolMedia,
-  hasInlineToolOutputMedia
-} from '@main/ai/contextBuild/toolMediaStore'
+  createToolMediaBackfillJobHandler,
+  enqueueToolMediaBackfill,
+  TOOL_MEDIA_BACKFILL_JOB
+} from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -129,6 +135,7 @@ import {
 } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -192,6 +199,7 @@ import {
   type ResolvedApproval,
   toolApprovalRegistry
 } from '../toolApproval/ToolApprovalRegistry'
+import type { ToolGuardInteractionState } from '../toolApproval/toolGuards'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
   type AgentSessionRuntimeConnectionTarget,
@@ -381,12 +389,7 @@ export interface AgentSessionRuntimeSnapshot {
   activeToolCount: number
 }
 
-export interface AgentSessionInteractionState {
-  autoApproveHeadlessTools?: boolean
-  readonlyEventTurn?: boolean
-  currentTurn: 'none' | 'interactive' | 'headless'
-  userResponse: 'unavailable' | 'stream' | 'message'
-}
+export type AgentSessionInteractionState = ToolGuardInteractionState
 
 type AgentSessionRun = {
   /** Only live, foreground PA turns may show a label. null closes this channel for the rest of the reply. */
@@ -396,6 +399,7 @@ type AgentSessionRun = {
   managedScheduleRunId?: string
   managedScheduleInitialization?: boolean
   managedScheduleWake?: boolean
+  localToolRefusal?: AgentSessionInteractionState['localToolRefusal']
   localTurnUsage?: LocalAgentTurnUsage
   taskIds: readonly string[]
   inputOutcomes?: Map<string, NativeInputState>
@@ -715,6 +719,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return work.finally(() => this.syncRuntimeActivity())
   }
 
+  canCompactDurableStore(ownEditOperationId?: string): boolean {
+    return (
+      !this.isShuttingDown &&
+      !this.isWriteQuiesced &&
+      !this.recovery &&
+      !this.replyRecoveries.size &&
+      !this.forks.pending.size &&
+      [...this.forks.edits.values()].every((edit) => edit.operationId === ownEditOperationId)
+    )
+  }
+
   cancelSessionFork(operationId: string): boolean {
     return this.forks.cancelOperation(operationId)
   }
@@ -770,6 +785,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   protected override onAllReady(): Promise<void> {
     this.recoveryDue = true
+    enqueueToolMediaBackfill()
     return this.resumeRecovery().finally(() => this.startupRecovery.resolve())
   }
 
@@ -827,6 +843,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Populate the AI runtime driver registry at a controlled lifecycle point (WhenReady, before
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
+    application.get('JobManager').registerHandler(TOOL_MEDIA_BACKFILL_JOB, createToolMediaBackfillJobHandler())
     this.blockedRecovery = await relocateSystemWorkspaces()
     this.registerDisposable(
       application.get('PluginRegistryService').onDidActivate((pluginId) => {
@@ -943,14 +960,16 @@ export class AgentSessionRuntimeService extends BaseService {
     contextId: string | undefined,
     toolCallId: string,
     approvalId: string,
-    approved: boolean
+    approved: boolean,
+    reason?: string
   ): void {
     const entry = this.entryForContext(sessionId, contextId)
     if (entry) {
       getAgentSessionRuntimeNativeTurn(entry.runtimeState)?.projection?.resolveToolApproval(
         toolCallId,
         approvalId,
-        approved
+        approved,
+        reason
       )
     }
     application
@@ -1124,6 +1143,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (
       !turn ||
       connection?.managedSchedule ||
+      turn.localToolRefusal ||
       !connection?.predictPrompt ||
       !supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) ||
       entry.prediction?.replyId === turn.runId
@@ -2923,7 +2943,7 @@ export class AgentSessionRuntimeService extends BaseService {
         if (!agentSessionMessageService.releaseInputBindingTx(tx, sessionId, inputId, context.id)) return false
         // Confirmed absence ends this occurrence. Releasing a bound input must not launch another attempt.
         if (!wake)
-          agentSessionMessageService.saveMessage(
+          saveMessageWithDeferredToolMedia(
             { sessionId, message: { id: replyId, role: 'assistant', status: 'error', data: { parts: [] } } },
             { db: tx }
           )
@@ -3343,6 +3363,18 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(!decision.approved && { reasonSource: 'user' as const })
     })
     if (!dispatched) return { ok: false, reason: 'rejected' }
+    // A local model may retry a refused action with another tool. Only user feedback needs a reply.
+    if (!decision.approved) {
+      const entry = this.entryForContext(dispatched.sessionId, dispatched.contextId)
+      const turn = entry?.agentType === 'pi-durable' ? this.liveTurn(entry) : undefined
+      if (
+        turn &&
+        isUniqueModelId(turn.modelId) &&
+        parseUniqueModelId(turn.modelId).providerId === LOCAL_LLM_PROVIDER_ID
+      ) {
+        turn.localToolRefusal = decision.reason?.trim() ? 'text-only' : 'stop'
+      }
+    }
     this.presentedApprovals.delete(approvalId)
 
     if (dispatched.presentation === 'stream') {
@@ -3351,7 +3383,8 @@ export class AgentSessionRuntimeService extends BaseService {
         dispatched.contextId,
         dispatched.toolCallId,
         approvalId,
-        guardedDecision.approved
+        guardedDecision.approved,
+        decision.approved ? undefined : decision.reason
       )
     }
     return { ok: true, ...(decision.approved && !guardedDecision.approved && { approved: false }) }
@@ -5110,7 +5143,7 @@ export class AgentSessionRuntimeService extends BaseService {
           readAgentSessionAncestry(db, entry.sessionId, head).some(({ id }) => id === parentId)
         )
           markerParentId = head
-        agentSessionMessageService.saveMessage(
+        saveMessageWithDeferredToolMedia(
           {
             sessionId: entry.sessionId,
             parentId: markerParentId,
@@ -5644,7 +5677,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } as CherryMessagePart
 
     try {
-      agentSessionMessageService.saveMessage(
+      saveMessageWithDeferredToolMedia(
         {
           sessionId: entry.sessionId,
           message: {
@@ -5859,7 +5892,7 @@ export class AgentSessionRuntimeService extends BaseService {
       entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
       { sessionId: entry.sessionId, messageId }
     )
-    agentSessionMessageService.replaceMessageParts(
+    replaceMessagePartsWithDeferredToolMedia(
       entry.sessionId,
       messageId,
       body,
@@ -5903,18 +5936,9 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
+      if (saveCompletedMessagePartsWithDeferredToolMedia(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
         if (turn.userMessage.delivery?.coordinated) notifyDataApiDataChange([{ endpoint: '/pa/works/:id/process' }])
-        if (hasInlineToolOutputMedia(completed.parts.values())) {
-          void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
-            logger.warn('Failed to externalize completed agent reply tool media', {
-              sessionId: entry.sessionId,
-              messageId: turn.runId,
-              error: error instanceof Error ? error.message : String(error)
-            })
-          })
-        }
       }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
@@ -6351,16 +6375,16 @@ export class AgentSessionRuntimeService extends BaseService {
         modelId: getProviderModelId(turn.modelId),
         messageSnapshot: turn.messageSnapshot
       }
-    } satisfies Parameters<typeof agentSessionMessageService.saveMessage>[0]
+    } satisfies Parameters<typeof saveMessageWithDeferredToolMedia>[0]
     if (turn.coordinatorInput) {
       const saved = application.get('DbService').withWriteTx((tx) => {
-        const reply = agentSessionMessageService.saveMessage(params, { db: tx })
+        const reply = saveMessageWithDeferredToolMedia(params, { db: tx })
         agentSessionMessageService.claimCoordinatorInputTx(tx, entry.sessionId, turn.userMessage.id, reply.id)
         return reply
       })
       agentSessionMessageService.publishDispatchChanges(entry.sessionId, [turn.userMessage, saved])
     } else {
-      agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+      saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       agentSessionMessageService.linkReply(entry.sessionId, turn.taskIds, turn.runId)
     }
     this.attachPendingRunCheckpoints(entry, turn)
@@ -6459,10 +6483,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
+    const local = turn?.localToolRefusal ? { localToolRefusal: turn.localToolRefusal } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
       return {
         currentTurn,
+        ...(replyTurn.localToolRefusal && { localToolRefusal: replyTurn.localToolRefusal }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
@@ -6471,6 +6497,7 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }
     const unattended: AgentSessionInteractionState = {
+      ...local,
       currentTurn,
       userResponse: 'unavailable',
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
@@ -6485,15 +6512,15 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
-      if (execution.kind === 'autonomous-turn') return { currentTurn, userResponse: 'message' }
+      if (execution.kind === 'autonomous-turn') return { ...local, currentTurn, userResponse: 'message' }
       const hasStream =
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-      return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+      return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
     }
     if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-    return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+    return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
   }
 
   private startRuntimeRootSpan(

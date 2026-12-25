@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2bf90a47-ff31-4c09-be32-721a43fb9109",
+  "id": "e759f2af-1e32-46e3-a4ff-588143d93be9",
   "prevId": "826f6c7a-5990-4e85-8135-7214d2877755",
   "tables": {
     "agent": {
@@ -907,14 +907,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'conversation'"
-        },
-        "purpose": {
-          "name": "purpose",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'ordinary'"
         },
         "agent_id": {
           "name": "agent_id",
@@ -2007,6 +1999,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7550,69 +7551,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "personal_assistant": {
-      "name": "personal_assistant",
-      "columns": {
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "main_session_id": {
-          "name": "main_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "personal_assistant_agent_id_agent_id_fk": {
-          "name": "personal_assistant_agent_id_agent_id_fk",
-          "tableFrom": "personal_assistant",
-          "tableTo": "agent",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "personal_assistant_main_session_id_agent_session_id_fk": {
-          "name": "personal_assistant_main_session_id_agent_session_id_fk",
-          "tableFrom": "personal_assistant",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "main_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "personal_assistant_global_scope_check": {
-          "name": "personal_assistant_global_scope_check",
-          "value": "\"personal_assistant\".\"scope\" = 'global'"
-        }
-      }
     },
     "pin": {
       "name": "pin",

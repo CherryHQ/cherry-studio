@@ -48,6 +48,10 @@ import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } fro
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { validateEditedInput } from '../../agentSession/editInput'
+import {
+  saveMessageWithDeferredToolMedia,
+  saveMessagesTxWithoutToolMedia
+} from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { StreamListener } from '../types'
@@ -410,7 +414,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         )
       : undefined
     const assistantMessageId = uuidv7()
-    const savedMessages = agentSessionMessageService.saveMessagesTx(
+    const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
       {
         sessionId: validated.sessionId,
@@ -705,13 +709,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
           status: 'success',
           data: { parts: validated.userMessageParts }
         }
-      } satisfies Parameters<typeof agentSessionMessageService.saveMessage>[0]
+      } satisfies Parameters<typeof saveMessageWithDeferredToolMedia>[0]
       const resendUnsent = validated.resendUnsent
       const savedUserMessage =
         resendUnsent || input
           ? application.get('DbService').withWriteTx((tx) => {
               if (input) coordinatorService.assertInputTx(tx, validated.sessionId, input)
-              const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+              const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
               if (input && !input.recover)
                 publications.recordInputTx(
                   tx,
@@ -725,7 +729,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
                 agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
               return saved
             })
-          : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+          : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       if (resendUnsent || input) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       if (input) publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: savedUserMessage.id })

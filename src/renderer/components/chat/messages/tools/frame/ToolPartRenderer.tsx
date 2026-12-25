@@ -1,7 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { useBackgroundShellChecker } from '../../blocks/BackgroundShellContext'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
@@ -66,6 +66,7 @@ interface ToolPartRendererProps {
 const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPartRendererProps) {
   const { t } = useTranslation()
   const route = useMemo(() => resolveToolRoute(view), [view])
+  const isBackgroundManaged = useBackgroundShellChecker()
 
   if (route.placement === 'hidden' || route.kind === 'report-artifacts') {
     return null
@@ -113,8 +114,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   const liveShell =
     view.execution.phase === 'aborted' &&
     route.kind === 'agent-tool' &&
-    (view.canonical?.kind === 'shell' || view.identity.displayName === 'Bash') &&
-    React.use(BackgroundShellContext).has(view.identity.toolCallId)
+    (view.canonical?.kind === 'shell' ||
+      view.identity.displayName === 'Bash' ||
+      view.identity.displayName === 'BashOutput') &&
+    isBackgroundManaged(view.identity.toolCallId)
   if (view.execution.phase === 'aborted' && route.placement !== 'subtask' && !liveShell) {
     return (
       <ToolRowFrame

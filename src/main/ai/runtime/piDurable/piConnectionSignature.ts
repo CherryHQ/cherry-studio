@@ -24,9 +24,11 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
+import { resolveAgentContextWindow } from '../agentContextWindow'
 import { globalCompactionPercent } from '../taskCompaction'
 
 function stableValue(value: unknown): unknown {
@@ -95,7 +97,11 @@ export async function capturePiConnectionSnapshot(
   const { session, agent, modelId, settings } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
-  const model = modelService.getByKey(parsed.providerId, parsed.modelId)
+  const catalogModel = modelService.getByKey(parsed.providerId, parsed.modelId)
+  const model =
+    parsed.providerId === LOCAL_LLM_PROVIDER_ID
+      ? { ...catalogModel, contextWindow: resolveAgentContextWindow(catalogModel) }
+      : catalogModel
   const linkedChannel = resolveLinkedNotifyChannel(sessionId, agent.id)
   const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(
     agent,

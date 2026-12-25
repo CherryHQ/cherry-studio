@@ -1667,7 +1667,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | 纠正 | [来源消息](../../../src/main/data/services/AgentSessionMessageService.ts)的私有 `paCorrected` 原子领取一次。Pi 内部续写不会切断[原输入的回复历史](../../../packages/agent-runtime-pi-durable/src/replyHistory.ts)。补答仍失败时显示可重试状态 |
 | 计划通知 | 沿用运行记录的本地交付 ID、已结算的通知内容和出口。未结算、静默、其他入口的运行不会成为此处的答复 |
 
-**数据库升级。** [0074](../../../migrations/sqlite-drizzle/0074_pa_retain_history.sql) 将原有输入选择、纠正和计划通知归还各自的来源。只有旧版本缺少 Pi 声明的答复，才作为来源消息的只读历史保留，随来源删除，不插入会话分支。新请求不写这份历史。[0075](../../../migrations/sqlite-drizzle/0075_pa_use_session_history.sql) 删除 `assistant_publication`。升级用例核对已有工作修订、待补答、计划通知、会话当前节点和外键完整性。
+**数据库升级。** [0075](../../../migrations/sqlite-drizzle/0075_pa_retain_history.sql) 将原有输入选择、纠正和计划通知归还各自的来源。只有旧版本缺少 Pi 声明的答复，才作为来源消息的只读历史保留，随来源删除，不插入会话分支。新请求不写这份历史。[0076](../../../migrations/sqlite-drizzle/0076_pa_use_session_history.sql) 删除 `assistant_publication`。升级用例核对已有工作修订、待补答、计划通知、会话当前节点和外键完整性。
 
 <a id="pa-schedule-execution-boundary"></a>
 
@@ -1803,7 +1803,7 @@ A draft or an attempted tool call alone does not establish delivery.
 - **采用方案 C，取消手动关联。** 用户不需要先管理关联列表。全局总管在交互回合按 Cherry 普通会话的可见性及本次请求范围发现、读取并选择已有 Agent 会话。项目总管受本项目范围约束。只有处理用户输入时可以通过 `session_search`、`session_read` 查询其他会话。普通 Chat 话题、其他总管、私有 Worker 和专用任务会话均不能充当任意派工目标。查询不产生长期授权，也不自动交接历史附件。
 - **复用现有执行路径。** 通过 `dispatch_work` 提交 `session_id`，沿用 Delivery 的队列、目标分支和完成回执。首次受理时记录合法目标，续改校验已有工作版本，指定历史分支时核实锚点。工作和计划分别保留执行依据与撤销途径。取消工作、暂停或移除计划后，旧审批和迟到回执不能借后续请求重新生效。无需后台自动创建长期会话关联。
 - **总管默认使用 Auto。** 新建的全局与项目总管跟随 Cherry Assistant 的 `auto` 默认值。合法的交互派工免额外确认。后台仍仅执行已有范围内的受管操作。创建 Git 工作树保留独立审批，真实工具操作遵守 Cherry 现有策略。普通会话及 Worker 沿用各自权限，审批仍回到委派入口。
-- **升级范围。** 本功能尚处开发阶段，不为开发期创建的总管增加权限配置迁移，不覆盖已保存设置。验证新默认值使用全新配置或新建项目。[数据库迁移 0073](../../../migrations/sqlite-drizzle/0073_pa_retire_session_links.sql) 只清理已废弃的关联表和工作记录上的授权字段，保留会话、工作版本、委派和 Agent 配置。
+- **升级范围。** 本功能尚处开发阶段，不为开发期创建的总管增加权限配置迁移，不覆盖已保存设置。验证新默认值使用全新配置或新建项目。[数据库迁移 0074](../../../migrations/sqlite-drizzle/0074_pa_retire_session_links.sql) 只清理已废弃的关联表和工作记录上的授权字段，保留会话、工作版本、委派和 Agent 配置。
 
 #### 工具参数与返回值
 

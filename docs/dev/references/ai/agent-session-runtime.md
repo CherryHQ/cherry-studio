@@ -381,13 +381,14 @@ Conversations link to scheduled tasks through `agent_task_conversation`, owned b
 set so never-used bindings leave no stale relation behind; binding is a flag on
 the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
 a task's background run sessions. Desktop DataApi and remote lists select ordinary
-conversations before pagination, excluding background sessions and sessions created
-for PA coordination or work even when pins or explicit ID filters are supplied.
-The desktop sidebar and single-Agent panel
-each remember their own source, status and workspace filters. Both hide task-linked
-conversations by default, including manually bound conversations and retained results.
-A task link takes precedence over a channel link, followed by imported and ordinary
-conversations. These view filters leave history, search and direct navigation unchanged.
+conversations before pagination, excluding background sessions and private PA
+sessions even when pins or explicit ID filters are supplied.
+The desktop sidebar and single-Agent panel each remember their own source,
+status and workspace filters. Ordinary conversations bound to a task stay
+visible. Conversations with task links but no active binding, such as retained
+results, belong to the scheduled source and are hidden by default. That source
+takes precedence over channel, imported and ordinary sources. These filters
+leave history, search and direct navigation unchanged.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.

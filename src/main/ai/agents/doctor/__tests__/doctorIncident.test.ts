@@ -72,7 +72,7 @@ vi.mock('@main/ai/provider/endpoint', () => ({
   })
 }))
 
-import { incidentLogs, incidentMessages, incidentRequest, incidentTranscript } from '../doctorIncident'
+import { incidentLogs, incidentMessages, incidentRequest, incidentTranscript, truncateText } from '../doctorIncident'
 
 const incident = { topicId: 'agent-session:session-1', messageId: 'msg-3' }
 
@@ -284,5 +284,21 @@ describe('incidentTranscript', () => {
     expect(await incidentTranscript({ topicId: 'topic-1', messageId: 'm' }, 60)).toEqual({
       unavailable: expect.stringContaining('Agent sessions')
     })
+  })
+})
+
+describe('truncateText', () => {
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+  it('keeps an astral character whole when the limit falls between its surrogate halves', () => {
+    const result = truncateText('abcd😀tail', 5)
+
+    expect(result).toBe('abcd… [6 more chars]')
+    expect(LONE_SURROGATE.test(result)).toBe(false)
+  })
+
+  it('truncates plain text at the exact limit', () => {
+    expect(truncateText('abcdef', 5)).toBe('abcde… [1 more chars]')
+    expect(truncateText('abcde', 5)).toBe('abcde')
   })
 })

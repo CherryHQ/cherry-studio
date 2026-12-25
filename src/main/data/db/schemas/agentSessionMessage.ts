@@ -65,6 +65,9 @@ export const agentSessionMessageTable = sqliteTable(
     index('agent_session_message_reply_idx')
       .on(t.sessionId, t.replyId)
       .where(sql`${t.replyId} IS NOT NULL`),
+    index('agent_session_message_session_pos_idx')
+      .on(t.sessionId, t.pos)
+      .where(sql`${t.pos} IS NOT NULL`),
     index('agent_session_message_pending_reply_idx')
       .on(t.sessionId)
       .where(sql`${t.role} = 'assistant' AND ${t.status} = 'pending'`),

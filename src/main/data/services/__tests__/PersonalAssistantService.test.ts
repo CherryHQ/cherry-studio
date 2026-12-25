@@ -288,7 +288,7 @@ describe('Personal Assistant global identity', () => {
 })
 
 describe('migration of existing sessions', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0066_personal_assistant_identity' })
+  const dbh = setupTestDatabase({ beforeMigration: '0067_personal_assistant_identity' })
 
   it('preserves existing session IDs and completion markers without adopting sessions', () => {
     dbh.sqlite

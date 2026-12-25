@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "eaaa835b-6b26-40ac-adac-0ba474991675",
-  "prevId": "166a6992-2b97-40c9-8d35-60582998612b",
+  "id": "5dd5f8aa-d1af-4011-8774-3d52fb78b380",
+  "prevId": "975a29cc-2d1a-46b8-a12a-7f9f0764ac33",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2007,6 +2007,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7840,13 +7849,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "project": {
-          "name": "project",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "work_ref": {

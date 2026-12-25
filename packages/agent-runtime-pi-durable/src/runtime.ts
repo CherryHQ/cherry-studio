@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
-import type { TextContent } from '@earendil-works/pi-ai'
+import type { ImageContent, TextContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -171,6 +171,7 @@ export type ShellTaskLookupResult =
   | { readonly status: 'failed'; readonly reason: string }
 
 export interface PiDurableInputDraft extends InputDraft {
+  readonly images?: readonly ImageContent[]
   /** Keep the product input key on the native text block for request-local enrichment. */
   readonly includeInputReference?: boolean
 }
@@ -973,21 +974,24 @@ export async function createPiDurableRuntime(
                 ...(state?.nativeInput && { nativeInput: state.nativeInput })
               }
             }
-            if (/^\/goal(?:\s|$)/.test(input.text)) {
+            if (!input.images?.length && /^\/goal(?:\s|$)/.test(input.text)) {
               await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
               return { status: 'acknowledged', inputId: input.inputId, facts: state.facts }
             }
           }
-          const text: TextContent & { cherryInputId: InputId } = {
+          const text: TextContent & { cherryInputId?: InputId } = {
             type: 'text',
             text: input.text,
-            cherryInputId: input.inputId
+            ...(input.includeInputReference && { cherryInputId: input.inputId })
           }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.includeInputReference ? [text] : input.text,
+            content:
+              input.images?.length || input.includeInputReference
+                ? [...(input.text || input.includeInputReference ? [text] : []), ...(input.images ?? [])]
+                : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),

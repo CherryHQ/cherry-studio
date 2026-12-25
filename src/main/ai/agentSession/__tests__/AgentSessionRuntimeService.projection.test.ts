@@ -1686,6 +1686,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   const f = await fixture()
   const toolCallId = 'write-result'
   const approvalId = 'host-write-approval'
+  const reason = approved ? undefined : 'Keep the existing count and reply in text.'
   const input = { path: '/test/result.txt', content: 'owned' }
   const call = { type: 'dynamic-tool' as const, toolCallId, toolName: 'write', input }
   await f.project([{ id: 'native-write', role: 'assistant', parts: [{ ...call, state: 'input-available' }] }])
@@ -1706,7 +1707,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   onTestFinished(() => {
     toolApprovalRegistry.clear()
   })
-  expect(f.service.respondToolApproval(approvalId, { approved })).toEqual({ ok: true })
+  expect(f.service.respondToolApproval(approvalId, { approved, reason })).toEqual({ ok: true })
   expect(await decision.promise).toMatchObject({ approved })
   const native: CherryUIMessage = {
     id: 'native-write',
@@ -1716,7 +1717,7 @@ it.each([false, true])('retains approval=%s through native results, persistence 
   await f.project([native])
   const expected = approved
     ? { ...call, state: 'output-error', errorText: 'Disk full', approval: { id: approvalId, approved } }
-    : { ...call, state: 'output-denied', approval: { id: approvalId, approved } }
+    : { ...call, state: 'output-denied', approval: { id: approvalId, approved, reason } }
   await vi.waitFor(() => expect(f.views.at(-1)?.parts).toEqual([expected]))
   await f.emit({ type: 'turn-complete' })
   const result: StreamDoneResult = { status: 'success', finalMessage: (await f.done).finalMessage }

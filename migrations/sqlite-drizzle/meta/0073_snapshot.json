@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5d3dd78d-009f-4368-bf00-e7be292fd905",
-  "prevId": "706e2b90-3527-48aa-a339-725d9b74d704",
+  "id": "c1cf795a-a80e-4092-8557-4fdd593621a6",
+  "prevId": "4de0bbf6-6d86-4865-814e-58aac47a44a2",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2007,6 +2007,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7820,6 +7829,100 @@
         }
       }
     },
+    "assistant_link": {
+      "name": "assistant_link",
+      "columns": {
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "coordinator_id": {
+          "name": "coordinator_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "environment_id": {
+          "name": "environment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "anchor_id": {
+          "name": "anchor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "assistant_link_grantId_unique": {
+          "name": "assistant_link_grantId_unique",
+          "columns": [
+            "grant_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "assistant_link_session_id_agent_session_id_fk": {
+          "name": "assistant_link_session_id_agent_session_id_fk",
+          "tableFrom": "assistant_link",
+          "tableTo": "agent_session",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "assistant_link_coordinator_id_agent_session_id_fk": {
+          "name": "assistant_link_coordinator_id_agent_session_id_fk",
+          "tableFrom": "assistant_link",
+          "tableTo": "agent_session",
+          "columnsFrom": [
+            "coordinator_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "assistant_project": {
       "name": "assistant_project",
       "columns": {
@@ -8202,6 +8305,13 @@
         },
         "environment_id": {
           "name": "environment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "grant_id": {
+          "name": "grant_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

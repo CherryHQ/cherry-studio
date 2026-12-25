@@ -25,7 +25,7 @@ import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess 
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
-import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest, type StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import {
@@ -611,7 +611,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
-    readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
+    application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
     application
       .get('LocalAgentAuthService')

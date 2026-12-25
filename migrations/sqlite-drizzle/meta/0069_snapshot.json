@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "166a6992-2b97-40c9-8d35-60582998612b",
-  "prevId": "0cfc8227-34bb-4c1d-ada5-78f2f7c02cc1",
+  "id": "975a29cc-2d1a-46b8-a12a-7f9f0764ac33",
+  "prevId": "f4fe08b0-477d-44cf-81d5-d864daf13533",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2007,6 +2007,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7644,165 +7653,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "assistant_project": {
-      "name": "assistant_project",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "instructions": {
-          "name": "instructions",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'active'"
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "managed": {
-          "name": "managed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "operation_key": {
-          "name": "operation_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_name": {
-          "name": "created_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "agent_id": {
-          "name": "agent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "main_session_id": {
-          "name": "main_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_project_operationKey_unique": {
-          "name": "assistant_project_operationKey_unique",
-          "columns": [
-            "operation_key"
-          ],
-          "isUnique": true
-        },
-        "assistant_project_agentId_unique": {
-          "name": "assistant_project_agentId_unique",
-          "columns": [
-            "agent_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_project_mainSessionId_unique": {
-          "name": "assistant_project_mainSessionId_unique",
-          "columns": [
-            "main_session_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "assistant_project_workspace_id_agent_workspace_id_fk": {
-          "name": "assistant_project_workspace_id_agent_workspace_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent_workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "assistant_project_agent_id_agent_id_fk": {
-          "name": "assistant_project_agent_id_agent_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "assistant_project_main_session_id_agent_session_id_fk": {
-          "name": "assistant_project_main_session_id_agent_session_id_fk",
-          "tableFrom": "assistant_project",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "main_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_project_binding_check": {
-          "name": "assistant_project_binding_check",
-          "value": "(\"assistant_project\".\"agent_id\" IS NULL) = (\"assistant_project\".\"main_session_id\" IS NULL)"
-        },
-        "assistant_project_state_check": {
-          "name": "assistant_project_state_check",
-          "value": "\"assistant_project\".\"state\" IN ('active','paused','archived') AND \"assistant_project\".\"revision\" > 0"
-        },
-        "assistant_project_managed_check": {
-          "name": "assistant_project_managed_check",
-          "value": "(\"assistant_project\".\"managed\" = 1 AND \"assistant_project\".\"operation_key\" IS NOT NULL AND \"assistant_project\".\"created_name\" IS NOT NULL)\n      OR (\"assistant_project\".\"managed\" = 0 AND \"assistant_project\".\"operation_key\" IS NULL AND \"assistant_project\".\"created_name\" IS NULL)"
-        }
-      }
     },
     "assistant_publication": {
       "name": "assistant_publication",

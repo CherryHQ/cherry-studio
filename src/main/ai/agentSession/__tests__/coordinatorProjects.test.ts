@@ -528,7 +528,7 @@ describe('project scopes', () => {
 })
 
 describe('migration of previously registered workspaces', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0069_pa_projects' })
+  const dbh = setupTestDatabase({ beforeMigration: '0070_pa_projects' })
   it('leaves populated workspaces ordinary until enabled and does not adopt their sessions', () => {
     dbh.sqlite.exec(`
      INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);
@@ -574,7 +574,7 @@ describe('migration of previously registered workspaces', () => {
 })
 
 describe('migration to session-backed assistant history', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0074_pa_retain_history' })
+  const dbh = setupTestDatabase({ beforeMigration: '0075_pa_retain_history' })
 
   it('preserves work selection, one correction and public history without changing the active branch', () => {
     const { mainSessionId: sessionId, agentId } = pa.ensureGlobal()

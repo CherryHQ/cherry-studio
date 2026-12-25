@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "84bc83dc-bce2-4442-85b1-bad97ffd40a0",
-  "prevId": "eaaa835b-6b26-40ac-adac-0ba474991675",
+  "id": "5611495b-8ccd-4b52-81b7-8b0c244e2f75",
+  "prevId": "5dd5f8aa-d1af-4011-8774-3d52fb78b380",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2007,6 +2007,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7551,126 +7560,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "assistant_assignment": {
-      "name": "assistant_assignment",
-      "columns": {
-        "delivery_id": {
-          "name": "delivery_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "acceptance": {
-          "name": "acceptance",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "reply_anchor": {
-          "name": "reply_anchor",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "project_revision": {
-          "name": "project_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "final_delivery_id": {
-          "name": "final_delivery_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "review_delivery_id": {
-          "name": "review_delivery_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "needs_review": {
-          "name": "needs_review",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "deadline_at": {
-          "name": "deadline_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_assignment_finalDeliveryId_unique": {
-          "name": "assistant_assignment_finalDeliveryId_unique",
-          "columns": [
-            "final_delivery_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_assignment_reviewDeliveryId_unique": {
-          "name": "assistant_assignment_reviewDeliveryId_unique",
-          "columns": [
-            "review_delivery_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_assignment_open_idx": {
-          "name": "assistant_assignment_open_idx",
-          "columns": [
-            "deadline_at"
-          ],
-          "isUnique": false,
-          "where": "\"assistant_assignment\".\"outcome\" IS NULL"
-        }
-      },
-      "foreignKeys": {
-        "assistant_assignment_delivery_id_assistant_work_delivery_id_fk": {
-          "name": "assistant_assignment_delivery_id_assistant_work_delivery_id_fk",
-          "tableFrom": "assistant_assignment",
-          "tableTo": "assistant_work",
-          "columnsFrom": [
-            "delivery_id"
-          ],
-          "columnsTo": [
-            "delivery_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_assignment_outcome_check": {
-          "name": "assistant_assignment_outcome_check",
-          "value": "\"assistant_assignment\".\"project_revision\" > 0 AND (\"assistant_assignment\".\"outcome\" IS NULL OR \"assistant_assignment\".\"outcome\" IN ('success','partial','failed','cancelled'))"
-        },
-        "assistant_assignment_final_check": {
-          "name": "assistant_assignment_final_check",
-          "value": "(\"assistant_assignment\".\"outcome\" IS NULL) = (\"assistant_assignment\".\"final_delivery_id\" IS NULL)"
-        }
-      }
-    },
     "assistant_link": {
       "name": "assistant_link",
       "columns": {
@@ -8159,20 +8048,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "parent_delivery_id": {
-          "name": "parent_delivery_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "joint_items": {
-          "name": "joint_items",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -8198,14 +8073,6 @@
             "revision"
           ],
           "isUnique": true
-        },
-        "assistant_work_parent_idx": {
-          "name": "assistant_work_parent_idx",
-          "columns": [
-            "parent_delivery_id"
-          ],
-          "isUnique": false,
-          "where": "\"assistant_work\".\"parent_delivery_id\" IS NOT NULL"
         },
         "assistant_work_session_idx": {
           "name": "assistant_work_session_idx",

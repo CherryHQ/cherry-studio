@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import type {
   AccountIssueDetail,
@@ -33,6 +33,8 @@ export interface SwrCache<T> {
   get(key: string): CachedSnapshot<T> | null
   getGeneration(): number
   set(key: string, value: T): void
+  /** Marks an entry stale without dropping its value or aborting an in-flight revalidation. */
+  markStale(key: string): void
   fetch(
     key: string,
     fetcher: () => Promise<T>,
@@ -156,6 +158,12 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       invalidateKeyFlights(key)
       inFlight.delete(key)
       touchMemory(key, { value, updatedAt: Date.now() })
+    },
+
+    markStale(key) {
+      const mem = memory.get(key)
+      if (!mem) return
+      touchMemory(key, { value: mem.value, updatedAt: 0 })
     },
 
     async fetch(key, fetcher, opts) {
@@ -357,6 +365,30 @@ export const issueDetailCache = createSwrCache<AccountIssueDetail>({
   maxMemory: 50
 })
 
+export function useLoadGitHubListOnEntry<T>(
+  requestSequence: { current: number },
+  load: (force: boolean, revalidate: boolean, displayed?: T) => Promise<void>,
+  displayed?: T
+): void {
+  const entering = useRef(true)
+  const getDisplayed = useEffectEvent(() => displayed)
+
+  // React Activity disconnects effects when a tab is hidden but preserves its refs.
+  useLayoutEffect(
+    () => () => {
+      entering.current = true
+      requestSequence.current += 1
+    },
+    [requestSequence]
+  )
+
+  useLayoutEffect(() => {
+    const revalidate = entering.current
+    entering.current = false
+    void load(false, revalidate, getDisplayed())
+  }, [load])
+}
+
 const cacheClearListeners = new Set<() => void>()
 const prCacheResetListeners = new Set<() => void>()
 let lastActiveIdentityKey: string | null = null
@@ -484,6 +516,10 @@ export function getGitHubIdentityKey(
   return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
 }
 
+export function getLastGitHubIdentityKey(): string | null {
+  return lastActiveIdentityKey
+}
+
 export function syncGitHubIdentity(
   auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
 ): string | null {
@@ -567,6 +603,45 @@ export function issueDetailCacheKey(identityKey: string, owner: string, repo: st
 
 export function workspaceStatusCacheKey(workspacePath: string, sessionId?: string | null): string {
   return `${workspacePath}\0${sessionId ?? ''}`
+}
+
+let workspaceStatusStaleEpoch = 0
+let staleEpochPending = false
+
+export function markWorkspaceStatusStale(workspacePath: string, sessionId?: string | null): void {
+  workspaceStatusCache.markStale(workspaceStatusCacheKey(workspacePath, sessionId))
+  // Sibling listeners fire for the same invalidation; share one epoch so they share one revalidation.
+  if (!staleEpochPending) {
+    staleEpochPending = true
+    workspaceStatusStaleEpoch += 1
+    queueMicrotask(() => {
+      staleEpochPending = false
+    })
+  }
+}
+
+export function markSessionPrListStale(sessionId: string | null | undefined, workspacePath?: string | null): void {
+  sessionPrListCache.markStale(sessionPrListCacheKey(sessionId, workspacePath))
+}
+
+const freshWorkspaceStatusFlights = new Map<string, Promise<WorkspaceGitHubStatus>>()
+
+/**
+ * Coalesces forced workspace status revalidation across mounted consumers so a
+ * stale cache triggers one `gh`/`git` round-trip instead of one per component.
+ */
+export function fetchWorkspaceStatusFresh(
+  key: string,
+  fetcher: () => Promise<WorkspaceGitHubStatus>
+): Promise<WorkspaceGitHubStatus> {
+  const flightKey = `${workspaceStatusCache.getGeneration()}\0${workspaceStatusStaleEpoch}\0${key}`
+  const existing = freshWorkspaceStatusFlights.get(flightKey)
+  if (existing) return existing
+  const promise = workspaceStatusCache.fetch(key, fetcher, { force: true }).finally(() => {
+    if (freshWorkspaceStatusFlights.get(flightKey) === promise) freshWorkspaceStatusFlights.delete(flightKey)
+  })
+  freshWorkspaceStatusFlights.set(flightKey, promise)
+  return promise
 }
 
 export function sessionPrListCacheKey(

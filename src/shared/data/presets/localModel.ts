@@ -25,13 +25,7 @@ export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
-export const LOCAL_INFERENCE_RUNTIMES = [
-  'node-llama-cpp',
-  'llama-server',
-  'onnxruntime-node',
-  'mlx-node',
-  'sherpa-onnx'
-] as const
+export const LOCAL_INFERENCE_RUNTIMES = ['llama-server', 'onnxruntime-node', 'mlx-node', 'sherpa-onnx'] as const
 
 /** GPU vendors a chat model can be tuned for, and that this machine's chat runtime can run on. */
 export const LOCAL_MODEL_HARDWARE_VENDORS = ['amd', 'nvidia', 'intel', 'apple'] as const
@@ -52,6 +46,16 @@ export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
   remainingDownloadBytes?: number
+  /** Remaining transfer bytes, excluding installed files and verified ranges. */
+  downloadPlan?: {
+    weights: number
+    projector: number
+    runtime: number
+    decoder: number
+    accelerator: number
+  }
+  missingAccelerator?: boolean
+  runtimePercent?: number
   /** Model files already on disk for a bundle that is not ready; resuming skips them. */
   keptBytes?: number
   /** Set only while `downloading`. */

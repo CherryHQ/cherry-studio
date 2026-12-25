@@ -1,7 +1,13 @@
 import { dirname, join } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { callKeyOf, createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
+import {
+  assistantReply,
+  callKeyOf,
+  createTestBinding,
+  respondingModel,
+  scriptedModel
+} from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +24,13 @@ import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
 import { createPiBehaviorHost } from './piBehaviorHost'
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  return mockApplicationFactory({
+    ApiGatewayService: { captureAgentSessionUsage: () => ({ headers: {}, release: () => {} }) }
+  } as Parameters<typeof mockApplicationFactory>[0])
+})
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
@@ -398,5 +411,75 @@ describe('Pi MCP consent lifecycle', () => {
     expect((await run({ ...call, parentToolCallId: 'other' })).kind).toBe('block')
     expect((await run({ ...call, nested: false })).kind).toBe('block')
     expect(card).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Pi goal verifier output budget', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    dbh.db
+      .insert(userProviderTable)
+      .values([{ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: 'a0' }])
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values([
+        {
+          id: 'anthropic::sonnet',
+          providerId: 'anthropic',
+          modelId: 'sonnet',
+          name: 'Claude Sonnet 4.5',
+          orderKey: 'a0',
+          capabilities: ['function-call'],
+          supportsStreaming: true
+        }
+      ])
+      .run()
+  })
+
+  async function verifierMaxTokens(maxTokens: number) {
+    const rootModel = modelService.list({ enabled: true }).find((model) => model.id === 'anthropic::sonnet')!
+    const script = respondingModel(() => assistantReply('{"verdict":"met","reason":"all checks passed"}'))
+    const baseBinding = await createTestBinding({ stream: script.model })
+    const binding = { ...baseBinding, model: { ...baseBinding.model, maxTokens } }
+    const { host } = createPiBehaviorHost({
+      input: { sessionId: 'session', agentId: 'agent', modelId: rootModel.id },
+      root: () => root,
+      model: rootModel,
+      binding,
+      rootModelKey: anthropicKey,
+      approval: {
+        sessionId: 'session',
+        workspacePath: '/tmp',
+        agentDataPath: '/tmp',
+        additionalReadOnlyRoots: [],
+        getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+        getPermissionMode: () => 'default',
+        isDisabled: () => false
+      },
+      usageSessionId: async () => 'usage',
+      toolCallIdentity: async () => ({ toolCallId: 'call' }),
+      emit: () => {},
+      observe: () => {}
+    })
+    const verdict = await host.verifier.verify(
+      { thread: root, objective: 'Ship the change', claim: { evidence: 'tests passed' }, context: [] },
+      new AbortController().signal
+    )
+    expect(verdict).toEqual({ verdict: 'met', reason: 'all checks passed' })
+    return script.calls[0].maxTokens
+  }
+
+  it('leaves room beyond 4,096 tokens for reasoning before the verdict', async () => {
+    expect(await verifierMaxTokens(0)).toBe(60_000)
+  })
+
+  it('caps the verifier budget to the model output limit when it is smaller', async () => {
+    expect(await verifierMaxTokens(16_384)).toBe(16_384)
+  })
+
+  it('caps the verifier budget at 60,000 when the model allows more', async () => {
+    expect(await verifierMaxTokens(393_216)).toBe(60_000)
   })
 })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import type { Usage } from '@earendil-works/pi-ai'
+import type { ImageContent, Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
@@ -9,7 +9,6 @@ import {
   isPartBatch,
   runtimeId,
   type Activity,
-  type InputDraft,
   type InputState,
   type Observation,
   type Subagent
@@ -38,6 +37,7 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
@@ -71,6 +71,7 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import { childTaskStatus } from './childTaskStatus'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
+import { localVisionInput } from './durableMediaExtension'
 import { saveDurableRequest } from './durableRequest'
 import { confirmScheduleExecution, requireScheduleRoot } from './managedScheduleRoot'
 import { PiChildTasks } from './PiChildTasks'
@@ -505,13 +506,16 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
     const stopGeneration = this.stopGeneration
     const initializing = this.input.managedScheduleInitialization === true || this.input.managedScheduleWake === true
-    const message =
+    const expanded =
       this.managedSchedule || initializing
         ? input.message
         : await expandPiSkillPrompt(this.input.sessionId, input.message)
+    const snapshot = this.desktop?.snapshot
+    const { message, images } = await this.prepareLocalVisionInput(expanded)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message, undefined, this.desktop?.coordinatorRoot)
-    const manual = !this.managedSchedule && !initializing && !input.systemReminder && isCompactCommand(text)
+    const manual =
+      !this.managedSchedule && !initializing && !input.systemReminder && !images.length && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
     if (this.compacting) throw new Error('Durable is compacting')
@@ -525,7 +529,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.failure = undefined
       this.turnUsage.reset()
     }
-    const snapshot = this.desktop?.snapshot
     let thresholdReached = false
     if (
       !initializing &&
@@ -586,7 +589,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, !running)
+      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, images, !running)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -639,8 +642,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
-        const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
-        const text = buildAgentUserContent(prompt, undefined, this.desktop?.coordinatorRoot)
+        const expanded = await expandPiSkillPrompt(this.input.sessionId, message)
+        const text = buildAgentUserContent(expanded, undefined, this.desktop?.coordinatorRoot)
         if (
           !native ||
           this.closing ||
@@ -656,9 +659,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
             inputId,
             error: { operation: kind, code: 'unavailable', message: 'Pi Durable cannot admit this input now' }
           }
+        const { message: prompt, images } = await this.prepareLocalVisionInput(expanded)
+        const acceptedText = buildAgentUserContent(prompt, undefined, this.desktop?.coordinatorRoot)
         const inputs = kind === 'steer' ? this.steers : this.queued
         inputs.add(inputId)
-        const draft = this.withInputReference({ inputId, text: wrapSteerReminder(text) })
+        const draft = this.withInputReference({
+          inputId,
+          text: wrapSteerReminder(acceptedText),
+          ...(images.length > 0 && { images })
+        })
         const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
         if (staged) this.stagedFollowups.add(inputId)
         const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
@@ -827,7 +836,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  private withInputReference(draft: InputDraft): PiDurableInputDraft {
+  private withInputReference(draft: PiDurableInputDraft): PiDurableInputDraft {
     if (
       !this.context?.nativeThreadId ||
       this.context.nativeThreadId !== this.handle?.thread.id ||
@@ -837,7 +846,20 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return { ...draft, includeInputReference: true }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string, fresh: boolean) {
+  private async prepareLocalVisionInput(message: AgentRuntimeCommand['message']) {
+    const snapshot = this.desktop?.snapshot
+    // Coordinated files must retain their selectable handles and scheduled inputs stay private.
+    return snapshot &&
+      !this.desktop?.coordinatorRoot &&
+      !message.delivery?.coordinated &&
+      !this.managedSchedule &&
+      !this.input.managedScheduleInitialization &&
+      !this.input.managedScheduleWake
+      ? await localVisionInput(message, snapshot.model, snapshot.provider)
+      : { message, images: [] as ImageContent[] }
+  }
+
+  private async submit(input: AgentRuntimeCommand, text: string, images: ImageContent[], fresh: boolean) {
     const submitted = (async () => {
       const handle = this.handle
       const send = handle?.durable.submitTurn
@@ -871,7 +893,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           inputId: input.message.id,
           interactive: !this.input.headless
         })
-      return send(this.withInputReference(draft))
+      return send(this.withInputReference(images.length > 0 ? { ...draft, images } : draft))
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
@@ -1380,7 +1402,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await projection.drain()
     const { sessionId } = projection.context
     const id = randomUUID()
-    messages.saveMessage({ sessionId, message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } } })
+    saveMessageWithDeferredToolMedia({
+      sessionId,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
     const draft = prepareNativeSubmission(sessionId, id, contextId)
     await projection.refresh()
     const [{ recoveryIndex }, { BACKGROUND_CONTEXT }] = await Promise.all([

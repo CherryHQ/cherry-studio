@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { applyMigrations } from '@data/db/applyMigrations'
 
 describe('retiring Personal Assistant session links', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0073_pa_retire_session_links' })
+  const dbh = setupTestDatabase({ beforeMigration: '0074_pa_retire_session_links' })
 
   it('keeps the ordinary session, accepted revisions and outstanding project assignment', () => {
     const { sqlite } = dbh

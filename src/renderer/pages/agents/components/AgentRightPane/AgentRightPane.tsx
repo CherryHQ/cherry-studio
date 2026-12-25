@@ -153,6 +153,7 @@ import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotat
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
+import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
 import { AgentBrowserView } from './AgentBrowserView'
 import { useOverviewNavigation } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
@@ -286,6 +287,7 @@ interface AgentRightPaneMeta {
   workspaceId?: string
   workspacePath?: string
   workspaceName?: string
+  environmentName?: string
   workspaceType?: AgentWorkspaceType
   browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
@@ -900,6 +902,7 @@ function AgentRightPaneStateProvider({
   workspaceId,
   workspacePath,
   workspaceName,
+  environmentName,
   workspaceType,
   messages,
   hasOlder,
@@ -1492,6 +1495,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
+      environmentName,
       workspaceType,
       browserEnabled,
       model,
@@ -1513,6 +1517,7 @@ function AgentRightPaneStateProvider({
       workspaceId,
       workspacePath,
       workspaceName,
+      environmentName,
       workspaceType
     ]
   )
@@ -2511,14 +2516,26 @@ function useAgentRightPaneStatus(active = true): AgentRightPaneStatus {
   return status
 }
 
-export function AgentTaskProgressCapsule() {
+interface AgentComposerStatusCapsuleProps {
+  sessionId?: string
+  streaming?: boolean
+  onOpenToolFlow?: (input: { toolCallId: string; title?: string }) => void
+}
+
+export function AgentComposerStatusCapsule({
+  sessionId,
+  streaming = false,
+  onOpenToolFlow
+}: AgentComposerStatusCapsuleProps) {
   const { t } = useTranslation()
   const status = useAgentRightPaneStatus()
+  const backgroundTasks = useAgentSessionBackgroundTasks(sessionId)
 
   const hasOpenTasks = status.tasks.some((task) => task.status === 'pending' || task.status === 'in_progress')
-  if (!status.isTaskPlanActive || status.totalTaskCount === 0 || !hasOpenTasks) {
-    return null
-  }
+  const planVisible = status.isTaskPlanActive && status.totalTaskCount > 0 && hasOpenTasks
+  const hasBackground = Boolean(sessionId) && backgroundTasks.length > 0
+  if (!planVisible && !hasBackground) return null
+
   const explicitActiveTaskIndex = status.tasks.findIndex((task) => task.status === 'in_progress')
   const inferredActiveTaskIndex =
     explicitActiveTaskIndex < 0 ? status.tasks.findIndex((task) => task.status === 'pending') : -1
@@ -2530,7 +2547,7 @@ export function AgentTaskProgressCapsule() {
         : status.tasks.findIndex((task) => task.status !== 'completed')
   const inferredActiveTaskId = inferredActiveTaskIndex >= 0 ? status.tasks[inferredActiveTaskIndex]?.id : undefined
   const currentTaskNumber = currentTaskIndex >= 0 ? currentTaskIndex + 1 : status.completedTaskCount + 1
-  const progressPercentage = (status.completedTaskCount / status.totalTaskCount) * 100
+  const progressPercentage = planVisible ? (status.completedTaskCount / status.totalTaskCount) * 100 : 0
   const progressLabel = t('agent.right_pane.status.task_count', {
     completed: status.completedTaskCount,
     total: status.totalTaskCount
@@ -2539,60 +2556,86 @@ export function AgentTaskProgressCapsule() {
     current: currentTaskNumber,
     total: status.totalTaskCount
   })
+  const testId = planVisible
+    ? hasBackground
+      ? 'agent-composer-status-capsule'
+      : 'agent-task-progress-capsule'
+    : 'agent-background-tasks-capsule'
 
   return (
-    <div className="pointer-events-none flex w-full justify-center px-4 pb-2" data-testid="agent-task-progress-capsule">
-      <HoverCard openDelay={120} closeDelay={100}>
-        <HoverCardTrigger asChild>
-          <ComposerFloatingCapsule tabIndex={0} className="gap-1.5 px-2.5">
-            <span
-              role="progressbar"
-              aria-label={progressLabel}
-              aria-valuemin={0}
-              aria-valuemax={status.totalTaskCount}
-              aria-valuenow={status.completedTaskCount}
-              className="flex shrink-0 items-center justify-center">
-              <CircularProgress
-                value={progressPercentage}
-                size={17}
-                strokeWidth={2}
-                className="stroke-border"
-                progressClassName="stroke-info transition-[stroke-dashoffset] duration-300 motion-reduce:transition-none"
-              />
-            </span>
-            <span aria-live="polite" className="tabular-nums">
-              {compactProgressLabel}
-            </span>
-          </ComposerFloatingCapsule>
-        </HoverCardTrigger>
-        <HoverCardContent
-          align="center"
-          side="top"
-          sideOffset={8}
-          className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden p-2.5 shadow-lg">
-          <ScrollArea viewportProps={{ 'data-testid': 'agent-task-progress-details' }} className="max-h-64">
-            <ul className="space-y-1 pr-1">
-              {status.tasks.map((task) => {
-                const displayStatus = task.id === inferredActiveTaskId ? 'in_progress' : task.status
-                return (
-                  <li key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1">
-                    <TaskStatusIcon status={displayStatus} />
-                    <span
-                      className={cn(
-                        'min-w-0 flex-1 text-xs leading-5 wrap-break-word whitespace-normal',
-                        displayStatus === 'completed' ? 'text-muted-foreground' : 'text-foreground'
-                      )}>
-                      {displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          </ScrollArea>
-        </HoverCardContent>
-      </HoverCard>
+    <div
+      aria-label={
+        !planVisible && hasBackground
+          ? t('agent.composer.background_running', { count: backgroundTasks.length })
+          : undefined
+      }
+      className="pointer-events-none flex w-full justify-center px-4 pb-2"
+      data-testid={testId}>
+      <ComposerFloatingCapsule className="gap-0 px-1.5">
+        {planVisible && (
+          <HoverCard openDelay={120} closeDelay={100}>
+            <HoverCardTrigger asChild>
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-1 text-inherit outline-none hover:bg-muted focus-visible:bg-accent/50">
+                <span
+                  role="progressbar"
+                  aria-label={progressLabel}
+                  aria-valuemin={0}
+                  aria-valuemax={status.totalTaskCount}
+                  aria-valuenow={status.completedTaskCount}
+                  className="flex shrink-0 items-center justify-center">
+                  <CircularProgress
+                    value={progressPercentage}
+                    size={17}
+                    strokeWidth={2}
+                    className="stroke-border"
+                    progressClassName="stroke-info transition-[stroke-dashoffset] duration-300 motion-reduce:transition-none"
+                  />
+                </span>
+                <span aria-live="polite" className="tabular-nums">
+                  {compactProgressLabel}
+                </span>
+              </button>
+            </HoverCardTrigger>
+            <HoverCardContent
+              align="center"
+              side="top"
+              sideOffset={8}
+              className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden p-2.5 shadow-lg">
+              <ScrollArea viewportProps={{ 'data-testid': 'agent-task-progress-details' }} className="max-h-64">
+                <ul className="space-y-1 pr-1">
+                  {status.tasks.map((task) => {
+                    const displayStatus = task.id === inferredActiveTaskId ? 'in_progress' : task.status
+                    return (
+                      <li key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1">
+                        <TaskStatusIcon status={displayStatus} />
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1 text-xs leading-5 wrap-break-word whitespace-normal',
+                            displayStatus === 'completed' ? 'text-muted-foreground' : 'text-foreground'
+                          )}>
+                          {displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </ScrollArea>
+            </HoverCardContent>
+          </HoverCard>
+        )}
+        {planVisible && hasBackground && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />}
+        {hasBackground && sessionId && (
+          <AgentBackgroundTaskSegment sessionId={sessionId} streaming={streaming} onOpenToolFlow={onOpenToolFlow} />
+        )}
+      </ComposerFloatingCapsule>
     </div>
   )
+}
+
+export function AgentTaskProgressCapsule() {
+  return <AgentComposerStatusCapsule />
 }
 
 const EMPTY_TASK_CONVERSATIONS: readonly TaskConversation[] = []
@@ -2769,6 +2812,7 @@ function AgentDetailsContent() {
         sessionId={meta.sessionId}
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
+        environmentName={meta.environmentName}
         workspaceType={meta.workspaceType}
         navigation={navigation}
         subscription={

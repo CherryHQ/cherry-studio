@@ -832,10 +832,12 @@ class ProviderRegistryService {
     // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localRuntimes) override.loadLocalRuntimes()
     if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localRuntimes && this.registryFallbacks.has(paths.localRuntimes)) ||
       (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
@@ -872,6 +874,8 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-runtimes.json':
+          return this.getModelLoader().loadLocalRuntimes()?.version ?? null
         case 'local-models.json':
           return this.getLocalModels()?.version ?? null
         case 'models.json':
@@ -884,6 +888,10 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalRuntimes() {
+    return this.getModelLoader().loadLocalRuntimes()
   }
 
   getLocalModels() {

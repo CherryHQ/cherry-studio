@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "706e2b90-3527-48aa-a339-725d9b74d704",
-  "prevId": "84bc83dc-bce2-4442-85b1-bad97ffd40a0",
+  "id": "4de0bbf6-6d86-4865-814e-58aac47a44a2",
+  "prevId": "5611495b-8ccd-4b52-81b7-8b0c244e2f75",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2008,6 +2008,15 @@
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
         },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
+        },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
           "columns": [
@@ -2602,111 +2611,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "plan_revision": {
-          "name": "plan_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "operation_id": {
-          "name": "operation_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "operation_kind": {
-          "name": "operation_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "handoff_at": {
-          "name": "handoff_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "target_session_id": {
-          "name": "target_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "input_message_id": {
-          "name": "input_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "assistant_message_id": {
-          "name": "assistant_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "execution_started_at": {
-          "name": "execution_started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "result_ref": {
-          "name": "result_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "requested_delivery": {
-          "name": "requested_delivery",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "local_publication_id": {
-          "name": "local_publication_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "owner_awareness_input_id": {
-          "name": "owner_awareness_input_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "work_ref": {
-          "name": "work_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "observation_ref": {
-          "name": "observation_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "observed_at": {
-          "name": "observed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "started_at": {
           "name": "started_at",
           "type": "integer",
@@ -2787,50 +2691,6 @@
         }
       },
       "indexes": {
-        "agent_task_run_managed_occurrence_uq": {
-          "name": "agent_task_run_managed_occurrence_uq",
-          "columns": [
-            "task_id",
-            "plan_revision",
-            "scheduled_at"
-          ],
-          "isUnique": true,
-          "where": "\"agent_task_run\".\"plan_revision\" IS NOT NULL AND \"agent_task_run\".\"operation_id\" IS NULL"
-        },
-        "agent_task_run_managed_operation_uq": {
-          "name": "agent_task_run_managed_operation_uq",
-          "columns": [
-            "task_id",
-            "operation_id"
-          ],
-          "isUnique": true,
-          "where": "\"agent_task_run\".\"plan_revision\" IS NOT NULL AND \"agent_task_run\".\"operation_id\" IS NOT NULL"
-        },
-        "agent_task_run_target_status_idx": {
-          "name": "agent_task_run_target_status_idx",
-          "columns": [
-            "target_session_id",
-            "status"
-          ],
-          "isUnique": false,
-          "where": "\"agent_task_run\".\"target_session_id\" IS NOT NULL"
-        },
-        "agent_task_run_owner_awareness_idx": {
-          "name": "agent_task_run_owner_awareness_idx",
-          "columns": [
-            "owner_awareness_input_id"
-          ],
-          "isUnique": false,
-          "where": "\"agent_task_run\".\"owner_awareness_input_id\" IS NOT NULL"
-        },
-        "agent_task_run_managed_reply_uq": {
-          "name": "agent_task_run_managed_reply_uq",
-          "columns": [
-            "assistant_message_id"
-          ],
-          "isUnique": true,
-          "where": "\"agent_task_run\".\"assistant_message_id\" IS NOT NULL"
-        },
         "agent_task_run_task_scheduled_at_idx": {
           "name": "agent_task_run_task_scheduled_at_idx",
           "columns": [

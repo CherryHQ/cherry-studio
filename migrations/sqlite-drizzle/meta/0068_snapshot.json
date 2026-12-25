@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0cfc8227-34bb-4c1d-ada5-78f2f7c02cc1",
-  "prevId": "413e3459-03ff-4d41-a0de-dd4ed7b07bbb",
+  "id": "f4fe08b0-477d-44cf-81d5-d864daf13533",
+  "prevId": "205283f6-e44a-4a58-ba9c-7d34062a7fb9",
   "tables": {
     "agent": {
       "name": "agent",
@@ -2007,6 +2007,15 @@
           ],
           "isUnique": false,
           "where": "\"agent_session_message\".\"reply_id\" IS NOT NULL"
+        },
+        "agent_session_message_session_pos_idx": {
+          "name": "agent_session_message_session_pos_idx",
+          "columns": [
+            "session_id",
+            "pos"
+          ],
+          "isUnique": false,
+          "where": "\"agent_session_message\".\"pos\" IS NOT NULL"
         },
         "agent_session_message_pending_reply_idx": {
           "name": "agent_session_message_pending_reply_idx",
@@ -7633,140 +7642,6 @@
           "tableTo": "agent_session",
           "columnsFrom": [
             "coordinator_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "assistant_publication": {
-      "name": "assistant_publication",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source_id": {
-          "name": "source_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "intent": {
-          "name": "intent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "work_ref": {
-          "name": "work_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "text": {
-          "name": "text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "files": {
-          "name": "files",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_publication_origin_intent_uq": {
-          "name": "assistant_publication_origin_intent_uq",
-          "columns": [
-            "session_id",
-            "source_id",
-            "intent"
-          ],
-          "isUnique": true
-        },
-        "assistant_publication_order_idx": {
-          "name": "assistant_publication_order_idx",
-          "columns": [
-            "session_id",
-            "id"
-          ],
-          "isUnique": false
-        },
-        "assistant_publication_source_idx": {
-          "name": "assistant_publication_source_idx",
-          "columns": [
-            "source_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_publication_session_id_agent_session_id_fk": {
-          "name": "assistant_publication_session_id_agent_session_id_fk",
-          "tableFrom": "assistant_publication",
-          "tableTo": "agent_session",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_publication_source_id_agent_session_message_id_fk": {
-          "name": "assistant_publication_source_id_agent_session_message_id_fk",
-          "tableFrom": "assistant_publication",
-          "tableTo": "agent_session_message",
-          "columnsFrom": [
-            "source_id"
           ],
           "columnsTo": [
             "id"

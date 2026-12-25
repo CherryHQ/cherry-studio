@@ -4801,6 +4801,40 @@ describe('AgentSessionMessageService', () => {
     expect(result.nextCursor).toBe(`200:${ASSISTANT_MESSAGE_ID}`)
   })
 
+  it.each(['desktop', 'external'] as const)(
+    'keeps private handoffs out of %s history and cursor lookahead',
+    (visibility) => {
+      const chain = ['old-handoff', USER_MESSAGE_ID, 'new-handoff', ASSISTANT_MESSAGE_ID]
+      insertAgentSessionMessages(
+        dbh.db,
+        chain.map((id, index) => ({
+          id,
+          sessionId: SESSION_ID,
+          role: 'assistant' as const,
+          status: 'success' as const,
+          data: {
+            parts: [{ type: 'text' as const, text: id }],
+            ...(id.endsWith('handoff') && { coordinatedWork: true as const })
+          },
+          createdAt: 100 + index,
+          updatedAt: 100 + index
+        }))
+      )
+      linkSessionMessageChain(dbh.db, SESSION_ID, chain)
+
+      const first = agentSessionMessageService.listSessionMessages(SESSION_ID, { visibility, limit: 1 })
+      expect(first.items.map(({ id }) => id)).toEqual([ASSISTANT_MESSAGE_ID])
+      expect(first.nextCursor).toBeDefined()
+      const older = agentSessionMessageService.listSessionMessages(SESSION_ID, {
+        visibility,
+        limit: 1,
+        cursor: first.nextCursor
+      })
+      expect(older.items.map(({ id }) => id)).toEqual([USER_MESSAGE_ID])
+      expect(older.nextCursor).toBeUndefined()
+    }
+  )
+
   it('anchors list pagination at messageId and continues older pages with cursor', async () => {
     const older = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d301'
     const middle = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d302'

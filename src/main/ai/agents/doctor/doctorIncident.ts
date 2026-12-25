@@ -29,6 +29,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 import type { Message } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { redactForModel } from './doctorWrites'
 
@@ -61,7 +62,9 @@ const ERROR_FIELDS = [
 export type IncidentMessage = Message | AgentSessionMessageEntity
 
 export function truncateText(text: string, limit: number): string {
-  return text.length > limit ? `${text.slice(0, limit)}… [${text.length - limit} more chars]` : text
+  if (text.length <= limit) return text
+  const end = clampSurrogateBoundary(text, limit)
+  return `${text.slice(0, end)}… [${text.length - end} more chars]`
 }
 
 /** Redacts secrets, then neutralizes prompt-boundary tricks in every string. */

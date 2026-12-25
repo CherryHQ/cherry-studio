@@ -286,7 +286,7 @@ describe('managed schedule fire registration', () => {
 })
 
 describe('upgrading existing task runs', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0072_pa_managed_plans' })
+  const dbh = setupTestDatabase({ beforeMigration: '0073_pa_managed_plans' })
   it('preserves ordinary runs at the same time and reserves each managed occurrence or operation only once', () => {
     dbh.sqlite.exec(`
       INSERT INTO job_schedule (id,type,name,trigger,job_input_template,catch_up_policy,created_at,updated_at)

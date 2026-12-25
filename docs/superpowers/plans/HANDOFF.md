@@ -43,7 +43,7 @@
 | 回合与结果 | 受理结果随工具返回，不额外唤醒。总管[自然结束回合](2026-12-16-personal-assistant-technical-design.md#pa-dispatch-release)，能继续回答同轮问题或安排第二项。下级主动汇报，上级按需查询。上行用 `reply`，公开文本用 `send_to_user`，交互视图用 `render_ui`，文件用 `report_artifacts`。普通正文只可作为符合条件的临时进度。 |
 | 用户参与 | 已授权的内部派工不另行审批。真实工具操作遵循 Cherry 原有策略。总管通过公开消息澄清。符合条件的 Pi Worker 提问和审批由 [Main](../../../src/main/ai/toolApproval/ToolApprovalRegistry.ts) 路由到原发起入口，用户在[对话卡片](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx)上响应，答案直回原调用。中间总管无需推理。 |
 | 提示词和事件 | 固定英文 SP、增量英文 SR，回复使用用户语言。保留历史 SR 的位置和内容，同配置下不按当前事件动态删改工具集。模型判断语义，工程校验事实。沿用[现有调度与投递](2026-12-16-personal-assistant-technical-design.md#pa-m3-review)，状态可查、下轮提示、唤醒检查与真正发起协调各有不同语义。仅显式观察计划保留必要比较。 |
-| 数据 | 0071 退役手动关联，0072 迁回历史、纠正标记和计划通知，0073 删除 `assistant_publication` 表。[声明投影](../../../src/main/data/services/assistantDeclarations.ts) 复用源消息和已确认工具结果。旧服务名仍在，勿据此推断存在独立发布表。升级验证见[已有会话](../../../src/main/data/db/__tests__/personalAssistantSessionMigration.test.ts)及[历史回填](../../../src/main/ai/agentSession/__tests__/coordinatorProjects.test.ts)。 |
+| 数据 | 0074 退役手动关联，0075 迁回历史、纠正标记和计划通知，0076 删除 `assistant_publication` 表。[声明投影](../../../src/main/data/services/assistantDeclarations.ts) 复用源消息和已确认工具结果。旧服务名仍在，勿据此推断存在独立发布表。升级验证见[已有会话](../../../src/main/data/db/__tests__/personalAssistantSessionMigration.test.ts)及[历史回填](../../../src/main/ai/agentSession/__tests__/coordinatorProjects.test.ts)。 |
 
 ### 已确认的设计取舍
 
@@ -77,14 +77,14 @@ CHERRY_RELEASE_JS_ONLY=true pnpm test:main src/main/ai/runtime/piDurable/PiDurab
 
 | 负责范围 | 接入方式 | 合流前验证 |
 | --- | --- | --- |
-| 数据与迁移 | 主线已占用 `0064` 和 `0065`。按[冲突流程](../../dev/references/data/database-construction.md#regenerate-never-rename)重生成 PA 未发布迁移，逐条核对原 `0064` 至 `0073`。保留 `0072` 回填先于移除旧表的顺序 | 空库、带数据的主线库和隔离的 PA 历史样本分别验证。核对绑定、来源、纠正标记和定时交付，不改用户库 |
+| 数据与迁移 | 主线已占用至 `0066`。按[冲突流程](../../dev/references/data/database-construction.md#regenerate-never-rename)重生成 PA 未发布迁移，逐条核对原 `0066` 至 `0075` 的 SQL。保留 `0075` 先回填、`0076` 再移除旧表的顺序 | 空库、带数据的主线库和隔离的 PA 历史样本分别验证。核对绑定、来源、纠正标记和定时交付，不改用户库 |
 | Pi、审批与工具 | 沿用 [Main 审批](https://github.com/CherryHQ/cherry-studio/pull/29029)，不恢复 `agent-behavior`。按 [Extensions](https://github.com/CherryHQ/cherry-studio/pull/28717) 注册能力，核对工具名、角色、SP 与 SR，避免重复注册 | 普通会话行为不变。内部派工免审批。工作会话的提问和真实工具审批仅出现在原入口，拒绝、撤权和过期响应均生效 |
 | 会话与定时交付 | 复用 [后台 Bash 完成后续接原会话](https://github.com/CherryHQ/cherry-studio/pull/29631)、Delivery 和 JobManager。比对 [独立修复](https://github.com/CherryHQ/cherry-studio/pull/29693) 与分支兼容提交 `fa08f1b411`，上游覆盖同一行为后再移除重复部分 | 冷启动、重复事件和乱序回报下，已完成操作不重做，定时触发只结算一次。静默计划不唤醒无关会话 |
 | 消息与桌面 UI | 在普通 Session 组件上保留 PA 增量，核对新旧工具结果中 `send_to_user` 和 `report_artifacts` 的数据、顺序与历史兼容性 | 普通会话、全局与项目入口对照。文本、文件和 GenUI 按原顺序出现，问题和审批在消息流内独立响应，不抢输入焦点 |
 
 每个共享文件由一人合入。迁移、偏好、路由和文档索引按主线工具生成。合流后用同一构建从桌面发起一次带附件的交办，先直派 Worker，再经项目总管转派。两条路径都要能追问、处理工具请求、收到一次结果，重启后能查回原记录。失败时先对照原 PA 和主线基线，定位在哪个环节发生变化。
 
-**迁移验证。** 主线 `0000–0065` 保持原样，PA 的十个未发布迁移按工具重生为 `0066–0075`，SQL 正文逐一与原 PA 一致。空库和带数据的主线库可以升级。使用旧 PA 分叉迁移日志的开发库不能直接打开，隔离验证中会因表已存在而回滚。使用新的隔离资料库验收，保留旧分支和原资料库，勿手工改写迁移日志。
+**迁移验证。** 主线 `0000–0066` 保持原样，PA 的十个未发布迁移按工具重生为 `0067–0076`，SQL 正文逐一与原 PA 一致。空库和带数据的主线库可以升级。使用旧 PA 分叉迁移日志的开发库不能直接打开，隔离验证中会因表已存在而回滚。使用新的隔离资料库验收，保留旧分支和原资料库，勿手工改写迁移日志。
 
 ### 3. 两项新增能力与验证
 
@@ -110,7 +110,7 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 | 领域 | 集成时保护什么 |
 | --- | --- |
 | 计划与会话 | 已有 [运行审计](https://github.com/CherryHQ/cherry-studio/pull/27956)、[交付](https://github.com/CherryHQ/cherry-studio/pull/27961)和[会话关系](https://github.com/CherryHQ/cherry-studio/pull/28234)。确保有且仅有一次报告。跨会话 Steer [#24545](https://github.com/CherryHQ/cherry-studio/pull/24545) 和会话统一 [#27166](https://github.com/CherryHQ/cherry-studio/pull/27166) 单独跟进。 |
-| 记忆和目录 | [共享记忆提案](https://github.com/CherryHQ/cherry-studio/pull/23035)与实现分开核对。先用现有机制。M4B 跟踪 [#21520](https://github.com/CherryHQ/cherry-studio/pull/21520) 与 [#28727](https://github.com/CherryHQ/cherry-studio/pull/28727)，附加资料目录要能撤权，仍只用一个执行目录。 |
+| 记忆和目录 | [共享记忆提案](https://github.com/CherryHQ/cherry-studio/pull/23035)与实现分开核对。先用现有机制。M4B 单独推进，不以某个 PR 合并为前提。跟踪 [#21520](https://github.com/CherryHQ/cherry-studio/pull/21520) 与 [#28727](https://github.com/CherryHQ/cherry-studio/pull/28727)，附加资料目录要能撤权，仍只用一个执行目录。 |
 
 ## 当前 UI 边界
 
