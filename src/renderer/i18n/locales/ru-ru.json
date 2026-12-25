@@ -5896,7 +5896,6 @@
   "settings.dependencies.localModels.machine.fair": "Повышенная",
   "settings.dependencies.localModels.machine.freeVram": "Доступная видеопамять",
   "settings.dependencies.localModels.machine.gpu": "Графика",
-  "settings.dependencies.localModels.machine.idle": "Модель не загружена",
   "settings.dependencies.localModels.machine.installed": "Установлено",
   "settings.dependencies.localModels.machine.label": "Это устройство",
   "settings.dependencies.localModels.machine.loadTime": "Время загрузки",

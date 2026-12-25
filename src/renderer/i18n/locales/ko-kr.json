@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "약간 높음",
   "settings.dependencies.localModels.machine.freeVram": "사용 가능한 VRAM",
   "settings.dependencies.localModels.machine.gpu": "그래픽",
-  "settings.dependencies.localModels.machine.idle": "로드된 모델 없음",
   "settings.dependencies.localModels.machine.installed": "설치됨",
   "settings.dependencies.localModels.machine.label": "이 기기",
   "settings.dependencies.localModels.machine.loadTime": "로드 시간",

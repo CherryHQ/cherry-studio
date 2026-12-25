@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "Yüksek",
   "settings.dependencies.localModels.machine.freeVram": "Kullanılabilir VRAM",
   "settings.dependencies.localModels.machine.gpu": "Grafik",
-  "settings.dependencies.localModels.machine.idle": "Yüklü model yok",
   "settings.dependencies.localModels.machine.installed": "Yüklü",
   "settings.dependencies.localModels.machine.label": "Bu cihaz",
   "settings.dependencies.localModels.machine.loadTime": "Yükleme süresi",

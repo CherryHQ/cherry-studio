@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "やや高温",
   "settings.dependencies.localModels.machine.freeVram": "利用可能な VRAM",
   "settings.dependencies.localModels.machine.gpu": "グラフィックス",
-  "settings.dependencies.localModels.machine.idle": "読み込み済みのモデルはありません",
   "settings.dependencies.localModels.machine.installed": "インストール済み",
   "settings.dependencies.localModels.machine.label": "このマシン",
   "settings.dependencies.localModels.machine.loadTime": "読み込み時間",

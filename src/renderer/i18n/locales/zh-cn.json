@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "偏高",
   "settings.dependencies.localModels.machine.freeVram": "可用显存",
   "settings.dependencies.localModels.machine.gpu": "显卡",
-  "settings.dependencies.localModels.machine.idle": "暂无已加载的模型",
   "settings.dependencies.localModels.machine.installed": "已安装",
   "settings.dependencies.localModels.machine.label": "本机",
   "settings.dependencies.localModels.machine.loadTime": "加载耗时",

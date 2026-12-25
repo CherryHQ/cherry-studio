@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "Erhöht",
   "settings.dependencies.localModels.machine.freeVram": "Freier Grafikspeicher",
   "settings.dependencies.localModels.machine.gpu": "Grafik",
-  "settings.dependencies.localModels.machine.idle": "Kein Modell geladen",
   "settings.dependencies.localModels.machine.installed": "Installiert",
   "settings.dependencies.localModels.machine.label": "Dieses Gerät",
   "settings.dependencies.localModels.machine.loadTime": "Ladezeit",

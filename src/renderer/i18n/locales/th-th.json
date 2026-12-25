@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "อุ่น",
   "settings.dependencies.localModels.machine.freeVram": "VRAM ที่ว่าง",
   "settings.dependencies.localModels.machine.gpu": "กราฟิก",
-  "settings.dependencies.localModels.machine.idle": "ไม่มีโมเดลที่โหลดอยู่",
   "settings.dependencies.localModels.machine.installed": "ติดตั้งแล้ว",
   "settings.dependencies.localModels.machine.label": "เครื่องนี้",
   "settings.dependencies.localModels.machine.loadTime": "เวลาโหลด",

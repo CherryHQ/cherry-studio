@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "Élevée",
   "settings.dependencies.localModels.machine.freeVram": "Mémoire vidéo disponible",
   "settings.dependencies.localModels.machine.gpu": "Carte graphique",
-  "settings.dependencies.localModels.machine.idle": "Aucun modèle chargé",
   "settings.dependencies.localModels.machine.installed": "Installé",
   "settings.dependencies.localModels.machine.label": "Cet appareil",
   "settings.dependencies.localModels.machine.loadTime": "Temps de chargement",

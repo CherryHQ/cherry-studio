@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "Αυξημένη",
   "settings.dependencies.localModels.machine.freeVram": "Διαθέσιμη μνήμη γραφικών",
   "settings.dependencies.localModels.machine.gpu": "Γραφικά",
-  "settings.dependencies.localModels.machine.idle": "Δεν έχει φορτωθεί μοντέλο",
   "settings.dependencies.localModels.machine.installed": "Εγκατεστημένο",
   "settings.dependencies.localModels.machine.label": "Αυτή η συσκευή",
   "settings.dependencies.localModels.machine.loadTime": "Χρόνος φόρτωσης",

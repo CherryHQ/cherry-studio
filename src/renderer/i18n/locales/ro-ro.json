@@ -5803,7 +5803,6 @@
   "settings.dependencies.localModels.machine.fair": "Ridicată",
   "settings.dependencies.localModels.machine.freeVram": "VRAM disponibilă",
   "settings.dependencies.localModels.machine.gpu": "Grafică",
-  "settings.dependencies.localModels.machine.idle": "Niciun model încărcat",
   "settings.dependencies.localModels.machine.installed": "Instalat",
   "settings.dependencies.localModels.machine.label": "Acest dispozitiv",
   "settings.dependencies.localModels.machine.loadTime": "Timp de încărcare",

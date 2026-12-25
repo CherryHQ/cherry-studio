@@ -5803,7 +5803,6 @@
   "settings.dependencies.localModels.machine.fair": "Zvýšená",
   "settings.dependencies.localModels.machine.freeVram": "Dostupná VRAM",
   "settings.dependencies.localModels.machine.gpu": "Grafika",
-  "settings.dependencies.localModels.machine.idle": "Žádný načtený model",
   "settings.dependencies.localModels.machine.installed": "Nainstalováno",
   "settings.dependencies.localModels.machine.label": "Toto zařízení",
   "settings.dependencies.localModels.machine.loadTime": "Doba načítání",

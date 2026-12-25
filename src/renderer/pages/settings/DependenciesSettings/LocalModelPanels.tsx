@@ -676,30 +676,29 @@ export function Monitor({
   return (
     <div className="space-y-5 ps-4 text-sm">
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h3 className="font-semibold text-base">
-            {residency ? nameFor(residency.id) : t('settings.dependencies.localModels.machine.idle')}
-          </h3>
-          {residency && (
-            <span className="text-success text-xs">
-              {residency.state === 'running'
-                ? t('settings.dependencies.localModels.running')
-                : residency.state === 'loading'
-                  ? t('common.loading')
-                  : t('settings.dependencies.localModels.loaded')}
-            </span>
-          )}
-          {!residency && last && (
-            <span className="text-muted-foreground text-xs">
-              {t('settings.dependencies.localModels.machine.recent')} · {nameFor(last.id)}
-            </span>
-          )}
-          {session && (
-            <span className="ms-auto text-muted-foreground text-xs">
-              {session.engine} {session.backend && backends[session.backend]}
-            </span>
-          )}
-        </div>
+        {(residency || last) && (
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="font-semibold text-base">{nameFor((residency ?? last)!.id)}</h3>
+            {residency ? (
+              <span className="text-success text-xs">
+                {residency.state === 'running'
+                  ? t('settings.dependencies.localModels.running')
+                  : residency.state === 'loading'
+                    ? t('common.loading')
+                    : t('settings.dependencies.localModels.loaded')}
+              </span>
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                {t('settings.dependencies.localModels.machine.recent')}
+              </span>
+            )}
+            {session && (
+              <span className="ms-auto text-muted-foreground text-xs">
+                {session.engine} {session.backend && backends[session.backend]}
+              </span>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(30%,15rem)),1fr))] gap-3">
           <HardwareCard
             title={t('settings.usage.table.tps')}

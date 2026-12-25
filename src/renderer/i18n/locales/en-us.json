@@ -5798,7 +5798,6 @@
   "settings.dependencies.localModels.machine.fair": "Elevated",
   "settings.dependencies.localModels.machine.freeVram": "Available VRAM",
   "settings.dependencies.localModels.machine.gpu": "Graphics",
-  "settings.dependencies.localModels.machine.idle": "No model loaded",
   "settings.dependencies.localModels.machine.installed": "Installed",
   "settings.dependencies.localModels.machine.label": "This machine",
   "settings.dependencies.localModels.machine.loadTime": "Load time",
