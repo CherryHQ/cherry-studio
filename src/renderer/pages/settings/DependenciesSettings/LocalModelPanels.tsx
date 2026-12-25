@@ -553,39 +553,72 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
 
 type Sample = OutputFor<'local_model.get_monitor'>
 type Reading = Pick<Sample, 'cpu' | 'gpu' | 'availableBytes' | 'npuPowerWatts'>
+type Severity = 'normal' | 'warning' | 'critical'
+
+const severityCardClass: Record<Severity, string> = {
+  normal: 'border-border-subtle bg-card',
+  warning: 'border-warning-border bg-warning-subtle/35',
+  critical: 'border-destructive/40 bg-destructive/5'
+}
+
+const severityToneClass: Record<Severity, string | undefined> = {
+  normal: undefined,
+  warning: 'text-warning',
+  critical: 'text-destructive'
+}
+
+function tempTone(temp?: number): string | undefined {
+  if (temp === undefined) return undefined
+  if (temp >= 90) return 'font-medium text-destructive'
+  if (temp >= 75) return 'font-medium text-warning'
+  return undefined
+}
+
 function HardwareCard({
   title,
   icon: Icon,
   tone,
+  severity = 'normal',
   value,
   hint,
+  hintTone,
   children,
   plot
 }: {
   title: string
   icon: LucideIcon
   tone: string
+  severity?: Severity
   value: ReactNode
   hint?: string
+  hintTone?: string
   children?: ReactNode
   plot?: ReactNode
 }) {
+  const effectiveTone = severityToneClass[severity] ?? tone
   return (
     <section
       aria-label={title}
-      className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border-subtle bg-card p-4">
+      data-severity={severity}
+      className={cn(
+        'flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors',
+        severityCardClass[severity]
+      )}>
       <div className="flex items-center gap-2">
-        <div className={cn('grid size-7 shrink-0 place-items-center rounded-lg bg-current/10', tone)}>
+        <div className={cn('grid size-7 shrink-0 place-items-center rounded-lg bg-current/10', effectiveTone)}>
           <Icon aria-hidden className="size-4" />
         </div>
         <h4 className="font-semibold">{title}</h4>
         {hint && (
-          <span className="ms-auto truncate text-muted-foreground text-xs" title={hint}>
+          <span className={cn('ms-auto truncate text-muted-foreground text-xs tabular-nums', hintTone)} title={hint}>
             {hint}
           </span>
         )}
       </div>
-      <div className="text-balance font-semibold text-2xl tabular-nums tracking-tight">{value}</div>
+      <div
+        className={cn('text-balance font-semibold text-2xl tabular-nums tracking-tight', severityToneClass[severity])}>
+        {value}
+      </div>
       <div className="flex flex-1 flex-col justify-end gap-2">{children}</div>
       {plot}
     </section>
@@ -636,8 +669,14 @@ function useTrends(history: Reading[], total: number) {
     }
   }, [fallback])
   const values = useCallback(
-    (key: keyof Reading) =>
-      history.map((row) => (key === 'availableBytes' ? 1 - row.availableBytes / total : (row[key] ?? 0) / 100)),
+    (key: keyof Reading) => {
+      if (key === 'availableBytes') return history.map((row) => 1 - row.availableBytes / total)
+      if (key === 'npuPowerWatts') {
+        const scale = Math.max(8, ...history.map((row) => row.npuPowerWatts ?? 0))
+        return history.map((row) => (row.npuPowerWatts ?? 0) / scale)
+      }
+      return history.map((row) => (row[key] ?? 0) / 100)
+    },
     [history, total]
   )
   useEffect(() => {
@@ -745,6 +784,35 @@ export function Monitor({
       ? last.inputTokens + last.outputTokens
       : undefined
   const contextTotal = last?.contextSize
+  const cpuSeverity: Severity =
+    (data?.cpu !== undefined && data.cpu >= 90) || (data?.cpuTemp !== undefined && data.cpuTemp >= 90)
+      ? 'critical'
+      : (data?.cpu !== undefined && data.cpu >= 75) || (data?.cpuTemp !== undefined && data.cpuTemp >= 75)
+        ? 'warning'
+        : 'normal'
+  const gpuSeverity: Severity =
+    (data?.gpu !== undefined && data.gpu >= 90) || (data?.gpuTemp !== undefined && data.gpuTemp >= 90)
+      ? 'critical'
+      : (data?.gpu !== undefined && data.gpu >= 75) || (data?.gpuTemp !== undefined && data.gpuTemp >= 75)
+        ? 'warning'
+        : 'normal'
+  const ramUsedPct = used !== undefined && host.totalBytes > 0 ? (100 * used) / host.totalBytes : undefined
+  const ramSeverity: Severity =
+    ramUsedPct !== undefined && ramUsedPct >= 90
+      ? 'critical'
+      : ramUsedPct !== undefined && ramUsedPct >= 80
+        ? 'warning'
+        : 'normal'
+  const diskUsedPct =
+    disk !== undefined && data?.diskTotalBytes && data.diskTotalBytes > 0
+      ? Math.min(100, Math.max(0, (100 * (data.diskTotalBytes - disk)) / data.diskTotalBytes))
+      : undefined
+  const diskSeverity: Severity =
+    (disk !== undefined && disk < 10 * 1024 ** 3) || (diskUsedPct !== undefined && diskUsedPct >= 95)
+      ? 'critical'
+      : (disk !== undefined && disk < 30 * 1024 ** 3) || (diskUsedPct !== undefined && diskUsedPct >= 85)
+        ? 'warning'
+        : 'normal'
 
   return (
     <div className="space-y-5 ps-4 text-sm">
@@ -902,10 +970,12 @@ export function Monitor({
           <HardwareCard
             title="CPU"
             hint={data?.cpuTemp !== undefined ? degrees(data.cpuTemp) : undefined}
+            hintTone={tempTone(data?.cpuTemp)}
             icon={Cpu}
             tone="text-chart-1"
+            severity={cpuSeverity}
             value={pct(data?.cpu)}
-            plot={data?.cpu !== undefined && plot('cpu', 'text-chart-1')}>
+            plot={data?.cpu !== undefined && plot('cpu', severityToneClass[cpuSeverity] ?? 'text-chart-1')}>
             <Facts
               items={[
                 ...(data?.modelMetrics?.cpu !== undefined
@@ -925,9 +995,11 @@ export function Monitor({
               title="GPU"
               icon={Box}
               tone="text-chart-5"
+              severity={gpuSeverity}
               hint={data?.gpuTemp !== undefined ? degrees(data.gpuTemp) : host.gpu !== name ? host.gpu : undefined}
+              hintTone={tempTone(data?.gpuTemp)}
               value={pct(data?.gpu)}
-              plot={data?.gpu !== undefined && plot('gpu', 'text-chart-5')}>
+              plot={data?.gpu !== undefined && plot('gpu', severityToneClass[gpuSeverity] ?? 'text-chart-5')}>
               {(gpuValues.length > 0 || data?.modelMetrics?.gpu !== undefined) && (
                 <Facts
                   items={[
@@ -974,12 +1046,13 @@ export function Monitor({
             title={t('settings.dependencies.localModels.machine.ram')}
             icon={MemoryStick}
             tone="text-chart-4"
+            severity={ramSeverity}
             value={
               <>
                 {used === undefined ? '—' : formatFileSize(used)} {small('/ ' + formatFileSize(host.totalBytes))}
               </>
             }
-            plot={free !== undefined && plot('availableBytes', 'text-chart-4')}>
+            plot={free !== undefined && plot('availableBytes', severityToneClass[ramSeverity] ?? 'text-chart-4')}>
             {free !== undefined && (
               <>
                 <Facts
@@ -1005,6 +1078,7 @@ export function Monitor({
             title={t('settings.dependencies.localModels.machine.storage')}
             icon={HardDrive}
             tone="text-chart-2"
+            severity={diskSeverity}
             hint={t('settings.dependencies.localModels.machine.disk')}
             value={
               <>
@@ -1012,11 +1086,18 @@ export function Monitor({
                 {data?.diskTotalBytes ? small('/ ' + formatFileSize(data.diskTotalBytes)) : null}
               </>
             }>
-            {disk !== undefined && !!data?.diskTotalBytes && (
+            {diskUsedPct !== undefined && (
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full bg-chart-2"
-                  style={{ width: Math.min(100, (100 * disk) / data.diskTotalBytes) + '%' }}
+                  className={cn(
+                    'h-full transition-colors',
+                    diskSeverity === 'critical'
+                      ? 'bg-destructive'
+                      : diskSeverity === 'warning'
+                        ? 'bg-warning'
+                        : 'bg-chart-2'
+                  )}
+                  style={{ width: diskUsedPct + '%' }}
                 />
               </div>
             )}
@@ -1044,15 +1125,7 @@ export function Monitor({
                   <span className="text-lg">{host.npu}</span>
                 )
               }
-              plot={
-                data?.npuPowerWatts !== undefined ? (
-                  npuPowerValues.length > 1 ? (
-                    <MetricSparkline values={npuPowerValues} minRange={1} className="h-10 w-full text-chart-3" />
-                  ) : (
-                    <EmptyTrend />
-                  )
-                ) : undefined
-              }>
+              plot={data?.npuPowerWatts !== undefined ? plot('npuPowerWatts', 'text-chart-3') : undefined}>
               {data?.npuPowerWatts !== undefined ? (
                 <Facts
                   items={[
