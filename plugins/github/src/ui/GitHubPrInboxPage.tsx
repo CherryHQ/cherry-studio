@@ -1066,7 +1066,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next
@@ -1092,7 +1092,7 @@ export function GitHubPrInboxPage() {
         .then(() => undefined)
     )
     if (ok && activeIdentityRef.current === targetTab.identityKey) {
-      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
+      setReplyDrafts((prev) => (prev[threadId] === replyDrafts[threadId] ? { ...prev, [threadId]: '' } : prev))
     }
   }
 
@@ -1203,7 +1203,7 @@ export function GitHubPrInboxPage() {
     )
     if (ok && comment && activeIdentityRef.current === targetTab.identityKey) {
       setCommentDraftsByKey((prev) => {
-        if (!(targetTab.key in prev)) return prev
+        if (prev[targetTab.key] !== commentDraftsByKey[targetTab.key]) return prev
         const next = { ...prev }
         delete next[targetTab.key]
         return next

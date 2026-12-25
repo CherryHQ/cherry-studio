@@ -380,6 +380,24 @@ describe('GitHubPrRightPanel', () => {
     expect(screen.queryByRole('button', { name: 'pr.merge.force_button' })).toBeNull()
   })
 
+  it('keeps a newer comment when the previous post succeeds', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+    const pending = Promise.withResolvers<{ ok: boolean }>()
+    mockRpcClient.pr.comment.mockReturnValueOnce(pending.promise)
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+
+    const box = await screen.findByPlaceholderText('pr.overview.add_comment_placeholder')
+    fireEvent.change(box, { target: { value: 'First comment' } })
+    fireEvent.click(screen.getByRole('button', { name: 'pr.overview.post_comment' }))
+    expect(mockRpcClient.pr.comment).toHaveBeenCalledWith(expect.objectContaining({ body: 'First comment' }))
+    fireEvent.change(box, { target: { value: 'Follow-up' } })
+    await act(async () => pending.resolve({ ok: true }))
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+      'Follow-up'
+    )
+  })
+
   it('does not offer admin bypass for a blocked draft PR', async () => {
     mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
     mockPrDetail.mockResolvedValue(

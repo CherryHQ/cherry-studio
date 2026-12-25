@@ -617,7 +617,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.reviewBody !== submittedBody) return prev
           return { ...prev, [submitDraftKey]: { ...cur, reviewBody: '' } }
         })
       }
@@ -663,7 +663,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.comment !== newComment) return prev
           return { ...prev, [submitDraftKey]: { ...cur, comment: '' } }
         })
       }
@@ -864,7 +864,7 @@ export function GitHubPrRightPanel({
       if (submitDraftKey) {
         setDraftsByPrKey((prev) => {
           const cur = prev[submitDraftKey]
-          if (!cur) return prev
+          if (!cur || cur.replyDrafts[threadId] !== replyDrafts[threadId]) return prev
           return {
             ...prev,
             [submitDraftKey]: {
