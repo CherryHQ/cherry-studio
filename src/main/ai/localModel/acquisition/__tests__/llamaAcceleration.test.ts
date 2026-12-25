@@ -88,6 +88,20 @@ it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async
   expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd', memory: { kind: 'shared' } })
 })
 
+it.each([
+  ['AMD Radeon(TM) 880M', 'shared'],
+  ['AMD Radeon(TM) 890M Graphics', 'shared'],
+  ['AMD Radeon(TM) 8060S', 'shared'],
+  ['AMD Radeon(TM) RX 7600', 'dedicated'],
+  ['AMD Radeon(TM) Vega 56', 'dedicated']
+])('distinguishes reserved UMA from dedicated memory on %s with 8 GiB reported', async (model, kind) => {
+  graphics.mockResolvedValueOnce({
+    controllers: [{ ...ADAPTER, vendor: 'Advanced Micro Devices, Inc.', model, vram: 8192 }],
+    displays: []
+  })
+  expect((await readGpu('vulkan'))?.memory?.kind).toBe(kind)
+})
+
 it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', async () => {
   const originalCudaPath = process.env.CUDA_PATH
   const cudaRoot = path.resolve(path.sep, 'cuda-toolkit-12')

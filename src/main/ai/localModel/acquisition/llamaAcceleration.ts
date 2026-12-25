@@ -38,7 +38,7 @@ function isIntegratedAmdGpu(
 ): boolean {
   if (gpuVendor(controller.vendor, controller.model) !== 'amd') return false
   if (controller.vramDynamic === true) return true
-  if (/radeon(?:\(tm\))?\s+graphics\b|radeon\s+(?:[678]\d{2}m|80\d0s|vega\s*\d+)\b/i.test(controller.model ?? '')) {
+  if (/radeon(?:\(tm\))?\s+(?:graphics|[678]\d{2}m|80\d0s)\b|radeon\s+vega\s*\d+\b/i.test(controller.model ?? '')) {
     return true
   }
   const reportedMiB = controller.memoryTotal ?? controller.vram ?? 0
