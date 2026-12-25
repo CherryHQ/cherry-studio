@@ -60,6 +60,10 @@ function MainContentReady(): null {
     }
     void ipcApi.request('window.main.report_startup_state', 'mounted')
     // Let Chromium paint the committed screen before revealing the native window.
+    // `painted` stays tied to frame callbacks: an explicit tray restore that
+    // arrives before `painted` is reported is handled by the main-process
+    // explicit-restore path (mounted + timeout) instead of a renderer fallback,
+    // so the upgrade panel keeps focus until genuine presentation (see #26960).
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => void ipcApi.request('window.main.report_startup_state', 'painted'))
     })
