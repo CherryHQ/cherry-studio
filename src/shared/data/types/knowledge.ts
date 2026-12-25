@@ -132,9 +132,11 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  * Item-level error codes stored on `knowledge_item.error`:
  * - `directory_not_migrated`: a v1-indexed `directory` whose container-level vectors could not
  *   be re-attributed to per-file children (unreadable legacy sources, or no migratable vectors).
+ * - `document_too_large`: the document produced more chunks than the safe per-document indexing cap.
  * - `empty_indexable_text`: no indexable text was extracted, producing zero chunks.
  * - `indexing_interrupted`: an indexing job was abandoned by an app quit / restart, so the item
  *   was parked at `failed` instead of silently resumed (see KnowledgeIngestionService.recoverInterruptedItems).
+ * - `indexing_timed_out`: indexing timed out before completing (job timeout or per-batch embedding timeout).
  * - `local_ocr_model_not_downloaded`: local document parsing requires the missing OCR model.
  * Modeled as a zod enum (the same shape as the base error codes above) so the renderer's
  * code → i18n switch in `error.ts` stays exhaustive-checkable and the code ↔ translator-key
@@ -142,15 +144,19 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  */
 export const KNOWLEDGE_ITEM_ERROR_CODES = [
   'directory_not_migrated',
+  'document_too_large',
   'empty_indexable_text',
   'indexing_interrupted',
+  'indexing_timed_out',
   'local_ocr_model_not_downloaded'
 ] as const
 export const KnowledgeItemErrorCodeSchema = z.enum(KNOWLEDGE_ITEM_ERROR_CODES)
 export type KnowledgeItemErrorCode = z.infer<typeof KnowledgeItemErrorCodeSchema>
 export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED: KnowledgeItemErrorCode = 'directory_not_migrated'
+export const KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE: KnowledgeItemErrorCode = 'document_too_large'
 export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode = 'empty_indexable_text'
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
+export const KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT: KnowledgeItemErrorCode = 'indexing_timed_out'
 export const KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED: KnowledgeItemErrorCode =
   'local_ocr_model_not_downloaded'
 

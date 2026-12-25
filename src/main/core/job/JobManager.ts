@@ -1968,6 +1968,7 @@ export class JobManager extends BaseService {
         // string the handler chose to throw, so renderers see e.g.
         // "Job cancelled: user requested" instead of a generic "AbortError".
         const cancelMessage = abortReason instanceof Error ? abortReason.message : null
+        const errorCode = isTimeout ? JOB_ERROR_CODES.HANDLER_TIMEOUT : JOB_ERROR_CODES.HANDLER_THREW
         const error: JobError =
           isAbort && !isTimeout
             ? {
@@ -1976,13 +1977,27 @@ export class JobManager extends BaseService {
                 retryable: false
               }
             : {
-                code: isTimeout ? JOB_ERROR_CODES.HANDLER_TIMEOUT : JOB_ERROR_CODES.HANDLER_THREW,
+                code: errorCode,
                 message: (err as Error).message || String(err),
                 retryable: true
               }
 
         const retryPolicy = handler.defaultRetryPolicy ?? DEFAULT_RETRY_POLICY
         const userCancel = isAbort && !isTimeout
+        if (!userCancel && error.retryable && handler.shouldRetry) {
+          try {
+            if (!handler.shouldRetry(err, { code: errorCode, isTimeout, attempt: row.attempt })) {
+              error.retryable = false
+            }
+          } catch (predicateErr) {
+            logger.warn('handler.shouldRetry threw — treating error as non-retryable', {
+              jobId: row.id,
+              type: row.type,
+              err: predicateErr
+            })
+            error.retryable = false
+          }
+        }
         const canRetry = !userCancel && error.retryable && row.attempt + 1 < row.maxAttempts
 
         if (canRetry) {

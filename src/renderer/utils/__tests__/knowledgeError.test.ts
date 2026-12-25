@@ -31,6 +31,8 @@ describe('getKnowledgeItemFailureReason', () => {
     expect(getKnowledgeItemFailureReason({ error: 'directory_not_migrated' }, t)).toBe(
       'knowledge.error.directory_not_migrated'
     )
+    expect(getKnowledgeItemFailureReason({ error: 'document_too_large' }, t)).toBe('knowledge.error.document_too_large')
+    expect(getKnowledgeItemFailureReason({ error: 'indexing_timed_out' }, t)).toBe('knowledge.error.indexing_timed_out')
   })
 
   it('passes a free-form item error message through unchanged', () => {
@@ -142,6 +144,28 @@ describe('getKnowledgeItemFailureReason', () => {
       const translate = i18n.getFixedT(locale)
       expect(getKnowledgeItemFailureReason({ error: 'empty_indexable_text' }, translate)).toBe(expected)
       expect(getKnowledgeItemFailureReason({ error: legacyError }, translate)).toBe(expected)
+    }
+  })
+
+  it('localizes indexing_timed_out and document_too_large in en-US and zh-CN', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      fallbackLng: false,
+      keySeparator: false,
+      resources: {
+        'en-US': { translation: enUs },
+        'zh-CN': { translation: zhCn }
+      }
+    })
+
+    for (const [locale, timedOut, tooLarge] of [
+      ['en-US', enUs['knowledge.error.indexing_timed_out'], enUs['knowledge.error.document_too_large']],
+      ['zh-CN', zhCn['knowledge.error.indexing_timed_out'], zhCn['knowledge.error.document_too_large']]
+    ]) {
+      const translate = i18n.getFixedT(locale)
+      expect(getKnowledgeItemFailureReason({ error: 'indexing_timed_out' }, translate)).toBe(timedOut)
+      expect(getKnowledgeItemFailureReason({ error: 'document_too_large' }, translate)).toBe(tooLarge)
     }
   })
 })

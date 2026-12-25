@@ -6,6 +6,8 @@ export interface TokenLimitRefineOptions {
   maxTokens: number
   overlapTokens: number
   countTokens: (text: string) => Promise<number>
+  countTokensBatch?: (texts: string[]) => Promise<number[]>
+  signal?: AbortSignal
 }
 
 interface TextRange {
@@ -14,6 +16,7 @@ interface TextRange {
   text: string
 }
 
+const TOKEN_COUNT_BATCH_SIZE = 64
 const BOUNDARY_MIN_RATIO = 0.5
 const PREFERRED_BOUNDARIES = ['\n\n', '\n', '。', '！', '？', '. ', '! ', '? ', '；', '; ', '，', ', ', ' ']
 
@@ -21,6 +24,7 @@ export async function refineChunksByTokenLimit(
   chunked: ChunkedKnowledgeContent,
   options: TokenLimitRefineOptions
 ): Promise<ChunkedKnowledgeContent> {
+  options.signal?.throwIfAborted()
   const maxTokens = Math.max(1, Math.floor(options.maxTokens))
   const overlapTokens = Math.max(0, Math.min(Math.floor(options.overlapTokens), maxTokens - 1))
   const chunks: KnowledgeContentChunk[] = []
@@ -34,20 +38,33 @@ export async function refineChunksByTokenLimit(
     })
   }
 
-  for (const chunk of chunked.chunks) {
-    if ((await options.countTokens(chunk.text)) <= maxTokens) {
+  const appendOrRefineChunk = async (chunk: KnowledgeContentChunk, tokenCount: number) => {
+    if (tokenCount <= maxTokens) {
       pushChunk({ start: chunk.charStart, end: chunk.charEnd, text: chunk.text })
-      continue
+      return
     }
-
     for (const range of await splitChunkByTokenLimit(
       chunked.contentText,
       chunk,
       maxTokens,
       overlapTokens,
-      options.countTokens
+      options.countTokens,
+      options.signal
     )) {
       pushChunk(range)
+    }
+  }
+
+  const batchSize = options.countTokensBatch ? TOKEN_COUNT_BATCH_SIZE : 1
+  for (let i = 0; i < chunked.chunks.length; i += batchSize) {
+    options.signal?.throwIfAborted()
+    const batch = chunked.chunks.slice(i, i + batchSize)
+    const counts = options.countTokensBatch
+      ? await options.countTokensBatch(batch.map((chunk) => chunk.text))
+      : [await options.countTokens(batch[0].text)]
+    for (let j = 0; j < batch.length; j += 1) {
+      options.signal?.throwIfAborted()
+      await appendOrRefineChunk(batch[j], counts[j])
     }
   }
 
@@ -59,13 +76,15 @@ async function splitChunkByTokenLimit(
   chunk: KnowledgeContentChunk,
   maxTokens: number,
   overlapTokens: number,
-  countTokens: (text: string) => Promise<number>
+  countTokens: (text: string) => Promise<number>,
+  signal?: AbortSignal
 ): Promise<TextRange[]> {
   const ranges: TextRange[] = []
   let cursor = chunk.charStart
 
   while (cursor < chunk.charEnd) {
-    const end = await findTokenLimitedEnd(contentText, cursor, chunk.charEnd, maxTokens, countTokens)
+    signal?.throwIfAborted()
+    const end = await findTokenLimitedEnd(contentText, cursor, chunk.charEnd, maxTokens, countTokens, signal)
     const range = trimRange(contentText, cursor, end)
     if (range) {
       ranges.push(range)
@@ -77,7 +96,7 @@ async function splitChunkByTokenLimit(
 
     const nextCursor =
       range && overlapTokens > 0
-        ? await findOverlapStart(contentText, range.start, range.end, overlapTokens, countTokens)
+        ? await findOverlapStart(contentText, range.start, range.end, overlapTokens, countTokens, signal)
         : end
     cursor = nextCursor > cursor ? nextCursor : end
   }
@@ -90,8 +109,10 @@ async function findTokenLimitedEnd(
   start: number,
   limit: number,
   maxTokens: number,
-  countTokens: (text: string) => Promise<number>
+  countTokens: (text: string) => Promise<number>,
+  signal?: AbortSignal
 ): Promise<number> {
+  signal?.throwIfAborted()
   const full = trimRange(contentText, start, limit)
   if (full && (await countTokens(full.text)) <= maxTokens) {
     return limit
@@ -102,6 +123,7 @@ async function findTokenLimitedEnd(
   let high = limit
   let best = low
   while (low <= high) {
+    signal?.throwIfAborted()
     const mid = Math.floor((low + high) / 2)
     const end = clampSurrogateBoundary(contentText, mid)
     const candidate = trimRange(contentText, start, end)
@@ -132,12 +154,14 @@ async function findOverlapStart(
   start: number,
   end: number,
   overlapTokens: number,
-  countTokens: (text: string) => Promise<number>
+  countTokens: (text: string) => Promise<number>,
+  signal?: AbortSignal
 ): Promise<number> {
   let low = start
   let high = end
   let best = end
   while (low <= high) {
+    signal?.throwIfAborted()
     const mid = Math.floor((low + high) / 2)
     const overlapStart = clampSurrogateBoundary(contentText, mid)
     const candidate = trimRange(contentText, overlapStart, end)

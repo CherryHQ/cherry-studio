@@ -1750,5 +1750,37 @@ describe('JobManager integration', () => {
       await drainAllQueues(jobManager)
       await teardownManager(scheduler, jobManager)
     })
+
+    it('finalizes immediately on timeout without retrying when handler.shouldRetry returns false', async () => {
+      let attempts = 0
+      const handler: JobHandler = {
+        recovery: 'abandon',
+        defaultTimeoutMs: 40,
+        defaultRetryPolicy: { maxAttempts: 3, backoff: 'fixed', baseDelayMs: 10, maxDelayMs: 10 },
+        shouldRetry: (_error, info) => !info.isTimeout,
+        execute(ctx) {
+          attempts += 1
+          return new Promise((_resolve, reject) => {
+            ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason), { once: true })
+          })
+        }
+      }
+      const { scheduler, jobManager } = await bootstrapManager({
+        handlers: [['timeout.no-retry', handler]]
+      })
+
+      const handle = jobManager.enqueue('timeout.no-retry' as never, {} as never)
+      const settled = await handle.finished
+
+      expect(settled.status).toBe('failed')
+      expect(attempts).toBe(1)
+      expect(settled.error).toMatchObject({
+        code: 'JOB_HANDLER_TIMEOUT',
+        retryable: false
+      })
+
+      await drainAllQueues(jobManager)
+      await teardownManager(scheduler, jobManager)
+    })
   })
 })

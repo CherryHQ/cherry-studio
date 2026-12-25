@@ -4,11 +4,15 @@ import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 import type { IndexableKnowledgeItem } from '../../items'
 
-export async function loadKnowledgeItemDocuments(item: IndexableKnowledgeItem): Promise<Document[]> {
+export async function loadKnowledgeItemDocuments(
+  item: IndexableKnowledgeItem,
+  signal?: AbortSignal
+): Promise<Document[]> {
+  signal?.throwIfAborted()
   switch (item.type) {
     case 'file': {
       const { loadFileDocuments } = await import('./KnowledgeFileReader')
-      return await loadFileDocuments(item)
+      return await loadFileDocuments(item, signal)
     }
     case 'url': {
       const { loadSnapshotDocuments } = await import('./KnowledgeSnapshotReader')

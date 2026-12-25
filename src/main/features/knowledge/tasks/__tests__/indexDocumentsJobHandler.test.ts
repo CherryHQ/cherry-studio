@@ -2,7 +2,13 @@ import { mockNotificationService } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { describe, expect, it } from 'vitest'
 
+import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
+import {
+  KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE,
+  KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT,
+  KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
+} from '@shared/data/types/knowledge'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import { hashEmbeddingText } from '../../pipeline/vectorstore/indexStore/hashing'
@@ -515,7 +521,8 @@ describe('index-documents job handler', () => {
       expect.objectContaining({
         id: 'url-1',
         data: expect.objectContaining({ relativePath: 'example-page.md' as PosixRelativeFilePath })
-      })
+      }),
+      expect.any(AbortSignal)
     )
     // The material's relative_path is the real snapshot path under `raw/`, not the
     // item-id virtual placeholder — so it points at the bytes captureUrlSnapshotFile
@@ -554,7 +561,10 @@ describe('index-documents job handler', () => {
     expect(captureUrlSnapshotFileMock).not.toHaveBeenCalled()
     expect(knowledgeItemUpdateSnapshotRelativePathMock).not.toHaveBeenCalled()
     expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ relativePath: 'cached.md' as PosixRelativeFilePath }) })
+      expect.objectContaining({
+        data: expect.objectContaining({ relativePath: 'cached.md' as PosixRelativeFilePath })
+      }),
+      expect.any(AbortSignal)
     )
   })
 
@@ -572,7 +582,8 @@ describe('index-documents job handler', () => {
     expect(captureUrlSnapshotFileMock).not.toHaveBeenCalled()
     expect(knowledgeItemUpdateSnapshotRelativePathMock).not.toHaveBeenCalled()
     expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ relativePath: 'raced.md' as PosixRelativeFilePath }) })
+      expect.objectContaining({ data: expect.objectContaining({ relativePath: 'raced.md' as PosixRelativeFilePath }) }),
+      expect.any(AbortSignal)
     )
     // The material is stamped with the raced snapshot path too — the concurrently
     // captured file, not the item-id placeholder.
@@ -620,7 +631,8 @@ describe('index-documents job handler', () => {
       expect.objectContaining({
         id: NOTE_ITEM_ID,
         data: expect.objectContaining({ relativePath: 'My note.md' as PosixRelativeFilePath })
-      })
+      }),
+      expect.any(AbortSignal)
     )
     // The material's relative_path is the real snapshot path under `raw/`, not the
     // item-id virtual placeholder — so it points at the bytes captureNoteSnapshotFile wrote.
@@ -640,7 +652,8 @@ describe('index-documents job handler', () => {
     expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ relativePath: 'cached-note.md' as PosixRelativeFilePath })
-      })
+      }),
+      expect.any(AbortSignal)
     )
   })
 
@@ -659,7 +672,8 @@ describe('index-documents job handler', () => {
     expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ relativePath: 'raced-note.md' as PosixRelativeFilePath })
-      })
+      }),
+      expect.any(AbortSignal)
     )
     expect(lastRebuildInput().material.relativePath).toBe('raced-note.md')
   })
@@ -765,5 +779,127 @@ describe('index-documents job handler', () => {
         itemId: NOTE_ITEM_ID
       })
     )
+  })
+
+  it('suppresses retries for job timeouts and deterministic item errors via shouldRetry', () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+
+    expect(
+      handler.shouldRetry?.(new Error('JobHandlerTimeout'), {
+        code: JOB_ERROR_CODES.HANDLER_TIMEOUT,
+        isTimeout: true,
+        attempt: 1
+      })
+    ).toBe(false)
+    expect(
+      handler.shouldRetry?.(new Error(KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT), {
+        code: JOB_ERROR_CODES.HANDLER_THREW,
+        isTimeout: false,
+        attempt: 1
+      })
+    ).toBe(false)
+    expect(
+      handler.shouldRetry?.(new Error(KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT), {
+        code: JOB_ERROR_CODES.HANDLER_THREW,
+        isTimeout: false,
+        attempt: 1
+      })
+    ).toBe(false)
+    expect(
+      handler.shouldRetry?.(new Error(KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE), {
+        code: JOB_ERROR_CODES.HANDLER_THREW,
+        isTimeout: false,
+        attempt: 1
+      })
+    ).toBe(false)
+    expect(
+      handler.shouldRetry?.(new Error('network reset'), {
+        code: JOB_ERROR_CODES.HANDLER_THREW,
+        isTimeout: false,
+        attempt: 1
+      })
+    ).toBe(true)
+  })
+
+  it('maps HANDLER_TIMEOUT in onSettled to the localized indexing_timed_out code', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, null, 'embedding'))
+
+    await handler.onSettled?.({
+      jobId: 'timed-out-job',
+      type: 'knowledge.index-documents',
+      scheduleId: null,
+      parentId: null,
+      status: 'failed',
+      input: { baseId: 'kb-1', itemId: NOTE_ITEM_ID },
+      error: { code: JOB_ERROR_CODES.HANDLER_TIMEOUT, message: 'JobHandlerTimeout', retryable: false },
+      attempt: 1,
+      metadata: {}
+    })
+
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(NOTE_ITEM_ID, 'failed', {
+      error: KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
+    })
+  })
+
+  it('fails with indexing_timed_out when a single embedding batch hangs past the batch timeout', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never, undefined, {
+      embeddingBatchTimeoutMs: 25
+    })
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    embedKnowledgeTextsMock.mockImplementationOnce(
+      (_base: unknown, _values: string[], signal: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+    )
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))).rejects.toThrow(
+      KNOWLEDGE_ITEM_ERROR_INDEXING_TIMED_OUT
+    )
+    expect(rebuildMaterialMock).not.toHaveBeenCalled()
+  })
+
+  it('fails fast with document_too_large before embedding when chunk count exceeds the cap', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never, undefined, {
+      maxChunksPerDocument: 5
+    })
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ chunkSize: 50, chunkOverlap: 0 }))
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([
+      { text: manyChunksText(), metadata: { source: NOTE_ITEM_ID } }
+    ])
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))).rejects.toThrow(
+      KNOWLEDGE_ITEM_ERROR_DOCUMENT_TOO_LARGE
+    )
+    expect(embedKnowledgeTextsMock).not.toHaveBeenCalled()
+    expect(rebuildMaterialMock).not.toHaveBeenCalled()
+  })
+
+  it('uses smaller embedding slices (4 chunks) for the built-in local embedding model', async () => {
+    const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+    knowledgeBaseGetByIdMock.mockReturnValue(
+      createBase({
+        embeddingModelId: LOCAL_EMBEDDING_UNIQUE_MODEL_ID,
+        dimensions: 1024,
+        chunkSize: 50,
+        chunkOverlap: 0
+      })
+    )
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    knowledgeItemUpdateStatusMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))
+    loadKnowledgeItemDocumentsMock.mockResolvedValueOnce([
+      { text: manyChunksText(), metadata: { source: NOTE_ITEM_ID } }
+    ])
+
+    await handler.execute(createCtx({ baseId: 'kb-1', itemId: NOTE_ITEM_ID }))
+
+    expect(embedKnowledgeTextsMock.mock.calls.length).toBeGreaterThan(1)
+    for (const call of embedKnowledgeTextsMock.mock.calls) {
+      expect((call[1] as string[]).length).toBeLessThanOrEqual(4)
+    }
   })
 })
