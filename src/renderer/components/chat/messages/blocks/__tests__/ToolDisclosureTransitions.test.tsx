@@ -190,7 +190,7 @@ it('keeps a completed background command row at its task status after the active
   const trigger = screen.getByTestId('completed-process-trigger')
   expect(trigger).toHaveTextContent(i18n.t('message.tools.processed'))
   fireEvent.click(trigger)
-  expect(await screen.findByText(i18n.t('message.tools.status.success'))).toBeVisible()
+  expect(await screen.findByTestId('tool-command-preview')).toHaveTextContent('pnpm test')
   expect(screen.queryByTestId('tool-call-aborted-row')).toBeNull()
 })
 

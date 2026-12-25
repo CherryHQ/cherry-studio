@@ -183,7 +183,9 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
               </span>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">{actions}</div>}
+          {actions && (
+            <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground empty:hidden">{actions}</div>
+          )}
         </div>
       )}
       {children}
@@ -223,7 +225,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         </span>
         {command && <CommandHint command={command} className="font-normal text-muted-foreground text-xs" />}
       </Button>
-      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground empty:hidden">{actions}</div>}
     </div>
   )
 }

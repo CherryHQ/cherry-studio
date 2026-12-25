@@ -76,12 +76,27 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
   })
 
+  it('leaves no nested actions wrapper for a settled shell task action', () => {
+    render(
+      <AgentToolCallCard
+        toolCallId="shell-task"
+        toolName={AgentToolsType.Bash}
+        toolTaskId="task-1"
+        input={{ command: 'echo ok' }}
+        status="done"
+      />
+    )
+    const trigger = screen.getByRole('button')
+    const siblings = [...(trigger.parentElement?.children ?? [])].filter((element) => element !== trigger)
+    expect(siblings).toHaveLength(1)
+    expect(siblings[0]).toBeEmptyDOMElement()
+  })
+
   it('shows the first line when collapsed and preserves the exact multiline input on expand', async () => {
     const user = userEvent.setup()
     const command = 'echo "two  spaces"\necho done'
     render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
     expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
-    expect(screen.getByText('message.tools.status.success')).toBeVisible()
     await user.click(screen.getByRole('button'))
     expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
   })
