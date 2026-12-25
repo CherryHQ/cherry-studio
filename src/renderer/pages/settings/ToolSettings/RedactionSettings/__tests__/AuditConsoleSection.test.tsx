@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest'
-import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { mockDataApiService, MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RedactionLiveEvent, RedactionOverviewStats } from '@shared/data/types/redaction'
@@ -28,6 +29,7 @@ const { mockIpcRequest, mockIpcOn, mockToastSuccess, mockToastError, liveListene
   }
 })
 
+vi.unmock('@data/hooks/useDataApi')
 vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -61,140 +63,188 @@ const overview: RedactionOverviewStats = {
   flowEdges: [{ sourceName: 'Codex', providerId: 'openai', providerName: 'OpenAI', redactedCount: 3, requestCount: 1 }]
 }
 
+const request = {
+  id: 'req-1',
+  requestId: 'r1',
+  sessionId: 's1',
+  sourceType: 'gateway',
+  sourceName: 'Codex',
+  providerId: 'openai',
+  providerName: 'OpenAI',
+  modelId: 'gpt-4o',
+  status: 'redacted',
+  degradedReason: null,
+  redactedCount: 3,
+  distinctValueCount: 1,
+  restoredCount: 3,
+  unrestoredCount: 0,
+  secretHits: 1,
+  ruleHits: 2,
+  localModelHits: 0,
+  createdAt: Date.now()
+} as const
+const hit = {
+  id: 'hit-1',
+  requestAuditId: 'req-1',
+  valueHash: 'hash-alice',
+  maskedPreview: 'a***@example.com',
+  canReveal: true,
+  placeholder: '[CS_EMAIL_1]',
+  layer: 'rule',
+  category: 'email',
+  occurrences: 2,
+  restoredOccurrences: 2,
+  createdAt: Date.now()
+}
+const value = {
+  valueHash: 'hash-alice',
+  maskedPreview: 'a***@example.com',
+  canReveal: true,
+  layer: 'rule',
+  category: 'email',
+  totalOccurrences: 2,
+  restoredOccurrences: 2,
+  requestCount: 1,
+  lastSeenAt: Date.now(),
+  sources: ['Codex'],
+  providers: ['OpenAI']
+}
+
+function openConsole() {
+  return render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <AuditConsoleSection days={30} overview={overview} enabled />
+    </SWRConfig>
+  )
+}
+
 describe('AuditConsoleSection', () => {
-  beforeEach(() => {
+  beforeEach(({ onTestFinished }) => {
     vi.clearAllMocks()
     liveListeners.clear()
-    mockUseQuery.mockImplementation((path: string, options?: { enabled?: boolean }) => {
-      if (options?.enabled === false) {
-        return {
-          data: undefined,
-          isLoading: false,
-          isRefreshing: false,
-          error: undefined,
-          refetch: vi.fn(),
-          mutate: vi.fn()
-        } as never
-      }
-      if (path === '/redaction/requests') {
-        return {
-          data: [
-            {
-              id: 'req-1',
-              requestId: 'r1',
-              sessionId: 's1',
-              sourceType: 'gateway',
-              sourceName: 'Codex',
-              providerId: 'openai',
-              providerName: 'OpenAI',
-              modelId: 'gpt-4o',
-              status: 'redacted',
-              degradedReason: null,
-              redactedCount: 3,
-              distinctValueCount: 1,
-              restoredCount: 3,
-              unrestoredCount: 0,
-              secretHits: 1,
-              ruleHits: 2,
-              localModelHits: 0,
-              createdAt: Date.now()
-            }
-          ],
-          isLoading: false,
-          isRefreshing: false,
-          error: undefined,
-          refetch: vi.fn(),
-          mutate: vi.fn()
-        } as never
-      }
-      if (path === '/redaction/requests/:id') {
-        return {
-          data: {
-            request: {
-              id: 'req-1',
-              requestId: 'r1',
-              sessionId: 's1',
-              sourceType: 'gateway',
-              sourceName: 'Codex',
-              providerId: 'openai',
-              providerName: 'OpenAI',
-              modelId: 'gpt-4o',
-              status: 'redacted',
-              degradedReason: null,
-              redactedCount: 3,
-              distinctValueCount: 1,
-              restoredCount: 3,
-              unrestoredCount: 0,
-              secretHits: 1,
-              ruleHits: 2,
-              localModelHits: 0,
-              createdAt: Date.now()
-            },
-            hits: [
-              {
-                id: 'hit-1',
-                requestAuditId: 'req-1',
-                valueHash: 'hash-alice',
-                maskedPreview: 'a***@example.com',
-                canReveal: true,
-                placeholder: '[CS_EMAIL_1]',
-                layer: 'rule',
-                category: 'email',
-                occurrences: 2,
-                restoredOccurrences: 2,
-                createdAt: Date.now()
-              }
-            ]
-          },
-          isLoading: false,
-          isRefreshing: false,
-          error: undefined,
-          refetch: vi.fn(),
-          mutate: vi.fn()
-        } as never
-      }
-      if (path === '/redaction/values') {
-        return {
-          data: [
-            {
-              valueHash: 'hash-alice',
-              maskedPreview: 'a***@example.com',
-              canReveal: true,
-              layer: 'rule',
-              category: 'email',
-              totalOccurrences: 2,
-              restoredOccurrences: 2,
-              requestCount: 1,
-              lastSeenAt: Date.now(),
-              sources: ['Codex'],
-              providers: ['OpenAI']
-            }
-          ],
-          isLoading: false,
-          isRefreshing: false,
-          error: undefined,
-          refetch: vi.fn(),
-          mutate: vi.fn()
-        } as never
-      }
-      return {
-        data: undefined,
-        isLoading: false,
-        isRefreshing: false,
-        error: undefined,
-        refetch: vi.fn(),
-        mutate: vi.fn()
-      } as never
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = vi.fn()
+      onTestFinished(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+      })
+    }
+    MockDataApiUtils.resetMocks()
+    mockDataApiService.get.mockImplementation(async (path) => {
+      if (path === '/redaction/requests') return [request]
+      if (path === '/redaction/values') return [value]
+      return { request, hits: [hit] }
     })
+  })
+
+  it.each(['requests', 'values'])('pages through %s and starts over when filtering', async (mode) => {
+    const user = userEvent.setup()
+    const rows = Array.from({ length: 52 }, (_, i) => {
+      const name = `Entry-${i + 1}`
+      return mode === 'requests'
+        ? { ...request, id: name, sourceName: name }
+        : { ...value, valueHash: name, maskedPreview: name, canReveal: false }
+    })
+    mockDataApiService.get.mockImplementation(async (path, options) => {
+      if (path !== '/redaction/' + mode) return []
+      const { offset = 0, limit = 50, search } = options?.query ?? {}
+      return (search ? rows.slice(0, 1) : rows).slice(offset, offset + limit)
+    })
+    openConsole()
+    if (mode === 'values') await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
+    expect(await screen.findByText('Entry-50')).toBeInTheDocument()
+    expect(screen.queryByText('Entry-51')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.next' }))
+    expect(await screen.findByText('Entry-51')).toBeInTheDocument()
+    expect(screen.getByText('Entry-52')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.next' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'common.previous' }))
+    expect(await screen.findByText('Entry-1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.next' }))
+    await screen.findByText('Entry-52')
+    await user.type(screen.getByLabelText('settings.redaction.audit.search_placeholder'), '1')
+    expect(await screen.findByText('Entry-1')).toBeInTheDocument()
+    expect(screen.queryByText('Entry-52')).not.toBeInTheDocument()
+  })
+
+  it('returns to a full first page when cleanup removes the only value on page two', async () => {
+    const user = userEvent.setup()
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+      ...value,
+      valueHash: String(i),
+      maskedPreview: `Value ${i + 1}`,
+      canReveal: false
+    }))
+    mockDataApiService.get.mockImplementation(async (path, options) => {
+      if (path !== '/redaction/values') return []
+      const { offset = 0, limit = 50 } = options?.query ?? {}
+      return rows.slice(offset, offset + limit)
+    })
+    openConsole()
+    await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
+    await user.click(await screen.findByRole('button', { name: 'common.next' }))
+    await screen.findByText('Value 51')
+    rows.pop()
+    await act(() => mockDataApiService._emitDataChange([{ endpoint: '/redaction/values', kind: 'membership' }]))
+    expect(await screen.findByText('Value 1')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument())
+    expect(screen.getByText('Value 50')).toBeInTheDocument()
+  })
+
+  it('drops deleted requests, their open details and inactive value rows on a membership change', async () => {
+    const user = userEvent.setup()
+    openConsole()
+    const values = screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' })
+    await user.click(values)
+    await screen.findByText('a***@example.com')
+    await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_requests' }))
+    await user.click(await screen.findByRole('button', { name: /Codex/ }))
+    await screen.findByText('[CS_EMAIL_1]')
+    mockDataApiService.get.mockImplementation(async (path) => (path.startsWith('/redaction/requests/') ? null : []))
+    await act(() =>
+      mockDataApiService._emitDataChange([
+        { endpoint: '/redaction/requests', kind: 'membership' },
+        { endpoint: '/redaction/values', kind: 'membership' }
+      ])
+    )
+    await waitFor(() => expect(screen.queryByText('[CS_EMAIL_1]')).not.toBeInTheDocument())
+    await user.keyboard('{Escape}')
+    await screen.findByText('settings.redaction.audit.empty_requests')
+    const refresh = Promise.withResolvers<never[]>()
+    mockDataApiService.get.mockReturnValueOnce(refresh.promise)
+    await user.click(values)
+    expect(screen.queryByText('a***@example.com')).not.toBeInTheDocument()
+    await act(async () => refresh.resolve([]))
+    expect(await screen.findByText('settings.redaction.audit.empty_values')).toBeInTheDocument()
+  })
+
+  it('withholds the previous hit and its actions until the selected request resolves', async () => {
+    const user = userEvent.setup()
+    const second = { ...request, id: 'req-2', sourceName: 'Second' }
+    const pending = Promise.withResolvers<unknown>()
+    mockDataApiService.get.mockImplementation(async (path) => {
+      if (path === '/redaction/requests') return [request, second]
+      return path.endsWith('/req-2') ? pending.promise : { request, hits: [hit] }
+    })
+    openConsole()
+    await user.click(await screen.findByRole('button', { name: /Codex/ }))
+    await screen.findByText('[CS_EMAIL_1]')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: /Second/ }))
+    expect(screen.queryByText('[CS_EMAIL_1]')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'settings.redaction.audit.add_whitelist' })).not.toBeInTheDocument()
+    expect(screen.getByText('settings.redaction.audit.detail_loading')).toBeInTheDocument()
+    await act(async () => pending.resolve({ request: second, hits: [] }))
+    expect(await screen.findByText('settings.redaction.audit.no_hits')).toBeInTheDocument()
   })
 
   it('opens request details, reveals encrypted value, and adds to whitelist', async () => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} enabled />)
+    openConsole()
 
-    await user.click(screen.getByRole('button', { name: /Codex/ }))
+    await user.click(await screen.findByRole('button', { name: /Codex/ }))
     expect(await screen.findByText('[CS_EMAIL_1]')).toBeInTheDocument()
-    expect(screen.getByText('a***@example.com')).toBeInTheDocument()
+    expect(await screen.findByText('a***@example.com')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
     await waitFor(() =>
@@ -211,7 +261,7 @@ describe('AuditConsoleSection', () => {
 
   it('masks a revealed value again when the user leaves and returns to the by-value view', async () => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} enabled />)
+    openConsole()
     const byValue = screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' })
     await user.click(byValue)
     await user.click(screen.getByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
@@ -220,15 +270,15 @@ describe('AuditConsoleSection', () => {
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_requests' }))
     await user.click(byValue)
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
-    expect(screen.getByText('a***@example.com')).toBeInTheDocument()
+    expect(await screen.findByText('a***@example.com')).toBeInTheDocument()
   })
 
   it('keeps request details masked when a reveal finishes after the dialog closes', async () => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<{ value: string }>()
     mockIpcRequest.mockReturnValueOnce(pending.promise)
-    render(<AuditConsoleSection days={30} overview={overview} enabled />)
-    const request = screen.getByRole('button', { name: /Codex/ })
+    openConsole()
+    const request = await screen.findByRole('button', { name: /Codex/ })
     await user.click(request)
     expect(await screen.findByRole('heading', { name: /settings.redaction.audit.detail_title/ })).toHaveFocus()
     await user.click(await screen.findByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
@@ -245,10 +295,10 @@ describe('AuditConsoleSection', () => {
 
   it('filters incoming live events by detection method and restores them on reset', async () => {
     const user = userEvent.setup()
-    render(<AuditConsoleSection days={30} overview={overview} enabled />)
+    openConsole()
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_values' }))
-    expect(screen.getByText('a***@example.com')).toBeInTheDocument()
+    expect(await screen.findByText('a***@example.com')).toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_live' }))
     expect(screen.getByText('settings.redaction.audit.live_waiting')).toBeInTheDocument()
