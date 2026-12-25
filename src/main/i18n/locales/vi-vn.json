@@ -153,6 +153,7 @@
   "chat.cherry_cloud.auto_model_name": "Mặc định",
   "chat.cherryai.sign_in_required": "Đăng nhập Cherry AI để dùng mô hình này",
   "chat.conversation.new": "Cuộc trò chuyện mới",
+  "code.cli_config.dotenv_value_incompatible": "Không thể lưu giá trị này vì CLI khác có thể đọc giá trị theo cách khác. Hãy dùng giá trị khác.",
   "code.cli_config.invalid_model_list": "{{field}} trong cấu hình {{tool}} phải là một danh sách. Hãy kiểm tra tệp cấu hình CLI.",
   "code.cli_config.missing_credentials": "{{tool}} thiếu khóa API hoặc địa chỉ API.",
   "code.cli_config.model_conflict": "{{tool}} đã có mô hình tùy chỉnh với ID này. Hãy chỉnh sửa cấu hình CLI trước.",
