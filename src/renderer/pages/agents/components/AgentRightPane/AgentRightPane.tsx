@@ -2343,31 +2343,55 @@ function AgentFlowRightPanel({
     stopped: t('message.tools.cancelled')
   }
 
-  const flowHeader = (
+  const nestedPathLabel =
+    pathLabel ??
+    (scope.previousFlowTab
+      ? [t('agent.right_pane.flow.main_task'), scope.previousFlowTab.title, tab.title].join(' › ')
+      : undefined)
+  const flowStatus = taskStatus ? (
+    <span role="status" className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
+      <TaskStatusIcon compact status={taskStatus} />
+      {statusLabels[taskStatus]}
+    </span>
+  ) : null
+  const flowUsage = child?.view ? (
+    <AgentFlowContextUsage
+      sessionId={child.view.sessionId}
+      usage={contextUsage.usage}
+      percentage={contextUsage.percentage}
+    />
+  ) : null
+
+  const flowHeader = group ? (
+    <>
+      <AgentResourceHeaderControls active={active}>
+        {flowStatus}
+        {flowUsage}
+      </AgentResourceHeaderControls>
+      {nestedPathLabel && (
+        <div className="flex h-9 shrink-0 items-center border-b-[0.5px] border-border px-2 text-sm">
+          <AgentFlowPanelTitle
+            title={tab.title}
+            pathLabel={nestedPathLabel}
+            previousTab={scope.previousFlowTab}
+            goBack={scope.goBackFlow}
+            group={group}
+          />
+        </div>
+      )}
+    </>
+  ) : (
     <div className="flex h-(--navbar-height) shrink-0 items-center gap-1.5 border-b-[0.5px] border-border px-2">
       <AgentFlowPanelTitle
         title={tab.title}
-        pathLabel={pathLabel}
+        pathLabel={nestedPathLabel}
         previousTab={scope.previousFlowTab}
         goBack={scope.goBackFlow}
         group={group}
       />
-      {taskStatus && (
-        <span
-          role="status"
-          className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
-          <TaskStatusIcon compact status={taskStatus} />
-          {statusLabels[taskStatus]}
-        </span>
-      )}
-      {child?.view && (
-        <AgentFlowContextUsage
-          sessionId={child.view.sessionId}
-          usage={contextUsage.usage}
-          percentage={contextUsage.percentage}
-        />
-      )}
-      {!group && <RightPanelHeaderControls canMaximize={false} />}
+      {flowStatus}
+      {flowUsage}
+      <RightPanelHeaderControls canMaximize={false} />
     </div>
   )
 

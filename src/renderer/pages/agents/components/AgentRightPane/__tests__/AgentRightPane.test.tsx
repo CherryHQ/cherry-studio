@@ -792,6 +792,12 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
   }
 }
 
+function activeWorkbenchTab() {
+  const tab = document.querySelector<HTMLElement>('[data-workbench-tab-key][data-workbench-tab-active="true"]')
+  if (!tab) throw new Error('No active workbench tab')
+  return tab
+}
+
 function createPreviewToolPart(
   toolCallId: string,
   toolName: 'Bash' | 'BashOutput' | 'TaskOutput',
@@ -3101,7 +3107,7 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'open second flow' }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect second flow')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect second flow')
   })
 
   it('scopes desktop control to the session and keeps a stop bound to its original app', async () => {
@@ -3159,10 +3165,11 @@ describe('AgentRightPane', () => {
     fireEvent.click(taskButton)
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(screen.getByRole('status')).toHaveTextContent('message.tools.status.running')
   })
 
-  it('returns through nested tasks in order and resets the path for a new root task', () => {
+  it('returns through nested tasks in order and resets the path for a new root task', async () => {
     render(
       <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
         <OpenFlowButton title="Parent task" />
@@ -3179,15 +3186,18 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Child task')
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Parent task')
+    expect(activeWorkbenchTab()).toHaveTextContent('Parent task')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'open child' }))
     fireEvent.click(screen.getByRole('button', { name: 'open other root' }))
-    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    expect(activeWorkbenchTab()).toHaveTextContent('Other root')
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.close Other root' }))
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
-  it('returns from a subagent flow to the details card', async () => {
+  it('closes a root subagent flow from its tab without a back header', async () => {
     const user = userEvent.setup()
 
     renderStatusTasks([
@@ -3202,12 +3212,12 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: /Inspect task state/ }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'common.back' }))
+    await user.click(screen.getByRole('button', { name: 'common.close Inspect task state' }))
 
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    expect(screen.getByText('agent.right_pane.info.subagents')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
