@@ -660,8 +660,8 @@ export class LocalModelService extends BaseService {
       process.platform === 'win32' ? undefined : fsStats().catch(() => undefined),
       apple ? undefined : cpuTemperature().catch(() => undefined)
     ])
-    const needsFallbackGpu =
-      !apple || native?.gpu === undefined || native?.gpuTemp === undefined || native?.gpuBytes === undefined
+    // On macOS sampleGpu() only reads utilization and memory from ioreg, never GPU temperature.
+    const needsFallbackGpu = !apple || native?.gpu === undefined || native?.gpuBytes === undefined
     const graphics = needsFallbackGpu ? await sampleGpu(preferredBackend).catch(() => undefined) : undefined
     const nonnegative = (value?: number | null) =>
       value != null && Number.isFinite(value) && value >= 0 ? value : undefined

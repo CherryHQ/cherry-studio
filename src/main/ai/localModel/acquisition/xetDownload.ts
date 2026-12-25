@@ -550,7 +550,6 @@ export async function downloadViaXet(url: string, dest: string, options: XetDown
         let skip = recon.offset_into_first_range ?? 0
         let fileOffset = windowStart
         let windowRemaining = expectedWindowLen
-        let newlyCompleted = false
         for (const { term, info, key } of termPlans) {
           if (windowRemaining <= 0) break
           const chunks = decodedRanges.get(key)
@@ -590,16 +589,13 @@ export async function downloadViaXet(url: string, dest: string, options: XetDown
               windowRemaining -= take
               if (fileOffset === chunkEnd && !completed.has(chunkIdx)) {
                 completed.add(chunkIdx)
-                newlyCompleted = true
+                await persistMeta()
               }
             }
           }
         }
         if (windowRemaining !== 0) {
           throw new Error(`Short Xet window reconstruction: ${windowRemaining} bytes remaining`)
-        }
-        if (newlyCompleted) {
-          await persistMeta()
         }
       }
 
