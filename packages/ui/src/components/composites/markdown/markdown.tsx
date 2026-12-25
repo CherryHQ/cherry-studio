@@ -1,8 +1,7 @@
 /**
  * Static markdown renderer.
  *
- * - Streamdown `mode="static"` — no incomplete-markdown repair, no animation
- *   plugin in the rehype pipeline, no streaming caret.
+ * - Static mode — no incomplete-markdown repair and no streaming-only behavior.
  * - Use for paste-once content where the source string is final at render
  *   time (release notes, system messages, settings descriptions, etc.).
  * - For chat assistant output that grows token-by-token, use `StreamingMarkdown`.
@@ -25,7 +24,7 @@ export interface MarkdownProps {
   plugins?: PluginConfig
   /** Extra rehype plugins appended after the core sanitize + heading-ID pipeline. */
   rehypePlugins?: Pluggable[]
-  /** Extra remark plugins appended after Streamdown defaults + remarkAlert. */
+  /** Extra remark plugins appended after the default markdown plugins + remarkAlert. */
   remarkPlugins?: Pluggable[]
   disallowedElements?: readonly string[]
   className?: string

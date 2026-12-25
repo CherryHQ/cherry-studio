@@ -24,7 +24,7 @@ import {
   rehypeRestoreFileLinks
 } from './plugins/rehype-preserve-file-links'
 import rehypeScalableSvg from './plugins/rehype-scalable-svg'
-import type { AnimateOptions, Components, MarkdownLinkLabels, PluginConfig } from './types'
+import type { Components, MarkdownLinkLabels, PluginConfig } from './types'
 import {
   createMarkdownSanitizeSchema,
   DISALLOWED_ELEMENTS,
@@ -85,8 +85,6 @@ export interface MarkdownCoreProps {
   extraRehypePlugins?: Pluggable[]
   /** Caller-supplied extra remark plugins appended after core remark plugins. */
   extraRemarkPlugins?: Pluggable[]
-  /** Kept for API compatibility; the engine currently paces updates externally. */
-  animated?: AnimateOptions | false
   mode: 'static' | 'streaming'
   /** Repair half-typed markdown at the tail (only meaningful in streaming mode). */
   parseIncompleteMarkdown?: boolean
@@ -109,7 +107,6 @@ export function MarkdownCore({
   plugins,
   extraRehypePlugins,
   extraRemarkPlugins,
-  animated: _animated,
   mode,
   parseIncompleteMarkdown,
   className,

@@ -35,7 +35,7 @@ function ChatCodeRenderer(props: MarkdownRendererProps<'code'>) {
   const { blockId, inlineHtmlPreviewMode, isStreaming } = useChatMarkdownRenderContext()
   const code = useMarkdownCode(props.children, props.className)
 
-  // Keep growing fences as code until Streamdown finishes rebuilding their animated spans.
+  // Keep growing fences as code until streaming completes.
   const path = getCodeFilePath(code)
   if (path && isKnownNavigationPath(path)) return <NavigateToolInline input={{ path }} />
   if (path) return <ClickableFilePath path={code.text} />

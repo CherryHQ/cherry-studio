@@ -97,35 +97,6 @@ describe('CodeBlock', () => {
       expect(mocks.CodeBlockView).not.toHaveBeenCalled()
     })
 
-    it('should render streamed inline code whose children are animate spans', () => {
-      // Animate spans make children elements — and they persist post-settle.
-      render(<CodeBlock {...defaultProps} className={undefined} children={<span data-sd-animate="true">npm i</span>} />)
-
-      expect(screen.getByText('npm i').tagName).toBe('SPAN')
-      expect(mocks.CodeBlockView).not.toHaveBeenCalled()
-    })
-
-    it('should render streamed multi-word inline code as a span array', () => {
-      render(
-        <CodeBlock
-          {...defaultProps}
-          className={undefined}
-          children={[
-            <span key="1" data-sd-animate="true">
-              npm
-            </span>,
-            ' ',
-            <span key="2" data-sd-animate="true">
-              i
-            </span>
-          ]}
-        />
-      )
-
-      expect(screen.getByText('npm').tagName).toBe('SPAN')
-      expect(screen.getByText('i', { exact: false }).tagName).toBe('SPAN')
-    })
-
     it('should pass editable=false for standard code blocks when saving is unavailable', () => {
       mocks.messageListActions = {}
 

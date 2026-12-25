@@ -69,8 +69,8 @@ const COMPOSER_TOKEN_MARKDOWN_ATTR = 'data-composer-token-index'
 const COMPOSER_TOKEN_MARKDOWN_BLOCK_ATTR = 'data-composer-token-block'
 const USER_MESSAGE_PREVIEW_EFFECTIVE_LINE_COUNT = 5
 // A fresh empty array per render would cascade through trustedCitations into
-// ChatMarkdown's components map and force Streamdown to re-render (and
-// re-animate) every markdown block on each streaming tick.
+// ChatMarkdown's components map and force the markdown renderer to re-render
+// every markdown block on each streaming tick.
 const EMPTY_CITATIONS: Citation[] = []
 
 function isComposerTokenBackedMessageToken(token: ComposerMessageToken): token is ComposerTokenBackedMessageToken {

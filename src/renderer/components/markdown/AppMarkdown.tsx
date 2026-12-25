@@ -128,7 +128,6 @@ function MarkdownContent({
         <StreamingMarkdown
           {...commonProps}
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
-          animated={false}
           parseIncompleteMarkdown={isStreaming}>
           {content}
         </StreamingMarkdown>

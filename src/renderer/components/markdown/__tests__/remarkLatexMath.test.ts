@@ -16,7 +16,7 @@ function parse(source: string, gfm = false): Root {
   const processor = unified().use(remarkParse).use(remarkLatexMath)
   if (gfm) processor.use(remarkGfm)
   const math = withMath({ singleDollar: true })
-  if (!math) throw new Error('Expected the Streamdown math plugin')
+  if (!math) throw new Error('Expected the markdown math plugin')
   processor.use({ plugins: [math.remarkPlugin] })
   return processor.runSync(processor.parse(source), source)
 }

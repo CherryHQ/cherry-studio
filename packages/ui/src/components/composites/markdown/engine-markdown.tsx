@@ -23,8 +23,8 @@ interface HastPolicyOptions {
   urlTransform?: PipelineOptions['urlTransform']
 }
 
-// Streamdown applies element filtering and URL transformation after its rehype chain.
-// Running the same policy as the final rehype step keeps the engine's cached tree equivalent.
+// Element filtering and URL transformation run as the final rehype step so the engine's
+// cached tree stays equivalent to the full parse.
 function createHastPolicyPlugin({ disallowedElements, unwrapDisallowed, urlTransform }: HastPolicyOptions) {
   return function rehypeHastPolicy() {
     return (tree: Root) => {

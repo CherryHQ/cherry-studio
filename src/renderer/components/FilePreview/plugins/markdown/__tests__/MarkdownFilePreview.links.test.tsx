@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   readText: vi.fn()
 }))
 
-// This regression depends on Streamdown invoking the supplied anchor renderer;
+// This regression depends on the markdown renderer invoking the supplied anchor renderer;
 // opt into the real shared Markdown component instead of the renderer-wide stand-in.
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 

@@ -32,15 +32,6 @@ export type Components = {
   [key: string]: ComponentType<Record<string, unknown> & ExtraProps> | keyof JSX.IntrinsicElements | undefined
 }
 
-export interface AnimateOptions {
-  animation?: 'fadeIn' | 'blurIn' | 'slideUp' | (string & {})
-  duration?: number
-  easing?: string
-  stagger?: number
-  maxBacklogMs?: number
-  sep?: 'word' | 'char'
-}
-
 export type BundledLanguage = string
 
 export type ThemeInput =

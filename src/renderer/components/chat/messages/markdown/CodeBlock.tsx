@@ -13,10 +13,7 @@ import type { InlineHtmlPreviewMode } from './ChatMarkdown'
 import { classifyHtmlArtifactSource } from './plugins/remarkHtmlArtifact'
 
 interface Props {
-  /**
-   * Strings for fences and non-animated content; animate-span elements for
-   * streamed inline code — and they persist post-settle.
-   */
+  /** Code block content from the markdown renderer. */
   children?: ReactNode
   className?: string
   sourceFormat?: 'hast' | 'raw'

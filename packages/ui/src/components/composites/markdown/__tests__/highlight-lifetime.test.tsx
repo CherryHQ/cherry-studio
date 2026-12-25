@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { StreamingMarkdown } from '../streaming-markdown'
 import type { CodeHighlighterPlugin } from '../types'
 
-describe('Streamdown highlight callback lifetime', () => {
+describe('Markdown highlight callback lifetime', () => {
   it('shows current raw text and discards late source/theme callbacks and unmounted completions', async () => {
     const pending: { source: string; finish: () => void }[] = []
     const plugin: CodeHighlighterPlugin = {
@@ -24,14 +24,14 @@ describe('Streamdown highlight callback lifetime', () => {
     }
     const plugins = { code: plugin }
     const view = render(
-      <StreamingMarkdown id="lifetime" animated={false} plugins={plugins}>
+      <StreamingMarkdown id="lifetime" plugins={plugins}>
         {'```typescript\nconst old = 1'}
       </StreamingMarkdown>
     )
     await waitFor(() => expect(pending.length).toBeGreaterThan(0))
     const stale = [...pending]
     view.rerender(
-      <StreamingMarkdown id="lifetime" animated={false} plugins={plugins}>
+      <StreamingMarkdown id="lifetime" plugins={plugins}>
         {'```typescript\nconst newValue = 2'}
       </StreamingMarkdown>
     )
@@ -47,14 +47,14 @@ describe('Streamdown highlight callback lifetime', () => {
     expect(view.container.querySelector('pre code')?.textContent).not.toContain('old')
     const darkPlugin = { ...plugin, getThemes: (): ReturnType<CodeHighlighterPlugin['getThemes']> => ['nord', 'nord'] }
     view.rerender(
-      <StreamingMarkdown id="lifetime" animated={false} plugins={{ code: darkPlugin }}>
+      <StreamingMarkdown id="lifetime" plugins={{ code: darkPlugin }}>
         {'```typescript\nconst final = 3'}
       </StreamingMarkdown>
     )
     await waitFor(() => expect(pending.some((item) => item.source.includes('final'))).toBe(true))
     view.unmount()
     const fresh = render(
-      <StreamingMarkdown id="fresh" animated={false} plugins={plugins}>
+      <StreamingMarkdown id="fresh" plugins={plugins}>
         {'```typescript\nconst fresh = 4'}
       </StreamingMarkdown>
     )
