@@ -2,6 +2,8 @@ import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { currentLoad } from 'systeminformation'
+
 import { application } from '@application'
 import type { ModelTask } from '@cherrystudio/provider-registry'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -20,6 +22,7 @@ import {
   detectLlamaAcceleration,
   availableLlamaAccelerators,
   readGpu,
+  sampleGpu,
   readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
@@ -545,12 +548,29 @@ export class LocalModelService extends BaseService {
     return getBundleStatus(this.statusBundle(modelId), this.interruptions.get(modelId)).status === 'ready'
   }
 
+  async sampleHardware() {
+    const [load, graphics, diskFreeBytes] = await Promise.all([
+      currentLoad().catch(() => undefined),
+      sampleGpu().catch(() => undefined),
+      freeBytesForChatModels()
+    ])
+    const percent = (value?: number) => (value !== undefined && value >= 0 && value <= 100 ? value : undefined)
+    return {
+      ...graphics,
+      cpu: percent(load?.currentLoad),
+      gpu: percent(graphics?.gpu),
+      availableBytes: process.availableMemory(),
+      diskFreeBytes
+    }
+  }
+
   getRuntimeInfo() {
     return {
       onnxProvider: resolveLocalInferenceProfile(true).id,
       runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => ({
         id,
-        installed: runtimeArtifactManager.isReady(id)
+        installed: runtimeArtifactManager.isReady(id),
+        version: getSharedArtifact(id).version
       }))
     }
   }

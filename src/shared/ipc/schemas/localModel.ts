@@ -42,6 +42,7 @@ const sessionInfo = z.object({
   engine: z.string().min(1),
   backend: z.enum(['cpu', 'cuda', 'vulkan', 'metal']).optional(),
   effectiveContextSize: z.int32().positive().optional(),
+  loadMs: z.number().nonnegative().optional(),
   gpuLayers: z.int32().nonnegative().optional(),
   placement: z.enum(['gpu', 'split']).optional(),
   fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
@@ -73,12 +74,31 @@ export const localModelRequestSchemas = {
     input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
     output: z.void()
   }),
-  'local_model.get_available_memory': defineRoute({ input: z.void(), output: z.number().nonnegative() }),
+  'local_model.get_monitor': defineRoute({
+    input: z.void(),
+    output: z.object({
+      availableBytes: z.number().nonnegative(),
+      diskFreeBytes: z.number().nonnegative().optional(),
+      vramFreeBytes: z.number().nonnegative().optional(),
+      cpu: z.number().min(0).max(100).optional(),
+      gpu: z.number().min(0).max(100).optional(),
+      recent: z.array(
+        z.object({
+          id: bundleIdSchema,
+          inputTokens: z.number().optional(),
+          outputTokens: z.number().nullable(),
+          timeFirstTokenMs: z.number().nullable(),
+          timeCompletionMs: z.number(),
+          contextSize: z.number()
+        })
+      )
+    })
+  }),
   'local_model.get_runtime_info': defineRoute({
     input: z.void(),
     output: z.object({
       onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
-      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean() }))
+      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean(), version: z.string() }))
     })
   }),
   // Everything installable, in catalog order. `task` is what the cards render

@@ -8,6 +8,7 @@ import { t } from '@main/i18n'
 import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { LocalSessionInfo } from '@shared/ipc/schemas/localModel'
+import type { OutputFor } from '@shared/ipc/types'
 
 import { engineDefinitions } from '../../engines/registry'
 import type { LocalCallOptions } from '../../engines/types'
@@ -70,6 +71,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     this.client.setIdleTimeoutMs(minutes === 0 ? undefined : minutes * 60_000)
   }
 
+  readonly recent: OutputFor<'local_model.get_monitor'>['recent'] = []
   private active: 'loading' | 'running' | 'loaded' | undefined
   private loading?: { id: string; controller: AbortController }
 
@@ -173,6 +175,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       let loaded = false
       this.observation = undefined
       this.active = 'running'
+      const start = performance.now()
+      let timeFirstTokenMs: number | null = null
+      let contextSize = configuredContextSize
       try {
         const result = await this.request('generate', request, {
           ...options,
@@ -184,13 +189,30 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
             }
             if (event.type === 'session_info') {
               loaded = true
+              contextSize = event.session.effectiveContextSize ?? configuredContextSize
               this.observation = { configured: configuredContextSize, session: event.session }
               return
+            }
+            if (
+              timeFirstTokenMs === null &&
+              (event.type === 'text-delta' || event.type === 'reasoning-delta' || event.type === 'tool-input-delta') &&
+              event.delta
+            ) {
+              timeFirstTokenMs = performance.now() - start
             }
             options.onEvent?.(event)
           }
         })
         this.active = 'loaded'
+        this.recent.push({
+          id: modelId,
+          contextSize,
+          timeFirstTokenMs,
+          timeCompletionMs: performance.now() - start,
+          inputTokens: result.usage?.inputTokens?.total,
+          outputTokens: result.usage?.outputTokens?.total ?? null
+        })
+        if (this.recent.length > 30) this.recent.shift()
         return result
       } catch (error) {
         this.active =

@@ -122,13 +122,8 @@ function mockRoutes(handler: (route: string, input?: { id: string }) => unknown)
 const cardNamed = (name: string) => screen.getByRole('article', { name })
 const embeddingCard = () => cardNamed('Qwen3 Embedding 0.6B')
 
-async function openMachinePopover(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: /settings\.dependencies\.localModels\.machine\.label/ }))
-}
-
-async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
-  await openMachinePopover(user)
-  await user.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.machine.advanced' }))
+async function openMonitor(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.monitor' }))
 }
 
 describe('LocalModelsSection', () => {
@@ -358,11 +353,10 @@ describe('LocalModelsSection', () => {
         : undefined
     )
     renderSection()
-    await openMachinePopover(user)
+    await openMonitor(user)
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_runtime_info')
-    expect(screen.queryByText('Apple M5 GPU')).not.toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    const toggle = screen.getByRole('button', { name: 'settings.dependencies.localModels.machine.runtimes' })
+    expect(screen.getByText('Apple M5 GPU')).toBeInTheDocument()
+    const toggle = screen.getByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
     await user.click(toggle)
     const acceleration = await screen.findByRole('switch', {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
@@ -376,7 +370,7 @@ describe('LocalModelsSection', () => {
     )
     await user.click(acceleration)
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.hardware_acceleration.enabled')).toBe(true)
-    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('tab', { name: 'extensions.nav.discover' }))
     expect(screen.queryByText('ONNX Runtime')).not.toBeInTheDocument()
   })
 
@@ -384,7 +378,7 @@ describe('LocalModelsSection', () => {
     mockRoutes(() => ({ onnxProvider: 'cpu', runtimes: [{ id: 'onnxruntime-node', installed: true }] }))
     renderSection()
     await userEvent.click(
-      await screen.findByRole('button', { name: 'settings.dependencies.localModels.machine.runtimes' })
+      await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
     )
     expect(await screen.findByText('ONNX Runtime')).toBeInTheDocument()
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
@@ -396,11 +390,10 @@ describe('LocalModelsSection', () => {
     mockRoutes((route) => (route === 'local_model.get_runtime_info' ? Promise.reject(error) : undefined))
     renderSection()
     await userEvent.click(
-      await screen.findByRole('button', { name: 'settings.dependencies.localModels.machine.runtimes' })
+      await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
     )
     await waitFor(() => expect(warnSpy).toHaveBeenCalledWith('Failed to read local runtimes', error))
-    await userEvent.keyboard('{Escape}')
-    await openAdvanced(userEvent.setup())
+    await openMonitor(userEvent.setup())
     expect(screen.getByText('Apple M5 GPU')).toBeInTheDocument()
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
@@ -783,6 +776,27 @@ describe('LocalModelsSection', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: /updateRuntime.*0.1.3/ }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.update_runtime', { id })
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', { id })
+  })
+
+  it('offers preloading and idle settings only for installed chat models in Advanced', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info')
+        return { onnxProvider: 'cpu', runtimes: [{ id: 'mlx-node', installed: true, version: '1.2.3' }] }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection()
+    await userEvent.click(
+      await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    )
+    expect(await screen.findByText('v1.2.3')).toBeInTheDocument()
+    expect(screen.getByText(/settings.dependencies.localModels.idleUnloadMinutes/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.settings' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.load' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.load', { id })
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_monitor')
   })
 
   it('loads and releases a downloaded model without removing its files', async () => {
@@ -1235,13 +1249,13 @@ describe('LocalModelsSection', () => {
 
     listWith({ ...HOST, npu: 'NPU Compute Accelerator Device' })
     const { unmount } = renderSection()
-    await openAdvanced(user)
+    await openMonitor(user)
     expect(await screen.findByText('NPU Compute Accelerator Device')).toBeInTheDocument()
     unmount()
 
     listWith(HOST)
     renderSection()
-    await openAdvanced(user)
+    await openMonitor(user)
     await screen.findByText('Apple M5 GPU')
     expect(screen.queryByText('settings.dependencies.localModels.machine.npu')).not.toBeInTheDocument()
   })
@@ -1318,15 +1332,44 @@ describe('LocalModelsSection', () => {
     expect(container.querySelector('[aria-busy="true"]')).not.toBeInTheDocument()
   })
 
+  it('shows only the resident model metrics and distinguishes an idle GPU from a missing reading', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRoutes((route) => {
+      if (route === 'local_model.get_loaded_models')
+        return { id, state: 'loaded', session: { engine: 'llama-server', loadMs: 350 } }
+      if (route === 'local_model.get_monitor')
+        return {
+          gpu: 0,
+          availableBytes: 1024,
+          recent: [
+            { id, inputTokens: 10, outputTokens: 20, timeFirstTokenMs: 150, timeCompletionMs: 1150, contextSize: 100 },
+            { id: 'other', timeFirstTokenMs: 777, timeCompletionMs: 900, outputTokens: 10, contextSize: 200 }
+          ]
+        }
+      return undefined
+    })
+    renderSection()
+    await openMonitor(userEvent.setup())
+    expect(await screen.findByText('150 ms')).toBeInTheDocument()
+    expect(screen.getByText('350 ms')).toBeInTheDocument()
+    expect(screen.queryByText('777 ms')).not.toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'agent.right_pane.info.context' })).toHaveAttribute('value', '30')
+  })
+
   it('only samples memory while visible, without reloading the model list or overlapping requests', async () => {
     const user = userEvent.setup()
     const reading = Promise.withResolvers<number>()
     const read = vi.fn().mockReturnValueOnce(reading.promise).mockResolvedValue(1024)
-    mockRoutes((route) => (route === 'local_model.get_available_memory' ? read() : undefined))
+    mockRoutes((route) =>
+      route === 'local_model.get_monitor'
+        ? read().then((availableBytes: number) => ({ availableBytes, recent: [] }))
+        : undefined
+    )
     renderSection()
     await screen.findAllByRole('listitem')
     expect(read).not.toHaveBeenCalled()
-    await openMachinePopover(user)
+    await openMonitor(user)
     expect(read).toHaveBeenCalledTimes(1)
     vi.useFakeTimers()
     const hidden = vi.spyOn(document, 'hidden', 'get')
@@ -1361,24 +1404,22 @@ describe('LocalModelsSection', () => {
       hidden.mockRestore()
       vi.useRealTimers()
     }
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('tab', { name: 'extensions.nav.discover' }))
     document.dispatchEvent(new Event('visibilitychange'))
     expect(read).toHaveBeenCalledTimes(3)
   })
 
-  it('shows a single unified memory pool on Apple Silicon and keeps technical details collapsed', async () => {
+  it('shows a single unified memory pool on Apple Silicon alongside technical details', async () => {
     mockRoutes(() => undefined)
     renderSection()
-    await openMachinePopover(userEvent.setup())
-    const popover = within(await screen.findByRole('dialog'))
-    expect(popover.getByText('Apple M5')).toBeInTheDocument()
-    expect(popover.getByText('macOS · arm64')).toBeInTheDocument()
+    await openMonitor(userEvent.setup())
+    expect(screen.getByText('Apple M5')).toBeInTheDocument()
+    expect(screen.getByText('macOS · arm64')).toBeInTheDocument()
     expect(
-      popover.getByRole('progressbar', { name: 'settings.dependencies.localModels.machine.unified' })
+      screen.getByRole('progressbar', { name: 'settings.dependencies.localModels.machine.unified' })
     ).toHaveAttribute('value', String(HOST.availableBytes))
-    expect(popover.getAllByRole('progressbar')).toHaveLength(1)
-    expect(popover.queryByText('Metal')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(1)
+    expect(screen.getByText('Metal')).toBeInTheDocument()
   })
 
   it.each([undefined, 0, 2 * 1024 ** 3])(
@@ -1405,13 +1446,12 @@ describe('LocalModelsSection', () => {
         return undefined
       })
       renderSection()
-      await openMachinePopover(userEvent.setup())
-      const popover = within(await screen.findByRole('dialog'))
-      expect(popover.getByText('GeForce RTX')).toBeInTheDocument()
-      expect(popover.getByText('settings.dependencies.localModels.engine.fallback')).toBeInTheDocument()
-      expect(popover.getAllByRole('progressbar')).toHaveLength(freeBytes === undefined ? 1 : 2)
+      await openMonitor(userEvent.setup())
+      expect(screen.getByText('GeForce RTX')).toBeInTheDocument()
+      expect(screen.getByText('settings.dependencies.localModels.engine.fallback')).toBeInTheDocument()
+      expect(screen.getAllByRole('progressbar')).toHaveLength(freeBytes === undefined ? 1 : 2)
       expect(
-        popover.getByText(
+        screen.getByText(
           freeBytes === undefined
             ? 'settings.dependencies.localModels.machine.vram'
             : 'settings.dependencies.localModels.machine.freeVram'

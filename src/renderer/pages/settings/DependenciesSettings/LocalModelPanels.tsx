@@ -1,9 +1,9 @@
-import { ChevronDown, CircleAlert, Cpu } from 'lucide-react'
+import { CircleAlert, Cpu } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Button, Skeleton, Label, Popover, PopoverContent, PopoverTrigger, Progress, Switch } from '@cherrystudio/ui'
+import { Button, Skeleton, Label, Progress, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import amd from '@renderer/assets/images/dependencies/amd.svg'
@@ -15,12 +15,13 @@ import { MetricSparkline } from '@renderer/components/SettingsPrimitives'
 import { useLocalRuntimeInfo } from '@renderer/hooks/useLocalModelCatalog'
 import { ipcApi } from '@renderer/ipc'
 import { formatFileSize } from '@renderer/utils/file'
+import { getGenerationTokensPerSecond } from '@renderer/utils/generationSpeed'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
 
 type Host = OutputFor<'local_model.list'>['host']
 type RuntimeInfo = OutputFor<'local_model.get_runtime_info'>
-const logger = loggerService.withContext('MachineButton')
+const logger = loggerService.withContext('LocalModelPanels')
 const platforms: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
 const backends = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU', coreml: 'Core ML', directml: 'DirectML' }
 const runtimeNames = {
@@ -67,24 +68,19 @@ function Chip({ brand, name }: { brand?: keyof typeof badges; name: string }) {
 const SAMPLE_INTERVAL_MS = 2000
 const HISTORY_SIZE = 30
 
-function LiveMemory({ label, host }: { label: string; host: Host }) {
-  const [samples, setSamples] = useState<number[]>([])
-  useSWR('local_model.get_available_memory', () => ipcApi.request('local_model.get_available_memory'), {
-    refreshInterval: samples.length ? SAMPLE_INTERVAL_MS : 0,
-    dedupingInterval: 0,
-    refreshWhenOffline: true,
-    revalidateOnReconnect: false,
-    focusThrottleInterval: 0,
-    isVisible: () => !document.hidden,
-    onSuccess(bytes) {
-      if (Number.isFinite(bytes)) setSamples((prev) => [...prev.slice(1 - HISTORY_SIZE), bytes])
-    },
-    onError: (error) => logger.warn('Failed to read available memory', error)
-  })
-  return <Memory label={label} free={samples.at(-1) ?? host.availableBytes} total={host.totalBytes} samples={samples} />
-}
-
-function Memory({ label, free, total, samples }: { label: string; free?: number; total: number; samples?: number[] }) {
+function Memory({
+  label,
+  free,
+  total,
+  samples,
+  tokens
+}: {
+  tokens?: boolean
+  label: string
+  free?: number
+  total: number
+  samples?: number[]
+}) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3">
@@ -101,14 +97,14 @@ function Memory({ label, free, total, samples }: { label: string; free?: number;
           </div>
         )}
         <span className="shrink-0 font-medium tabular-nums">
-          {free !== undefined && <>{formatFileSize(free)} / </>}
-          {formatFileSize(total)}
+          {free !== undefined && <>{tokens ? free.toLocaleString() : formatFileSize(free)} / </>}
+          {tokens ? total.toLocaleString() : formatFileSize(total)}
         </span>
       </div>
       {free !== undefined && total > 0 && (
         <Progress
           aria-label={label}
-          value={free}
+          value={Math.min(free, total)}
           max={total}
           className="h-1.5 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-success"
         />
@@ -119,33 +115,7 @@ function Memory({ label, free, total, samples }: { label: string; free?: number;
 
 type MachineProps = { host: Host; session?: NonNullable<OutputFor<'local_model.get_loaded_models'>>['session'] }
 
-function Advanced({ host, session }: MachineProps) {
-  const { t } = useTranslation()
-  const chatBackends =
-    session?.backend && !host.backends.includes(session.backend) ? [...host.backends, session.backend] : host.backends
-  const row = (label: string, value: string) => (
-    <div className="flex items-baseline justify-between gap-3">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 wrap-anywhere text-right">{value}</dd>
-    </div>
-  )
-  return (
-    <div className="space-y-3 pb-4">
-      <dl className="space-y-2">
-        {host.cpu && row(t('settings.dependencies.localModels.machine.cpu'), host.cpu)}
-        {host.gpu && host.gpu !== host.cpu && row(t('settings.dependencies.localModels.machine.gpu'), host.gpu)}
-        {host.npu && row(t('settings.dependencies.localModels.machine.npu'), host.npu)}
-        {chatBackends.length > 0 &&
-          row(
-            t('settings.dependencies.localModels.machine.backend'),
-            chatBackends.map((backend) => backends[backend]).join(' · ')
-          )}
-      </dl>
-    </div>
-  )
-}
-
-function RuntimeList({ session }: Pick<MachineProps, 'session'>) {
+export function RuntimeList({ session }: Pick<MachineProps, 'session'>) {
   const { t } = useTranslation()
   const id = useId()
   const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
@@ -168,9 +138,10 @@ function RuntimeList({ session }: Pick<MachineProps, 'session'>) {
       )}
       {info && info.runtimes.length > 0 && (
         <div className="space-y-3">
-          {info.runtimes.map(({ id, installed }) => (
+          {info.runtimes.map(({ id, installed, version }) => (
             <div key={id} className="flex items-center gap-2">
               <span className="flex-1">{runtimeNames[id]}</span>
+              {installed && version && <span className="text-muted-foreground">v{version}</span>}
               {installed && id === 'onnxruntime-node' && (
                 <span className="text-muted-foreground">{backends[enabled ? info.onnxProvider : 'cpu']}</span>
               )}
@@ -190,58 +161,123 @@ function RuntimeList({ session }: Pick<MachineProps, 'session'>) {
   )
 }
 
-const triggerClassName = 'h-8 max-w-80 gap-2 font-normal text-muted-foreground'
-
-export function RuntimeButton({ session }: Pick<MachineProps, 'session'>) {
-  const { t } = useTranslation()
+type Sample = OutputFor<'local_model.get_monitor'>
+type Reading = Pick<Sample, 'cpu' | 'gpu' | 'availableBytes' | 'vramFreeBytes'>
+function Metric({ label, value, values }: { label: string; value: string; values?: number[] }) {
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className={triggerClassName}>
-          <Cpu className="size-4 text-foreground" />
-          <span className="font-medium text-foreground">{t('settings.dependencies.localModels.machine.runtimes')}</span>
-          <ChevronDown className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 max-w-[90vw]">
-        <RuntimeList session={session} />
-      </PopoverContent>
-    </Popover>
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="ms-auto">
+        {values && values.length > 1 && (
+          <MetricSparkline values={values} minRange={1} className="h-6 w-24 max-w-full text-success" />
+        )}
+      </span>
+      <span className="font-medium tabular-nums">{value}</span>
+    </div>
   )
 }
 
-export function MachineButton({ host, session }: MachineProps) {
+export function Monitor({
+  host,
+  residency,
+  models
+}: {
+  host: Host
+  residency?: OutputFor<'local_model.get_loaded_models'>
+  models: readonly { id: string; name: string }[]
+}) {
   const { t } = useTranslation()
-  const [advanced, setAdvanced] = useState(false)
+  const session = residency?.session
+  const [history, setHistory] = useState<Reading[]>([])
+  const { data, error, mutate } = useSWR('local_model.get_monitor', () => ipcApi.request('local_model.get_monitor'), {
+    refreshInterval: history.length ? SAMPLE_INTERVAL_MS : 0,
+    dedupingInterval: 0,
+    refreshWhenOffline: true,
+    revalidateOnReconnect: false,
+    focusThrottleInterval: 0,
+    isVisible: () => !document.hidden,
+    onSuccess(sample) {
+      if (!sample) return
+      const { cpu, gpu, availableBytes, vramFreeBytes } = sample
+      setHistory((prev) => [...prev.slice(1 - HISTORY_SIZE), { cpu, gpu, availableBytes, vramFreeBytes }])
+    },
+    onError: (err) => logger.warn('Failed to sample local hardware', err)
+  })
+  const latest = data?.recent?.at(-1)
+  const id = residency?.id ?? latest?.id
+  const recent = data?.recent?.filter((entry) => entry.id === id) ?? []
+  const last = recent.at(-1)
+  const tps = last && getGenerationTokensPerSecond(last)
+  const nameFor = (key: string) => models.find((model) => model.id === key)?.name ?? key
+  const vramFree = data?.vramFreeBytes ?? host.vram?.freeBytes
+  const disk = data?.diskFreeBytes ?? host.diskFreeBytes
   const brand = host.cpu ? cpuBrand(host.cpu) : host.gpuVendor
   const unified = host.platform === 'darwin' && host.arch === 'arm64'
   const gpu = host.cpu && host.vram && host.gpu !== host.cpu ? host.gpu : undefined
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
+
   return (
-    <Popover
-      onOpenChange={(open) => {
-        if (!open) setAdvanced(false)
-      }}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className={triggerClassName}>
-          {brand ? (
-            <span
-              aria-hidden="true"
-              className={cn('size-4 shrink-0 bg-foreground', (brand === 'amd' || brand === 'intel') && 'w-6')}
-              style={{ mask: `url("${badges[brand][0]}") center / cover no-repeat` }}
-            />
-          ) : (
-            <Cpu aria-hidden="true" className="size-3.5" />
+    <div className="space-y-7 text-sm">
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="font-semibold text-base">
+            {residency ? nameFor(residency.id) : t('settings.dependencies.localModels.machine.idle')}
+          </h3>
+          {residency && (
+            <span className="text-success">
+              {residency.state === 'running'
+                ? t('settings.dependencies.localModels.running')
+                : residency.state === 'loading'
+                  ? t('common.loading')
+                  : t('settings.dependencies.localModels.loaded')}
+            </span>
           )}
-          <span className="sr-only">{t('settings.dependencies.localModels.machine.label')}</span>
-          <span className="truncate font-medium text-foreground">{name}</span>
-          <span className="shrink-0">{formatFileSize(host.totalBytes)}</span>
-          <ChevronDown aria-hidden="true" className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="max-h-[var(--radix-popover-content-available-height)] w-88 max-w-[calc(100vw-2rem)] space-y-4 overflow-y-auto pb-0 text-xs">
+          {session && (
+            <span className="ms-auto">
+              {session.engine} {session.backend && backends[session.backend]}
+            </span>
+          )}
+        </div>
+        {session?.loadMs !== undefined && (
+          <Metric
+            label={t('settings.dependencies.localModels.machine.loadTime')}
+            value={Math.round(session.loadMs) + ' ms'}
+          />
+        )}
+        {last && (
+          <>
+            <h4 className="font-medium">
+              {t('settings.dependencies.localModels.machine.recent')} {!residency && nameFor(last.id)}
+            </h4>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-10 gap-y-3">
+              <Metric
+                label={t('settings.usage.table.tps')}
+                value={tps === undefined ? '—' : t('settings.usage.table.tpsValue', { value: tps.toFixed(1) })}
+                values={recent.map(getGenerationTokensPerSecond).filter((v) => v !== undefined)}
+              />
+              <Metric
+                label={t('settings.usage.table.ttft')}
+                value={last.timeFirstTokenMs === null ? '—' : Math.round(last.timeFirstTokenMs) + ' ms'}
+                values={recent.map((v) => v.timeFirstTokenMs).filter((v) => v !== null)}
+              />
+              <Metric label={t('settings.usage.local.inputTokens')} value={last.inputTokens?.toLocaleString() ?? '—'} />
+              <Metric
+                label={t('settings.usage.local.outputTokens')}
+                value={last.outputTokens?.toLocaleString() ?? '—'}
+              />
+            </div>
+            {last.inputTokens !== undefined && last.outputTokens !== null && (
+              <Memory
+                label={t('agent.right_pane.info.context')}
+                free={last.inputTokens + last.outputTokens}
+                total={last.contextSize}
+                tokens
+              />
+            )}
+          </>
+        )}
+      </section>
+      <section className="space-y-4 border-border-subtle border-t pt-5">
         <div className="flex items-center gap-3">
           <Chip brand={brand} name={name} />
           <div className="min-w-0 wrap-anywhere">
@@ -257,29 +293,59 @@ export function MachineButton({ host, session }: MachineProps) {
             <div className="min-w-0 wrap-anywhere font-medium text-sm">{gpu}</div>
           </div>
         )}
-        <LiveMemory
+
+        {host.gpu && !gpu && host.gpu !== name && (
+          <Metric label={t('settings.dependencies.localModels.machine.gpu')} value={host.gpu} />
+        )}
+        {host.npu && <Metric label={t('settings.dependencies.localModels.machine.npu')} value={host.npu} />}
+        {host.backends.length > 0 && (
+          <Metric
+            label={t('settings.dependencies.localModels.machine.backend')}
+            value={host.backends.map((key) => backends[key]).join(', ')}
+          />
+        )}
+        {error && (
+          <Button variant="outline" size="sm" onClick={() => void mutate()}>
+            {t('common.retry')}
+          </Button>
+        )}
+        {(['cpu', 'gpu'] as const).map(
+          (key) =>
+            data?.[key] !== undefined && (
+              <Metric
+                key={key}
+                label={key.toUpperCase()}
+                value={Math.round(data[key]) + '%'}
+                values={history.map((s) => s[key]).filter((v) => v !== undefined)}
+              />
+            )
+        )}
+        <Memory
           label={
             unified
               ? t('settings.dependencies.localModels.machine.unified')
               : t('settings.dependencies.localModels.machine.memory')
           }
-          host={host}
+          free={data?.availableBytes ?? host.availableBytes}
+          total={host.totalBytes}
+          samples={history.map((s) => s.availableBytes)}
         />
         {host.vram && (
           <Memory
             label={
-              host.vram.freeBytes === undefined
+              vramFree === undefined
                 ? t('settings.dependencies.localModels.machine.vram')
                 : t('settings.dependencies.localModels.machine.freeVram')
             }
-            free={host.vram.freeBytes}
+            free={vramFree}
+            samples={history.map((s) => s.vramFreeBytes).filter((v) => v !== undefined)}
             total={host.vram.totalBytes}
           />
         )}
-        {host.diskFreeBytes !== undefined && (
+        {disk !== undefined && (
           <div className="flex justify-between gap-2">
             <span>{t('settings.dependencies.localModels.machine.disk')}</span>
-            <span className="font-medium tabular-nums">{formatFileSize(host.diskFreeBytes)}</span>
+            <span className="font-medium tabular-nums">{formatFileSize(disk)}</span>
           </div>
         )}
         {session?.fallbackReason && (
@@ -288,19 +354,7 @@ export function MachineButton({ host, session }: MachineProps) {
             {t('settings.dependencies.localModels.engine.fallback')}
           </p>
         )}
-        <div className="border-border-subtle border-t">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="my-1 h-9 w-full justify-between px-0 text-muted-foreground text-xs hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground"
-            aria-expanded={advanced}
-            onClick={() => setAdvanced(!advanced)}>
-            {t('settings.dependencies.localModels.machine.advanced')}
-            <ChevronDown aria-hidden="true" className={cn('size-4', !advanced && '-rotate-90')} />
-          </Button>
-          {advanced && <Advanced host={host} session={session} />}
-        </div>
-      </PopoverContent>
-    </Popover>
+      </section>
+    </div>
   )
 }

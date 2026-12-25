@@ -26,7 +26,9 @@ function runWithSession<T>(
     if (resident?.key !== key || !resident.session.valid() || resident.session.matches?.(input) === false) {
       await disposeLlm()
       signal.throwIfAborted()
+      const start = performance.now()
       resident = { key, session: await openSession(input, signal) }
+      resident.session.info.loadMs = performance.now() - start
     }
     signal.throwIfAborted()
     return action(resident.session)

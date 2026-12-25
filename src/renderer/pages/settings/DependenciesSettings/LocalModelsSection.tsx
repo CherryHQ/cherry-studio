@@ -33,11 +33,13 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
+  ScrollArea,
   Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
@@ -52,7 +54,11 @@ import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsSty
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import {
+  DEFAULT_IDLE_UNLOAD_MINUTES,
+  LOCAL_LLM_PROVIDER_ID,
+  localLlmUniqueModelId
+} from '@shared/data/presets/localLlm'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
@@ -71,7 +77,7 @@ import {
   type CategoryTab,
   type ListedModel
 } from './localModelCatalog'
-import { MachineButton, RuntimeButton } from './MachineButton'
+import { Monitor, RuntimeList } from './LocalModelPanels'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -303,7 +309,19 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
 }
 
 type Residency = OutputFor<'local_model.get_loaded_models'>
+function IdleTimeout({ id }: { id: ModelEntry['id'] }) {
+  const { t } = useTranslation()
+  const [settings] = usePreference('feature.local_model.chat_settings')
+  return (
+    <span className="text-muted-foreground text-xs">
+      {t('settings.dependencies.localModels.idleUnloadMinutes')}{' '}
+      {settings?.[id]?.idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES}
+    </span>
+  )
+}
+
 interface ModelRowProps extends ModelEntry {
+  advanced: boolean
   state?: NonNullable<Residency>['state']
   busy: boolean
   refresh: (target: 'catalog' | 'installation' | 'session') => void
@@ -314,6 +332,7 @@ interface ModelRowProps extends ModelEntry {
 }
 
 const ModelRow = memo(function ModelRow({
+  advanced,
   id,
   task,
   weightBytes,
@@ -536,7 +555,23 @@ const ModelRow = memo(function ModelRow({
               : t('settings.dependencies.localModels.load')}
         </Button>
       )}
-      {downloading ? (
+      {advanced && ready && versions?.runtimeUpdate && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || pending}
+          onClick={() => void manage('local_model.update_runtime')}>
+          <RefreshCw />
+          {t('settings.dependencies.localModels.updateRuntime')} v{versions.available?.runtimeVersion}
+        </Button>
+      )}
+      {advanced && ready && (
+        <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
+          <SlidersHorizontal />
+          {t('common.settings')}
+        </Button>
+      )}
+      {advanced && ready ? null : downloading ? (
         <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
           <X className="size-3.5" aria-hidden="true" />
           {t('settings.dependencies.localModels.cancel')}
@@ -544,7 +579,7 @@ const ModelRow = memo(function ModelRow({
       ) : (
         action
       )}
-      {(ready || sources.length > 0) && (
+      {!advanced && (ready || sources.length > 0) && (
         <DropdownMenu modal={false}>
           <Tooltip title={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
@@ -616,6 +651,19 @@ const ModelRow = memo(function ModelRow({
       )}
     </div>
   )
+  if (advanced)
+    return (
+      <div className="flex flex-wrap items-center gap-3 py-2">
+        <div className="min-w-0">
+          <div className="font-medium">{name}</div>
+          <div className="text-muted-foreground text-xs">
+            {release?.engine} {release?.runtimeVersion && 'v' + release.runtimeVersion}
+          </div>
+        </div>
+        <IdleTimeout id={id} />
+        {actions}
+      </div>
+    )
   return (
     <LocalModelDetail
       model={{ id, task, display, name, summary, versions, weightBytes }}
@@ -652,9 +700,11 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     [reload, refreshInstallation, refreshSession]
   )
   const [tab, setTab] = useState<CategoryTab>(initialCategory)
-  const [local, setLocal] = useState(false)
+  const [view, setView] = useState('discover')
+  const local = view === 'local'
   function changeView(value: string) {
-    setLocal(value === 'local')
+    setView(value)
+    if (value === 'monitor' || value === 'advanced') return
     setShowIncompatible(false)
     setQuery('')
     setTab(value === 'local' ? 'all' : 'llm')
@@ -716,13 +766,14 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     setTab('all')
     setQuery('')
     if (!firstDownloaded) return
-    setLocal(true)
+    setView('local')
     select(firstDownloaded)
   }, [firstDownloaded])
   const renderRow = (model: ModelEntry, variants: ModelEntry[]) => (
     <ModelRow
       key={model.id}
       {...model}
+      advanced={view === 'advanced'}
       variants={variants}
       select={select}
       state={residency?.id === model.id ? residency.state : undefined}
@@ -734,6 +785,10 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     />
   )
 
+  const installed =
+    view === 'advanced'
+      ? models.filter((m) => m.task === 'llm' && (statuses[m.id] === 'ready' || m.versions?.installed))
+      : []
   const revealRow = !local && showReveal && (
     <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
@@ -764,25 +819,17 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
           action={
             data &&
             !unsupported && (
-              <Tabs
-                variant="underline"
-                value={local ? 'local' : 'discover'}
-                onValueChange={changeView}
-                className="shrink-0">
+              <Tabs variant="underline" value={view} onValueChange={changeView} className="shrink-0">
                 <TabsList>
                   <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
                   <TabsTrigger value="local">{t('settings.skills.source.local')}</TabsTrigger>
+                  <TabsTrigger value="monitor">{t('settings.dependencies.localModels.machine.monitor')}</TabsTrigger>
+                  <TabsTrigger value="advanced">{t('settings.dependencies.localModels.machine.advanced')}</TabsTrigger>
                 </TabsList>
               </Tabs>
             )
           }
         />
-        {host && !unsupported && (
-          <div className="ms-auto mb-4 flex min-h-9 min-w-0 flex-wrap items-center gap-2">
-            <RuntimeButton session={residency?.session} />
-            <MachineButton host={host} session={residency?.session} />
-          </div>
-        )}
       </div>
       {error && (
         <div role="alert" className="flex items-center gap-2 px-4 py-2">
@@ -819,6 +866,25 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
         <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
           {t('settings.dependencies.localModels.unsupported')}
         </p>
+      ) : view === 'monitor' || view === 'advanced' ? (
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'pe-4 pb-6 space-y-7' }}>
+          {view === 'monitor' ? (
+            <Monitor host={data.host} residency={residency} models={models} />
+          ) : (
+            <>
+              <section className="space-y-4">
+                <h3 className="font-semibold text-base">{t('settings.dependencies.localModels.machine.runtimes')}</h3>
+                <RuntimeList session={residency?.session} />
+              </section>
+              {installed.length > 0 && (
+                <section className="space-y-2 border-border-subtle border-t pt-5">
+                  <h3 className="font-semibold text-base">{t('settings.dependencies.localModels.title')}</h3>
+                  {installed.map((m) => renderRow(m, [m]))}
+                </section>
+              )}
+            </>
+          )}
+        </ScrollArea>
       ) : local && !available.length ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3">
           <p role="status" className="text-muted-foreground text-sm">

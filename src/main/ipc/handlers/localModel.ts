@@ -20,7 +20,10 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
     return effectiveContextSize !== undefined ? { ...result, effectiveContextSize } : result
   },
   'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
-  'local_model.get_available_memory': async () => process.availableMemory(),
+  'local_model.get_monitor': async () => ({
+    ...(await application.get('LocalModelService').sampleHardware()),
+    recent: application.get('LlmInferenceService').recent
+  }),
   'local_model.get_runtime_info': async () => application.get('LocalModelService').getRuntimeInfo(),
   'local_model.list': () => application.get('LocalModelService').listModels(),
   'local_model.get_status': async ({ id }) => application.get('LocalModelService').refreshStatus(id),

@@ -17,6 +17,7 @@ import {
   TableRow
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import { getGenerationTokensPerSecond } from '@renderer/utils/generationSpeed'
 import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import { createDurationFormatter } from '@renderer/utils/time'
@@ -29,7 +30,7 @@ import {
 import type { UniqueModelId } from '@shared/data/types/model'
 import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
-import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
+import { displayModelId } from './usageAnalytics'
 import { formatCost } from './usageDisplay'
 import type { UsageExportFormat } from './usageExport'
 import { UsageExportMenu } from './UsageExportMenu'

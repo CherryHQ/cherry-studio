@@ -298,10 +298,16 @@ it('reports only supported inference runtimes and checks installations independe
   })
   isArtifactReady.mockImplementation((id) => id === 'sherpa-onnx')
   const info = localModelRequestSchemas['local_model.get_runtime_info'].output.parse(localModelService.getRuntimeInfo())
-  expect(info.runtimes.filter((r) => r.installed)).toEqual([{ id: 'sherpa-onnx', installed: true }])
+  expect(info.runtimes.filter((r) => r.installed)).toEqual([
+    { id: 'sherpa-onnx', installed: true, version: expect.any(String) }
+  ])
   expect(info.runtimes.some((r) => r.id === 'mlx-node')).toBe(false)
   vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.2' })
-  expect(localModelService.getRuntimeInfo().runtimes).toContainEqual({ id: 'mlx-node', installed: false })
+  expect(localModelService.getRuntimeInfo().runtimes).toContainEqual({
+    id: 'mlx-node',
+    installed: false,
+    version: expect.any(String)
+  })
 })
 
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {

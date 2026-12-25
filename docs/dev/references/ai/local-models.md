@@ -509,8 +509,8 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 | `list` | Available and installed models, memory assessments, hardware capacity and available backends. Main refreshes the shared status map in one write. |
 | `get_loaded_models` | Resident model, lifecycle state and observed session details, including any CPU fallback. |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
-| `get_available_memory` | Available RAM in bytes. While visible, the machine popover samples this value every two seconds without repeating hardware probes or model recommendations. |
-| `get_runtime_info` | Supported inference runtimes and their installation status, plus the ONNX provider available with acceleration enabled |
+| `get_monitor` | The visible Monitor tab samples available memory, disk space and reported CPU, GPU and VRAM metrics every two seconds. It keeps up to 30 hardware samples. The chat service retains timings and SDK token counts for its last 30 successful requests in memory. TTFT starts when generation reaches the worker queue and includes cold loads. Non-streaming requests have no first-token measurement. |
+| `get_runtime_info` | Supported inference runtimes, versions and installation status in the Advanced tab, plus the ONNX provider available with acceleration enabled |
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
