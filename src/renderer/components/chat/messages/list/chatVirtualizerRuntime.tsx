@@ -356,6 +356,11 @@ export function useChatVirtualizerRuntime<T>({
       } else {
         bottomScrollAnimatingRef.current = false
       }
+      /**
+       * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
+       * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
+       * @revisit Permanent Virtua programmatic scroll contract
+       */
       handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
       if (
         bottomScrollAnimatingRef.current &&
