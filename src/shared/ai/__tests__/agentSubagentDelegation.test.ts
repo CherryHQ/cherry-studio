@@ -91,9 +91,8 @@ describe('agentSubagentDelegation', () => {
     expect(matchLocalSubagentToolName('mcp__cherry-subagents__delegation_respond_approval')).toBe(
       'delegation_respond_approval'
     )
-    expect(matchLocalSubagentToolName('mcp__cherry-subagents_0123456789abcdef0123456789abcdef__agent_list')).toBe(
-      'agent_list'
-    )
+    expect(matchLocalSubagentToolName('mcp__cherry-subagents_0123456789ab__agent_list')).toBe('agent_list')
+    expect(matchLocalSubagentToolName('mcp_cherry-subagents_0123456789ab_agent_list')).toBe('agent_list')
     expect(matchLocalSubagentToolName('mcp__other__agent_delegate')).toBeUndefined()
   })
 })

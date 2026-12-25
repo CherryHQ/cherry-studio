@@ -346,7 +346,7 @@ describe('local protocol processes', () => {
           .filter((frame) => frame.method === 'session/new')
           .map((frame) => frame.params.mcpServers)
         const unique = uniqueMcpPresets.includes(presetId)
-        const name = unique ? expect.stringMatching(/^automation_/) : 'automation'
+        const name = unique ? expect.stringMatching(/^automation_[0-9a-f]{12}$/) : 'automation'
         const expected = ['x', 'y'].map((id) => {
           const url = 'http://127.0.0.1:45555/' + id
           if (presetId === 'mistral-vibe') {
@@ -487,7 +487,10 @@ describe('local protocol processes', () => {
         return entries[0].name
       })
       expect(new Set(names).size).toBe(2)
-      for (const name of names) expect(name).toMatch(/^cherry-subagents_[0-9a-f]{32}$/)
+      for (const name of names) {
+        expect(name).toMatch(/^cherry-subagents_[0-9a-f]{12}$/)
+        expect(`mcp_${name}_delegation_respond_approval`.length).toBeLessThanOrEqual(64)
+      }
       for (const id of ['x', 'y']) {
         expect(
           servers.some(([server]) =>
@@ -4432,7 +4435,10 @@ describe('local protocol processes', () => {
       'automation: js',
       'automation/reset',
       'mcp_automation.js',
-      'mcp__automation_0123456789abcdef0123456789abcdef__js'
+      'mcp_automation_js',
+      'mcp_automation_0123456789ab_js',
+      'mcp_automation_0123456789ab_reset',
+      'mcp__automation_0123456789ab__js'
     ]) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(true)
     }

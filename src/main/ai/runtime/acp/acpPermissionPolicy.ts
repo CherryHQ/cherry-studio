@@ -297,7 +297,7 @@ export function evaluateAcpClientTerminal({
 }
 
 const INJECTED_ACP_AUTOMATION_TOOL_PATTERN = new RegExp(
-  `^(?:mcp__automation(?:_[0-9a-f]{32})?__(?:js|reset)|mcp_automation(?:_[0-9a-f]{32})?\\.(?:js|reset)|automation(?:_[0-9a-f]{32})?(?:__|\\s*:\\s*|\\/|-|_)(?:js|reset))$`,
+  `^(?:mcp__automation(?:_[0-9a-f]{12})?__(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?_(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?\\.(?:js|reset)|automation(?:_[0-9a-f]{12})?(?:__|\\s*:\\s*|\\/|-|_)(?:js|reset))$`,
   'i'
 )
 

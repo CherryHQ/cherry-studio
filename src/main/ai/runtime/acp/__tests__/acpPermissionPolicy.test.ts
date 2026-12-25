@@ -524,7 +524,7 @@ describe('acpPermissionPolicy', () => {
     expect(
       isAutoApprovedAcpSubagentTool({
         kind: 'other',
-        name: 'mcp__cherry-subagents_0123456789abcdef0123456789abcdef__agent_list'
+        name: 'mcp__cherry-subagents_0123456789ab__agent_list'
       })
     ).toBe(true)
     expect(

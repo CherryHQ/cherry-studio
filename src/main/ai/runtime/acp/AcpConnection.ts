@@ -1513,8 +1513,8 @@ export class AcpConnection extends LocalConnection {
   }
 
   private buildHostMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
-    // AGY aliases duplicate names and Vibe can lose access to the first server.
-    const suffix = uniqueName ? `_${randomUUID().replaceAll('-', '')}` : ''
+    // AGY aliases duplicate names and flattens `mcp_<server>_<tool>` under a 64-char limit; Vibe can lose the first server.
+    const suffix = uniqueName ? `_${randomUUID().replaceAll('-', '').slice(0, 12)}` : ''
     const leases: Array<{ name: string; lease: LocalAgentMcpLease | undefined }> = [
       { name: `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}${suffix}`, lease: this.browserLease },
       { name: `${LOCAL_AGENT_SUBAGENT_SERVER_NAME}${suffix}`, lease: this.subagentLease }

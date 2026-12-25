@@ -14,7 +14,7 @@ export type LocalSubagentToolName =
   | 'delegation_respond_approval'
 
 const LOCAL_SUBAGENT_TOOL_NAME_PATTERN =
-  /^(?:mcp__)?(?:mcp_)?cherry[-_]subagents(?:_[0-9a-f]{32})?(?:__|\s*:\s*|\/|-|_|\.)(agent_list|agent_delegate|delegation_cancel|delegation_respond_approval)$/i
+  /^(?:mcp__)?(?:mcp_)?cherry[-_]subagents(?:_[0-9a-f]{12})?(?:__|\s*:\s*|\/|-|_|\.)(agent_list|agent_delegate|delegation_cancel|delegation_respond_approval)$/i
 
 /** Recognize `cherry-subagents` MCP tool names across ACP, Codex, Claude Code, and Cursor wire formats. */
 export function matchLocalSubagentToolName(toolName: string | undefined): LocalSubagentToolName | undefined {
