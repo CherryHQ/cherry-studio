@@ -544,7 +544,6 @@
     "semver": "7.7.1",
     "smol-toml": "^1.7.1",
     "socks-proxy-agent": "^8.0.5",
-    "streamdown": "^2.8.3",
     "strict-url-sanitise": "^0.0.1",
     "string-width": "^7.2.0",
     "swr": "^2.3.6",
