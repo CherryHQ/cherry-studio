@@ -104,11 +104,12 @@ import {
   type AddressedEntry,
   type HistoryRun,
   type HistorySection,
-  type PartLayout
+  type PartLayout,
+  type ProcessDisplayUnit
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
 import AgentSessionForkBlock from './AgentSessionForkBlock'
-import { BackgroundShellContext } from './BackgroundShellContext'
+import { useBackgroundShellPartMatcher } from './BackgroundShellContext'
 import BlockErrorFallback from './BlockErrorFallback'
 import CompactBlock from './CompactBlock'
 import CompactionAnchorBlock from './CompactionAnchorBlock'
@@ -144,7 +145,7 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { ToolBlockGroupContent, ToolBlockGroupRow } from './ToolBlockGroup'
+import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
@@ -1478,6 +1479,7 @@ function ProcessHistory({
   hasTrailingAnswer?: boolean
 }) {
   const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
+  const isBackgroundPart = useBackgroundShellPartMatcher()
   const unsettled =
     active &&
     entries.some(({ part, partId, index }) =>
@@ -1485,12 +1487,17 @@ function ProcessHistory({
         part,
         isToolUIPart(part)
           ? getCachedToolProjection(part, partId ?? `${message.id}-part-${index}`).renderItem
-          : undefined
+          : undefined,
+        isBackgroundPart
       )
     )
   const running = active && (unsettled || (latest && !message.isBeforeLatestRunInput))
   const toolItems = useMemo(() => buildToolRenderItems(entries, message.id, !running), [entries, message.id, running])
-  const digest = useMemo(() => (running ? undefined : digestCompletedTools(toolItems)), [running, toolItems])
+  const digestItems = useMemo(
+    () => toolItems.filter((item) => !item.part || !isBackgroundPart(item.part)),
+    [isBackgroundPart, toolItems]
+  )
+  const digest = useMemo(() => (running ? undefined : digestCompletedTools(digestItems)), [digestItems, running])
   const last = entries.at(-1)
   const reasoning = entries.some((entry) => isReasoningMessagePart(entry.part))
   // Only pure-reasoning stretches inherit thoughtAutoCollapse; mixed tool groups own their own folding lifecycle.
@@ -1557,7 +1564,7 @@ function ProcessHistory({
       thinkingPart={live && last?.part.type === 'reasoning' ? last : undefined}
       retry={latest && running ? retry : undefined}
       message={message}
-      toolItems={toolItems}>
+      toolItems={digestItems}>
       {render}
     </MessageProcessGroup>
   )
@@ -1600,17 +1607,7 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
       isActive || hideProcessDetails ? null : projectCompletedMessageParts(entries, { keepIntermediateAssistantText }),
     [entries, hideProcessDetails, isActive, keepIntermediateAssistantText]
   )
-  const shells = React.use(BackgroundShellContext)
-  // Group before removing detached commands so the first part still names the stretch.
-  const items = useMemo(() => {
-    const source = completedLayout?.items ?? projectedLiveItems
-    if (!shells.size) return source
-    return source.flatMap((item): MessagePartLayoutItem[] => {
-      if (item.kind === 'part') return [item]
-      const entries = item.entries.filter(({ part }) => !isToolUIPart(part) || !shells.has(part.toolCallId))
-      return entries.length ? [{ ...item, entries }] : []
-    })
-  }, [completedLayout, projectedLiveItems, shells])
+  const items = completedLayout?.items ?? projectedLiveItems
   const boundary = useMemo(() => findLastProcessItemIndex(items), [items])
   const tail = useMemo(
     () => items.slice(boundary + 1).flatMap((item) => (item.kind === 'part' ? [item.entry] : [])),
@@ -1933,15 +1930,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     }
     return ids
   }, [messageParts, subagentEntries])
-  // A promoted shell keeps a single reachable row even when the originating group is closed.
-  const shells = React.use(BackgroundShellContext)
-  const background = useMemo(
-    () =>
-      !hideProcessDetails && shells.size
-        ? displayProjection.entries.filter(({ part }) => isToolUIPart(part) && shells.has(part.toolCallId))
-        : [],
-    [displayProjection.entries, hideProcessDetails, shells]
-  )
   const activeRetry = useMemo(
     () => (isActiveTurnProcessing ? getActiveRetryData(messageParts) : undefined),
     [isActiveTurnProcessing, messageParts]
@@ -2082,7 +2070,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     !hasVisibleNonArtifactEntry &&
     !canRenderReportArtifacts &&
     !subagentEntries.length &&
-    !background.length &&
     !(hideProcessDetails && sessionToolResponses.length > 0)
   const pendingIds = useMemo(
     () =>
@@ -2142,9 +2129,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           <RetryStatusBlock data={activeRetry} />
         </AnimatedBlockWrapper>
       )}
-      {buildToolRenderItems(background, message.id).map((item) => (
-        <ToolBlockGroupRow key={item.id} item={item} />
-      ))}
       {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
         <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
           <SessionResultCards toolCalls={sessionToolResponses} />
@@ -2211,6 +2195,15 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     },
     [message, options, run.kind]
   )
+  const renderDisplayUnit = useCallback(
+    (unit: ProcessDisplayUnit) => {
+      if (unit.kind === 'entry') return renderEntry(unit.entry)
+      if (unit.items.size <= 1) return renderToolRow(unit.first)
+      if (unit.kind === 'shell-run') return <AddressedShellRun key={unit.key} items={unit.items} />
+      return <ToolSubFold key={unit.key} summary={unit.summary} firstItem={unit.first} items={unit.items} />
+    },
+    [renderEntry]
+  )
   if (run.kind === 'barrier') return null
   if (run.kind === 'images') {
     const sources = collect(run.entries)
@@ -2225,6 +2218,9 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     )
   }
   if (run.kind === 'video' || run.kind === 'content') return renderEntry(run.end)
+  if (run.kind === 'process' && run.displayUnits) {
+    return <PartRuns runs={run.displayUnits} render={renderDisplayUnit} />
+  }
   return <PartRange range={run.entries} render={renderEntry} />
 })
 
@@ -2252,6 +2248,7 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
   renderHistory: (run: HistoryRun) => React.ReactNode
 }) {
   const { expandToolSteps } = useMessageRenderConfig()
+  const isBackgroundPart = useBackgroundShellPartMatcher()
   const completed = (!last || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
   const reasoningOnly = section.hasReasoning && !section.hasTools
   const render = () => (
@@ -2265,7 +2262,10 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
     const entries = [first, ...collect(middle), ...(end ? [end] : [])]
       .flatMap((run) => collect(run.entries))
       .map(({ key, part }, index) => ({ partId: key, part, index }))
-    digest = digestCompletedTools(buildToolRenderItems(entries, message.id, true))
+    digest = digestCompletedTools(
+      buildToolRenderItems(entries, message.id, true),
+      (item) => !!item.part && isBackgroundPart(item.part)
+    )
   }
   const thinkingPart =
     last && isStreamLive && !hasTail && section.lastThinkingEntry
@@ -2460,7 +2460,7 @@ function useAddressedMessageParts(
 ) {
   const { openAgentToolFlow, openFile, previewInputFile, previewFile } = useMessageListActions('tool')
   const hoistFiles = !!(openFile || previewInputFile || previewFile)
-  const shells = React.use(BackgroundShellContext)
+  const isBackgroundPart = useBackgroundShellPartMatcher()
   const hasTaskList = !!openAgentToolFlow && !hideProcessDetails
   const tree = React.useSyncExternalStore(row?.subscribe ?? noSubscription, row?.getSnapshot ?? noLayout)
   const foldSubagents = useMemo(
@@ -2513,11 +2513,6 @@ function useAddressedMessageParts(
         const cached = isToolUIPart(part) ? getCachedToolProjection(part, partId) : undefined
         const tool = cached?.renderItem
         const view = cached?.view
-        if (isToolUIPart(part) && shells.has(part.toolCallId)) {
-          // Retain the section key only if a later foreground step joins this stretch.
-          const layout = layoutPart(entry, 'barrier', false)
-          return { layout: { ...layout, side: single(partId, entry), visible: true } }
-        }
         if (hasTaskList && isSubagentToolCall(view)) return { layout: { side: single(partId, entry), visible: true } }
         if (hasTaskList && shouldAbsorbSubagentControlInStream(view, ownSubagentIds)) {
           return { layout: EMPTY_LAYOUT }
@@ -2540,7 +2535,8 @@ function useAddressedMessageParts(
           !report && role === 'inline',
           tool,
           isSubagentMsg || isProcessCommentary,
-          visible && kind !== 'barrier'
+          visible && kind !== 'barrier',
+          isBackgroundPart
         )
         if (isAskUserQuestionPart(part) && isWaitingQuestion(tool)) result.waitingForInput = true
         if (
@@ -2580,7 +2576,7 @@ function useAddressedMessageParts(
       keepIntermediateAssistantText,
       ownSubagentIds,
       reader,
-      shells
+      isBackgroundPart
     ]
   )
   const layout = tree && project(tree)

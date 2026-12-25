@@ -37,7 +37,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
-  private launchedProfileId: string | null = null
+  protected launchedProfileId: string | null = null
 
   protected constructor(
     private readonly definition: UtilityProcessDefinition<Contract, unknown> & {
@@ -63,6 +63,12 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   }
 
   protected onWorkerStopped(): void {}
+
+  async unload(modelId: LocalModelBundleId): Promise<void> {
+    await this.queue.add(async () => {
+      if (this.residentModelId === modelId) await this.terminate()
+    })
+  }
 
   protected get client(): UtilityProcessClient<Contract> {
     return application.get('UtilityProcessManager').client(this.definition)
@@ -109,7 +115,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     return installation.bundle
   }
 
-  private async enqueue<T>(
+  protected async enqueue<T>(
     modelId: LocalModelBundleId,
     signal: AbortSignal | undefined,
     operation: () => Promise<T>
@@ -144,7 +150,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })) as T
   }
 
-  private async request<M extends keyof Contract['methods'] & string>(
+  protected async request<M extends keyof Contract['methods'] & string>(
     method: M,
     input: Contract['methods'][M]['input'],
     options: UtilityProcessRequestOptions<Contract['methods'][M]['event']>
@@ -168,19 +174,36 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   }
 
   /** Keep the installed manifest authoritative until the last reader has left the old release. */
-  async replaceModelThen(modelId: LocalModelBundleId, signal: AbortSignal, commit: () => Promise<void>): Promise<void> {
-    signal.throwIfAborted()
+  async replaceModelThen(
+    modelId: LocalModelBundleId,
+    signal: AbortSignal,
+    commit: () => Promise<void>,
+    restore?: () => Promise<void>
+  ): Promise<void> {
+    const generation = this.modelGenerations.get(modelId) ?? 0
+    this.assertModelAvailable(modelId, generation)
+    const dispatchSignal = AbortSignal.any([signal, this.shutdown.signal])
+    dispatchSignal.throwIfAborted()
     const pending = Promise.withResolvers<void>()
-    const cancel = () => pending.reject(signal.reason)
-    signal.addEventListener('abort', cancel, { once: true })
+    const cancel = () => pending.reject(dispatchSignal.reason)
+    dispatchSignal.addEventListener('abort', cancel, { once: true })
     void this.queue
       .add(async () => {
         // Cancellation may skip a queued replacement, but must not detach a commit in progress.
-        signal.removeEventListener('abort', cancel)
-        signal.throwIfAborted()
-        if (this.residentModelId === modelId) await this.terminate()
-        signal.throwIfAborted()
+        dispatchSignal.removeEventListener('abort', cancel)
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
+        const resident = this.residentModelId === modelId
+        const reload =
+          resident && restore && application.get('UtilityProcessManager').isProcessReady(this.definition.id)
+        if (resident) await this.terminate()
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
         await commit()
+        if (reload && !this.shutdown.signal.aborted && generation === (this.modelGenerations.get(modelId) ?? 0)) {
+          this.residentModelId = modelId
+          await restore()
+        }
       })
       .then(() => pending.resolve(), pending.reject)
     return pending.promise

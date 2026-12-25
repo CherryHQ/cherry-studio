@@ -11,10 +11,6 @@ import type { RootProjectionCheckpoint } from '@data/services/AgentSessionContex
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
-import {
-  externalizePersistedAgentSessionToolMedia,
-  needsAgentSessionToolMediaExternalization
-} from '@main/ai/contextBuild/toolMediaStore'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
@@ -23,6 +19,7 @@ import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/messag
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } from '../../streamManager'
+import { saveMessageWithDeferredToolMedia } from './AgentSessionMessageWriter'
 
 const logger = loggerService.withContext('AgentSessionMessageBackend')
 
@@ -79,7 +76,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
     const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const contextId = this.opts.contextId?.()
-      return agentSessionMessageService.saveMessage(
+      return saveMessageWithDeferredToolMedia(
         {
           sessionId: this.opts.sessionId,
           runtimeAnchor,
@@ -114,15 +111,6 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       saved = save()
     }
     this.opts.onPersisted?.()
-    if (needsAgentSessionToolMediaExternalization(partBody)) {
-      void externalizePersistedAgentSessionToolMedia(this.opts.sessionId, saved.id).catch((error) => {
-        logger.warn('Failed to externalize persisted agent session tool media', {
-          sessionId: this.opts.sessionId,
-          messageId: saved.id,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      })
-    }
     return {
       messageId: saved.id,
       messageRevision: String(Date.parse(saved.updatedAt)),

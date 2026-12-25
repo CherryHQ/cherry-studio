@@ -32,6 +32,7 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
@@ -1291,7 +1292,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await projection.drain()
     const { sessionId } = projection.context
     const id = randomUUID()
-    messages.saveMessage({ sessionId, message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } } })
+    saveMessageWithDeferredToolMedia({
+      sessionId,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
     const draft = prepareNativeSubmission(sessionId, id, contextId)
     await projection.refresh()
     const [{ recoveryIndex }, { BACKGROUND_CONTEXT }] = await Promise.all([

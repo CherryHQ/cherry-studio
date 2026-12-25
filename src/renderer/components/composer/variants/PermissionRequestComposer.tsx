@@ -235,6 +235,7 @@ export function createPermissionRequestComposerOverride({
   return {
     id: `tool-permission:${request.approvalId}`,
     priority: 90,
+    composerWidth: true,
     render: ({ className }) => (
       <Component
         request={request}
@@ -303,7 +304,7 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
               />
             )}
           </MessageDisclosure.Trigger>
-          {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
+          {presentation.actions ? <div className="shrink-0 empty:hidden">{presentation.actions}</div> : null}
         </MessageDisclosure.Header>
         {canExpand && presentation.renderBody && (
           <MessageDisclosure.Content

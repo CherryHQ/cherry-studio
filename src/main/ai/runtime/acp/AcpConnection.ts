@@ -330,6 +330,7 @@ export class AcpConnection extends LocalConnection {
   private session?: AcpThreadHandle
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
+  private readonly stoppedCommandTaskIds = new Set<string>()
   private harness?: ReturnType<typeof bindAcpHarness>
   private readonly decideRequest: RequestDecision = async (target, tool, toolInput, requestSignal, settle) => {
     const turn = this.turnAbort.signal
@@ -1339,7 +1340,10 @@ export class AcpConnection extends LocalConnection {
           this.terminals.set(terminalId, terminal)
           void terminal.exited.then((status) => {
             terminal.exitStatus = status
-            if ((status.exitCode !== undefined && status.exitCode !== 0) || Boolean(status.signal)) {
+            if (
+              !this.stoppedCommandTaskIds.has(terminalId) &&
+              ((status.exitCode !== undefined && status.exitCode !== 0) || Boolean(status.signal))
+            ) {
               this.failedCommandTaskIds.add(terminalId)
             }
             this.publishTerminal(terminalId)
@@ -1369,6 +1373,7 @@ export class AcpConnection extends LocalConnection {
         },
         kill: async (params) => {
           this.requireSession(params.sessionId)
+          this.stoppedCommandTaskIds.add(params.terminalId)
           await stopLocalAgentProcess(this.terminal(params.terminalId).child)
           return {}
         },
@@ -1849,6 +1854,7 @@ export class AcpConnection extends LocalConnection {
     this.lateTools.clear()
     this.publishedCommandTasks.clear()
     this.failedCommandTaskIds.clear()
+    this.stoppedCommandTaskIds.clear()
     this.publishBackgroundTasks()
   }
   private publishBackgroundTasks() {
@@ -1931,7 +1937,7 @@ export class AcpConnection extends LocalConnection {
             ...(next.outputFile && { outputFile: next.outputFile }),
             status: 'in_progress',
             isBackgrounded: true,
-            canStop: false
+            canStop: this.canStopCommandTask(id)
           }
         })
       } else if (!isDeepStrictEqual(prev, next)) {
@@ -1947,18 +1953,25 @@ export class AcpConnection extends LocalConnection {
             ...(next.outputFile && { outputFile: next.outputFile }),
             status: 'in_progress',
             isBackgrounded: true,
-            canStop: false
+            canStop: this.canStopCommandTask(id)
           }
         })
       }
     }
     for (const [id, prev] of this.publishedCommandTasks) {
       if (nextCommandTasks.has(id)) continue
+      const stopped =
+        this.stoppedCommandTaskIds.has(id) ||
+        Boolean(prev.task.toolCallId && this.stoppedCommandTaskIds.has(prev.task.toolCallId))
       const failed =
         this.failedCommandTaskIds.has(id) ||
         Boolean(prev.task.toolCallId && this.failedCommandTaskIds.has(prev.task.toolCallId))
+      this.stoppedCommandTaskIds.delete(id)
       this.failedCommandTaskIds.delete(id)
-      if (prev.task.toolCallId) this.failedCommandTaskIds.delete(prev.task.toolCallId)
+      if (prev.task.toolCallId) {
+        this.stoppedCommandTaskIds.delete(prev.task.toolCallId)
+        this.failedCommandTaskIds.delete(prev.task.toolCallId)
+      }
       this.events.push({
         type: 'background-task-event',
         data: {
@@ -1968,7 +1981,7 @@ export class AcpConnection extends LocalConnection {
           taskType: prev.task.type,
           title: prev.task.description,
           ...(prev.outputFile && { outputFile: prev.outputFile }),
-          status: failed ? 'error' : 'completed',
+          status: stopped ? 'stopped' : failed ? 'error' : 'completed',
           isBackgrounded: true,
           canStop: false
         }
@@ -1982,6 +1995,11 @@ export class AcpConnection extends LocalConnection {
       this.events.push({ type: 'background-work-state', active, awaitingReply: false })
     }
   }
+  private canStopCommandTask(id: string): boolean {
+    const terminal = this.terminals.get(id)
+    return Boolean(terminal?.detached && !terminal.exitStatus)
+  }
+
   private publishSubagentEvent(sessionId: string, eventKind?: AgentTaskEventPartData['event']) {
     const entry = this.subagents.get(sessionId)
     if (!entry) return
@@ -2957,6 +2975,18 @@ export class AcpConnection extends LocalConnection {
   }
 
   async stopTask(taskId: string): Promise<boolean> {
+    const terminal = this.terminals.get(taskId)
+    if (terminal?.detached && !terminal.exitStatus) {
+      this.stoppedCommandTaskIds.add(taskId)
+      try {
+        await stopLocalAgentProcess(terminal.child)
+        return true
+      } catch (error) {
+        this.stoppedCommandTaskIds.delete(taskId)
+        logger.warn('Failed to stop ACP terminal task', { sessionId: this.sessionId, taskId, error })
+        return false
+      }
+    }
     const entry = this.subagents.get(taskId)
     if (
       !this.session ||

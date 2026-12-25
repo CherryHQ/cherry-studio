@@ -99,14 +99,7 @@ export function readAgentDraftCache(
   }
 
   const cachedAgentId = typeof cached.agentId === 'string' ? cached.agentId : ''
-  if (cachedAgentId && cachedAgentId !== scope.agentId) {
-    return {
-      ...EMPTY_DRAFT_CACHE,
-      workspaceKey: scope.workspaceKey,
-      agentId: scope.agentId,
-      shouldValidateSkills: false
-    }
-  }
+  const agentMatches = cachedAgentId === '' || cachedAgentId === scope.agentId
 
   const draft = getCacheableAgentDraft({
     text: typeof cached.text === 'string' ? cached.text : '',
@@ -115,10 +108,12 @@ export function readAgentDraftCache(
   const cachedWorkspaceKey = typeof cached.workspaceKey === 'string' ? cached.workspaceKey : ''
   const workspaceMatches = cachedWorkspaceKey === '' || cachedWorkspaceKey === scope.workspaceKey
   const shouldValidateSkills =
-    (cached.shouldValidateSkills === true || !workspaceMatches) && getCachedSkillTokens(draft.tokens).length > 0
+    (cached.shouldValidateSkills === true || !workspaceMatches || !agentMatches) &&
+    getCachedSkillTokens(draft.tokens).length > 0
 
   const intent = cached.commandIntent
   const commandIntent =
+    agentMatches &&
     isRecord(intent) &&
     typeof intent.name === 'string' &&
     typeof intent.textName === 'string' &&

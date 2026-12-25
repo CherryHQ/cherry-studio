@@ -50,7 +50,12 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
-  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
+  const lookupTaskStatus = use(SubagentStatusContext)
+  const isShellTool =
+    canonical?.kind === 'shell' ||
+    identity.displayName === AgentToolsType.Bash ||
+    identity.displayName === AgentToolsType.BashOutput
+  const taskStatus = isSubagentTool || isShellTool ? lookupTaskStatus(identity.toolCallId, legacyStatus) : undefined
 
   const partialInput = execution.phase === 'streaming-input' ? execution.partialInput : undefined
   const deferredPartialInput = useDeferredValue(partialInput)

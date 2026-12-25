@@ -7315,19 +7315,46 @@ describe('AgentComposer', () => {
     expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
   })
 
-  it('resets the agent-scoped draft and tool runtime after switching agents', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'agent.composer_draft.session_session-1'
-        ? {
-            text: 'draft for agent one',
-            tokens: [{ ...pdfSkillToken, index: 0, textOffset: 0 }],
-            files: [],
-            knowledgeBaseIds: [],
-            workspaceKey: 'workspace-1\0/workspace',
-            agentId: 'agent-1'
-          }
-        : ''
-    )
+  it('preserves the session draft across an agent switch and revalidates skills against the new agent', async () => {
+    const staleSkill = { name: 'stale', filename: 'stale' } satisfies LocalSkill
+    const staleSkillPrompt = 'Use the stale skill.'
+    const cachedPdfSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
+    const cachedStaleSkillToken = {
+      id: 'skill:stale',
+      kind: 'skill' as const,
+      label: staleSkill.name,
+      promptText: staleSkillPrompt,
+      payload: staleSkill,
+      index: 1,
+      textOffset: pdfSkillToken.promptText.length + 1
+    }
+    const cachedFileToken = {
+      id: `file:${file.fileTokenSourceId}`,
+      kind: 'file' as const,
+      label: file.name,
+      payload: file,
+      index: 2,
+      textOffset: 0
+    }
+    const draftText = `${pdfSkillToken.promptText} ${staleSkillPrompt} draft for agent one`
+    const drafts = new Map<string, unknown>([
+      [
+        'agent.composer_draft.session_session-1',
+        {
+          text: draftText,
+          tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFileToken],
+          files: [file],
+          knowledgeBaseIds: [],
+          workspaceKey: 'workspace-1\0/workspace',
+          agentId: 'agent-1'
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.availableSkills = [pdfSkill, staleSkill]
 
     const { rerender } = render(
       <AgentComposer
@@ -7340,7 +7367,7 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(mocks.surfaceProps?.text).toBe('draft for agent one')
+    expect(mocks.surfaceProps?.text).toBe(draftText)
     expect(mocks.surfaceProps?.tokens).toContainEqual(pdfSkillToken)
 
     fireEvent.click(screen.getByText('select agent 2'))
@@ -7348,6 +7375,9 @@ describe('AgentComposer', () => {
       expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
     })
 
+    // Agent 2 only enables pdfSkill; staleSkill must be removed after Agent 2's skills load.
+    mocks.availableSkills = [pdfSkill]
+    mocks.availableSkillsLoading = true
     rerender(
       <AgentComposer
         agentId="agent-2"
@@ -7359,9 +7389,126 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(mocks.surfaceProps?.text).toBe('')
-    expect(mocks.surfaceProps?.tokens).toEqual([])
-    expect(mocks.surfaceProps?.draftTokens).toEqual([])
+    expect(mocks.surfaceProps?.text).toBe(draftText)
+    expect(mocks.files).toEqual([file])
+
+    mocks.availableSkillsLoading = false
+    rerender(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeAgent
+        isStreaming={false}
+      />
+    )
+
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.text).toBe(`${pdfSkillToken.promptText} draft for agent one`)
+    })
+    expect(mocks.files).toEqual([file])
+    expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: 'skill:pdf' }))
+    expect(mocks.surfaceProps?.tokens).not.toContainEqual(expect.objectContaining({ id: 'skill:stale' }))
+  })
+
+  it('carries an edited launch draft across an agent switch instead of re-seeding the template', () => {
+    const defaultProps = {
+      agentId: 'agent-1',
+      sessionId: 'feedback-session',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false,
+      launchOptions: { initialDraft: { text: 'Use the issue-reporter skill.', tokens: [] } }
+    }
+    const view = render(<AgentComposer {...defaultProps} />)
+
+    expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill.')
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Use the issue-reporter skill. Settings is unresponsive.')
+    })
+
+    view.rerender(<AgentComposer {...defaultProps} agentId="agent-2" />)
+
+    expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill. Settings is unresponsive.')
+  })
+
+  it('preserves text and files while stripping unsupported tokens when switching to a local agent that resolves after mount', async () => {
+    const knowledgePrompt =
+      'The user attached knowledge base "Knowledge One" (id: kb-1). Include "kb-1" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.'
+    const cachedSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
+    const cachedKnowledgeToken = {
+      ...knowledgeBaseToken(knowledgeBaseOne),
+      promptText: knowledgePrompt,
+      index: 1,
+      textOffset: pdfSkillToken.promptText.length + 1
+    }
+    const cachedFileToken = {
+      id: `file:${file.fileTokenSourceId}`,
+      kind: 'file' as const,
+      label: file.name,
+      payload: file,
+      index: 2,
+      textOffset: 0
+    }
+    const cachedText = `${pdfSkillToken.promptText} ${knowledgePrompt} keep local text`
+    const drafts = new Map<string, unknown>([
+      [
+        'agent.composer_draft.session_session-1',
+        {
+          text: cachedText,
+          tokens: [cachedSkillToken, cachedKnowledgeToken, cachedFileToken],
+          files: [file],
+          knowledgeBaseIds: [knowledgeBaseOne.id],
+          workspaceKey: 'workspace-1\0/workspace',
+          agentId: 'agent-1'
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    mocks.availableSkills = [pdfSkill]
+
+    const view = render(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        resolvedAgent={undefined}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    view.rerender(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        resolvedAgent={{
+          ...createControlledAgent(),
+          id: 'agent-2',
+          type: 'local'
+        }}
+        resolvedModel={undefined}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.text).toBe('keep local text')
+    })
+    expect(mocks.files).toEqual([file])
+    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([`file:${file.fileTokenSourceId}`])
+    expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'keep local text',
+      knowledgeBaseIds: [],
+      agentId: 'agent-2'
+    })
   })
 
   it('restores composer focus after closing the active session agent edit dialog', async () => {

@@ -9,7 +9,7 @@ import {
   isMemoryExhaustionError,
   loadModelWithContext,
   resolveCpuThreads
-} from '../inferenceLlmHandlers'
+} from '../../../engines/nodeLlamaCpp/executor'
 
 // One token per character keeps the arithmetic obvious without loading a model.
 const tokenizer: Tokenizer = Object.assign((text: string) => Array.from(text, (_, index) => index as Token), {
@@ -111,7 +111,7 @@ describe('loadModelWithContext', () => {
       expect.objectContaining({ modelPath: '/tmp/model.gguf', gpuLayers: 0 })
     )
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(result).toEqual({ model: cpuModel, llamaContext: cpuContext })
+    expect(result).toEqual({ model: cpuModel, llamaContext: cpuContext, retried: true })
   })
 
   it('disposes the model and skips CPU retry when fitContext already picked 0 GPU layers', async () => {
@@ -251,7 +251,7 @@ describe('loadModelWithContext', () => {
     expect(gpuModel.dispose).toHaveBeenCalledTimes(1)
     expect(loadModel).toHaveBeenNthCalledWith(2, expect.objectContaining({ gpuLayers: 0 }))
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(result).toEqual({ model: cpuModel, llamaContext: cpuContext })
+    expect(result).toEqual({ model: cpuModel, llamaContext: cpuContext, retried: true })
   })
 
   it('does not retry on CPU when loadModel itself throws Failed to create context', async () => {
