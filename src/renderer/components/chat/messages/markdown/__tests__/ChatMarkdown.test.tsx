@@ -169,4 +169,87 @@ describe('ChatMarkdown adapter', () => {
       expect(container.querySelector('img[alt="escape"]')).toBeNull()
     }
   )
+
+  it('renders XML/HTML tags as literal text when escapeRawHtml is enabled', () => {
+    const content = 'XML-VERIFY-2 <instruction>Do not delete tags</instruction> END-VERIFY'
+    const { container } = render(
+      <ChatMarkdown block={{ id: 'escape-xml', content, status: 'success' }} escapeRawHtml />
+    )
+    expect(container.textContent).toContain('<instruction>')
+    expect(container.textContent).toContain('Do not delete tags')
+    expect(container.textContent).toContain('</instruction>')
+    expect(container.textContent).toContain('XML-VERIFY-2')
+    expect(container.textContent).toContain('END-VERIFY')
+  })
+
+  it('produces identical output across repeated renders when escapeRawHtml is enabled', () => {
+    const content = 'XML-VERIFY-2 <instruction>Do not delete tags</instruction> END-VERIFY'
+    const first = render(<ChatMarkdown block={{ id: 'escape-repeat-1', content, status: 'success' }} escapeRawHtml />)
+    const second = render(<ChatMarkdown block={{ id: 'escape-repeat-2', content, status: 'success' }} escapeRawHtml />)
+
+    expect(first.container.textContent).toBe(second.container.textContent)
+    expect(second.container.textContent).toContain('<instruction>Do not delete tags</instruction>')
+  })
+
+  it('preserves code spans, fenced code blocks, autolinks, comparisons, and stray closing tags when escapeRawHtml is enabled', () => {
+    const content = [
+      'Inline `<tag>` and a < b and <https://example.com> and stray </span>',
+      '',
+      '```html',
+      '<div>x</div>',
+      '```'
+    ].join('\n')
+
+    const { container } = render(
+      <ChatMarkdown
+        block={{ id: 'escape-preserves', content, status: 'success' }}
+        escapeRawHtml
+        components={{ code: ({ children }) => <code>{children}</code> }}
+      />
+    )
+
+    const codes = Array.from(container.querySelectorAll('code')).map((el) => el.textContent)
+    expect(codes).toContain('<tag>')
+    expect(codes.some((text) => text?.includes('<div>x</div>'))).toBe(true)
+    expect(container.textContent).not.toContain('&lt;tag&gt;')
+    expect(container.textContent).not.toContain('&lt;div&gt;')
+    expect(screen.getByRole('link', { name: 'https://example.com' })).toHaveAttribute('href', 'https://example.com/')
+    expect(container.textContent).toContain('a < b')
+    expect(container.textContent).toContain('</span>')
+  })
+
+  it('preserves composer token placeholders as span components when escapeRawHtml is enabled', () => {
+    const content =
+      '<span data-composer-token-index="0" data-composer-token-block="block-1"></span> <instruction>keep</instruction>'
+
+    const { container } = render(
+      <ChatMarkdown
+        block={{ id: 'escape-composer', content, status: 'success' }}
+        escapeRawHtml
+        components={{
+          span: ({ children, ...props }) => {
+            const rawProps = props as Record<string, unknown>
+            if (rawProps['data-composer-token-index'] === '0' && rawProps['data-composer-token-block'] === 'block-1') {
+              return <span data-testid="chip">CHIP</span>
+            }
+            return <span {...props}>{children}</span>
+          }
+        }}
+      />
+    )
+
+    expect(screen.getByTestId('chip')).toHaveTextContent('CHIP')
+    expect(container.textContent).not.toContain('data-composer-token-index')
+    expect(container.textContent).toContain('<instruction>')
+    expect(container.textContent).toContain('</instruction>')
+  })
+
+  it('keeps default raw HTML sanitization when escapeRawHtml is not set', () => {
+    const content = 'XML-VERIFY-2 <instruction>Do not delete tags</instruction> END-VERIFY'
+    const { container } = render(<ChatMarkdown block={{ id: 'default-sanitize', content, status: 'success' }} />)
+
+    expect(container.textContent).toContain('Do not delete tags')
+    expect(container.textContent).not.toContain('<instruction>')
+    expect(container.textContent).not.toContain('</instruction>')
+  })
 })

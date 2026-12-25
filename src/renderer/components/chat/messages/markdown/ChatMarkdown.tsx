@@ -15,6 +15,7 @@ export interface ChatMarkdownProps {
   components?: Partial<Components>
   trustedCitations?: readonly Citation[]
   linkifyFilePaths?: boolean
+  escapeRawHtml?: boolean
 }
 
 export type InlineHtmlPreviewMode = 'generating' | 'ready'

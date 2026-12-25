@@ -19,9 +19,11 @@ import type { ChatMarkdownProps } from './ChatMarkdown'
 import { ChatMarkdownRenderProvider } from './ChatMarkdownRenderContext'
 import { CHAT_MARKDOWN_COMPONENTS } from './ChatMarkdownRenderers'
 import { rehypeBareFilePaths } from './plugins/rehypeBareFilePaths'
+import { remarkEscapeRawHtml } from './plugins/remarkEscapeRawHtml'
 import { remarkHtmlArtifact, transformMarkdownOutsideHtmlArtifacts } from './plugins/remarkHtmlArtifact'
 
 const HTML_ARTIFACT_REMARK_PLUGINS: Pluggable[] = [remarkHtmlArtifact]
+const ESCAPE_RAW_HTML_REMARK_PLUGINS: Pluggable[] = [remarkEscapeRawHtml]
 const FILE_PATH_REHYPE_PLUGINS: Pluggable[] = [[rehypeBareFilePaths, { platform: isWin ? 'windows' : 'posix' }]]
 const EMPTY_CITATION_REGISTRY = new Map()
 
@@ -32,7 +34,8 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
   className,
   components,
   trustedCitations,
-  linkifyFilePaths = false
+  linkifyFilePaths = false,
+  escapeRawHtml = false
 }) => {
   const { t } = useTranslation()
   const { mathEnableSingleDollar } = useOptionalMessageRenderConfig()
@@ -59,7 +62,11 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
     () => (components ? { ...CHAT_MARKDOWN_COMPONENTS, ...components } : CHAT_MARKDOWN_COMPONENTS),
     [components]
   )
-  const remarkPlugins = inlineHtmlPreviewMode ? HTML_ARTIFACT_REMARK_PLUGINS : undefined
+  const remarkPlugins = inlineHtmlPreviewMode
+    ? HTML_ARTIFACT_REMARK_PLUGINS
+    : escapeRawHtml
+      ? ESCAPE_RAW_HTML_REMARK_PLUGINS
+      : undefined
   // Host file openers own path resolution; relative paths without a workspace are rejected.
   // Surfaces without a file opener retain link hardening.
   const openFilePath = useMemo(
