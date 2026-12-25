@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
+import { act, cleanup, render as testingRender, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { ReactNode } from 'react'
+import { SWRConfig } from 'swr'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
@@ -37,7 +40,8 @@ const data = vi.hoisted(() => {
 const { conversation } = data
 
 // Only agent-1's conversations have loaded; SWR keeps showing them for another Agent unless told not to.
-vi.mock('@renderer/data/hooks/useDataApi', () => ({
+vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof DataApiHooks>()),
   useDataChange: () => {},
   useQuery: (
     endpoint: keyof typeof data.byEndpoint,
@@ -71,6 +75,29 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/components/PromptPolishAct
 }))
 
 import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
+import type * as DataApiHooks from '@renderer/data/hooks/useDataApi'
+
+const intersections: IntersectionObserverCallback[] = []
+const render = (node: ReactNode) =>
+  testingRender(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{node}</SWRConfig>)
+
+beforeEach(() => {
+  intersections.length = 0
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        intersections.push(callback)
+      }
+      observe() {}
+      disconnect() {}
+    }
+  )
+  mockDataApiService.get.mockImplementation(async (_path, options) => ({
+    items: options?.query?.agentId === 'agent-1' ? [conversation] : [],
+    nextCursor: null
+  }))
+})
 
 beforeAll(() => {
   globalThis.ResizeObserver = class {
@@ -83,6 +110,7 @@ beforeAll(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   cleanup()
   vi.useRealTimers()
 })
@@ -130,7 +158,7 @@ describe('TaskFormDialog run mode', () => {
       />
     )
     const picker = screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' })
-    expect(picker).toHaveTextContent('Conversation C')
+    await waitFor(() => expect(picker).toHaveTextContent('Conversation C'))
 
     await user.click(screen.getByRole('radio', { name: /agent\.tasks\.runMode\.new\.label/ }))
     await user.click(screen.getByRole('button', { name: 'choose workspace two' }))
@@ -171,6 +199,95 @@ describe('TaskFormDialog run mode', () => {
     await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
     await screen.findByRole('listbox')
     expect(screen.queryByRole('option', { name: 'Conversation C' })).not.toBeInTheDocument()
+  })
+  // Catches the fixed first-page cutoff dropping valid selectable targets.
+  it('loads a conversation beyond 200 when the list end is reached and saves its binding', async () => {
+    const user = userEvent.setup()
+    const firstPage = Array.from({ length: 200 }, (_, index) => ({
+      ...conversation,
+      id: `session-${index}`,
+      name: `Session ${index + 1}`
+    }))
+    firstPage[0] = conversation
+    const last = { ...conversation, id: 'session-201', name: 'Session 201' }
+    mockDataApiService.get.mockImplementation(async (_path, options) => ({
+      items: options?.query?.cursor ? [last] : firstPage,
+      nextCursor: options?.query?.cursor ? null : 'next-page'
+    }))
+    const onUpdate = vi.fn(async () => true)
+    render(
+      <TaskFormDialog
+        open
+        task={boundTask}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={onUpdate}
+      />
+    )
+    await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
+    await screen.findByRole('option', { name: 'Session 200' })
+    expect(screen.queryByRole('option', { name: 'Session 201' })).not.toBeInTheDocument()
+    await act(async () => {
+      intersections.at(-1)?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    await user.click(await screen.findByRole('option', { name: 'Session 201' }))
+    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+    expect(onUpdate).toHaveBeenCalledWith({ reuseSessionId: last.id })
+  })
+
+  // Catches repeated requests after a failed page and a retry accidentally changing the binding.
+  it('lets the user retry a failed next page without changing the chosen conversation', async () => {
+    const user = userEvent.setup()
+    let attempts = 0
+    mockDataApiService.get.mockImplementation(async (_path, options) => {
+      if (!options?.query?.cursor) return { items: [conversation], nextCursor: 'next-page' }
+      if (++attempts === 1) throw new Error('Page unavailable')
+      return { items: [{ ...conversation, id: 'later', name: 'Recovered conversation' }], nextCursor: null }
+    })
+    render(
+      <TaskFormDialog
+        open
+        task={boundTask}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
+    await screen.findByRole('option', { name: 'Conversation C' })
+    await act(async () => {
+      intersections.at(-1)?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    await user.click(await screen.findByRole('option', { name: 'common.retry' }))
+    expect(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' })).toHaveTextContent(
+      'Conversation C'
+    )
+    await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
+    expect(await screen.findByRole('option', { name: 'Recovered conversation' })).toBeInTheDocument()
+    expect(attempts).toBe(2)
+  })
+  // Catches a cold form showing no selected name for a saved target beyond page one.
+  it('restores the saved conversation beyond page one without opening the list', async () => {
+    const last = { ...conversation, id: 'session-201', name: 'Saved conversation 201' }
+    mockDataApiService.get.mockImplementation(async (_path, options) => ({
+      items: options?.query?.cursor ? [last] : [conversation],
+      nextCursor: options?.query?.cursor ? null : 'next-page'
+    }))
+    render(
+      <TaskFormDialog
+        open
+        task={{ ...boundTask, reuseSessionId: last.id }}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={vi.fn()}
+      />
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' })).toHaveTextContent(
+        'Saved conversation 201'
+      )
+    )
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 })
 
