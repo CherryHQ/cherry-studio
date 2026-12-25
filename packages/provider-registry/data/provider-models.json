@@ -61663,9 +61663,9 @@
     {
       "apiModelId": "google/gemini-3.1-flash-lite",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61694,9 +61694,9 @@
     {
       "apiModelId": "google/gemini-3.1-pro-preview",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 200000,
         "maxOutputTokens": 32768
@@ -61725,9 +61725,9 @@
     {
       "apiModelId": "google/gemini-3.5-flash-lite",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61756,9 +61756,9 @@
     {
       "apiModelId": "google/gemini-3.6-flash",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61787,9 +61787,9 @@
     {
       "apiModelId": "google/gemini-3.8-flash",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61818,9 +61818,9 @@
     {
       "apiModelId": "google/gemini-3-flash-preview",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61849,9 +61849,9 @@
     {
       "apiModelId": "google/gemini-4-carbon",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61880,9 +61880,9 @@
     {
       "apiModelId": "google/gemini-4-hydrogen",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61911,9 +61911,9 @@
     {
       "apiModelId": "google/gemini-4-neon",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -61942,9 +61942,9 @@
     {
       "apiModelId": "google/gemini-helium",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1048576,
         "maxOutputTokens": 32768
@@ -62039,9 +62039,9 @@
     {
       "apiModelId": "z-ai/glm-5.3-flash",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 32768
@@ -62096,9 +62096,9 @@
     {
       "apiModelId": "z-ai/glm-5.4",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 1000000,
         "maxOutputTokens": 32768
@@ -62229,10 +62229,10 @@
     {
       "apiModelId": "meta/muse-glimmer-1.5-30b",
       "capabilities": {
-        "force": ["function-call", "reasoning"]
+        "force": ["function-call", "reasoning", "image-recognition"]
       },
       "family": "muse-glimmer",
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 131072,
         "maxOutputTokens": 16384
@@ -62274,9 +62274,9 @@
     {
       "apiModelId": "meta/muse-glimmer-30b",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 32768,
         "maxOutputTokens": 8192
@@ -62360,9 +62360,9 @@
     {
       "apiModelId": "qwen/qwen3.8-27b",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 131072,
         "maxOutputTokens": 16384
@@ -62401,9 +62401,9 @@
     {
       "apiModelId": "qwen/qwen4-35b-a3b",
       "capabilities": {
-        "remove": ["image-recognition", "audio-recognition", "video-recognition", "file-input"]
+        "remove": ["audio-recognition", "video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": ["text", "image"],
       "limits": {
         "contextWindow": 131072,
         "maxOutputTokens": 8192
@@ -63076,5 +63076,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "a6305707a1387adf"
+  "version": "90534759e94ad666"
 }

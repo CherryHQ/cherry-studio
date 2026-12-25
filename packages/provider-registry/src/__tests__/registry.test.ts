@@ -71,7 +71,7 @@ describe('portable registry', () => {
     })
   })
 
-  it('ships Voight as an OpenAI-compatible provider whose models are text-only at its own prices', () => {
+  it('ships Voight as an OpenAI-compatible provider with its own prices and input modalities', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('voight')
 
@@ -98,16 +98,18 @@ describe('portable registry', () => {
 
     const overrides = registry.getOverridesForProvider('voight')
     expect(overrides).toHaveLength(20)
+    const textOnly = ['glm-4-7', 'gpt-oss-20b', 'mistral-5-nano', 'ornith-9b']
     for (const override of overrides) {
-      expect(override.inputModalities).toEqual(['text'])
+      const readsImages = !textOnly.includes(override.modelId)
+      expect(override.inputModalities).toEqual(readsImages ? ['text', 'image'] : ['text'])
       // Every prompt token is billed at the input price, so no creator cache rate may leak through.
       expect(override.pricing?.cacheRead).toEqual(override.pricing?.input)
       expect(override.pricing?.cacheWrite).toEqual(override.pricing?.input)
-      // Every override that names a catalog model must point at one that exists and drop its non-text inputs.
+      // Every override that names a catalog model must point at one that exists and drop the inputs Voight does not take.
       if (!override.name) {
         expect(registry.findModel(override.modelId)).not.toBeNull()
         expect(override.capabilities?.remove).toEqual([
-          'image-recognition',
+          ...(readsImages ? [] : ['image-recognition']),
           'audio-recognition',
           'video-recognition',
           'file-input'
@@ -134,7 +136,7 @@ describe('portable registry', () => {
 
     expect(registry.findOverride('voight', 'gemini-4-carbon')).toMatchObject({
       apiModelId: 'google/gemini-4-carbon',
-      capabilities: { remove: ['image-recognition', 'audio-recognition', 'video-recognition', 'file-input'] },
+      capabilities: { remove: ['audio-recognition', 'video-recognition', 'file-input'] },
       limits: { contextWindow: 1048576, maxOutputTokens: 32768 },
       pricing: { input: { perMillionTokens: 2.8 }, output: { perMillionTokens: 14 } }
     })
@@ -166,6 +168,7 @@ describe('portable registry', () => {
     expect(registry.findOverride('voight', 'muse-glimmer-1-5-30b')).toMatchObject({
       apiModelId: 'meta/muse-glimmer-1.5-30b',
       ownedBy: 'meta',
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
       limits: { contextWindow: 131072, maxOutputTokens: 16384 }
     })
   })

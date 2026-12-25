@@ -4,10 +4,16 @@ import type { ProviderModelOffer } from './types'
 import { openaiCompatible } from './types'
 import { modeWire } from './wires'
 
-// Voight's public catalog (GET https://gateway.voight.xyz/v1/models) lists every model as text in, text out.
+// Input modalities as in Voight's public catalog (GET https://gateway.voight.xyz/v1/models): text everywhere, and
+// images on the models marked `vision` below.
 const textOnly = {
   capabilities: { remove: ['image-recognition', 'audio-recognition', 'video-recognition', 'file-input'] },
   inputModalities: ['text']
+} satisfies Partial<ProviderModelOffer>
+
+const vision = {
+  capabilities: { remove: ['audio-recognition', 'video-recognition', 'file-input'] },
+  inputModalities: ['text', 'image']
 } satisfies Partial<ProviderModelOffer>
 
 // Voight bills every prompt token at the input price, with no cache discount, so cache reads and writes carry
@@ -79,28 +85,37 @@ export default openaiCompatible({
   },
   overrides: [
     // Free for verified accounts during the launch.
-    model('qwen/qwen3.8-27b', 'qwen3-8-27b', 131072, 16384, price(0, 0), { reasoningContracts: fixedReasoning }),
+    model('qwen/qwen3.8-27b', 'qwen3-8-27b', 131072, 16384, price(0, 0), {
+      ...vision,
+      reasoningContracts: fixedReasoning
+    }),
     model('qwen/qwen4-35b-a3b', 'qwen4-35b-a3b', 131072, 8192, price(0.056, 0.21), {
+      ...vision,
       reasoningContracts: fixedReasoning
     }),
     // Z.ai documents a 1M-token window for GLM-5.4 and GLM-5.3 Flash.
-    model('z-ai/glm-5.4', 'glm-5-4', 1000000, 32768, price(1.4, 4.4), { reasoningContracts: glm5Reasoning }),
+    model('z-ai/glm-5.4', 'glm-5-4', 1000000, 32768, price(1.4, 4.4), {
+      ...vision,
+      reasoningContracts: glm5Reasoning
+    }),
     model('z-ai/glm-5.3-flash', 'glm-5-3-flash', 1000000, 32768, price(0.12, 0.4), {
+      ...vision,
       reasoningContracts: glm5Reasoning
     }),
     model('z-ai/glm-4.7', 'glm-4-7', 200000, 32768, price(0.6, 2.2), { reasoningContracts: glm47Reasoning }),
-    model('google/gemini-4-carbon', 'gemini-4-carbon', 1048576, 32768, price(2.8, 14)),
-    model('google/gemini-4-neon', 'gemini-4-neon', 1048576, 32768, price(2.1, 10.5)),
-    model('google/gemini-helium', 'gemini-helium', 1048576, 32768, price(1.05, 5.25)),
-    model('google/gemini-4-hydrogen', 'gemini-4-hydrogen', 1048576, 32768, price(1.2, 6)),
-    model('google/gemini-3.8-flash', 'gemini-3-8-flash', 1048576, 32768, price(0.75, 3.75)),
-    model('google/gemini-3.6-flash', 'gemini-3-6-flash', 1048576, 32768, price(0.75, 3.75)),
-    model('google/gemini-3.1-pro-preview', 'gemini-3-1-pro-preview', 200000, 32768, price(2, 12)),
-    model('google/gemini-3-flash-preview', 'gemini-3-flash-preview', 1048576, 32768, price(0.5, 3)),
-    model('google/gemini-3.5-flash-lite', 'gemini-3-5-flash-lite', 1048576, 32768, price(0.3, 2.5)),
-    model('google/gemini-3.1-flash-lite', 'gemini-3-1-flash-lite', 1048576, 32768, price(0.25, 1.5)),
+    model('google/gemini-4-carbon', 'gemini-4-carbon', 1048576, 32768, price(2.8, 14), vision),
+    model('google/gemini-4-neon', 'gemini-4-neon', 1048576, 32768, price(2.1, 10.5), vision),
+    model('google/gemini-helium', 'gemini-helium', 1048576, 32768, price(1.05, 5.25), vision),
+    model('google/gemini-4-hydrogen', 'gemini-4-hydrogen', 1048576, 32768, price(1.2, 6), vision),
+    model('google/gemini-3.8-flash', 'gemini-3-8-flash', 1048576, 32768, price(0.75, 3.75), vision),
+    model('google/gemini-3.6-flash', 'gemini-3-6-flash', 1048576, 32768, price(0.75, 3.75), vision),
+    model('google/gemini-3.1-pro-preview', 'gemini-3-1-pro-preview', 200000, 32768, price(2, 12), vision),
+    model('google/gemini-3-flash-preview', 'gemini-3-flash-preview', 1048576, 32768, price(0.5, 3), vision),
+    model('google/gemini-3.5-flash-lite', 'gemini-3-5-flash-lite', 1048576, 32768, price(0.3, 2.5), vision),
+    model('google/gemini-3.1-flash-lite', 'gemini-3-1-flash-lite', 1048576, 32768, price(0.25, 1.5), vision),
     model('openai/gpt-oss-20b', 'gpt-oss-20b', 32768, 8192, price(0.025, 0.1)),
     model('meta/muse-glimmer-30b', 'muse-glimmer-30b', 32768, 8192, price(0.15, 0.6), {
+      ...vision,
       reasoningContracts: fixedReasoning
     }),
     // Not in models.json: DeepReinforce's Ornith 1.0 9B, served from open weights.
@@ -125,7 +140,8 @@ export default openaiCompatible({
       name: 'Muse Glimmer 1.5 30B',
       family: 'muse-glimmer',
       ownedBy: 'meta',
-      capabilities: { force: standaloneCapabilities },
+      capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
+      inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       reasoningContracts: fixedReasoning
     })
