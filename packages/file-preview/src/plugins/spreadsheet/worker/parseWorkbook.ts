@@ -101,6 +101,10 @@ function isErrorValue(value: unknown): value is ErrorCellValue {
   return typeof value === 'object' && value !== null && 'error' in value && !('formula' in value)
 }
 
+function isInvalidDate(value: unknown): boolean {
+  return value instanceof Date && Number.isNaN(value.getTime())
+}
+
 /**
  * ExcelJS `WorksheetModel` declarations omit `cols` (see index.d.ts), but `worksheet.model.cols` exists at runtime
  * as a sparse list containing only non-default column definitions. Add a local type covering the actual usage here
@@ -681,8 +685,8 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isFormulaValue(value)) {
-          // ExcelJS omits zero and false from the cell.value copy but preserves them in cell.result.
-          const result = cell.result
+          // ExcelJS omits zero/false from cell.value (kept in cell.result) and turns date-formatted non-numeric caches into Invalid Date.
+          const result = isInvalidDate(cell.result) ? undefined : cell.result
           // ExcelJS value.formula exists only on regular formulas and shared-formula masters. Shared-formula
           // dependents only have sharedFormula (the master address). cell.formula returns the formula shifted to
           // the current position.
@@ -746,6 +750,11 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (value instanceof Date) {
+          if (isInvalidDate(value)) {
+            cellModel.text = ''
+            cells[key] = cellModel
+            return
+          }
           cellModel.raw = value.toISOString()
           cellModel.text = formatCellValue(value, cell.numFmt, date1904)
           cells[key] = cellModel

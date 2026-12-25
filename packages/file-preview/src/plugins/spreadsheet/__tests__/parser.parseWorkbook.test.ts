@@ -53,6 +53,33 @@ describe('parseWorkbook — sheets, values, hidden', () => {
     expect(cells['2:3']).toMatchObject({ raw: 0, formulaState: 'cached', hyperlink })
   })
 
+  it('does not abort when date-formatted linked formulas cache text or error results', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Schedule')
+    sheet.getCell('A1').value = { formula: 'IF(B1>0,B1,"Pending")', result: 'Pending' }
+    sheet.getCell('A1').numFmt = 'yyyy-mm-dd'
+    sheet.getCell('A2').value = { formula: 'NA()', result: { error: '#N/A' } }
+    sheet.getCell('A2').numFmt = 'yyyy-mm-dd'
+    sheet.getCell('A3').value = { formula: 'MissingDateFn()', result: 'Pending' }
+    sheet.getCell('A3').numFmt = 'yyyy-mm-dd'
+    sheet.getCell('B2').value = 42
+    const hyperlink = 'https://example.com/schedule'
+    sheet.getCell('D1').value = { text: 'Schedule', hyperlink }
+
+    const zip = await JSZip.loadAsync(await toArrayBuffer(wb))
+    const path = 'xl/worksheets/sheet1.xml'
+    const xml = await zip.file(path)!.async('string')
+    const links = ['A1', 'A2', 'A3'].map((ref) => `<hyperlink ref="${ref}" r:id="rId1"/>`).join('')
+    zip.file(path, xml.replace('</hyperlinks>', `${links}</hyperlinks>`))
+
+    const { sheets } = await parseWorkbook(await zip.generateAsync({ type: 'arraybuffer' }), 'schedule.xlsx')
+    const { cells } = sheets[0]
+    expect(cells['1:1']).toMatchObject({ raw: 'Pending', text: 'Pending', formulaState: 'evaluated', hyperlink })
+    expect(cells['2:1']).toMatchObject({ raw: '#N/A', text: '#N/A', formulaState: 'evaluated', hyperlink })
+    expect(cells['3:1']).toMatchObject({ text: '=MissingDateFn()', formulaState: 'unevaluated', hyperlink })
+    expect(cells['2:2']).toMatchObject({ raw: 42, text: '42' })
+  })
+
   it('distinguishes error cells and formula errors from text with the same spelling', async () => {
     const wb = new ExcelJS.Workbook()
     const sheet = wb.addWorksheet('Report')
