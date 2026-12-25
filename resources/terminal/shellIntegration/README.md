@@ -14,7 +14,7 @@ For Agent-submitted blocks, managed Bash, Zsh and PowerShell consume pending inp
 
 Bash allows automatic submission only when Readline binds all 95 printable ASCII keys to `self-insert`, binds Enter and Ctrl-J to `accept-line` and reports no keyboard macros. A printable key sequence or macro can invoke `operate-and-get-next` and prefill history. If either query fails, the shell remains interactive and automatic submission stays disabled.
 
-In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
+In user terminals, Bash loads the user's `.bashrc`, preserves prompt hooks and chains any `DEBUG` trap defined there. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 
 The Host submits Bash and Zsh commands as a single ASCII line using ANSI-C quoting. The shell decodes the original UTF-8 bytes, quotes, backslashes and line breaks before evaluation. This keeps Readline and ZLE from interpreting command bytes as editor shortcuts, including under the C locale, without changing the user's locale or interactive input.
 

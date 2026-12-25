@@ -1,5 +1,29 @@
 # Cherry Studio managed Bash integration. Compatible with Bash 3.2 and later.
+__cherry_saved_debug_trap=
 if [[ $CHERRY_TERMINAL_USER_SHELL == 1 && -r ~/.bashrc ]]; then source ~/.bashrc; fi
+# Bash 3.2 hides DEBUG traps inside functions unless functrace is enabled.
+# Temporarily disable functrace to keep DEBUG output out of the command substitution.
+if [[ $- == *T* ]]; then
+  builtin set +T
+  __cherry_saved_debug_trap_raw=$(builtin trap -p DEBUG)
+  builtin trap - DEBUG
+  builtin set -T
+else
+  __cherry_saved_debug_trap_raw=$(builtin trap -p DEBUG)
+  builtin trap - DEBUG
+fi
+if [[ -n $__cherry_saved_debug_trap_raw ]]; then
+  __cherry_parse_debug_trap() {
+    if [[ ${2-} == -- ]]; then
+      __cherry_saved_debug_trap=${3-}
+    else
+      __cherry_saved_debug_trap=${2-}
+    fi
+  }
+  builtin eval -- "__cherry_parse_debug_trap $__cherry_saved_debug_trap_raw"
+  unset -f __cherry_parse_debug_trap
+fi
+unset __cherry_saved_debug_trap_raw
 unset CHERRY_TERMINAL_USER_SHELL
 __cherry_token=$CHERRY_TERMINAL_TOKEN
 unset CHERRY_TERMINAL_TOKEN
@@ -45,12 +69,37 @@ __cherry_prompt() {
   printf '\033]633;Cherry;%s;%s;P;%s;%s%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept" "$idle"
   __cherry_at_prompt=1
 }
+__cherry_restore_status() {
+  return "$1"
+}
 __cherry_before_command() {
-  if [[ $__cherry_at_prompt == 1 && $BASH_COMMAND != __cherry_prompt ]]; then
+  local __cherry_rc=$?
+  local __cherry_last_arg=${1-}
+  if [[ $BASH_COMMAND == __cherry_prompt || ${FUNCNAME[1]-} == __cherry_prompt ]]; then
+    return 0
+  fi
+  if [[ $__cherry_at_prompt == 1 ]]; then
     __cherry_at_prompt=0
     __cherry_sequence=$((__cherry_sequence + 1))
-    printf '\033]633;Cherry;%s;%s;B\007' "$__cherry_token" "$__cherry_sequence"
+    builtin printf '\033]633;Cherry;%s;%s;B\007' "$__cherry_token" "$__cherry_sequence"
   fi
+  if [[ -n $__cherry_saved_debug_trap ]]; then
+    local __cherry_trap_rc=0
+    # Both branches preserve $? and $_ for the trap without triggering errexit.
+    if __cherry_restore_status "$__cherry_rc" "$__cherry_last_arg"; then
+      command eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
+    else
+      command eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
+    fi
+    if builtin shopt -q extdebug; then
+      return "$__cherry_trap_rc"
+    fi
+  fi
+  return 0
 }
 PROMPT_COMMAND=__cherry_prompt
-trap '__cherry_before_command' DEBUG
+if [[ -n $__cherry_saved_debug_trap ]]; then
+  builtin trap '__cherry_before_command "$_"' DEBUG
+else
+  builtin trap '__cherry_before_command' DEBUG
+fi
