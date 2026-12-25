@@ -220,6 +220,11 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     mockWorkspaceList.mockResolvedValue([{ id: 'ws-a', name: 'repo-a', path: '/ws/repo-a' }])
     mockMatchLocalWorkspaces.mockResolvedValue({ matches: [{ path: '/ws/repo-a', remoteName: 'upstream' }] })
     mockSessionGet.mockResolvedValue(null)
+    mockSessionCreate.mockResolvedValue({
+      id: 'sess-created',
+      agentId: 'agent-1',
+      name: 'PR session'
+    } as AgentSessionSummary)
     mockSessionRequestDeletion.mockResolvedValue(true)
   })
 
@@ -258,9 +263,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       />
     )
 
-    const createBtn = await screen.findByTestId<HTMLButtonElement>('github-pr-agent-create')
-    await waitFor(() => expect(createBtn.disabled).toBe(false))
-    fireEvent.click(createBtn)
+    // Opening an unlinked PR auto-creates a session with defaults; keep that creation in flight.
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
 
     // Switch to PR B while PR A's session creation is still in flight.
@@ -304,7 +307,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     expect((persistStore.get('pr_agent_sessions') as Record<string, string[]>)[prKeyA]).toEqual(['sess-a'])
   })
 
-  it('B2: batches >200 workspaces, distinguishes match error vs no match, blocks unmatched worktree, and re-verifies remote on create', async () => {
+  it('B2: batches >200 workspaces, distinguishes match error vs no match, blocks unmatched worktree, and re-verifies remote on auto-create', async () => {
     const workspaces: WorkspaceSummary[] = Array.from({ length: 245 }, (_, i) => ({
       id: `ws-${i}`,
       name: `repo-${i}`,
@@ -313,8 +316,12 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     mockWorkspaceList.mockResolvedValue(workspaces)
 
     const batchSizes: number[] = []
+    let matchCallCount = 0
     mockMatchLocalWorkspaces.mockImplementation(async ({ workspacePaths }) => {
       batchSizes.push(workspacePaths.length)
+      matchCallCount += 1
+      // The third call is the execution-time re-verification made by auto-create.
+      if (matchCallCount === 3) return { matches: [] }
       return {
         matches: workspacePaths.includes('/ws/repo-240') ? [{ path: '/ws/repo-240', remoteName: 'upstream' }] : []
       }
@@ -332,15 +339,8 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       />
     )
 
-    const createBtn = await screen.findByTestId<HTMLButtonElement>('github-pr-agent-create')
-    await waitFor(() => expect(createBtn.disabled).toBe(false))
-    expect(batchSizes).toEqual([MATCH_WORKSPACE_BATCH_SIZE, 45])
-
-    // At execution time, simulate the remote becoming stale (no longer matches).
-    mockMatchLocalWorkspaces.mockResolvedValueOnce({ matches: [] })
-    fireEvent.click(createBtn)
-
     await waitFor(() => expect(screen.getByText(/pr\.agent\.worktree_remote_mismatch/)).toBeTruthy())
+    expect(batchSizes).toEqual([MATCH_WORKSPACE_BATCH_SIZE, 45, 1])
     // Must NEVER fall back to 'origin' or create a worktree session on an unverified remote!
     expect(mockSessionCreate).not.toHaveBeenCalled()
     expect(screen.getByTestId<HTMLButtonElement>('github-pr-agent-create').disabled).toBe(true)
@@ -348,6 +348,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
 
     // Now test RPC match failure vs no match, plus unchecking isolated worktree for a standard session.
     mockWorkspaceList.mockResolvedValue([{ id: 'ws-other', name: 'other', path: '/ws/other' }])
+    mockMatchLocalWorkspaces.mockReset()
     mockMatchLocalWorkspaces.mockRejectedValueOnce(new Error('RPC timeout'))
 
     render(
@@ -371,23 +372,21 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     expect(await screen.findByText(/pr\.agent\.no_matched_workspace/)).toBeTruthy()
     expect(screen.getByTestId<HTMLButtonElement>('github-pr-agent-create').disabled).toBe(true)
 
-    // Unchecking isolated worktree allows creating a regular (non-worktree) session with the chosen workspace.
-    const checkbox = screen.getByRole('checkbox')
-    fireEvent.click(checkbox)
-    const standardCreateBtn = screen.getByTestId<HTMLButtonElement>('github-pr-agent-create')
-    await waitFor(() => expect(standardCreateBtn.disabled).toBe(false))
-
+    // Unchecking isolated worktree now allows onboarding to create a regular session with the chosen workspace.
     mockSessionCreate.mockResolvedValueOnce({
       id: 'sess-normal',
       agentId: 'agent-1',
       name: 'PR #42: Fix'
     } as AgentSessionSummary)
-    fireEvent.click(standardCreateBtn)
+    const checkbox = screen.getByRole('checkbox')
+    fireEvent.click(checkbox)
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
       workspaceId: 'ws-other',
       provisioner: undefined
     })
+    expect(persistStore.get('pr_agent_use_worktree')).toBe(false)
+    expect((await screen.findByTestId('mock-agent-conversation')).getAttribute('data-session-id')).toBe('sess-normal')
   })
 
   it('B3: passes expectedCommitOid and verified remote, and prompts PR refresh when head moved', async () => {
@@ -408,10 +407,6 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
         onClose={vi.fn()}
       />
     )
-
-    const createBtn = await screen.findByTestId<HTMLButtonElement>('github-pr-agent-create')
-    await waitFor(() => expect(createBtn.disabled).toBe(false))
-    fireEvent.click(createBtn)
 
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
@@ -504,5 +499,157 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       's-flaky',
       's-live'
     ])
+  })
+  it('auto-creates an empty session with remembered agent and workspace defaults and opens chat directly', async () => {
+    setPersistValue('pr_agent_last_agent', 'agent-2')
+    setPersistValue('pr_repo_workspaces', { 'github.com/org/app': 'ws-b' })
+    mockAgentList.mockResolvedValue([
+      { id: 'agent-1', name: 'Claude Code', type: 'claude-code' } as AgentSummary,
+      { id: 'agent-2', name: 'Pi', type: 'local' } as AgentSummary
+    ])
+    mockWorkspaceList.mockResolvedValue([
+      { id: 'ws-a', name: 'repo-a', path: '/ws/repo-a' },
+      { id: 'ws-b', name: 'repo-b', path: '/ws/repo-b' }
+    ])
+    mockMatchLocalWorkspaces.mockImplementation(async ({ workspacePaths }) => ({
+      matches: workspacePaths
+        .filter((path) => path === '/ws/repo-a' || path === '/ws/repo-b')
+        .map((path) => ({ path, remoteName: path === '/ws/repo-b' ? 'upstream' : 'origin' }))
+    }))
+
+    const prKey = 'github.com::alice\0org/app#77'
+    render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 77, title: 'Remembered defaults', headRefName: 'feat', headRefOid: OID_A }}
+        onClose={vi.fn()}
+      />
+    )
+
+    const conv = await screen.findByTestId('mock-agent-conversation')
+    expect(conv.getAttribute('data-session-id')).toBe('sess-created')
+    expect(screen.queryByTestId('github-pr-agent-create')).toBeNull()
+    expect(mockSessionCreate).toHaveBeenCalledTimes(1)
+    expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
+      agentId: 'agent-2',
+      workspaceId: 'ws-b',
+      provisioner: {
+        pluginId: 'builtin.vcs',
+        provisionerId: 'worktree',
+        options: { fetchRemote: 'upstream' }
+      }
+    })
+  })
+
+  it('keeps setup without auto-creating when no workspace matches or no agent exists', async () => {
+    mockMatchLocalWorkspaces.mockResolvedValue({ matches: [] })
+
+    const prKey = 'github.com::alice\0org/app#78'
+    const { unmount } = render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 78, title: 'No match', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText(/pr\.agent\.no_matched_workspace/)).toBeTruthy()
+    expect(screen.getByTestId<HTMLButtonElement>('github-pr-agent-create').disabled).toBe(true)
+    expect(mockSessionCreate).not.toHaveBeenCalled()
+    unmount()
+
+    mockMatchLocalWorkspaces.mockResolvedValue({ matches: [{ path: '/ws/repo-a', remoteName: 'upstream' }] })
+    mockAgentList.mockResolvedValue([])
+    render(
+      <GitHubPrAgentDrawer
+        key={`${prKey}-no-agent`}
+        prKey={`${prKey}-no-agent`}
+        owner="org"
+        repo="app"
+        detail={{ number: 79, title: 'No agent', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText(/pr\.agent\.no_agents/)).toBeTruthy()
+    expect(screen.getByTestId<HTMLButtonElement>('github-pr-agent-create').disabled).toBe(true)
+    expect(mockSessionCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not auto-create while a linked session failed to load', async () => {
+    const prKey = 'github.com::alice\0org/app#80'
+    setPersistValue('pr_agent_sessions', { [prKey]: ['s-flaky'] })
+    mockSessionGet.mockRejectedValue(new Error('IPC transient error'))
+
+    render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 80, title: 'Failed read', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByTestId('github-pr-agent-retry-sessions')).toBeTruthy()
+    expect(mockSessionCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not auto-recreate after the user cleans up the last linked session', async () => {
+    const prKey = 'github.com::alice\0org/app#81'
+    setPersistValue('pr_agent_sessions', { [prKey]: ['sess-last'] })
+    mockSessionGet.mockResolvedValue({
+      id: 'sess-last',
+      agentId: 'agent-1',
+      name: 'Last session'
+    } as AgentSessionSummary)
+
+    render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 81, title: 'Cleanup', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect((await screen.findByTestId('mock-agent-conversation')).getAttribute('data-session-id')).toBe('sess-last')
+    fireEvent.click(screen.getByTestId('github-pr-agent-cleanup-btn'))
+    await waitFor(() => expect(mockSessionRequestDeletion).toHaveBeenCalledWith('sess-last'))
+    expect(await screen.findByTestId('github-pr-agent-create')).toBeTruthy()
+    expect(mockSessionCreate).not.toHaveBeenCalled()
+  })
+
+  it('respects a persisted non-worktree preference and auto-creates without remote matching', async () => {
+    setPersistValue('pr_agent_use_worktree', false)
+    mockMatchLocalWorkspaces.mockResolvedValue({ matches: [] })
+
+    const prKey = 'github.com::alice\0org/app#82'
+    render(
+      <GitHubPrAgentDrawer
+        key={prKey}
+        prKey={prKey}
+        owner="org"
+        repo="app"
+        detail={{ number: 82, title: 'Plain session', headRefName: 'feat' }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect((await screen.findByTestId('mock-agent-conversation')).getAttribute('data-session-id')).toBe('sess-created')
+    expect(mockSessionCreate).toHaveBeenCalledTimes(1)
+    expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
+      workspaceId: 'ws-a',
+      provisioner: undefined
+    })
   })
 })
