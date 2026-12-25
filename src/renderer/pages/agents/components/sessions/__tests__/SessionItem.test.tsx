@@ -108,6 +108,7 @@ const sessionMenuActions: SessionItemMenuActions = {
     image: false,
     joplin: false,
     markdown: false,
+    markdown_full: false,
     markdown_reason: false,
     notion: false,
     obsidian: false,

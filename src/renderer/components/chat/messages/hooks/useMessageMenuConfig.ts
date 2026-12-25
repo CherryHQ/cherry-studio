@@ -8,6 +8,7 @@ const MESSAGE_EXPORT_MENU_PREFERENCE_KEYS = {
   image: 'data.export.menus.image',
   markdown: 'data.export.menus.markdown',
   markdown_reason: 'data.export.menus.markdown_reason',
+  markdown_full: 'data.export.menus.markdown_full',
   notion: 'data.export.menus.notion',
   yuque: 'data.export.menus.yuque',
   joplin: 'data.export.menus.joplin',

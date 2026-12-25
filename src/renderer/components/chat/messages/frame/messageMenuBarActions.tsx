@@ -406,6 +406,9 @@ const handlers: Record<string, (context: MessageMenuBarActionContext) => void | 
   'message.exportMarkdownReason': async ({ actions, messageForExport }) => {
     await actions.exportMessageAsMarkdown?.(messageForExport, true)
   },
+  'message.exportMarkdownFull': async ({ actions, messageForExport }) => {
+    await actions.exportMessageAsMarkdown?.(messageForExport, true, true)
+  },
   'message.exportWord': async ({ actions, messageForExport }) => {
     const { getMessageTitle, messageToMarkdown } = await import('@renderer/services/ExportService')
     const markdown = await messageToMarkdown(messageForExport)

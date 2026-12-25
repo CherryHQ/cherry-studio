@@ -1889,6 +1889,13 @@
       "description": "Display format for token counts in composer context usage indicator"
     },
     {
+      "targetKey": "data.export.menus.markdown_full",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the full Markdown export with tool calls in export menus (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "agent.session.show",
       "type": "PreferenceTypes.AgentSessionShowConfig",
       "defaultValue": {

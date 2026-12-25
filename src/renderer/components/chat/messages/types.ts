@@ -112,6 +112,7 @@ export interface MessageMenuExportOptions {
   image: boolean
   markdown: boolean
   markdown_reason: boolean
+  markdown_full: boolean
   notion: boolean
   yuque: boolean
   joplin: boolean
@@ -140,6 +141,7 @@ export const defaultMessageMenuExportOptions: MessageMenuExportOptions = {
   image: false,
   markdown: false,
   markdown_reason: false,
+  markdown_full: false,
   notion: false,
   yuque: false,
   joplin: false,
@@ -456,7 +458,11 @@ export interface MessageListActions {
   saveTextFile?: (fileName: string, content: string) => string | null | void | Promise<string | null | void>
   saveImage?: (fileName: string, dataUrl: string) => boolean | Promise<boolean>
   saveToKnowledge?: (message: MessageExportView) => void | Promise<void>
-  exportMessageAsMarkdown?: (message: MessageExportView, includeReasoning?: boolean) => void | Promise<void>
+  exportMessageAsMarkdown?: (
+    message: MessageExportView,
+    includeReasoning?: boolean,
+    includeTools?: boolean
+  ) => void | Promise<void>
   exportToNotes?: (message: MessageExportView) => void | Promise<void>
   exportToWord?: (markdown: string, title: string) => void | Promise<void>
   exportToNotion?: (message: MessageExportView) => void | Promise<void>

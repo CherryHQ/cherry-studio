@@ -108,14 +108,15 @@ export async function agentSessionToMarkdown(
   session: AgentSessionExportTarget,
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  options: AgentSessionExportOptions = {}
+  options: AgentSessionExportOptions = {},
+  includeTools?: boolean
 ): Promise<string> {
   const title = getAgentSessionExportTitle(session)
   const messages = await getAgentSessionMessagesForExport(session, options)
 
   if (messages.length === 0) return `# ${title}`
 
-  return `# ${title}\n\n${await messagesToMarkdown(messages, exportReasoning, excludeCitations)}`
+  return `# ${title}\n\n${await messagesToMarkdown(messages, exportReasoning, excludeCitations, undefined, undefined, includeTools)}`
 }
 
 export async function agentSessionToPlainText(
@@ -162,10 +163,11 @@ export async function exportAgentSessionAsMarkdown(
   session: AgentSessionExportTarget,
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  options: AgentSessionExportOptions = {}
+  options: AgentSessionExportOptions = {},
+  includeTools?: boolean
 ): Promise<void> {
   try {
-    const markdown = await agentSessionToMarkdown(session, exportReasoning, excludeCitations, options)
+    const markdown = await agentSessionToMarkdown(session, exportReasoning, excludeCitations, options, includeTools)
     await exportMarkdownContentAsFile(getAgentSessionExportTitle(session), markdown)
   } catch (error) {
     logger.error('Failed to export agent session as markdown', error as Error, { sessionId: session.id })

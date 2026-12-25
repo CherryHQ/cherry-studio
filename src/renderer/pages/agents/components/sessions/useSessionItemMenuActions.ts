@@ -180,6 +180,14 @@ export function useSessionItemMenuActions({
     [getSessionExportOptions]
   )
 
+  const handleExportSessionMarkdownFull = useCallback(
+    async (session: AgentSessionEntity) => {
+      const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
+      return exportAgentSessionAsMarkdown(session, true, undefined, getSessionExportOptions(session), true)
+    },
+    [getSessionExportOptions]
+  )
+
   const handleExportSessionWord = useCallback(
     async (session: AgentSessionEntity) => {
       const { agentSessionToMarkdown, getAgentSessionExportTitle } =
@@ -278,6 +286,7 @@ export function useSessionItemMenuActions({
       'session.export.image': handleExportSessionImage,
       'session.export.markdown': handleExportSessionMarkdown,
       'session.export.markdown-reason': handleExportSessionMarkdownReason,
+      'session.export.markdown-full': handleExportSessionMarkdownFull,
       'session.export.word': handleExportSessionWord,
       'session.export.notion': handleExportSessionNotion,
       'session.export.yuque': handleExportSessionYuque,
@@ -309,6 +318,7 @@ export function useSessionItemMenuActions({
     handleExportSessionJoplin,
     handleExportSessionMarkdown,
     handleExportSessionMarkdownReason,
+    handleExportSessionMarkdownFull,
     handleExportSessionNotion,
     handleExportSessionObsidian,
     handleExportSessionSiyuan,

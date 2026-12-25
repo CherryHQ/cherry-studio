@@ -39,6 +39,7 @@ export type ExportableMessage = Message | MessageExportView
 export type MessageExportTarget =
   | 'markdown'
   | 'markdown-reason'
+  | 'markdown-full'
   | 'word'
   | 'notion'
   | 'yuque'
