@@ -325,6 +325,7 @@ releaseInfo:
     - [Chat] Fold adjacent same-type read/search, web lookup, same-server MCP, and same-executable shell calls inside expanded process groups with inline target previews.
     - [Composer] Keep question, approval, and MCP interaction cards within the configured conversation width.
     - [Agent] Shell tools no longer stop with `capacity_exceeded` after long-running app use or when many terminals are open.
+    - [Agent] Migrate the codemode tool card to the agent timeline tool-row style.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -396,6 +397,7 @@ releaseInfo:
     - [对话] 展开过程组时自动合并相邻的同类型读写搜索、联网检索、同源 MCP 与同执行程序 Shell 调用，并提供对象预览。
     - [输入区] 让提问、权限审批和 MCP 交互卡片遵循对话宽度设置。
     - [智能体] 长时间使用应用或同时打开多个终端后，Shell 工具不再因 `capacity_exceeded` 被拒绝。
+    - [智能体] 将 codemode 工具卡片迁移为 Agent 时间线的工具行样式。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。

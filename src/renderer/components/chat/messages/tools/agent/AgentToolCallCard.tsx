@@ -20,6 +20,7 @@ import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { isCodemodeToolName } from '../meta/metaToolNames'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -35,6 +36,7 @@ import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
+import { CodemodeTool } from './CodemodeTool'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
 import { SubagentTaskRow } from './SubagentTaskRow'
@@ -237,9 +239,11 @@ export function AgentToolCallCard({
                 toolCallId,
                 status: displayStatus ?? status
               })
-            : isValidAgentToolsType(toolName)
-              ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
-              : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+            : isCodemodeToolName(toolName)
+              ? CodemodeTool({ input, output, hasError })
+              : isValidAgentToolsType(toolName)
+                ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
+                : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const fileMutation =
     presentation.key === AgentToolsType.Edit ||
