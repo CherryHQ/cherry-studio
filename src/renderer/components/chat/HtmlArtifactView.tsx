@@ -563,7 +563,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
               className="size-6 text-muted-foreground"
               aria-label={toggleLabel}
               onClick={() => setViewMode('code')}>
-              <Code2 className="size-3" />
+              <Code2 className="size-3.5" />
             </Button>
           </Tooltip>
         </HtmlArtifactConsentCard>
