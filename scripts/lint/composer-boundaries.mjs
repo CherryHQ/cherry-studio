@@ -1,6 +1,7 @@
+const COMPOSER_SLOT_COMPONENTS = new Set(['ChatComposerSlot', 'AgentComposerSlot'])
+
 const COMPOSER_SHELL_COMPONENTS = new Set([
-  'ChatComposerSlot',
-  'AgentComposerSlot',
+  ...COMPOSER_SLOT_COMPONENTS,
   'ChatPlacementComposer',
   'AgentComposer',
   'AgentHomeComposer',
@@ -15,7 +16,24 @@ const VOLATILE_COMPOSER_PROPS = new Set([
   'partsByMessageId',
   'streamingLayers',
   'contextUsage',
-  'localView'
+  'localView',
+  'providerQuotaExhausted',
+  'suggestSubscriptionModel',
+  'lastUsedModelId',
+  'lastUsedModelPending',
+  'chatTarget',
+  'queuedSessionDeliveries',
+  'promptSuggestionMessages'
+])
+
+const SLOT_BUSINESS_ENTITY_PROPS = new Set([
+  'topic',
+  'session',
+  'activeAgent',
+  'activeModel',
+  'assistantContext',
+  'providers',
+  'workspaceWarning'
 ])
 
 const SURFACE_RENDER_PROPS = new Set([
@@ -104,7 +122,9 @@ const noVolatileComposerProps = {
     },
     messages: {
       volatileProp:
-        'Do not drill volatile prop "{{prop}}" into <{{component}}>. Subscribe inside a leaf island component via a selector or external store (e.g. useSharedCacheSelector, useLocalAgentSessionInfoSelector, or ChatContextUsageProvider) instead of prop-drilling behind React.memo.'
+        'Do not drill volatile prop "{{prop}}" into <{{component}}>. Subscribe inside a leaf island component via a selector or external store (e.g. ChatComposerStateProvider, AgentComposerStateProvider, useSharedCacheSelector, or useLocalAgentSessionInfoSelector) instead of prop-drilling behind React.memo.',
+      slotEntityProp:
+        'Do not pass business-entity or resolved-query prop "{{prop}}" into <{{component}}>. Pass primitive IDs (topicId, assistantId, sessionId, agentId, agentType) and provide business state via ChatComposerStateProvider or AgentComposerStateProvider.'
     }
   },
   create(context) {
@@ -112,15 +132,25 @@ const noVolatileComposerProps = {
       JSXOpeningElement(node) {
         const component = jsxComponentName(node.name)
         if (!component || !COMPOSER_SHELL_COMPONENTS.has(component)) return
+        const isSlot = COMPOSER_SLOT_COMPONENTS.has(component)
         for (const attr of node.attributes) {
           if (attr.type !== 'JSXAttribute' || attr.name?.type !== 'JSXIdentifier') continue
           const prop = attr.name.name
-          if (!VOLATILE_COMPOSER_PROPS.has(prop)) continue
-          context.report({
-            node: attr,
-            messageId: 'volatileProp',
-            data: { component, prop }
-          })
+          if (VOLATILE_COMPOSER_PROPS.has(prop)) {
+            context.report({
+              node: attr,
+              messageId: 'volatileProp',
+              data: { component, prop }
+            })
+            continue
+          }
+          if (isSlot && SLOT_BUSINESS_ENTITY_PROPS.has(prop)) {
+            context.report({
+              node: attr,
+              messageId: 'slotEntityProp',
+              data: { component, prop }
+            })
+          }
         }
       }
     }

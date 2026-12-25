@@ -149,6 +149,7 @@ import {
   renderAgentInputControls,
   renderAgentToolbarControls
 } from './agent/agentComposerControls'
+import { type AgentComposerSessionSnapshot, useAgentComposerStateSelector } from './agent/AgentComposerStateContext'
 import { type AgentConversationWorkspace, AgentModelControl } from './agent/AgentConversationControls'
 import {
   type AgentComposerDraftCache,
@@ -219,12 +220,6 @@ const createSkillQuickPanelItems = (
   }))
 }
 
-type AgentComposerSessionSnapshot = {
-  workspace?: AgentConversationWorkspace | null
-  environment?: { path: string } | null
-  workspaceId?: string | null
-}
-
 export interface AgentComposerSendBody {
   agentId: string
   sessionId: string
@@ -250,10 +245,10 @@ export interface AgentComposerLaunchOptions {
 type Props = {
   agentId: string
   sessionId: string
-  sessionOverride: AgentComposerSessionSnapshot
-  resolvedAgent: AgentEntity | undefined
-  resolvedModel: Model | undefined
-  resolvedWorkspaceWarning: string | null
+  sessionOverride?: AgentComposerSessionSnapshot
+  resolvedAgent?: AgentEntity | undefined
+  resolvedModel?: Model | undefined
+  resolvedWorkspaceWarning?: string | null
   externalContextControls?: boolean
   sendMessage: (message?: { text: string }, options?: AgentComposerSendOptions) => Promise<boolean | void>
   stop: () => Promise<void>
@@ -312,8 +307,8 @@ const AgentComposerRoot = ({
   canChangeModel = true,
   onModelSelect,
   isStreaming,
-  suggestSubscriptionModel = false,
-  queuedSessionDeliveries = EMPTY_QUEUED_SESSION_DELIVERIES,
+  suggestSubscriptionModel,
+  queuedSessionDeliveries,
   promptSuggestionMessages,
   sendDisabled = false,
   compactWhenSingleLine = false,
@@ -322,16 +317,19 @@ const AgentComposerRoot = ({
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
-  providerQuotaExhausted = false,
+  providerQuotaExhausted,
   aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
 }: AgentComposerRootProps) => {
-  const session = sessionOverride
-  const agent = resolvedAgent
-  const sessionModel = resolvedModel
+  const storeSession = useAgentComposerStateSelector((state) => state?.session, Object.is)
+  const storeAgent = useAgentComposerStateSelector((state) => state?.activeAgent, Object.is)
+  const storeModel = useAgentComposerStateSelector((state) => state?.activeModel, Object.is)
+  const session = sessionOverride ?? storeSession
+  const agent = resolvedAgent !== undefined ? resolvedAgent : storeAgent
+  const sessionModel = resolvedModel !== undefined ? resolvedModel : storeModel
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions })
   // The seed sticks to its session so clearing `launchOptions` on send does not re-key the
   // composer mid-send, and it is consumed once: a later scope change (switching the session
@@ -613,8 +611,8 @@ interface InnerProps {
   canChangeModel: boolean
   onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
-  suggestSubscriptionModel: boolean
-  queuedSessionDeliveries: readonly QueuedSessionDeliveryItem[]
+  suggestSubscriptionModel?: boolean
+  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
   promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   compactWhenSingleLine: boolean
@@ -623,13 +621,78 @@ interface InnerProps {
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
-  providerQuotaExhausted: boolean
+  providerQuotaExhausted?: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
   forceNarrowLayout?: boolean
   deferQuickPanel?: boolean
-  resolvedWorkspaceWarning: string | null
+  resolvedWorkspaceWarning?: string | null
+}
+
+function AgentComposerNotices({
+  quotaExhaustion,
+  providerQuotaExhaustedProp,
+  suggestSubscriptionModelProp,
+  isEditing,
+  isStreaming,
+  agent,
+  canChangeModel,
+  model,
+  agentModelFilter,
+  onModelSelect,
+  showNonVisionImageNotice,
+  onRemoveImages
+}: {
+  quotaExhaustion: ReturnType<typeof useCherryCloudQuotaExhaustion>
+  providerQuotaExhaustedProp?: boolean
+  suggestSubscriptionModelProp?: boolean
+  isEditing: boolean
+  isStreaming: boolean
+  agent?: AgentEntity
+  canChangeModel: boolean
+  model?: Model
+  agentModelFilter: ReturnType<typeof useAgentModelFilter>
+  onModelSelect: (model: Model | undefined) => void
+  showNonVisionImageNotice: boolean
+  onRemoveImages: () => void
+}) {
+  const storeNotices = useAgentComposerStateSelector(
+    (state) => ({
+      providerQuotaExhausted: state?.providerQuotaExhausted ?? false,
+      suggestSubscriptionModel: state?.suggestSubscriptionModel ?? false
+    }),
+    (a, b) =>
+      a.providerQuotaExhausted === b.providerQuotaExhausted && a.suggestSubscriptionModel === b.suggestSubscriptionModel
+  )
+  const providerQuotaExhausted = !isEditing && (providerQuotaExhaustedProp ?? storeNotices.providerQuotaExhausted)
+  const suggestSubscriptionModel = !isEditing && (suggestSubscriptionModelProp ?? storeNotices.suggestSubscriptionModel)
+  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
+  const showProviderQuotaNotice =
+    providerQuotaExhausted &&
+    !isStreaming &&
+    !quotaExhaustion &&
+    !(model && isManagedCherryCloudModel(model.providerId))
+  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
+
+  return (
+    <>
+      {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
+        <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
+      ) : null}
+      {showNonVisionImageNotice ? (
+        <AgentNonVisionImageNotice canChangeModel={canChangeModel} onRemoveImages={onRemoveImages} />
+      ) : null}
+      {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
+      <SubscriptionModelNotice
+        providerFailed={showSubscriptionModelNotice}
+        currentModel={model}
+        filter={agentModelFilter}
+        includeAgentOnlyModels
+        onSelect={onModelSelect}
+      />
+    </>
+  )
 }
 
 function AgentComposerModelAccessory({
@@ -779,9 +842,9 @@ const AgentComposerInner = ({
   canChangeModel,
   onModelSelectProp,
   isStreaming,
-  suggestSubscriptionModel,
-  queuedSessionDeliveries,
-  promptSuggestionMessages,
+  suggestSubscriptionModel: suggestSubscriptionModelProp,
+  queuedSessionDeliveries: queuedSessionDeliveriesProp,
+  promptSuggestionMessages: promptSuggestionMessagesProp,
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
@@ -789,24 +852,36 @@ const AgentComposerInner = ({
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
-  providerQuotaExhausted,
+  providerQuotaExhausted: providerQuotaExhaustedProp,
   aboveControls,
   belowControls,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false,
-  resolvedWorkspaceWarning
+  resolvedWorkspaceWarning: resolvedWorkspaceWarningProp
 }: InnerProps) => {
+  const isEditing = Boolean(launchOptions?.editing)
+  const storeQueuedDeliveries = useAgentComposerStateSelector(
+    (state) => state?.queuedSessionDeliveries ?? EMPTY_QUEUED_SESSION_DELIVERIES,
+    Object.is
+  )
+  const storePromptSuggestionMessages = useAgentComposerStateSelector(
+    (state) => state?.promptSuggestionMessages,
+    Object.is
+  )
+  const storeWorkspaceWarning = useAgentComposerStateSelector((state) => state?.workspaceWarning ?? null, Object.is)
+  const queuedSessionDeliveries = isEditing
+    ? EMPTY_QUEUED_SESSION_DELIVERIES
+    : (queuedSessionDeliveriesProp ?? storeQueuedDeliveries)
+  const promptSuggestionMessages = isEditing
+    ? undefined
+    : (promptSuggestionMessagesProp ?? storePromptSuggestionMessages)
+  const resolvedWorkspaceWarning =
+    resolvedWorkspaceWarningProp !== undefined ? resolvedWorkspaceWarningProp : storeWorkspaceWarning
   const minimalMode = useIsMinimalHome()
   const { updateAgent } = useUpdateAgent()
   const quotaExhaustion = useCherryCloudQuotaExhaustion(model, true)
   const quotaBlocksSend = !!quotaExhaustion && quotaExhaustion.reason !== 'unknown'
-  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
-  const showProviderQuotaNotice =
-    providerQuotaExhausted &&
-    !isStreaming &&
-    !quotaExhaustion &&
-    !(model && isManagedCherryCloudModel(model.providerId))
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const scope = TopicType.Session
   const config = getComposerToolConfig(scope)
@@ -837,7 +912,6 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
-  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -2688,22 +2762,19 @@ const AgentComposerInner = ({
           onShiftTab={supportsPlan || localPlanOption ? togglePlanMode : undefined}
           queueContent={
             <>
-              {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
-                <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
-              ) : null}
-              {showNonVisionImageNotice ? (
-                <AgentNonVisionImageNotice
-                  canChangeModel={canChangeModel}
-                  onRemoveImages={handleRemoveImageAttachments}
-                />
-              ) : null}
-              {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
-              <SubscriptionModelNotice
-                providerFailed={showSubscriptionModelNotice}
-                currentModel={model}
-                filter={agentModelFilter}
-                includeAgentOnlyModels
-                onSelect={handleModelSelect}
+              <AgentComposerNotices
+                quotaExhaustion={quotaExhaustion}
+                providerQuotaExhaustedProp={providerQuotaExhaustedProp}
+                suggestSubscriptionModelProp={suggestSubscriptionModelProp}
+                isEditing={isEditing}
+                isStreaming={isStreaming}
+                agent={agent}
+                canChangeModel={canChangeModel}
+                model={model}
+                agentModelFilter={agentModelFilter}
+                onModelSelect={handleModelSelect}
+                showNonVisionImageNotice={showNonVisionImageNotice}
+                onRemoveImages={handleRemoveImageAttachments}
               />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />

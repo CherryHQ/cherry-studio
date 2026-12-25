@@ -102,7 +102,13 @@ import {
   renderChatInputControls,
   renderChatToolbarControls
 } from './chat/chatComposerControls'
-import { type ChatContextUsageSource, useChatContextUsage } from './chat/ChatContextUsageContext'
+import {
+  type ChatComposerResolvedContext,
+  type ChatContextUsageSource,
+  useChatComposerStateSelector,
+  useChatComposerStateStore,
+  useChatContextUsage
+} from './chat/ChatComposerStateContext'
 import { ChatModelControl } from './chat/ChatConversationControls'
 import {
   type ChatComposerDraftCache,
@@ -157,10 +163,7 @@ const openChatMcpStatusPanel = ({
   unifiedPanelControl?: Parameters<ComposerToolbarCustomTool['onSelect']>[0]['unifiedPanelControl']
 }) => unifiedPanelControl?.open({ launcherId: ComposerPanelSymbol.McpStatus, searchText: 'MCP' })
 
-export type ChatComposerResolvedContext = Pick<
-  ReturnType<typeof useAssistant>,
-  'assistant' | 'isLoading' | 'model' | 'isModelPending' | 'isModelMissing' | 'setModel' | 'updateAssistantSettings'
->
+export type { ChatComposerResolvedContext, ChatContextUsageSource }
 
 export interface ChatConversationControlsSnapshot {
   scopeKey: string
@@ -178,8 +181,6 @@ export interface ChatConversationControlsSnapshot {
 }
 
 export type ChatConversationControlsChangeHandler = (snapshot: ChatConversationControlsSnapshot | null) => void
-
-export type { ChatContextUsageSource }
 
 export interface ChatComposerProps {
   topic?: Topic
@@ -279,6 +280,58 @@ function ChatComposerContextUsage({ usage: propUsage }: { usage?: ChatContextUsa
       }>
       <ContextUsageMeter className="mx-1.25" label={label} percentage={percentage} />
     </NormalTooltip>
+  )
+}
+
+function ChatComposerNotices({
+  quotaExhaustion,
+  providerQuotaExhaustedProp,
+  suggestSubscriptionModelProp,
+  loading,
+  effectiveSubmittedModels,
+  effectiveSubmittedModel,
+  isMentionedModelSelectorLocked,
+  onSelectSubscriptionModel
+}: {
+  quotaExhaustion: ReturnType<typeof useCherryCloudQuotaExhaustion>
+  providerQuotaExhaustedProp?: boolean
+  suggestSubscriptionModelProp?: boolean
+  loading: boolean
+  effectiveSubmittedModels: Model[]
+  effectiveSubmittedModel: Model | undefined
+  isMentionedModelSelectorLocked: boolean
+  onSelectSubscriptionModel: (model: Model | undefined) => void
+}) {
+  const storeNotices = useChatComposerStateSelector(
+    (state) => ({
+      providerQuotaExhausted: state?.providerQuotaExhausted ?? false,
+      suggestSubscriptionModel: state?.suggestSubscriptionModel ?? false
+    }),
+    (a, b) =>
+      a.providerQuotaExhausted === b.providerQuotaExhausted && a.suggestSubscriptionModel === b.suggestSubscriptionModel
+  )
+  const providerQuotaExhausted = providerQuotaExhaustedProp ?? storeNotices.providerQuotaExhausted
+  const suggestSubscriptionModel = suggestSubscriptionModelProp ?? storeNotices.suggestSubscriptionModel
+  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
+  const showProviderQuotaNotice =
+    providerQuotaExhausted &&
+    !loading &&
+    !effectiveSubmittedModels.some((model) => isManagedCherryCloudModel(model.providerId))
+
+  return (
+    <>
+      {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
+        <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
+      ) : showProviderQuotaNotice ? (
+        <ProviderQuotaNotice />
+      ) : null}
+      <SubscriptionModelNotice
+        providerFailed={suggestSubscriptionModel && !isMentionedModelSelectorLocked}
+        currentModel={effectiveSubmittedModel}
+        filter={isChatModel}
+        onSelect={onSelectSubscriptionModel}
+      />
+    </>
   )
 }
 
@@ -416,19 +469,19 @@ const ChatComposerInner = ({
   scopeKey,
   topicId,
   contextUsage,
-  lastUsedModelId,
-  lastUsedModelPending = false,
-  providerQuotaExhausted = false,
+  lastUsedModelId: lastUsedModelIdProp,
+  lastUsedModelPending: lastUsedModelPendingProp,
+  providerQuotaExhausted: providerQuotaExhaustedProp,
   assistantId,
-  resolvedContext,
-  resolvedProviders,
+  resolvedContext: resolvedContextProp,
+  resolvedProviders: resolvedProvidersProp,
   externalContextControls = false,
   onConversationControlsChange,
   initialDraft,
   draftCacheScopeKey,
   actionsRef,
   onSend,
-  chatTarget,
+  chatTarget: chatTargetProp,
   sendDisabled = false,
   placement,
   compactWhenSingleLine = false,
@@ -437,12 +490,27 @@ const ChatComposerInner = ({
   onNewTopic,
   onCreateEmptyTopic,
   previewInputFile,
-  suggestSubscriptionModel = false,
+  suggestSubscriptionModel: suggestSubscriptionModelProp,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
 }: ChatComposerInnerProps) => {
   const { t } = useTranslation()
+  const composerStateStore = useChatComposerStateStore()
+  const storeLastUsedModel = useChatComposerStateSelector(
+    (state) => ({
+      id: state?.lastUsedModelId ?? null,
+      pending: state?.lastUsedModelPending ?? false
+    }),
+    (a, b) => a.id === b.id && a.pending === b.pending
+  )
+  const storeAssistantContext = useChatComposerStateSelector((state) => state?.assistantContext, Object.is)
+  const storeProviders = useChatComposerStateSelector((state) => state?.providers, Object.is)
+  const lastUsedModelId = lastUsedModelIdProp !== undefined ? lastUsedModelIdProp : storeLastUsedModel.id
+  const lastUsedModelPending =
+    lastUsedModelPendingProp !== undefined ? lastUsedModelPendingProp : storeLastUsedModel.pending
+  const resolvedContext = resolvedContextProp ?? storeAssistantContext
+  const resolvedProviders = resolvedProvidersProp ?? storeProviders
   const streamScopeKey = topicId ?? scopeKey
   const awaitingApproval = useTopicAwaitingApproval(streamScopeKey)
   const scope = TopicType.Chat
@@ -1071,11 +1139,6 @@ const ChatComposerInner = ({
   }, [draftCacheScopeKey, isPending])
 
   const loading = isPending || isSending || awaitingApproval
-  // Once the user has moved to a Cherry Cloud model, the subscription suggestion has served its purpose.
-  const showProviderQuotaNotice =
-    providerQuotaExhausted &&
-    !loading &&
-    !effectiveSubmittedModels.some((model) => isManagedCherryCloudModel(model.providerId))
   const clearContextDisabled =
     loading ||
     Boolean(editingMessageForCurrentTopic) ||
@@ -1692,7 +1755,7 @@ const ChatComposerInner = ({
                 ? serviceTier
                 : 'standard',
           ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
-          chatTarget
+          chatTarget: chatTargetProp ?? composerStateStore?.getSnapshot().chatTarget
         })
       })
       if (!payload) return null
@@ -1710,7 +1773,8 @@ const ChatComposerInner = ({
     [
       validateAttachments,
       assistantId,
-      chatTarget,
+      chatTargetProp,
+      composerStateStore,
       fastMode,
       files,
       reasoningEffort,
@@ -2444,16 +2508,15 @@ const ChatComposerInner = ({
           onPause={onPause}
           queueContent={
             <>
-              {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
-                <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
-              ) : showProviderQuotaNotice ? (
-                <ProviderQuotaNotice />
-              ) : null}
-              <SubscriptionModelNotice
-                providerFailed={suggestSubscriptionModel && !isMentionedModelSelectorLocked}
-                currentModel={effectiveSubmittedModel}
-                filter={isChatModel}
-                onSelect={selectSubscriptionModel}
+              <ChatComposerNotices
+                quotaExhaustion={quotaExhaustion}
+                providerQuotaExhaustedProp={providerQuotaExhaustedProp}
+                suggestSubscriptionModelProp={suggestSubscriptionModelProp}
+                loading={loading}
+                effectiveSubmittedModels={effectiveSubmittedModels}
+                effectiveSubmittedModel={effectiveSubmittedModel}
+                isMentionedModelSelectorLocked={isMentionedModelSelectorLocked}
+                onSelectSubscriptionModel={selectSubscriptionModel}
               />
               {followupsDock}
               {codexSignInNotice}

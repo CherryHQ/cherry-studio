@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-composer-volatile-subscription-isolation.md
-2026-12-26-composer-volatile-subscription-isolation.md: ba586c5df913be5ad7c866e5d9fb09aecb897451
-2026-12-26-composer-volatile-subscription-isolation.zh.md: dbbb28a2e8d278fcedf5baf49e0c33973c962fce
+2026-12-26-composer-volatile-subscription-isolation.md: add487f09e2c1f5098b5a6de354ceaf7950651bc
+2026-12-26-composer-volatile-subscription-isolation.zh.md: d8d6cbf9a971b1df8fc137f5f620ab847b71c74b

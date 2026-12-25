@@ -14,7 +14,11 @@ import {
   ConversationTopBarPortalProvider
 } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
-import { useChatContextUsage } from '@renderer/components/composer/variants/chat/ChatContextUsageContext'
+import {
+  useChatComposerStateSelector,
+  useChatComposerStateStore,
+  useChatContextUsage
+} from '@renderer/components/composer/variants/chat/ChatComposerStateContext'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
 import type * as EventServiceModule from '@renderer/services/EventService'
@@ -141,6 +145,41 @@ function TestChatContextUsageLeaf() {
   return null
 }
 
+function TestChatNoticesLeaf() {
+  const suggestSubscriptionModel = useChatComposerStateSelector((state) => state?.suggestSubscriptionModel ?? false)
+  return suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null
+}
+
+function TestChatSendButton({
+  onSend,
+  sendDisabled
+}: {
+  onSend: (
+    text: string,
+    options?: { userMessageParts?: CherryMessagePart[]; chatTarget?: ComposerChatTarget }
+  ) => Promise<void> | void
+  sendDisabled?: boolean
+}) {
+  const store = useChatComposerStateStore()
+  const lastUsedModelId = useChatComposerStateSelector((state) => state?.lastUsedModelId ?? null)
+  return (
+    <button
+      type="button"
+      data-last-used-model={lastUsedModelId ?? ''}
+      data-testid="seed-composer"
+      data-use-mentioned-model-selector="true"
+      disabled={sendDisabled}
+      onClick={() =>
+        onSend('hello', {
+          userMessageParts: [{ type: 'text', text: 'hello' }],
+          chatTarget: store?.getSnapshot().chatTarget
+        })
+      }>
+      send
+    </button>
+  )
+}
+
 vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   default: ({
     onSend,
@@ -181,10 +220,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     onSend,
     sendDisabled,
     onDraftAssistantChange,
-    lastUsedModelId,
-    chatTarget,
-    onConversationControlsChange,
-    suggestSubscriptionModel
+    onConversationControlsChange
   }: {
     placement: 'home' | 'docked'
     onSend: (
@@ -193,9 +229,6 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     ) => Promise<void> | void
     sendDisabled?: boolean
     onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>
-    lastUsedModelId?: string | null
-    chatTarget?: ComposerChatTarget
-    suggestSubscriptionModel?: boolean
     onConversationControlsChange?: typeof capturedControlsChange
   }) => {
     capturedComposerRenderCount += 1
@@ -211,29 +244,16 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
             home composer
           </button>
           <TestChatContextUsageLeaf />
-          {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
+          <TestChatNoticesLeaf />
         </>
       )
     }
 
     return (
       <>
-        <button
-          type="button"
-          data-last-used-model={lastUsedModelId ?? ''}
-          data-testid="seed-composer"
-          data-use-mentioned-model-selector="true"
-          disabled={sendDisabled}
-          onClick={() =>
-            onSend('hello', {
-              userMessageParts: [{ type: 'text', text: 'hello' }],
-              chatTarget
-            })
-          }>
-          send
-        </button>
+        <TestChatSendButton onSend={onSend} sendDisabled={sendDisabled} />
         <TestChatContextUsageLeaf />
-        {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
+        <TestChatNoticesLeaf />
       </>
     )
   }
@@ -537,9 +557,10 @@ describe('ChatContent', () => {
     expect(screen.getByText('pending usage')).toBeInTheDocument()
 
     mockLiveReplies.current = []
-    view.rerender(<ChatContent topic={topic} />)
+    view.rerender(<ChatContent topic={{ ...topic, name: 'Renamed Topic' }} />)
     expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
-    // Dynamic context-usage updates flow through the leaf store and must not re-render the composer shell.
+    // Dynamic context-usage updates and topic metadata refreshes flow through the leaf store / primitive IDs
+    // and must not re-render the composer shell.
     expect(capturedComposerRenderCount).toBe(initialComposerRenders)
   })
 

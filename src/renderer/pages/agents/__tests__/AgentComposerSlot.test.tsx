@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import AgentComposerSlot from '../AgentComposerSlot'
 
@@ -49,13 +48,10 @@ vi.mock('../components/AgentRightPane', () => ({
   })
 }))
 
-const session = { id: 'session-1', agentId: 'agent-1' } as AgentSessionEntity
-
 const baseProps = {
   agentId: 'agent-1',
   isMultiSelectMode: false,
-  session,
-  sessionId: session.id,
+  sessionId: 'session-1',
   sendMessage: vi.fn(),
   stop: vi.fn(),
   isStreaming: false,

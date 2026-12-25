@@ -7,24 +7,24 @@ function boundaryErrors(files: Record<string, string>) {
 }
 
 describe('composer-boundaries lint rules', () => {
-  it('rejects drilling volatile props into composer slots and variants', () => {
+  it('rejects drilling volatile and business-entity props into composer slots and variants', () => {
     const bad = `
-export function BadPage({ messages, contextUsage, localView }: any) {
+export function BadPage({ messages, contextUsage, localView, topic, chatTarget, providerQuotaExhausted, session }: any) {
   return (
     <>
-      <ChatComposerSlot contextUsage={contextUsage} />
-      <AgentComposerSlot messages={messages} />
+      <ChatComposerSlot contextUsage={contextUsage} topic={topic} chatTarget={chatTarget} />
+      <AgentComposerSlot messages={messages} session={session} providerQuotaExhausted={providerQuotaExhausted} />
       <AgentComposer localView={localView} />
     </>
   )
 }
 `
     const good = `
-export function GoodPage({ topic, sessionId }: any) {
+export function GoodPage({ topicId, assistantId, sessionId, agentId }: any) {
   return (
     <>
-      <ChatComposerSlot topic={topic} />
-      <AgentComposerSlot sessionId={sessionId} />
+      <ChatComposerSlot topicId={topicId} assistantId={assistantId} />
+      <AgentComposerSlot sessionId={sessionId} agentId={agentId} />
     </>
   )
 }
@@ -36,6 +36,10 @@ export function GoodPage({ topic, sessionId }: any) {
 
     expect(errors.map((d) => [d.filename, d.code, d.line])).toEqual([
       ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 5],
+      ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 5],
+      ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 5],
+      ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 6],
+      ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 6],
       ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 6],
       ['src/renderer/pages/home/BadPage.tsx', 'composer-boundaries(no-volatile-composer-props)', 7]
     ])
@@ -78,25 +82,24 @@ export function GoodComposer({ sendAccessory, renderAboveControls }: any) {
 
   it('rejects inline functions, objects, and arrays passed to memoized slots', () => {
     const bad = `
-export function BadHost({ topic }: any) {
+export function BadHost({ topicId }: any) {
   return (
     <ChatComposerSlot
-      topic={topic}
+      topicId={topicId}
       onSend={() => {}}
       composerContext={{ overrides: [] }}
-      providers={[]}
+      extraItems={[]}
     />
   )
 }
 `
     const good = `
-export function GoodHost({ topic, onSend, composerContext, providers }: any) {
+export function GoodHost({ topicId, onSend, composerContext }: any) {
   return (
     <ChatComposerSlot
-      topic={topic}
+      topicId={topicId}
       onSend={onSend}
       composerContext={composerContext}
-      providers={providers}
     />
   )
 }
