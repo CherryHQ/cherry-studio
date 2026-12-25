@@ -881,6 +881,11 @@ export class MainWindowService extends BaseService {
     // No 'closed' handler — WM emits onWindowDestroyedByType which clears this.mainWindow.
   }
 
+  /**
+   * @quirk macos-second-instance-app-focus: Call app.focus({ steal: true }) after showing/focusing an existing macOS main window
+   * @why On macOS, restoring or focusing a BrowserWindow alone does not activate the application when another app is in front
+   * @revisit Permanent macOS AppKit activation behavior; keep unless Electron auto-activates on window.focus()
+   */
   public showMainWindow(initData?: MainWindowInitData) {
     // Lift any close-to-tray override so the Dock icon reappears as the user
     // brings the main window back. Idempotent when the app is not currently

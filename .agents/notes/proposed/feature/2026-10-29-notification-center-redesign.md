@@ -21,7 +21,7 @@ The dependency chain is `#23043 → Spec → notification center → task result
 | Notification center | Entry, unread dots, drawer, unified list, existing notification storage and official announcements | AC1–AC10 |
 | Task results | Compact task presentation, runtime outcomes, delivery policies and result navigation | AC11–AC14 |
 
-The account-menu behavior remains owned by [Account menu cache and interaction](../../implemented/bug-fix/2026-10-29-account-menu-cache.md). This proposal adds the notification entry beside that experience; it does not redesign account actions.
+The account-menu behavior remains owned by [Account menu cache and interaction](../../archived/bug-fix/2026-10-29-account-menu-cache.md). This proposal adds the notification entry beside that experience; it does not redesign account actions.
 
 The approved implementation separates business producers from delivery. `ConversationNotificationService` owns AI completion, unsuccessful-outcome and approval subscriptions; `UsageBudgetNotificationService` owns usage subscriptions, daily thresholds and budget cycles. Both depend on `NotificationService`. That service owns notification preferences, foreground policy, persistence calls and delivery, and depends only on `ConversationNavigationService` among WhenReady services. `notificationActivation.ts` owns target validation and navigation. `NotificationRecordService` remains the durable record and consumption owner.
 
