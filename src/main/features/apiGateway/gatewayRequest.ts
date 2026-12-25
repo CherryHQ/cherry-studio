@@ -2,6 +2,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE_TIER_HEADER } from '@main/ai/constants'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
+import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import {
@@ -33,6 +34,8 @@ export interface AgentGatewayContext {
   fastMode: boolean
   onRetryEvent?: (event: RetryPartData) => void
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /** The routed attempt this step belongs to, when the Agent planes it itself. */
+  routingAttempt?: RoutingAttempt
   resolveUsage(responseId: string): InProcessUsageContext | undefined
 }
 
@@ -161,9 +164,11 @@ export function readGatewayRequest(config: MessageConfig) {
   }
 }
 
+export type GatewayIncoming = ReturnType<typeof readGatewayRequest>
+
 export async function resolveGatewayRequest(
   config: MessageConfig,
-  incoming: ReturnType<typeof readGatewayRequest>,
+  incoming: GatewayIncoming,
   continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string },
   resolvedTarget?: ResolvedGatewayModelAddress
 ) {

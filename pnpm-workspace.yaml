@@ -114,6 +114,8 @@ overrides:
   stdout-update: "4.0.1"
 
 patchedDependencies:
+  # Cancel thumb RAF on unmount before the debounced scroll end can run.
+  "@radix-ui/react-scroll-area@1.4.0": patches/@radix-ui__react-scroll-area@1.4.0.patch
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
   "@plantuml/mcp-js@0.2.4": patches/@plantuml__mcp-js@0.2.4.patch
   "@larksuiteoapi/node-sdk@1.73.0": patches/@larksuiteoapi__node-sdk@1.73.0.patch
@@ -167,6 +169,7 @@ patchedDependencies:
   # Carry native input correlation until an upstream release provides the same placement events.
   "@earendil-works/pi-coding-agent@1.7.0": patches/@earendil-works__pi-coding-agent@1.7.0.patch
 
+  # Add schema-aware durable store retention/rebuild SQL; remove when upstream exposes a prune API.
   "@earendil-works/pi-durable@1.7.0": patches/@earendil-works__pi-durable@1.7.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
@@ -246,7 +249,6 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/groq@3.0.86"
   - "@ai-sdk/mistral@3.0.86"
   - "@ai-sdk/provider-utils@4.0.69"
-  - "@cherrystudio/analytics-client@1.4.0"
   - "@ai-sdk/openai@3.0.150"
   - "@ai-sdk/azure@3.0.162"
   - "@ai-sdk/anthropic@3.0.150"
@@ -286,3 +288,4 @@ minimumReleaseAgeExclude:
   - "@modelcontextprotocol/client@2.6.0"
   - "@modelcontextprotocol/core@2.6.0"
   - "@modelcontextprotocol/server@2.6.0"
+  - "@cherrystudio/analytics-client@2.0.0"

@@ -7,7 +7,11 @@ Claude SDK, Electron, or application dependency and does not schedule agent exec
 The `/cli` entry describes executable components, resolved installations, install plans and
 native account probes. A resolved installation can be shared by discovery, post-install
 verification and launch.
-The `/stdio` entry describes the host capability to spawn a resolved command and join its shutdown.
+The Node `/stdio` entry provides `spawnLocalAgentStdio(launch)` for local commands.
+Supply the executable, argument list, working directory and complete child environment.
+Call `closeAndJoin()` during cleanup. The launcher handles Windows command shims,
+process groups and forced termination. Hosts can inject a custom `SpawnStdio`.
+SDKs that own shutdown can use `spawnAgentChild` to access the raw child.
 A runtime adapter owns any process it requests through this capability. Thread access remains a
 separate lifetime.
 Native CLI login uses the same stdio capability, forwards parsed login prompts and joins the
@@ -30,7 +34,12 @@ arguments and correlated input ID. The native entry point returns the outcome it
 confirm. Turn state and model output remain observable through the runtime.
 
 `Thread` is the stable native context identity within a backend. `ThreadHandle` is a live access
-with observation and release operations. A writable handle exposes its supported operations under
+with observation and release operations. `AgentRuntime<CreateOptions, OpenOptions, Handle>` exposes
+optional `capabilities`, optional `create(options)`, `open(ref, options?)`, and `shutdown()`.
+`RuntimeCapabilities` records measured pre-open contracts (`refusedOptions`, `resumeSemantics`,
+`mcpTransports`, `mcpToolsListChanged`); `findRefusedRuntimeOption` rejects unsupported options
+before native dispatch, and `canReuseProcessOnResume` decides whether a live or shared process can
+safely apply MCP server changes on restore. A writable handle exposes its supported operations under
 `input`. `submit` rejects busy work, `steer.submit` declares what happens when idle, and
 `followUp.submit` declares the queue's persistence. An observation-only handle omits `input`. Releasing an access does not delete the thread
 or abort its work. The host stores product-session relationships separately from native context storage.
@@ -108,3 +117,34 @@ Explicit snapshot and reconciliation reads materialize the accepted source when 
 Pi Durable has a separate adapter in [`@cherrystudio/agent-runtime-pi-durable`](../agent-runtime-pi-durable/README.md), wired into the desktop.
 [`@cherrystudio/agent-runtime-claude-code`](../agent-runtime-claude-code/README.md) provides Claude's
 package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md).
+
+## Resource leases
+
+Use one `createResourcePool(requested, preferred, factories)` per backend configuration,
+including credentials and callbacks. `auto` selects the preferred factory. An unsupported
+choice fails synchronously. Each isolated or in-process acquisition invokes its factory.
+Shared acquisitions join one startup and require a backend that routes native sessions.
+Never install multiple readers on the same raw stream.
+
+```ts
+const pool = createResourcePool('auto', 'in-process', {
+  'in-process': () => ({ ownership: 'borrowed', resource: hostRuntime })
+})
+const lease = await pool.acquire()
+try {
+  await useRuntime(lease.resource)
+} finally {
+  await lease.release()
+}
+```
+
+Keep the lease through completion of submitted work. A borrowed resource stays with
+the host. For an owned resource return `{ ownership: 'owned', resource, close }`.
+The final release joins close. Retry a failed close on that same lease before acquiring
+again. Discard resource references when releasing a lease. A thread handle only
+controls access to its thread.
+
+For an already open object, use `leaseResource('in-process', { ownership: 'borrowed', resource })`
+to retain host ownership. Use `ownership: 'owned'` with a `close` callback for an
+exclusive process or SDK object. Release joins concurrent callers and permits retry
+after a failed attempt. Shared backends require a pool to count their users.

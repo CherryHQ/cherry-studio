@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-amp-acp",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "amp ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

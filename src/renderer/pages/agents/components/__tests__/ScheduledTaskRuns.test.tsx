@@ -96,6 +96,18 @@ it.each([
   expect(screen.getByText('Skipped (retired heartbeat)')).toBeInTheDocument()
 })
 
+// Two languages, so one of them always differs from the locale of the machine running the test.
+it.each([
+  { lng: 'zh-CN', catalog: zh, heading: '12月22日周二' },
+  { lng: 'en-US', catalog: en, heading: 'Tue, December 22' }
+])('formats run dates in the $lng interface language', async ({ lng, catalog, heading }) => {
+  const instance = createInstance()
+  await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+  render(runList([run('past', { startedAt: new Date(2020, 11, 22, 8).toISOString() })], false, instance))
+
+  expect(screen.getByRole('heading')).toHaveTextContent(heading)
+})
+
 // Observed in the Chinese UI: Cherry Cloud 500 bodies leaked into the run list as raw English JSON.
 it('shows failed provider runs as a localized cause and keeps the raw body in the run process', async () => {
   const unavailable =

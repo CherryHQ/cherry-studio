@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
     'chat.input.paste_long_text_threshold': 1500,
     'chat.message.render_as_markdown': false,
     'chat.message.show_outline': false,
+    'chat.message.show_header': true,
     'chat.message.scroll_to_bottom_on_send': true,
     'chat.code.show_line_numbers': false,
     'chat.code.collapsible': false,
@@ -67,6 +68,8 @@ vi.mock('@data/hooks/usePreference', () => ({
   ]
 }))
 
+vi.mock('../MessageStylePreview', () => ({ default: () => null }))
+
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
 }))
@@ -85,7 +88,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { InputNumber } = await importOriginal<typeof CherryStudioUi>()
+  const { InputNumber, SegmentedControl } = await importOriginal<typeof CherryStudioUi>()
   type SelectProps = { value?: string; onValueChange?: (value: string) => void }
   const SelectContext = createContext<SelectProps>({})
 
@@ -93,6 +96,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     CustomTag: ({ children }: PropsWithChildren) => <span>{children}</span>,
     Divider: ({ className }: { className?: string }) => <hr className={className} />,
     InputNumber,
+    SegmentedControl,
     Flex: ({ children, className }: PropsWithChildren<{ className?: string }>) => (
       <div className={className}>{children}</div>
     ),
@@ -155,6 +159,8 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.input.context_usage_format'] = getDefaultValue('chat.input.context_usage_format')
     mocks.preferenceValues['chat.message.scroll_to_bottom_on_send'] = true
     mocks.preferenceValues['chat.message.font_size'] = 14
+    mocks.preferenceValues['chat.message.style'] = 'plain'
+    mocks.preferenceValues['chat.message.show_header'] = true
     mocks.preferenceValues['chat.narrow_mode'] = true
     mocks.preferenceValues['chat.narrow_mode.resizable'] = false
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
@@ -331,6 +337,23 @@ describe('ChatPreferenceSections', () => {
     await user.click(toggle)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.expand_live_process', true)
+  })
+
+  it('lets the user hide message headers only in bubble style and keeps the choice', async () => {
+    const user = userEvent.setup()
+    mocks.preferenceValues['chat.message.style'] = 'bubble'
+    const { rerender } = render(<ChatPreferenceSections />)
+
+    const toggle = screen.getByRole('button', { name: 'settings.messages.show_header.label' })
+    expect(toggle).toHaveAttribute('data-checked', 'true')
+    await user.click(toggle)
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.show_header', false)
+
+    await user.click(screen.getByRole('radio', { name: 'message.message.style.plain' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.style', 'plain')
+    rerender(<ChatPreferenceSections />)
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('data-checked', 'false')
   })
 
   it('syncs the font-size slider draft when the preference changes externally', async () => {

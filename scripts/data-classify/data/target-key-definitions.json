@@ -300,6 +300,13 @@
       "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.default_search_keywords_provider",
       "type": "PreferenceTypes.WebSearchProviderId",
       "defaultValue": "exa-mcp",
@@ -449,6 +456,13 @@
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
     },
     {
       "targetKey": "ui.tabs.connected",

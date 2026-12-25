@@ -23,6 +23,7 @@ export function useComputerUseApproval(topicId?: string): ComposerOverride | und
   return {
     id: `computer-use:${request.approvalId}`,
     priority: 95,
+    composerWidth: true,
     render: ({ className }) => (
       <ComputerUseApprovalComposer
         key={request.approvalId}

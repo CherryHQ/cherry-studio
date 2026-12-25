@@ -248,6 +248,7 @@ export function McpInteractionHost({ children }: { children?: ReactNode } = {}) 
           return {
             id: 'mcp:' + pending.id,
             priority: 80,
+            composerWidth: true,
             render: () =>
               'task' in pending ? (
                 <McpTaskRespondDialog

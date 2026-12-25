@@ -28,6 +28,7 @@ import { useChatWithHistory } from '@renderer/hooks/useChatWithHistory'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import { useConversationTurnController } from '@renderer/hooks/useConversationTurnController'
 import { useHistoryReplies } from '@renderer/hooks/useHistoryReplies'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
@@ -596,12 +597,13 @@ export function useAgentChatRuntimeState({
 
   const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
   const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
+  const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
   }, [])
   const startEditing = useCallback(
     async (messageId: string) => {
-      if (editBusy || editRequestRef.current) return
+      if (editBusyRef.current || editRequestRef.current) return
       editRequestRef.current = true
       setEditPending(true)
       try {
@@ -614,7 +616,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, reportEditError, sessionId]
+    [editBusyRef, reportEditError, sessionId]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {

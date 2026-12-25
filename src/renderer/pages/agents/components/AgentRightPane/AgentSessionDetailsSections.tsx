@@ -1,9 +1,9 @@
 import {
   Bot,
-  Check,
   CheckCircle,
   Circle,
   CircleStop,
+  Copy,
   FolderOpen,
   Gauge,
   ChartPie,
@@ -17,11 +17,10 @@ import {
   Workflow,
   Zap
 } from 'lucide-react'
-import { createContext, type ReactNode, use, useRef, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -30,10 +29,9 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useAgentOverviewSlots } from '@renderer/components/plugins/AgentOverviewSlots'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider } from '@renderer/components/SettingsPrimitives'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -42,6 +40,7 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
+import { RunTaskStopButton } from '../AgentRunTaskStops'
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
 import type {
   AgentRightPaneStatus,
@@ -53,62 +52,9 @@ import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
-const logger = loggerService.withContext('AgentSessionDetails')
 const PREVIEW_ROW_LIMIT = 4
 
-interface RunTaskStops {
-  pending: ReadonlySet<string>
-  stop: (sessionId: string, taskId: string) => Promise<void>
-}
-
-const RunTaskStopsContext = createContext<RunTaskStops | null>(null)
-
-export function AgentRunTaskStopsProvider({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
-  const pendingRef = useRef(new Set<string>())
-  const [pending, setPending] = useState<ReadonlySet<string>>(pendingRef.current)
-
-  const stop = async (sessionId: string, taskId: string) => {
-    const key = JSON.stringify([sessionId, taskId])
-    if (pendingRef.current.has(key)) return
-    pendingRef.current.add(key)
-    setPending(new Set(pendingRef.current))
-    let accepted = false
-    try {
-      accepted = await ipcApi.request('ai.agent.session.stop_background_task', { sessionId, taskId })
-    } catch (error) {
-      logger.warn('Failed to stop background task', { sessionId, taskId, error })
-    }
-    if (!accepted) {
-      pendingRef.current.delete(key)
-      setPending(new Set(pendingRef.current))
-      toast.error(t('agent.right_pane.status.stop_run_task_failed'))
-    }
-  }
-
-  return <RunTaskStopsContext value={{ pending, stop }}>{children}</RunTaskStopsContext>
-}
-
-function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: string }) {
-  const { t } = useTranslation()
-  const stops = use(RunTaskStopsContext)
-  if (!sessionId || !stops) return null
-  const label = t('agent.right_pane.status.stop_run_task')
-
-  return (
-    <Tooltip content={label}>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        disabled={stops.pending.has(JSON.stringify([sessionId, taskId]))}
-        aria-label={label}
-        className="-mt-0.5 size-6 shrink-0 text-muted-foreground"
-        onClick={() => void stops.stop(sessionId, taskId)}>
-        <CircleStop size={14} />
-      </Button>
-    </Tooltip>
-  )
-}
+export { AgentRunTaskStopsProvider, RunTaskStopButton } from '../AgentRunTaskStops'
 
 /** A shell run is a command, not an agent — the two read differently, so they get separate sections. */
 function isShellRunTask(task: AgentRunTask): boolean {
@@ -122,6 +68,20 @@ function isSubagentRunTask(task: AgentRunTask): boolean {
 
 function isLocalWorkflowRunTask(task: AgentRunTask): boolean {
   return task.taskType === 'local_workflow'
+}
+
+function normalizeSingleLineCommand(text: string): string {
+  return text.replace(/\s+/gu, ' ').trim()
+}
+
+function getPreviewPlanTasks(tasks: AgentStatusTask[], limit: number): AgentStatusTask[] {
+  if (tasks.length <= limit) return tasks
+  const anchorIndex = tasks.findIndex((task) => task.status === 'in_progress')
+  const fallbackIndex =
+    anchorIndex >= 0 ? anchorIndex : tasks.findIndex((task) => task.status === 'error' || task.status === 'pending')
+  if (fallbackIndex < 0 || fallbackIndex < limit) return tasks.slice(0, limit)
+  const start = Math.min(Math.max(0, fallbackIndex - 1), tasks.length - limit)
+  return tasks.slice(start, start + limit)
 }
 
 function RunTaskList({
@@ -139,53 +99,49 @@ function RunTaskList({
     <div className="space-y-0.5">
       {tasks.map((task) => {
         const subagent = isSubagentRunTask(task)
+        const shell = variant === 'shell'
+        const compactRow = subagent || shell
         const toolCallId = onOpenFlow && subagent ? task.toolUseId : undefined
         const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
+        const displayLabel = shell ? normalizeSingleLineCommand(primaryLabel) : primaryLabel
         const subtitle = [
-          task.subagentType ?? task.workflowName ?? (subagent ? undefined : task.taskType),
+          task.subagentType ?? task.workflowName ?? (compactRow ? undefined : task.taskType),
           formatRunTaskUsage(task.usage)
         ]
           .filter(Boolean)
           .join(' · ')
         const summary = task.summary !== primaryLabel ? task.summary : undefined
-        const details = subagent ? (
+        const details = compactRow ? (
           <div className="max-w-64 space-y-1 wrap-break-word">
-            <div>{primaryLabel}</div>
+            <div className={cn(shell && 'line-clamp-6 font-mono text-[11px] whitespace-pre-wrap')}>{primaryLabel}</div>
             {summary && <div>{summary}</div>}
             {subtitle && <div>{subtitle}</div>}
           </div>
         ) : undefined
-        const leadingIcon =
-          variant === 'shell' && (task.status === 'completed' || task.status === 'pending') ? (
-            <span className="flex h-5 w-3.5 shrink-0 items-center justify-center text-muted-foreground">
-              <Terminal className="size-3.5" strokeWidth={1.5} />
-            </span>
-          ) : (
-            <TaskStatusIcon compact status={task.status} />
-          )
         const content = (
           <>
-            {leadingIcon}
+            <TaskStatusIcon compact status={task.status} />
             <div className="min-w-0 flex-1">
               <div
-                title={subagent ? undefined : primaryLabel}
+                title={compactRow ? undefined : primaryLabel}
                 className={cn(
                   'text-xs leading-5',
                   task.status === 'error' && 'text-error',
-                  subagent ? 'truncate' : 'line-clamp-2 wrap-break-word'
+                  shell && 'font-mono',
+                  compactRow ? 'truncate' : 'line-clamp-2 wrap-break-word'
                 )}>
                 <StreamText
                   live={task.status === 'in_progress' && !!task.activeText}
-                  source={primaryLabel}
-                  settings={technical}
+                  source={displayLabel}
+                  settings={sourceCode}
                 />
               </div>
-              {!subagent && summary && (
+              {!compactRow && summary && (
                 <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
                   {summary}
                 </div>
               )}
-              {!subagent && subtitle && (
+              {!compactRow && subtitle && (
                 <div className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground">{subtitle}</div>
               )}
             </div>
@@ -199,13 +155,13 @@ function RunTaskList({
                 <Button
                   variant="ghost"
                   type="button"
-                  className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-1.5 rounded-md p-1 text-inherit text-left font-normal whitespace-normal transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-1.5 rounded-md p-1 text-left font-normal whitespace-normal text-inherit transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                   onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}>
                   {content}
                 </Button>
               ) : (
                 <div
-                  tabIndex={subagent ? 0 : undefined}
+                  tabIndex={compactRow ? 0 : undefined}
                   className="flex min-w-0 flex-1 items-start gap-1.5 rounded-sm focus-visible:outline-ring">
                   {content}
                 </div>
@@ -329,14 +285,18 @@ export function TaskStatusIcon({
   )
 }
 
-function ShowAllToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+function ShowAllToggle({ expanded, total, onToggle }: { expanded: boolean; total?: number; onToggle: () => void }) {
   const { t } = useTranslation()
   return (
     <button
       type="button"
       onClick={onToggle}
       className="mt-1 px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
-      {t(expanded ? 'agent.right_pane.overview.show_less' : 'agent.right_pane.overview.show_all')}
+      {expanded
+        ? t('agent.right_pane.overview.show_less')
+        : total != null
+          ? `${t('agent.right_pane.overview.show_all')} (${total})`
+          : t('agent.right_pane.overview.show_all')}
     </button>
   )
 }
@@ -344,55 +304,43 @@ function ShowAllToggle({ expanded, onToggle }: { expanded: boolean; onToggle: ()
 function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
-  const hasInProgress = status.tasks.some((task) => task.status === 'in_progress')
+  const hasError = status.tasks.some((task) => task.status === 'error')
   const allCompleted = status.totalTaskCount > 0 && status.completedTaskCount === status.totalTaskCount
-  const visibleTasks = showAll ? status.tasks : status.tasks.slice(0, PREVIEW_ROW_LIMIT)
+  const visibleTasks = showAll ? status.tasks : getPreviewPlanTasks(status.tasks, PREVIEW_ROW_LIMIT)
   const hasMore = status.tasks.length > PREVIEW_ROW_LIMIT
 
   return (
     <OverviewSection
       id="plan"
       autoExpand={status.isTaskPlanActive}
+      warning={hasError}
       icon={<ListChecks />}
       title={t('agent.right_pane.info.plan')}
-      count={status.totalTaskCount}>
-      <div className="space-y-2 rounded-lg border border-border-subtle bg-background-subtle/50 p-2.5">
-        <div className="flex items-center gap-2.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-background">
-            {allCompleted ? (
-              <Check className="size-3.5 text-success" />
-            ) : hasInProgress ? (
-              <Loader2 className="size-3.5 animate-spin text-info" />
-            ) : (
-              <Circle className="size-3.5 text-muted-foreground" />
-            )}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-            {allCompleted
-              ? t('common.completed')
-              : hasInProgress
-                ? t('agent.right_pane.overview.in_progress')
-                : t('agent.right_pane.overview.pending')}
-          </span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {t('agent.right_pane.status.task_count', {
-              completed: status.completedTaskCount,
-              total: status.totalTaskCount
-            })}
-          </span>
-        </div>
-        <ol className="space-y-1">
-          {visibleTasks.map((task) => (
-            <li key={task.id} className="flex items-start gap-2 text-xs leading-5">
-              <TaskStatusIcon compact status={task.status} />
-              <span className="min-w-0 flex-1 wrap-break-word text-foreground">
-                {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
-              </span>
-            </li>
-          ))}
-        </ol>
-        {hasMore && <ShowAllToggle expanded={showAll} onToggle={() => setShowAll((prev) => !prev)} />}
-      </div>
+      badge={t('agent.right_pane.status.task_count', {
+        completed: status.completedTaskCount,
+        total: status.totalTaskCount
+      })}>
+      <ol className="space-y-0.5">
+        {visibleTasks.map((task) => (
+          <li key={task.id} className="flex items-start gap-1.5 py-0.5 text-xs leading-5">
+            <TaskStatusIcon compact status={task.status} />
+            <span
+              className={cn(
+                'min-w-0 flex-1 wrap-break-word',
+                task.status === 'error'
+                  ? 'text-error'
+                  : !allCompleted && task.status === 'completed'
+                    ? 'text-muted-foreground'
+                    : 'text-foreground'
+              )}>
+              {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {hasMore && (
+        <ShowAllToggle expanded={showAll} total={status.tasks.length} onToggle={() => setShowAll((prev) => !prev)} />
+      )}
     </OverviewSection>
   )
 }
@@ -430,7 +378,7 @@ function ArtifactsSection({
         ))}
       </ul>
       {artifacts.length > PREVIEW_ROW_LIMIT && (
-        <ShowAllToggle expanded={showAll} onToggle={() => setShowAll((prev) => !prev)} />
+        <ShowAllToggle expanded={showAll} total={artifacts.length} onToggle={() => setShowAll((prev) => !prev)} />
       )}
     </OverviewSection>
   )
@@ -453,6 +401,7 @@ export function AgentSessionDetailsSections({
   sessionId,
   workspacePath,
   workspaceName,
+  environmentName,
   workspaceType,
   navigation = [],
   subscription,
@@ -497,6 +446,7 @@ export function AgentSessionDetailsSections({
   sessionId?: string
   workspacePath?: string
   workspaceName?: string
+  environmentName?: string
   workspaceType?: AgentWorkspaceType
   navigation?: (AgentDetailsSectionConfig & { label: string; icon: ReactNode; content: ReactNode })[]
   subscription?: ReactNode
@@ -538,25 +488,39 @@ export function AgentSessionDetailsSections({
     context: { label: t('agent.right_pane.info.context'), icon: <Gauge className="size-4" /> }
   }
   const content: Record<string, ReactNode> = {
-    workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 px-3 py-1">
-        <Tooltip asChild content={workspacePath || workspaceLabel}>
-          <span
-            tabIndex={0}
-            className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-            <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
-          </span>
-        </Tooltip>
-        {workspacePath && (
-          <OpenTargetButton
-            targetPath={workspacePath}
-            pathKind="directory"
-            className="h-7 shrink-0"
-            menuAction="select"
-            primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
-            menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
-          />
+    workspace: (workspaceLabel || environmentName) && (
+      <div className="flex min-w-0 flex-col gap-0.5 px-3 py-1">
+        {workspaceLabel && (
+          <div className="flex min-w-0 items-center gap-2">
+            <Tooltip asChild content={workspaceLabel}>
+              <span
+                tabIndex={0}
+                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+              </span>
+            </Tooltip>
+            {workspacePath && (
+              <OpenTargetButton
+                targetPath={workspacePath}
+                pathKind="directory"
+                className="h-7 shrink-0"
+                menuAction="select"
+                primaryShortcut={<CommandShortcut command="agent.workspace.open" />}
+                menuContentProps={{ className: 'w-70 max-w-[calc(100vw_-_24px)]', alignOffset: -16 }}
+              />
+            )}
+          </div>
+        )}
+        {environmentName && (
+          <Tooltip asChild content={workspacePath || environmentName}>
+            <span
+              tabIndex={0}
+              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
+              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+            </span>
+          </Tooltip>
         )}
       </div>
     ),
@@ -808,6 +772,7 @@ function RunSection({
     .filter((task) => task.status !== 'completed' && task.status !== 'stopped')
     .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
   const finished = tasks.filter((task) => task.status === 'completed' || task.status === 'stopped')
+  const orderedFinished = variant === 'shell' ? finished.toReversed() : finished
   const labels = {
     in_progress: t('message.tools.status.running'),
     error: t('message.tools.status.failed'),
@@ -826,7 +791,7 @@ function RunSection({
       <RunTaskList tasks={items} sessionId={sessionId} variant={variant} onOpenFlow={onOpenFlow} />
     )
 
-  const visibleFinished = showAllFinished ? finished : finished.slice(0, PREVIEW_ROW_LIMIT)
+  const visibleFinished = showAllFinished ? orderedFinished : orderedFinished.slice(0, PREVIEW_ROW_LIMIT)
 
   return (
     <OverviewSection
@@ -844,7 +809,7 @@ function RunSection({
       {current.length > 0 ? (
         <>
           {renderTasks(current)}
-          {finished.length > 0 && (
+          {orderedFinished.length > 0 && (
             <div className="mt-1.5">
               <button
                 type="button"
@@ -852,17 +817,21 @@ function RunSection({
                 onClick={() => setShowFinished((prev) => !prev)}
                 className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-none">
                 <span>{t('agent.right_pane.info.finished_tasks')}</span>
-                <span className="tabular-nums">{finished.length}</span>
+                <span className="tabular-nums">{orderedFinished.length}</span>
               </button>
-              {showFinished && <div className="mt-1">{renderTasks(finished)}</div>}
+              {showFinished && <div className="mt-1">{renderTasks(orderedFinished)}</div>}
             </div>
           )}
         </>
       ) : (
         <>
           {renderTasks(visibleFinished)}
-          {finished.length > PREVIEW_ROW_LIMIT && (
-            <ShowAllToggle expanded={showAllFinished} onToggle={() => setShowAllFinished((prev) => !prev)} />
+          {orderedFinished.length > PREVIEW_ROW_LIMIT && (
+            <ShowAllToggle
+              expanded={showAllFinished}
+              total={orderedFinished.length}
+              onToggle={() => setShowAllFinished((prev) => !prev)}
+            />
           )}
         </>
       )}

@@ -22,6 +22,7 @@ import {
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
 import { installRuntimeArchive, type ArtifactRegistryId } from '../acquisition/tarballArtifact'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('RuntimeArtifactManager')
 
@@ -50,6 +51,18 @@ interface RuntimeArtifactState {
 }
 
 class RuntimeArtifactManager {
+  archivePath(digest: string) {
+    return sharedFiles.path('runtime', digest)
+  }
+
+  ensureArchive(digest: string, signal: AbortSignal, download: (destination: string) => Promise<void>) {
+    return sharedFiles.ensure('runtime', digest, signal, download)
+  }
+
+  sweepArchives(referenced: ReadonlySet<string>) {
+    return sharedFiles.sweep('runtime', (digest) => referenced.has(digest))
+  }
+
   private readonly states = new Map<SharedArtifactId, RuntimeArtifactState>()
 
   private state(id: SharedArtifactId): RuntimeArtifactState {

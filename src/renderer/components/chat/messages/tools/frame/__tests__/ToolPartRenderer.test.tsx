@@ -24,6 +24,10 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => ({
+    notifyError: mockState.notifyError,
+    openArtifactFile: mockState.openArtifactFile
+  }),
   useOptionalMessageListActions: () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,
@@ -199,6 +203,12 @@ describe('ToolPartRenderer', () => {
     render(<ToolPartRenderer view={view} />)
     const button = await screen.findByRole('button', { name: /webFetch/ })
     expect(button).toHaveAccessibleName(/webFetch.*2/)
+    expect(within(button).getByText('message.tools.labels.webFetch', { exact: true })).toBeVisible()
+    expect(
+      within(button)
+        .getAllByTestId('favicon')
+        .map((el) => el.getAttribute('data-hostname'))
+    ).toEqual(['docs.example', 'offline.example'])
     await userEvent.setup().click(button)
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([destination, failed])
     expect(screen.getByText('Guide')).toBeVisible()
@@ -253,7 +263,8 @@ describe('ToolPartRenderer', () => {
     await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
     expect(await screen.findByText('Short extract')).toBeVisible()
     expect(screen.getByRole('link', { name: /Reference/ })).toHaveAttribute('href', url)
-    expect(screen.getByText(/second.example/)).toBeVisible()
+    const content = screen.getByTestId('collapse-content-WebFetch')
+    expect(within(content).getByText(/second.example/)).toBeVisible()
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
 

@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-deepagents-acp",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "DeepAgents ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {
