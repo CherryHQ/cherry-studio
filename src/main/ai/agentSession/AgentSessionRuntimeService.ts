@@ -138,6 +138,7 @@ import {
 import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import type { SerializedError } from '@shared/types/error'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
 import {
@@ -525,6 +526,12 @@ type AgentSessionRuntimeEntry = {
   }
   /** Synchronous terminal commits; later native changes update these rows directly. */
   persistedMessageIds?: Set<string>
+  /**
+   * Failed terminal writes (`reply-delivery-failed`) settled to idle by `markTurnTerminal`
+   * to release `isSessionBusy`. Retained here with their projection and delivery error
+   * so an explicit close can retry final persistence with the same reply ID (#26463).
+   */
+  retainedFailedTurns?: Map<string, { turn: AgentSessionRun; deliveryError?: SerializedError }>
   contextUsageEpoch?: number
   contextUsageModel?: ExecutionId
 }
@@ -1210,6 +1217,26 @@ export class AgentSessionRuntimeService extends BaseService {
 
   getExecutionHead(sessionId: string): string | undefined {
     return this.entries.get(sessionId)?.branchHead
+  }
+
+  /**
+   * Moves the owning entry's branch anchor from a deleted busy-rejected reply
+   * to its in-place replacement before the retry's `beginTurn`, so the live
+   * connection is reused instead of being closed as a foreign branch.
+   */
+  retargetBranchHead(sessionId: string, previousReplyId: string, replacementReplyId: string): void {
+    for (const entry of this.allEntries()) {
+      if (entry.sessionId !== sessionId) continue
+      if (entry.branchHead === previousReplyId) entry.branchHead = replacementReplyId
+      entry.persistedMessageIds?.delete(previousReplyId)
+      if (entry.retainedFailedTurns) {
+        for (const [turnId, retained] of entry.retainedFailedTurns) {
+          if (retained.turn.runId === previousReplyId) entry.retainedFailedTurns.delete(turnId)
+        }
+      }
+    }
+    const closing = this.closingSessions.get(sessionId)
+    if (closing?.branchHead === previousReplyId) closing.branchHead = replacementReplyId
   }
 
   private selectBranchStream(sessionId: string, head: string): void {
@@ -2215,7 +2242,21 @@ export class AgentSessionRuntimeService extends BaseService {
       : this.currentTurn(entry)
     if (!completedTurn || entry.closing) return
     const reply = getAgentSessionRuntimeReply(entry.runtimeState, completedTurn)
-    if (!reply || ['suspending', 'settled', 'failed'].includes(reply.delivery.kind)) return
+    // A `failed` delivery (reply-delivery-failed) still owns a live execution and
+    // keeps `isSessionBusy` true. Terminalizing it releases the session instead
+    // of leaving it permanently busy after a stream error (#26463).
+    // Retain the failed turn (with its projection) so an explicit close can retry
+    // final persistence with the same reply ID; settling alone would drop it.
+    if (!reply || ['suspending', 'settled'].includes(reply.delivery.kind)) return
+    if (reply.delivery.kind === 'failed') {
+      entry.retainedFailedTurns ??= new Map()
+      if (!entry.retainedFailedTurns.has(completedTurn.turnId)) {
+        entry.retainedFailedTurns.set(completedTurn.turnId, {
+          turn: completedTurn,
+          deliveryError: reply.deliveryFailure?.error
+        })
+      }
+    }
     const isRowRoll =
       entry.runtimeState.execution.kind === 'run-handoff' && entry.runtimeState.execution.source.turn === completedTurn
     this.applyRuntimeStateEvent(entry, { type: 'turn-terminal', turn: completedTurn, status })
@@ -5313,6 +5354,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const pending = getAgentSessionRuntimeTurns(entry.runtimeState)
       .filter((turn) => turn.runId !== savingMessageId && !entry.persistedMessageIds?.has(turn.runId))
       .map((turn) => turn.runId)
+    // Retained failed turns already left the runtime state but are still uncommitted.
+    // Exclude their reply IDs (except the one being saved) so one close-time retry
+    // cannot publish a checkpoint referencing another retained reply's uncommitted parts.
+    if (entry.retainedFailedTurns) {
+      for (const { turn } of entry.retainedFailedTurns.values()) {
+        if (
+          turn.runId !== savingMessageId &&
+          !entry.persistedMessageIds?.has(turn.runId) &&
+          !pending.includes(turn.runId)
+        ) {
+          pending.push(turn.runId)
+        }
+      }
+    }
     return projection.checkpoint(new Set(pending))
   }
 
@@ -6223,6 +6278,15 @@ export class AgentSessionRuntimeService extends BaseService {
       this.secondaryRoots.delete(entry.secondaryContextId!)
   }
 
+  /** Parts already stored for a reply whose turn never built a projection (no chunks delivered). */
+  private storedReplyParts(sessionId: string, messageId: string): CherryUIMessage['parts'] | undefined {
+    try {
+      return agentSessionMessageService.getSessionMessage(sessionId, messageId).data.parts
+    } catch {
+      return undefined
+    }
+  }
+
   private async closeEntry(entry: AgentSessionRuntimeEntry, interrupt = false, reason?: 'idle'): Promise<void> {
     this.clearIdleTimer(entry)
     entry.closing = true
@@ -6287,6 +6351,44 @@ export class AgentSessionRuntimeService extends BaseService {
         }
       }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
       this.closeTurn(turn)
+    }
+    // Failed terminal writes settled to idle by `markTurnTerminal` to release busy are
+    // retained with their projection; retry final persistence here with the same reply ID.
+    // A turn that produced no output has no projection, so fall back to the parts already
+    // stored by the terminal-error marker instead of rewriting the reply with empty parts.
+    if (entry.retainedFailedTurns?.size) {
+      const handled = new Set(getAgentSessionRuntimeTurns(entry.runtimeState).map((turn) => turn.runId))
+      for (const { turn, deliveryError } of entry.retainedFailedTurns.values()) {
+        if (handled.has(turn.runId) || entry.persistedMessageIds?.has(turn.runId)) continue
+        const baseParts = turn.projection?.parts(turn.runId) ?? this.storedReplyParts(entry.sessionId, turn.runId) ?? []
+        const message: CherryUIMessage = {
+          id: turn.runId,
+          role: 'assistant',
+          parts: attachErrorPartIfMissing(baseParts, deliveryError ?? 'turn.interrupted')
+        }
+        try {
+          new AgentSessionMessageBackend({
+            sessionId: entry.sessionId,
+            assistantMessageId: turn.runId,
+            modelId: getProviderModelId(turn.modelId),
+            localTurnUsage: () => turn.localTurnUsage,
+            runtimeResumeToken: () => entry.lastResumeToken,
+            contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
+            forkAnchor: () => turn.forkAnchor,
+            projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
+            partBody: (messageId) => turn.projection?.partBody(messageId),
+            onPersisted: () => {
+              turn.projection?.committedReply(turn.runId)
+              ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
+              entry.usageAttribution?.flush(turn.runId)
+            }
+          }).persistAssistant({ finalMessage: turn.projection?.prepare(message, 'error') ?? message, status: 'error' })
+        } finally {
+          this.closeTurn(turn)
+        }
+        handled.add(turn.runId)
+      }
+      entry.retainedFailedTurns.clear()
     }
     if (this.entries.get(entry.sessionId) === entry) {
       try {
