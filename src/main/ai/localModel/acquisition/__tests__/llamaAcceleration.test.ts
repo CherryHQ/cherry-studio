@@ -4,16 +4,22 @@ import path from 'node:path'
 
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: vi.fn() }))
+const { graphics, execFile, getGPUInfo } = vi.hoisted(() => ({
+  graphics: vi.fn(),
+  execFile: vi.fn(),
+  getGPUInfo: vi.fn()
+}))
+vi.mock('electron', () => ({ app: { getGPUInfo } }))
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { hasWindowsCudaLibraries, readGpu, supportsBundledCuda } = await import('../llamaAcceleration')
+const { readGpu } = await import('../gpuHardware')
+const { supportsBundledCuda } = await import('../llamaAcceleration')
 
 /** `readMetalWorkingSetBytes` caches per-run results, so each case needs a fresh module. */
 async function freshModule() {
   vi.resetModules()
-  return await import('../llamaAcceleration')
+  return { ...(await import('../gpuHardware')), ...(await import('../llamaAcceleration')) }
 }
 
 beforeEach(() => {
@@ -44,19 +50,43 @@ it('distinguishes free, total-only and shared GPU memory from the local graphics
 })
 
 it.each([
-  { libraries: ['cublas64_11.dll', 'cublasLt64_11.dll', 'cudart64_110.dll'], supported: false },
-  { libraries: ['cublas64_13.dll', 'cublasLt64_13.dll'], supported: true },
-  { libraries: ['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'], supported: true },
-  { libraries: ['cublas64_12.dll', 'cublasLt64_12.dll'], supported: false }
-])('checks Windows CUDA runtime dependencies for $libraries', async ({ libraries, supported }) => {
-  vi.mocked(access).mockImplementation(async (file) => {
-    if (!libraries.includes(path.basename(String(file)))) throw new Error('File not found')
-  })
-  expect(await hasWindowsCudaLibraries()).toBe(supported)
+  ['linux', 'libvulkan.so.1', 'vulkan'],
+  ['win32', 'vulkan-1.dll', 'vulkan'],
+  ['linux', 'missing', undefined]
+] as const)('checks the %s loader (%s) independently of Chromium rendering', async (platform, library, expected) => {
+  vi.stubGlobal('process', { ...process, platform, arch: 'x64' })
+  try {
+    const { detectLlamaAcceleration } = await freshModule()
+    graphics.mockResolvedValue({ controllers: [] })
+    getGPUInfo.mockResolvedValue({ gpuDevice: [{ vendorId: 0x1002 }] })
+    vi.mocked(access).mockImplementation(async (file) => {
+      if (path.win32.basename(String(file)) !== library) throw new Error('File not found')
+    })
+    expect(await detectLlamaAcceleration()).toBe(expected)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 const ADAPTER = { bus: 'PCIe', vram: 0, vramDynamic: false }
 const INTEL_IGPU = { ...ADAPTER, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' }
+
+it('prefers packaged CUDA when Chromium cannot enumerate GPUs and the NVIDIA driver qualifies', async ({
+  onTestFinished
+}) => {
+  vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64' })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  getGPUInfo.mockRejectedValueOnce(new Error('GPU info unavailable'))
+  graphics.mockResolvedValue({
+    controllers: [{ ...ADAPTER, vendor: 'NVIDIA', model: 'RTX 5080', memoryTotal: 16384, driverVersion: '572.16' }]
+  })
+  vi.mocked(access).mockResolvedValue(undefined)
+  const { detectLlamaAcceleration, availableLlamaAccelerators } = await freshModule()
+  expect(await detectLlamaAcceleration()).toBe('cuda')
+  expect(availableLlamaAccelerators()).toEqual(['cuda', 'vulkan'])
+})
 
 it('can use packaged CUDA on a driver-only NVIDIA system and ignores stale or virtual devices', () => {
   const gpu = { ...ADAPTER, vendor: 'NVIDIA', model: 'GeForce RTX 5080', memoryTotal: 16384, driverVersion: '572.16' }
@@ -100,29 +130,6 @@ it.each([
     displays: []
   })
   expect((await readGpu('vulkan'))?.memory?.kind).toBe(kind)
-})
-
-it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', async () => {
-  const originalCudaPath = process.env.CUDA_PATH
-  const cudaRoot = path.resolve(path.sep, 'cuda-toolkit-12')
-  process.env.CUDA_PATH = cudaRoot
-  try {
-    const expectedDir = path.join(cudaRoot, 'bin')
-    vi.mocked(access).mockImplementation(async (file) => {
-      const target = String(file)
-      if (
-        path.dirname(target) === expectedDir &&
-        ['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'].includes(path.basename(target))
-      ) {
-        return
-      }
-      throw new Error('File not found')
-    })
-    expect(await hasWindowsCudaLibraries()).toBe(true)
-  } finally {
-    if (originalCudaPath === undefined) delete process.env.CUDA_PATH
-    else process.env.CUDA_PATH = originalCudaPath
-  }
 })
 
 it('reports the vendor and dedicated VRAM capacity of an adapter even without llama backend selection', async () => {

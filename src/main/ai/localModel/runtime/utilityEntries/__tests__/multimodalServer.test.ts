@@ -201,7 +201,7 @@ describe('multimodalServer', () => {
     expect(callHost).toHaveBeenCalledWith('prepareLoad', null)
     expect(spawnMock).toHaveBeenCalledOnce()
     const [, args, opts] = spawnMock.mock.calls[0]
-    expect(args).toEqual(expect.arrayContaining(['CUDA0', 'all', '--parallel', '4', '32768']))
+    expect(args).toEqual(expect.arrayContaining(['CUDA0', 'auto', '--parallel', '4', '32768']))
     expect(args).toContain('--image-min-tokens')
     expect(args[args.indexOf('--image-min-tokens') + 1]).toBe('512')
     expect(opts.env.GGML_BACKEND_PATH).toBe(cuda.plugin)
@@ -214,10 +214,36 @@ describe('multimodalServer', () => {
   })
 
   it.each([
-    'using device Vulkan0\noffloaded 10/33 layers to GPU',
+    ['metal', 'MTL0'],
+    ['vulkan', 'Vulkan0']
+  ] as const)('keeps a working partial %s placement', async (backend, device) => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      body: { json: async () => ({ default_generation_settings: { n_ctx: 4096 } }) }
+    })
+    const { default: open } = await import('../../../engines/llamaServer/executor')
+    const pending = open(
+      { ...REQUEST, loadPlan: { backend, slots: 1, fitTargetMiB: 256 } },
+      new AbortController().signal
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+    child.stderr.write(`using device ${device}\noffloaded 14/25 layers to GPU\nlistening on http://127.0.0.1:12345\n`)
+    const session = await pending
+    expect(session.info).toMatchObject({ backend, gpuLayers: 14, effectiveContextSize: 4096 })
+    const args = spawnMock.mock.calls[0][1]
+    expect(args[args.indexOf('--fit') + 1]).toBe('on')
+    expect(args[args.indexOf('--fit-target') + 1]).toBe('256')
+    expect(args[args.indexOf('--gpu-layers') + 1]).toBe('auto')
+    await session.dispose()
+  })
+
+  it.each([
+    'using device Vulkan0\noffloaded 0/33 layers to GPU',
     'using device CUDA0\noffloaded 33/33 layers to GPU',
     'CPU only'
-  ])('rejects a server that did not fully offload to Vulkan (%s)', async (output) => {
+  ])('rejects a server that did not use Vulkan (%s)', async (output) => {
     const child = makeChildProcess()
     spawnMock.mockReturnValueOnce(child)
     const completion = generateMultimodal(

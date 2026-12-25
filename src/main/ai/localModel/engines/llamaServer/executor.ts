@@ -121,7 +121,8 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     '--parallel',
     String(slots),
     '--fit',
-    'off',
+    backend === 'cpu' ? 'off' : 'on',
+    ...(input.loadPlan.fitTargetMiB !== undefined ? ['--fit-target', String(input.loadPlan.fitTargetMiB)] : []),
     '--cache-ram',
     '0',
     ...(backend === 'cuda' || backend === 'vulkan'
@@ -131,7 +132,9 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
     'off',
     '--verbosity',
     '4',
-    ...(backend === 'cpu' ? ['--device', 'none', '--gpu-layers', '0', '--no-mmproj-offload'] : ['--gpu-layers', 'all']),
+    ...(backend === 'cpu'
+      ? ['--device', 'none', '--gpu-layers', '0', '--no-mmproj-offload']
+      : ['--gpu-layers', 'auto']),
     '--host',
     '127.0.0.1',
     '--port',
@@ -175,7 +178,8 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
         recentLines.push(trimmed)
         if (recentLines.length > DIAGNOSTIC_LINE_LIMIT) recentLines.shift()
       }
-      device ??= /using device (Vulkan|CUDA|Metal)/i.exec(line)?.[1].toLowerCase()
+      const observed = /using device (Vulkan|CUDA|Metal|MTL)/i.exec(line)?.[1].toLowerCase()
+      if (observed) device = observed === 'mtl' ? 'metal' : observed
       const offload = /offloaded (\d+)\/(\d+) layers to GPU/.exec(line)
       if (offload) {
         gpuLayers = Number(offload[1])
@@ -184,10 +188,12 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
       const match = /listening on (http:\/\/127\.0\.0\.1:\d+)\s*$/.exec(line)
       if (match) {
         cleanup()
-        if (backend !== 'cpu' && (device !== backend || !gpuLayers || gpuLayers !== totalLayers)) {
+        if (backend !== 'cpu' && (device !== backend || !gpuLayers || !totalLayers || gpuLayers > totalLayers)) {
           reject(
             Object.assign(
-              new Error('Local GPU runtime did not fully offload the model. Reduce the context size or select CPU.'),
+              new Error(
+                'Local GPU runtime did not load layers on the selected GPU. Reduce the context size or select CPU.'
+              ),
               { code: LLM_OFFLOAD_FAILED }
             )
           )

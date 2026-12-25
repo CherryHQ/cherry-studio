@@ -739,7 +739,7 @@ describe('LocalModelsSection', () => {
       if (route === 'local_model.unload') loaded = false
       if (route === 'local_model.get_loaded_models')
         return loaded
-          ? { id, state: 'loaded', session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' } }
+          ? { id, state: 'loaded', session: { engine: 'llama-server', backend: 'cpu', fallbackReason: 'allocation' } }
           : null
       return { status: 'ready' }
     })
@@ -1281,7 +1281,7 @@ describe('LocalModelsSection', () => {
           return {
             id: 'chat',
             state: 'loaded',
-            session: { engine: 'node-llama-cpp', backend: 'cpu', fallbackReason: 'allocation' }
+            session: { engine: 'llama-server', backend: 'cpu', fallbackReason: 'allocation' }
           }
         return undefined
       })

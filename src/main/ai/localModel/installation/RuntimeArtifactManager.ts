@@ -17,7 +17,6 @@ import {
   restoreRuntimeFiles,
   remainingArchiveBytes,
   isArtifactInstalled,
-  isAcceleratorInstalled,
   removeArtifact,
   sweepArtifactStaging
 } from '../acquisition/runtimeStorage'
@@ -86,10 +85,6 @@ class RuntimeArtifactManager {
 
   isReady(id: SharedArtifactId): boolean {
     return isArtifactInstalled(getSharedArtifact(id))
-  }
-
-  hasAccelerator(id: SharedArtifactId, backend: RuntimeAccelerator): boolean {
-    return isAcceleratorInstalled(getSharedArtifact(id), backend)
   }
 
   plan(ids: readonly SharedArtifactId[], backend: RuntimeAccelerator | undefined): RuntimeInstallPlan[] {

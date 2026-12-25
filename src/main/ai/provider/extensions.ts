@@ -421,7 +421,7 @@ export const LocalEmbeddingExtension = ProviderExtension.create({
   typeof LOCAL_EMBEDDING_PROVIDER_ID
 >)
 
-/** Local chat models served by node-llama-cpp in a utility process (no auth, no network). Chat-only. */
+/** Local chat models managed by the local inference worker. Chat-only. */
 export const LocalLlmExtension = ProviderExtension.create({
   name: LOCAL_LLM_PROVIDER_ID,
   supportsImageGeneration: false,
