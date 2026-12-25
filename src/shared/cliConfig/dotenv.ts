@@ -86,7 +86,8 @@ function hasUnescapedQuote(text: string, quote: string): boolean {
 }
 
 function splitDotenvBlocks(content: string): DotenvBlock[] {
-  const lines = content.split(/\r?\n/)
+  // npm dotenv normalizes CRLF and lone CR to LF before splitting entries.
+  const lines = content.split(/\r\n?|\n/)
   if (lines.at(-1) === '') lines.pop()
   const blocks: DotenvBlock[] = []
   for (let i = 0; i < lines.length; i++) {

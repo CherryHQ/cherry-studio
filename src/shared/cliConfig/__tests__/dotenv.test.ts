@@ -46,8 +46,8 @@ function resolvePythonDotenvVariables(
     const resolvedValue = value.replace(
       PYTHON_DOTENV_POSIX_VARIABLE,
       (_match, variable: string, fallback: string | undefined) => {
-        if (Object.hasOwn(env, variable)) return env[variable]
         if (resolved.has(variable)) return resolved.get(variable) ?? ''
+        if (Object.hasOwn(env, variable)) return env[variable]
         return fallback ?? ''
       }
     )
@@ -241,6 +241,16 @@ describe('renderDotenvFile output round-trips through npm dotenv and python-dote
       })
     }
   })
+
+  it('models python-dotenv override precedence where earlier file assignments win', () => {
+    const content = 'HOME=/custom\nKEY=${HOME}\n'
+    for (const version of PYTHON_DOTENV_VERSIONS) {
+      expect(Object.fromEntries(parseWithPythonDotenv(content, version)), `python-dotenv ${version}`).toEqual({
+        HOME: '/custom',
+        KEY: '/custom'
+      })
+    }
+  })
 })
 
 describe('renderDotenvFile merge with the original content', () => {
@@ -264,6 +274,15 @@ describe('renderDotenvFile merge with the original content', () => {
     const envMap = parseDotenv(original)
     envMap.set('GEMINI_API_KEY', 'new')
     expect(renderDotenvFile(envMap, original)).toBe('USER_KEY=sk-${HOME}-x\nGEMINI_API_KEY=new\n')
+  })
+
+  it('keeps an unchanged interpolated entry separated by lone carriage returns', () => {
+    const original = 'text # user settings\rCACHE_DIR=${HOME}/cache\rGEMINI_API_KEY=old\r'
+    const envMap = parseDotenv(original)
+    envMap.set('GEMINI_API_KEY', 'new')
+    expect(renderDotenvFile(envMap, original)).toBe(
+      'text # user settings\nCACHE_DIR=${HOME}/cache\nGEMINI_API_KEY=new\n'
+    )
   })
 
   it('drops every occurrence of a deleted key', () => {
