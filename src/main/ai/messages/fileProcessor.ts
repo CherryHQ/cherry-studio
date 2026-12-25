@@ -22,6 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { clampImageForModel, ImageDecodeError, isApng, padApng } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -31,6 +32,7 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
+const MAX_ATTACHMENT_IMAGE_EDGE = 8192
 /** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
 const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
@@ -250,6 +252,8 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
     )
   }
   const validated = await validateImage(normalized)
+  // Keep the validation cache lightweight even for large resized history images.
+  if (validated && validated !== normalized && validated.url.length > 65536) return validated
   imageValidations.set(
     key,
     validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
@@ -311,6 +315,10 @@ export async function compressImagePayload(
     const sharp = (await import('sharp')).default
     const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
     const animated = /^image\/(?:gif|webp)$/i.test(mediaType)
+    if (isApng(bytes)) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
     const metadata = await sharp(bytes, { ...decodeOptions, animated }).metadata()
     if ((metadata.pages ?? 1) > 1) {
       cache.recordUnchanged(cacheKey)
@@ -411,32 +419,55 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
         ...decodeOptions,
         animated
       }).metadata()
-      const width = metadata.width
-      const height = metadata.pageHeight ?? metadata.height
+      let width = metadata.width
+      let height = metadata.pageHeight ?? metadata.height
       if (!width || !height) throw new Error('Image dimensions are unavailable')
+      // Keep geometry intact for routes that do not request compression.
+      const clamped = Math.max(width, height) > MAX_ATTACHMENT_IMAGE_EDGE ? await clampImageForModel(bytes) : null
+      if (clamped) {
+        bytes = Buffer.from(clamped)
+        const clampedMetadata = await sharp(bytes, {
+          failOn: 'error',
+          limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+          animated
+        }).metadata()
+        width = clampedMetadata.width
+        height = clampedMetadata.pageHeight ?? clampedMetadata.height
+        if (!width || !height) throw new Error('Clamped image dimensions are unavailable')
+      }
       const padW = Math.max(width, MIN_ATTACHMENT_IMAGE_EDGE)
       const padH = Math.max(height, MIN_ATTACHMENT_IMAGE_EDGE)
-      if (padW === width && padH === height) return prepared
+      const apng = isApng(bytes)
+      if (padW === width && padH === height) {
+        return clamped
+          ? { ...prepared, url: `data:${prepared.mediaType};base64,${Buffer.from(bytes).toString('base64')}` }
+          : prepared
+      }
       if (padW * padH * (metadata.pages ?? 1) > MAX_ATTACHMENT_IMAGE_PIXELS) {
         throw new Error('Padded image exceeds the pixel budget')
       }
-      const horizontal = padW - width
-      const vertical = padH - height
-      const padded = await sharp(bytes, {
-        ...decodeOptions,
-        animated: true
-      })
-        .keepMetadata()
-        .extend({
-          left: Math.floor(horizontal / 2),
-          right: Math.ceil(horizontal / 2),
-          top: Math.floor(vertical / 2),
-          bottom: Math.ceil(vertical / 2),
-          background: { r: 255, g: 255, b: 255, alpha: 1 }
-        })
-        .toBuffer()
-      return { ...prepared, url: `data:${prepared.mediaType};base64,${padded.toString('base64')}` }
+      // sharp's multi-page input path excludes PNG, so padding APNG bytes directly would
+      // flatten the animation to a static image; pad each frame and re-encode instead.
+      const padded = apng
+        ? await padApng(bytes, width, height, padW, padH)
+        : await sharp(bytes, {
+            failOn: 'error',
+            limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS,
+            animated: true
+          })
+            .keepMetadata()
+            .extend({
+              left: Math.floor((padW - width) / 2),
+              right: Math.ceil((padW - width) / 2),
+              top: Math.floor((padH - height) / 2),
+              bottom: Math.ceil((padH - height) / 2),
+              background: { r: 255, g: 255, b: 255, alpha: 1 }
+            })
+            .toBuffer()
+      return { ...prepared, url: `data:${prepared.mediaType};base64,${Buffer.from(padded).toString('base64')}` }
     } catch (error) {
+      // An over-budget APNG must not reach the model at all; surface the per-file failure note.
+      if (error instanceof ImageDecodeError) throw error
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)
