@@ -204,15 +204,53 @@ export async function isCloneLockActive(lockPath: string): Promise<boolean> {
   return (await inspectCloneLockFile(lockPath)) === 'active'
 }
 
-async function hasActiveAncestorCloneLock(resolvedRoot: string, targetDir: string): Promise<boolean> {
+async function hasActiveAncestorCloneLock(
+  resolvedRoot: string,
+  targetDir: string,
+  ignoredLockPath?: string
+): Promise<boolean> {
   let cursor = path.resolve(targetDir)
   while (isWithinRoot(resolvedRoot, cursor)) {
-    if (await isCloneLockActive(getCloneLockPath(cursor))) return true
+    const lockPath = getCloneLockPath(cursor)
+    if (lockPath !== ignoredLockPath && (await isCloneLockActive(lockPath))) return true
     const parent = path.dirname(cursor)
     if (parent === cursor) break
     cursor = parent
   }
   return false
+}
+
+async function assertNoActiveAncestorCloneLock(
+  resolvedRoot: string,
+  targetDir: string,
+  ignoredLockPath?: string
+): Promise<void> {
+  if (await hasActiveAncestorCloneLock(resolvedRoot, targetDir, ignoredLockPath)) {
+    throw new PluginError(
+      PluginErrorCode.CONFLICT,
+      `Repository clone for "${targetDir}" is blocked by an active ancestor clone`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+}
+
+async function assertCloneParentDirectory(parentDir: string): Promise<void> {
+  let stats: Awaited<ReturnType<typeof lstat>>
+  try {
+    stats = await lstat(parentDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new PluginError(PluginErrorCode.CONFLICT, `Clone destination parent "${parentDir}" no longer exists`, {
+        outcome: 'not-dispatched'
+      })
+    }
+    throw error
+  }
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new PluginError(PluginErrorCode.CONFLICT, `Clone destination parent "${parentDir}" is not a safe directory`, {
+      outcome: 'not-dispatched'
+    })
+  }
 }
 
 export async function acquireCloneLock(lockPath: string, targetDir: string): Promise<() => Promise<void>> {
@@ -577,6 +615,7 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
 
   const { targetDir, parsed, branch, defaultName } = preflight
   const resolvedRoot = path.resolve(input.reposRoot)
+  await assertNoActiveAncestorCloneLock(resolvedRoot, targetDir)
   if (await hasActiveCloneReservation(targetDir, input.activeCloneDirs)) {
     throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
       outcome: 'not-dispatched'
@@ -593,11 +632,15 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
   let stagingRoot: string | null = null
 
   try {
+    await assertNoActiveAncestorCloneLock(resolvedRoot, targetDir)
     await assertSafeCloneDestination(resolvedRoot, targetDir)
     await mkdir(parentDir, { recursive: true })
     await assertSafeCloneDestination(resolvedRoot, targetDir)
+    await assertCloneParentDirectory(parentDir)
 
     releaseLock = await acquireCloneLock(lockPath, targetDir)
+    await assertNoActiveAncestorCloneLock(resolvedRoot, targetDir, lockPath)
+    await assertCloneParentDirectory(parentDir)
 
     // Re-check after acquiring the cross-writer lock in case another writer completed right before us.
     const existingStatus = await inspectExistingCheckout(git, targetDir, parsed, branch, input.signal)
@@ -608,6 +651,8 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
         defaultName
       }
     }
+    await assertNoActiveAncestorCloneLock(resolvedRoot, targetDir, lockPath)
+    await assertCloneParentDirectory(parentDir)
 
     stagingRoot = await mkdtemp(path.join(parentDir, '.cherry-clone-'))
     const stagingCheckout = path.join(stagingRoot, 'checkout')
@@ -655,6 +700,8 @@ export async function cloneGitRepository(git: Git, input: CloneGitRepositoryInpu
       }
 
       await assertSafeCloneDestination(resolvedRoot, targetDir)
+      await assertNoActiveAncestorCloneLock(resolvedRoot, targetDir, lockPath)
+      await assertCloneParentDirectory(parentDir)
       try {
         await renameCheckoutAtomically(stagingCheckout, targetDir)
       } catch (renameError) {

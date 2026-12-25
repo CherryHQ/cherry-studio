@@ -396,8 +396,8 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
       toast.error(t('settings.data.local_storage.toast.action_failed'))
     } finally {
       cleaningSafeRef.current = false
+      setCleaningSafe(false)
       if (mountedRef.current) {
-        setCleaningSafe(false)
         refreshAll()
       }
     }

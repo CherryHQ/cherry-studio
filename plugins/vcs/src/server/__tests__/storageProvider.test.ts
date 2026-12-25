@@ -312,6 +312,59 @@ describe('createVcsStorageProvider', () => {
     await expect(fs.access(hiddenInnerRepo)).resolves.toBeUndefined()
   })
 
+  it('protects an outer clone for retained worktrees or active locks beneath a .cherry-clone-* namespace directory', async () => {
+    const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
+    const hiddenNamespace = path.join(outerRepo, '.cherry-clone-x')
+    const innerRepo = path.join(hiddenNamespace, 'inner')
+    const innerWorktree = path.join(defaultWorktreesRoot, 'namespace-bucket', 'retained-wt')
+    await initCommitRepo(outerRepo)
+    await initCommitRepo(innerRepo)
+    await fs.mkdir(path.dirname(innerWorktree), { recursive: true })
+    await execFileAsync('git', ['worktree', 'add', '-b', 'feat/namespace', innerWorktree], { cwd: innerRepo })
+
+    const provider = createVcsStorageProvider({
+      git: createRealGit(),
+      defaultWorktreesRoot,
+      reposRoot,
+      activeCloneDirs,
+      getSettings: async () => DEFAULT_VCS_SETTINGS,
+      logger: logger as never
+    })
+    const ctx = createCallContext()
+
+    const repos = await provider.listRepos(
+      { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+      ctx
+    )
+    expect(repos).toHaveLength(1)
+    expect(repos[0]).toMatchObject({ name: 'project', inUse: true })
+    await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT
+    })
+    await expect(fs.access(outerRepo)).resolves.toBeUndefined()
+    await expect(fs.access(innerRepo)).resolves.toBeUndefined()
+
+    await execFileAsync('git', ['worktree', 'remove', '--force', innerWorktree], { cwd: innerRepo })
+    const nestedLockPath = path.join(hiddenNamespace, '.inner.cherry-clone.lock')
+    await fs.writeFile(nestedLockPath, JSON.stringify({ pid: process.pid }))
+    try {
+      const lockedRepos = await provider.listRepos(
+        { workspacePaths: [], environmentPaths: [], environmentParentPaths: [] },
+        ctx
+      )
+      expect(lockedRepos[0]).toMatchObject({ name: 'project', hasActiveCloneLock: true, inUse: true })
+      await expect(provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+      await expect(fs.access(outerRepo)).resolves.toBeUndefined()
+    } finally {
+      await fs.rm(nestedLockPath, { force: true })
+    }
+
+    await provider.removeRepo({ path: outerRepo, protectedPaths: [] }, ctx)
+    await expect(fs.access(outerRepo)).rejects.toThrow()
+  })
+
   it('protects an outer clone during an in-progress nested clone reservation or sibling lock before promotion', async () => {
     const outerRepo = path.join(reposRoot, 'git.example', 'org', 'project')
     const pendingChildRepo = path.join(outerRepo, 'child')

@@ -228,11 +228,6 @@ async function scanClonedRepoDirs(reposRoot: string, logger: ServerPluginContext
       if (entry.name === '.git') continue
       const fullPath = path.join(dir, entry.name)
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue
-      if (entry.name.startsWith('.cherry-clone-')) {
-        if (!(await hasGitMarker(fullPath))) continue
-        repos.push(fullPath)
-        continue
-      }
       if (await hasGitMarker(fullPath)) {
         repos.push(fullPath)
       } else {
@@ -507,7 +502,6 @@ async function inspectNestedRepoTree(
         continue
       }
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue
-      if (entry.name.startsWith('.cherry-clone-') && !(await hasGitMarker(childPath))) continue
       if (await hasGitMarker(childPath)) {
         repos.push(childPath)
       }
