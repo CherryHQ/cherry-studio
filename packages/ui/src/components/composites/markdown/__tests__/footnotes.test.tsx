@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { Markdown } from '../markdown'
 import { StreamingMarkdown } from '../streaming-markdown'
@@ -50,9 +50,13 @@ describe('Markdown footnotes', () => {
 
   it('preserves external-link confirmation beside a footnote', async () => {
     const user = userEvent.setup()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     render(<Markdown id="external">{'[Guide](https://example.com/guide) and note[^1].\n\n[^1]: Explanation'}</Markdown>)
     await user.click(screen.getByRole('button', { name: 'Guide' }))
     expect(screen.getByText('https://example.com/guide')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open link' }))
+    expect(open).toHaveBeenCalledWith('https://example.com/guide', '_blank', 'noreferrer')
+    open.mockRestore()
   })
 
   it.each(['static', 'streaming'] as const)(

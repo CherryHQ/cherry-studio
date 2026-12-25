@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from 'react'
-import { createContext, createElement, Fragment, memo, use, useEffect, useRef, useState } from 'react'
+import { createContext, createElement, Fragment, memo, use, useEffect, useId, useRef, useState } from 'react'
 
 import type { Components, ExtraProps, HighlightResult, PluginConfig, ThemeInput } from './types'
 
@@ -74,6 +74,14 @@ function MarkdownLink({ node: _node, href, children, ...props }: ElementProps<'a
       {open ? (
         <div aria-label="External link" role="dialog">
           <p>{href}</p>
+          <button
+            onClick={() => {
+              if (typeof window !== 'undefined') window.open(href ?? '', '_blank', 'noreferrer')
+              setOpen(false)
+            }}
+            type="button">
+            Open link
+          </button>
           <button onClick={() => setOpen(false)} type="button">
             Close
           </button>
@@ -112,10 +120,35 @@ function MarkdownCode({ node: _node, className, children, ...props }: ElementPro
   const languageMatch = /language-([\w-+]+)/.exec(className ?? '')
   const isBlock = Boolean(languageMatch) || text.endsWith('\n')
   const plugin = plugins?.code
+  const mermaid = plugins?.mermaid
+  const mermaidId = useId()
   const language = languageMatch?.[1] ?? 'text'
   const code = isBlock && text.endsWith('\n') ? text.slice(0, -1) : text
+  const isMermaid = isBlock && Boolean(mermaid) && language === mermaid?.language
   const [result, setResult] = useState<HighlightResult | null>(null)
+  const [mermaidSvg, setMermaidSvg] = useState<string | null>(null)
   const requestRef = useRef(0)
+  useEffect(() => {
+    if (!isMermaid || !mermaid) return
+    let cancelled = false
+    try {
+      const instance = mermaid.getMermaid()
+      instance.initialize({})
+      void instance
+        .render(`mermaid-${mermaidId.replace(/[^a-zA-Z0-9_-]/g, '')}`, code)
+        .then(({ svg }) => {
+          if (!cancelled) setMermaidSvg(svg)
+        })
+        .catch(() => {
+          if (!cancelled) setMermaidSvg(null)
+        })
+    } catch {
+      if (!cancelled) setMermaidSvg(null)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [code, isMermaid, mermaid, mermaidId])
   useEffect(() => {
     if (!isBlock) return
     let cancelled = false
@@ -141,6 +174,19 @@ function MarkdownCode({ node: _node, className, children, ...props }: ElementPro
         data-streamdown="inline-code">
         {children}
       </code>
+    )
+  }
+  if (isMermaid) {
+    return (
+      <div data-streamdown="mermaid-block">
+        {mermaidSvg ? (
+          <div dangerouslySetInnerHTML={{ __html: mermaidSvg }} />
+        ) : (
+          <pre>
+            <code className={className}>{code}</code>
+          </pre>
+        )}
+      </div>
     )
   }
   return (

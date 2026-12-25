@@ -2,7 +2,7 @@ import { Check, FileSpreadsheet } from 'lucide-react'
 import MarkdownIt from 'markdown-it'
 import React, { memo, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Node, Position } from 'unist'
+import type { Node as UnistNode, Position } from 'unist'
 
 import { Tooltip, useMarkdownBlockContext } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -15,13 +15,36 @@ const logger = loggerService.withContext('Table')
 
 interface Props {
   children?: React.ReactNode
-  node?: Omit<Node, 'type'>
+  node?: Omit<UnistNode, 'type'>
+}
+
+function cellText(node: Node): string {
+  if (node.nodeType === 3) return node.textContent ?? ''
+  if (node.nodeType !== 1) return ''
+  const element = node as Element
+  const tag = element.tagName
+  if (tag === 'BR') return '\n'
+  if (tag === 'IMG') {
+    const src = element.getAttribute('src') ?? ''
+    return src ? `![${element.getAttribute('alt') ?? ''}](${src})` : ''
+  }
+  const text = Array.from(element.childNodes).map(cellText).join('')
+  if (tag === 'A') {
+    const href = element.getAttribute('href') ?? element.getAttribute('data-href') ?? ''
+    if (!href) return text
+    const trimmed = text.trim()
+    if (trimmed === href || href.endsWith(`/${trimmed}`) || trimmed === href.replace(/^mailto:|^https?:\/\//i, '')) {
+      return text
+    }
+    return `[${trimmed}](${href})`
+  }
+  return text
 }
 
 function extractTableDataFromElement(table: HTMLTableElement) {
-  const headers = Array.from(table.querySelectorAll('thead th')).map((cell) => cell.textContent?.trim() ?? '')
+  const headers = Array.from(table.querySelectorAll('thead th, thead td')).map((cell) => cellText(cell).trim())
   const rows = Array.from(table.querySelectorAll('tbody tr')).map((row) =>
-    Array.from(row.querySelectorAll('td')).map((cell) => cell.textContent?.trim() ?? '')
+    Array.from(row.querySelectorAll('th, td')).map((cell) => cellText(cell).trim())
   )
   return { headers, rows }
 }

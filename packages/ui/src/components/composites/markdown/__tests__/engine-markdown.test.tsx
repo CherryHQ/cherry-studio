@@ -3,8 +3,9 @@ import { render, screen } from '@testing-library/react'
 import type { JSX } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { useMarkdownCodeFenceIncomplete } from '../context'
 import { StreamingMarkdown } from '../streaming-markdown'
-import type { ExtraProps } from '../types'
+import type { Components, ExtraProps } from '../types'
 
 describe('Engine StreamingMarkdown', () => {
   it('reuses completed top-level blocks when the tail grows', () => {
@@ -55,6 +56,51 @@ describe('Engine StreamingMarkdown', () => {
     expect(view.container.textContent).toMatch(/正在生成$/)
     expect(view.container.querySelector('a')).toBe(first)
     expect(link).not.toHaveBeenCalled()
+  })
+
+  it('does not extend an existing autolink through the plain suffix fast path', () => {
+    const view = render(
+      <StreamingMarkdown id="engine-autolink" components={{ a: ({ href, children }) => <a href={href}>{children}</a> }}>
+        {'See https://example.com/foo'}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('a')?.getAttribute('href')).toBe('https://example.com/foo')
+    view.rerender(
+      <StreamingMarkdown id="engine-autolink" components={{ a: ({ href, children }) => <a href={href}>{children}</a> }}>
+        {'See https://example.com/foobar'}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('a')?.getAttribute('href')).toBe('https://example.com/foobar')
+  })
+
+  it('routes inline code overrides separately from fenced code', () => {
+    const view = render(
+      <StreamingMarkdown id="engine-inline-code" components={{ inlineCode: ({ children }) => <mark>{children}</mark> }}>
+        {'Use `badge` now'}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('mark')?.textContent).toBe('badge')
+  })
+
+  it('only marks an open code fence incomplete while streaming', () => {
+    function CodeProbe({ children }: JSX.IntrinsicElements['code']) {
+      const incomplete = useMarkdownCodeFenceIncomplete()
+      return <code data-incomplete={String(incomplete)}>{children}</code>
+    }
+    const source = '```plantuml\nA -> B'
+    const components = { code: CodeProbe } as unknown as Partial<Components>
+    const view = render(
+      <StreamingMarkdown id="engine-fence" components={components}>
+        {source}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('code')?.getAttribute('data-incomplete')).toBe('true')
+    view.rerender(
+      <StreamingMarkdown id="engine-fence" components={components} parseIncompleteMarkdown={false}>
+        {source}
+      </StreamingMarkdown>
+    )
+    expect(view.container.querySelector('code')?.getAttribute('data-incomplete')).toBe('false')
   })
 
   it('resets from a corrected source', () => {

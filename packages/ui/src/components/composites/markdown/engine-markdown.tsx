@@ -5,10 +5,10 @@ import {
   type IncrementalParseState,
   type PipelineOptions
 } from '@ai-markdown/engine'
-import type { Root, RootContent } from 'hast'
+import type { Element, Root, RootContent } from 'hast'
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { urlAttributes } from 'html-url-attributes'
-import { Fragment, memo, useMemo, useRef } from 'react'
+import { createElement, Fragment, memo, useMemo, useRef } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import type { Pluggable } from 'unified'
 import { visit } from 'unist-util-visit'
@@ -76,6 +76,7 @@ function samePosition(previous: RootContent, next: RootContent): boolean {
 }
 
 function reuseHastNode(previous: RootContent | undefined, next: RootContent): RootContent {
+  if (previous === next) return next
   if (!previous || previous.type !== next.type) return next
   if (previous.type === 'text' && next.type === 'text') {
     return previous.value === next.value && samePosition(previous, next) ? previous : next
@@ -89,7 +90,7 @@ function reuseHastNode(previous: RootContent | undefined, next: RootContent): Ro
     })
     const children = next.children.map((child, childIndex) => {
       const match = previousByKey.get(nodeKey(child, childIndex)) ?? previous.children[childIndex]
-      return reuseHastNode(match, child)
+      return match === child ? child : reuseHastNode(match, child)
     })
     const sameChildren =
       children.length === previous.children.length &&
@@ -105,9 +106,133 @@ function reuseHast(previous: Root, next: Root): Root {
   previous.children.forEach((child, index) => previousByKey.set(nodeKey(child, index), child))
   const children = next.children.map((child, index) => {
     const match = previousByKey.get(nodeKey(child, index)) ?? previous.children[index]
-    return reuseHastNode(match, child)
+    return match === child ? child : reuseHastNode(match, child)
   })
   return { ...next, children }
+}
+
+function routeInlineCodeComponents(components: Components): Components {
+  const inlineCode = components.inlineCode
+  if (!inlineCode) return components
+  const code = components.code ?? defaultMarkdownComponents.code
+  if (!code) return components
+  const routed = (props: Record<string, unknown>) => {
+    const className = typeof props.className === 'string' ? props.className : ''
+    const isBlock = /language-[\w-]+/.test(className) || String(props.children ?? '').endsWith('\n')
+    return createElement(isBlock ? (code as never) : (inlineCode as never), props as never)
+  }
+  return { ...components, code: routed as unknown as Components['code'] }
+}
+
+const TABLE_HEADER = /^\|.*\|$/
+const TABLE_SEPARATOR = /^\|(?:\s*:?-+:?\s*\|)+$/
+const TABLE_BATCH_ROWS = 8
+
+interface TableCache {
+  depsKey: readonly unknown[]
+  batches: Map<string, Element[]>
+  template?: Element
+  thead?: Element
+  tbody?: Element
+}
+
+function parseTableChunk(
+  markdown: string,
+  options: AdvanceOptions
+): { table: Element; thead?: Element; tbody?: Element; rows: Element[] } | null {
+  const parsed = advanceIncrementalParse(null, markdown, options)
+  const table = parsed.hast.children.find(
+    (child): child is Element => child.type === 'element' && child.tagName === 'table'
+  )
+  if (!table) return null
+  const thead = table.children.find((child): child is Element => child.type === 'element' && child.tagName === 'thead')
+  const tbody = table.children.find((child): child is Element => child.type === 'element' && child.tagName === 'tbody')
+  const rows = (tbody?.children ?? []).filter(
+    (child): child is Element => child.type === 'element' && child.tagName === 'tr'
+  )
+  return { table, thead, tbody, rows }
+}
+
+function tryIncrementalTable(
+  source: string,
+  options: AdvanceOptions,
+  cacheRef: { current: TableCache | null },
+  repair?: (source: string) => string
+): ReturnType<typeof advanceIncrementalParse> | null {
+  if (!source.startsWith('|')) return null
+  const trailingNewline = source.endsWith('\n')
+  const lines = (trailingNewline ? source.slice(0, -1) : source).split('\n')
+  if (lines.length < 3 || !TABLE_HEADER.test(lines[0]) || !TABLE_SEPARATOR.test(lines[1])) return null
+  const rows = lines.slice(2)
+  if (!rows.length || !rows.every((line) => line.startsWith('|'))) return null
+  const stableRows = trailingNewline ? rows : rows.slice(0, -1)
+  const activeRows = trailingNewline ? [] : [rows[rows.length - 1]]
+  const header = `${lines[0]}\n${lines[1]}`
+  const cache = cacheRef.current
+  if (!cache || cache.depsKey !== options.depsKey) {
+    cacheRef.current = { depsKey: options.depsKey, batches: new Map() }
+  }
+  const currentCache = cacheRef.current!
+  const allRows: Element[] = []
+  for (let offset = 0; offset < stableRows.length; offset += TABLE_BATCH_ROWS) {
+    const batch = stableRows.slice(offset, offset + TABLE_BATCH_ROWS)
+    const key = `${header}\n${batch.join('\n')}`
+    let rowsForBatch = currentCache.batches.get(key)
+    if (!rowsForBatch) {
+      const parsed = parseTableChunk(`${key}\n`, options)
+      if (!parsed) return null
+      rowsForBatch = parsed.rows
+      currentCache.batches.set(key, rowsForBatch)
+      currentCache.template ??= parsed.table
+      currentCache.thead ??= parsed.thead
+      currentCache.tbody ??= parsed.tbody
+      if (currentCache.batches.size > 128) {
+        const oldest = currentCache.batches.keys().next().value
+        if (oldest) currentCache.batches.delete(oldest)
+      }
+    }
+    allRows.push(...rowsForBatch)
+  }
+  if (activeRows.length) {
+    const active = `${header}\n${activeRows.join('\n')}`
+    const parsed = parseTableChunk(repair ? repair(active) : active, options)
+    if (!parsed) return null
+    allRows.push(...parsed.rows)
+    currentCache.template ??= parsed.table
+    currentCache.thead ??= parsed.thead
+    currentCache.tbody ??= parsed.tbody
+  }
+  const { template, thead, tbody } = currentCache
+  if (!template || !thead || !tbody) return null
+  const table: Element = {
+    ...template,
+    children: [thead, { ...tbody, children: allRows }],
+    position: {
+      start: { line: 1, column: 1, offset: 0 },
+      end: {
+        line: lines.length,
+        column: (lines[lines.length - 1]?.length ?? 0) + 1,
+        offset: source.length
+      }
+    }
+  }
+  return {
+    mdast: { type: 'root', children: [] },
+    hast: { type: 'root', children: [table] },
+    usedIncremental: true,
+    boundary: 0,
+    nextState: null as unknown as IncrementalParseState
+  }
+}
+
+function isAutolinkNode(node: Element): boolean {
+  if (node.children.length !== 1 || node.children[0]?.type !== 'text') return false
+  const href = typeof node.properties?.href === 'string' ? node.properties.href : ''
+  if (!href) return false
+  const label = node.children[0].value
+  if (label === href) return true
+  const bare = href.replace(/^(?:mailto:|https?:\/\/)/i, '')
+  return label === bare || label === bare.replace(/^www\./i, '')
 }
 
 const PLAIN_APPEND = /^[\p{L}\p{N} ，。！？、,.!?;:：；…]+$/u
@@ -145,6 +270,7 @@ function appendPlainParagraph(
   const block = result.hast.children[0]
   if (block.type !== 'element' || block.tagName !== 'p' || block.children.length === 0) return null
   const last = block.children.at(-1)
+  if (last?.type === 'element' && last.tagName === 'a' && isAutolinkNode(last)) return null
   const children =
     last?.type === 'text'
       ? [...block.children.slice(0, -1), { ...last, value: last.value + delta }]
@@ -234,7 +360,6 @@ export function EngineMarkdown({
     () => (parseIncompleteMarkdown ? createRemendPreprocessor() : undefined),
     [parseIncompleteMarkdown]
   )
-  const source = useMemo(() => (repair ? repair(children) : children), [children, repair])
   const engineRemarkPlugins = useMemo(() => {
     const list: Pluggable[] = []
     if (cjk?.remarkPluginsBefore) list.push(...cjk.remarkPluginsBefore)
@@ -289,40 +414,61 @@ export function EngineMarkdown({
   )
   const session = useRef<{
     content: string
+    source: string
     options: AdvanceOptions
     state: IncrementalParseState | null
     result: ReturnType<typeof advanceIncrementalParse>
   } | null>(null)
+  const tableCache = useRef<TableCache | null>(null)
   const result = useMemo(() => {
     const previous = session.current
-    if (
+    const sameOptions =
       previous &&
-      previous.content === source &&
       previous.options.depsKey === advanceOptions.depsKey &&
       previous.options.mathFlow === advanceOptions.mathFlow &&
       previous.options.gfmTaskListItems === advanceOptions.gfmTaskListItems
-    ) {
-      return previous.result
+    if (previous && previous.content === children && sameOptions) return previous.result
+    const tableResult = tryIncrementalTable(children, advanceOptions, tableCache, repair)
+    if (tableResult) {
+      session.current = {
+        content: children,
+        source: children,
+        options: advanceOptions,
+        state: null,
+        result: tableResult
+      }
+      return tableResult
     }
-    const compatible =
-      previous &&
-      previous.options.depsKey === advanceOptions.depsKey &&
-      previous.options.mathFlow === advanceOptions.mathFlow &&
-      previous.options.gfmTaskListItems === advanceOptions.gfmTaskListItems
-    if (compatible && parseIncompleteMarkdown) {
-      const appended = appendPlainParagraph(previous.result, previous.content, source)
+    let source = children
+    if (repair) {
+      const stable = previous && children.startsWith(previous.content) ? (previous.state?.stableBoundary ?? 0) : 0
+      const prefixMatches =
+        stable > 0 && stable <= children.length && previous?.source.slice(0, stable) === children.slice(0, stable)
+      source = prefixMatches ? children.slice(0, stable) + repair(children.slice(stable)) : repair(children)
+    }
+    if (sameOptions && parseIncompleteMarkdown) {
+      const appended = appendPlainParagraph(previous.result, previous.source, source)
       if (appended) {
-        session.current = { ...previous, content: source, result: appended }
+        session.current = { ...previous, content: children, source, result: appended }
         return appended
       }
     }
     const next = advanceIncrementalParse(previous?.state ?? null, source, advanceOptions)
     const reconciled = previous ? { ...next, hast: reuseHast(previous.result.hast, next.hast) } : next
-    session.current = { content: source, options: advanceOptions, state: next.nextState, result: reconciled }
+    session.current = {
+      content: children,
+      source,
+      options: advanceOptions,
+      state: next.nextState,
+      result: reconciled
+    }
     return reconciled
-  }, [advanceOptions, parseIncompleteMarkdown, source])
-  const allComponents = useMemo(() => memoizeComponents({ ...defaultMarkdownComponents, ...components }), [components])
-  const openFenceTail = hasOpenFenceTail(source)
+  }, [advanceOptions, children, parseIncompleteMarkdown, repair])
+  const allComponents = useMemo(
+    () => memoizeComponents(routeInlineCodeComponents({ ...defaultMarkdownComponents, ...components })),
+    [components]
+  )
+  const openFenceTail = parseIncompleteMarkdown && hasOpenFenceTail(children)
   return (
     <MarkdownPluginProvider plugins={plugins}>
       <div className="space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
