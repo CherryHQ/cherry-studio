@@ -53,43 +53,48 @@ export function availableLlamaAccelerators(): readonly RuntimeAccelerator[] {
 export interface GpuInfo {
   name: string
   vendor?: LocalModelHardwareVendor
-  dedicatedVramBytes?: number
+  memory?: ChatModelHost['gpuMemory']
 }
 
-let gpu: Promise<GpuInfo | undefined> | undefined
+function controllerMemory(
+  gpu: Awaited<ReturnType<typeof graphics>>['controllers'][number]
+): ChatModelHost['gpuMemory'] {
+  if (gpu.vramDynamic || isIntegratedAmdGpu(gpu)) return { kind: 'shared' }
+  const totalMiB = gpu.memoryTotal ?? gpu.vram ?? 0
+  const totalBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
+  const usedMiB = gpu.memoryUsed
+  const freeMiB =
+    gpu.memoryFree ??
+    (totalBytes !== undefined && usedMiB !== undefined && usedMiB >= 0 && usedMiB <= totalMiB
+      ? totalMiB - usedMiB
+      : undefined)
+  const freeBytes =
+    freeMiB !== undefined && Number.isFinite(freeMiB) && freeMiB >= 0
+      ? Math.min(totalBytes ?? Infinity, freeMiB * 1024 ** 2)
+      : undefined
+  if (totalBytes !== undefined || freeBytes !== undefined) return { kind: 'dedicated', freeBytes, totalBytes }
+  return undefined
+}
 
-/** The display GPU, preferring the vendor the accelerated runtime targets. */
-export function readGpu(backend: RuntimeAccelerator | undefined): Promise<GpuInfo | undefined> {
+// Use one inventory sample for identity, capacity and pressure. An ambiguous device has no reliable budget.
+export async function readGpu(backend: RuntimeAccelerator | undefined): Promise<GpuInfo | undefined> {
+  const inventory = await graphics().catch(() => undefined)
+  const devices = inventory?.controllers.filter((c) => c.model?.trim() && !isVirtualAdapter(c)) ?? []
   const preferred: readonly LocalModelHardwareVendor[] =
     backend === 'cuda' ? ['nvidia'] : backend === 'vulkan' ? ['nvidia', 'amd'] : []
-  return (gpu ??= graphics()
-    .then(({ controllers }) => {
-      const named = controllers
-        .filter((controller) => controller.model?.trim())
-        .map((controller) => {
-          const name = controller.model.trim()
-          const vendor = gpuVendor(controller.vendor, name)
-          const isShared = Boolean(controller.vramDynamic) || isIntegratedAmdGpu(controller)
-          const totalMiB = !isShared ? (controller.memoryTotal ?? controller.vram ?? 0) : 0
-          const dedicatedVramBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
-          return {
-            virtual: isVirtualAdapter(controller),
-            info: {
-              name,
-              vendor,
-              ...(dedicatedVramBytes !== undefined && { dedicatedVramBytes })
-            } satisfies GpuInfo
-          }
-        })
-      const picked =
-        named.find((entry) => !entry.virtual && entry.info.vendor && preferred.includes(entry.info.vendor)) ??
-        named.find((entry) => entry.info.vendor && preferred.includes(entry.info.vendor)) ??
-        named.find((entry) => !entry.virtual && entry.info.vendor !== undefined) ??
-        named.find((entry) => !entry.virtual) ??
-        named[0]
-      return picked?.info
-    })
-    .catch(() => undefined))
+  const matches = devices.filter((c) => {
+    const vendor = gpuVendor(c.vendor, c.model)
+    return vendor && preferred.includes(vendor)
+  })
+  const candidates = matches.length ? matches : devices
+  const device = candidates[0]
+  if (!device) return undefined
+  return {
+    name: device.model.trim(),
+    vendor: gpuVendor(device.vendor, device.model),
+    memory:
+      candidates.length === 1 && (backend !== 'cuda' || matches.length === 1) ? controllerMemory(device) : undefined
+  }
 }
 
 function gpuVendor(vendor = '', model = ''): LocalModelHardwareVendor | undefined {
@@ -131,35 +136,6 @@ export function readMetalWorkingSetBytes(): Promise<number | undefined> {
       }
     )
   }))
-}
-
-/** A driver may expose its capacity but omit current free VRAM. Such a device has an unknown budget. */
-export async function readLlamaGpuMemory(backend: RuntimeAccelerator | undefined): Promise<ChatModelHost['gpuMemory']> {
-  if (!backend) return undefined
-  try {
-    const { controllers } = await graphics()
-    const vendor = backend === 'cuda' ? /nvidia/i : /nvidia|amd|advanced micro devices|ati technologies/i
-    const matching = controllers.filter((gpu) => !isVirtualAdapter(gpu) && vendor.test(gpu.vendor))
-    if (matching.length !== 1) return undefined
-    const [gpu] = matching
-    if (gpu.vramDynamic || isIntegratedAmdGpu(gpu)) return { kind: 'shared' }
-    const totalMiB = gpu.memoryTotal ?? gpu.vram ?? 0
-    const totalBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
-    const usedMiB = gpu.memoryUsed
-    const freeMiB =
-      gpu.memoryFree ??
-      (totalBytes !== undefined && usedMiB !== undefined && usedMiB >= 0 && usedMiB <= totalMiB
-        ? totalMiB - usedMiB
-        : undefined)
-    const freeBytes =
-      freeMiB !== undefined && Number.isFinite(freeMiB) && freeMiB >= 0
-        ? Math.min(totalBytes ?? Infinity, freeMiB * 1024 ** 2)
-        : undefined
-    if (totalBytes !== undefined || freeBytes !== undefined) return { kind: 'dedicated', freeBytes, totalBytes }
-  } catch {
-    // Hardware inventories can be absent in VMs and on headless Linux.
-  }
-  return undefined
 }
 
 let detection: Promise<RuntimeAccelerator | undefined> | undefined
