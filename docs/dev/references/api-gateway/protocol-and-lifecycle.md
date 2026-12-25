@@ -661,14 +661,23 @@ enabled but its listener is down, the page offers Retry alongside Disable LAN
 access so recovery does not require toggling the preference off first.
 Its pairing section asks Main for one invitation, renders the QR, shows each
 pending claim with its verification code and requested capabilities for approval,
-and uses DataApi to list or revoke paired devices. Readiness requires both enabled LAN intent and the live LAN
-running state. Its strings live under the `deviceConnections` i18n namespace.
+and uses DataApi to list, rename or revoke paired devices. Readiness requires
+both enabled LAN intent and the live LAN running state. Its strings live
+under the `deviceConnections` i18n namespace.
 
 Paired-device records are SQLite-backed business data in
 `api_gateway_paired_device`, keyed by the device's proven identity with one
 grant id per approved capability. Renderer-facing DataApi returns
-device metadata only (`GET /api-gateway/paired-devices`) and exposes revocation
-as `DELETE /api-gateway/paired-devices/:id`. Device Connections requests
+device metadata only (`GET /api-gateway/paired-devices`). To rename a device,
+send `PATCH /api-gateway/paired-devices/:id` with body `{ customName: string | null }`.
+The service trims the string and requires 1–64 characters after trimming.
+Passing `null` clears the custom name and restores the reported name for display.
+The strict rename schema rejects `name`, `platform` and all other unknown keys,
+leaving identity fields untouched. Re-pairing the same `peer_identity` refreshes
+the client-reported `name` and preserves `custom_name`.
+
+DataApi exposes revocation as `DELETE /api-gateway/paired-devices/:id`.
+Device Connections requests
 `includeRetired` to list peers with no remaining grants in a separate section.
 Reset preserves command receipts. Deleting a retired peer removes its receipts
 and frees capacity. The `retiredOnly` delete condition protects devices approved
