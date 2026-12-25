@@ -1,14 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
-import { createPortal } from 'react-dom'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
-import { usePortalContainer } from '@cherrystudio/ui'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 const { ipcRequestMock, toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
@@ -84,16 +83,26 @@ describe('WorkspaceEditDialog', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps official workspace settings and their overlay inside the plugin CSS scope', () => {
+  it('keeps the official settings select inside the dialog focus boundary and plugin CSS scope', async ({
+    onTestFinished
+  }) => {
+    const user = userEvent.setup()
     const pluginId = 'cherry.review'
     const portal = document.createElement('div')
+    portal.dataset.cherryPlugin = pluginId
+    document.body.append(portal)
+    onTestFinished(() => portal.remove())
     function Settings() {
-      const container = usePortalContainer()
       return (
-        <>
-          <span>Review mode</span>
-          {createPortal(<span>Review options</span>, container ?? document.body)}
-        </>
+        <Select defaultValue="current">
+          <SelectTrigger aria-label="Default mode">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="current">Current checkout</SelectItem>
+            <SelectItem value="worktree">Worktree</SelectItem>
+          </SelectContent>
+        </Select>
       )
     }
     vi.spyOn(uiPluginRegistry, 'getExtensions').mockReturnValue([
@@ -112,11 +121,19 @@ describe('WorkspaceEditDialog', () => {
       />
     )
 
-    expect(screen.getByText('Review mode').closest('[data-cherry-plugin]')).toHaveAttribute(
-      'data-cherry-plugin',
-      pluginId
-    )
-    expect(portal).toHaveTextContent('Review options')
+    const dialog = screen.getByRole('dialog')
+    const trigger = screen.getByRole('combobox', { name: 'Default mode' })
+    expect(trigger.closest('[data-cherry-plugin]')).toHaveAttribute('data-cherry-plugin', pluginId)
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const option = await screen.findByRole('option', { name: 'Worktree' })
+    expect(dialog).toContainElement(option)
+    expect(option.closest('[data-cherry-plugin]')).toHaveAttribute('data-cherry-plugin', pluginId)
+    await user.keyboard('{End}')
+    await waitFor(() => expect(option).toHaveFocus())
+    await user.keyboard('{Enter}')
+    expect(trigger).toHaveTextContent('Worktree')
+    expect(trigger).toHaveFocus()
   })
 
   it('allows a plugin-only change to be saved and keeps the dialog open for a failed save', async () => {
