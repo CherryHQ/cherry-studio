@@ -18,7 +18,7 @@ import {
   DialogPortalContainerProvider,
   EmptyState,
   PortalContainerProvider,
-  usePortalContainer
+  useDialogPortalContainer
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
@@ -97,7 +97,7 @@ function PreviewSession({
   onError,
   onRequestOpen
 }: Omit<PreviewProps, 'locale'>) {
-  const outerPortalContainer = usePortalContainer()
+  const outerDialogPortalContainer = useDialogPortalContainer()
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const [session, setSession] = useState<{
     source: PreviewSource
@@ -165,7 +165,7 @@ function PreviewSession({
   const host = useMemo(
     () => ({
       root,
-      dialogPortalContainer: outerPortalContainer,
+      dialogPortalContainer: outerDialogPortalContainer,
       resources,
       options,
       onDiagnostic: reportDiagnostic,
@@ -176,7 +176,7 @@ function PreviewSession({
     }),
     [
       root,
-      outerPortalContainer,
+      outerDialogPortalContainer,
       resources,
       options,
       reportDiagnostic,

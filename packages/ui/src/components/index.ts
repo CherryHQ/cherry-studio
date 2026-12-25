@@ -21,6 +21,7 @@ export {
   DialogPortalContainerProvider,
   type PortalContainer,
   PortalContainerProvider,
+  useDialogPortalContainer,
   usePortalContainer
 } from './primitives/portal-container'
 export { default as Spinner } from './primitives/spinner'
