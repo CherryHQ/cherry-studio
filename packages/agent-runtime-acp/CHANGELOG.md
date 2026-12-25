@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-acp
 
+## 0.3.1
+
+### Patch Changes
+
+- [#30035](https://github.com/CherryHQ/cherry-studio/pull/30035) [`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a) Thanks [@1lck](https://github.com/1lck)! - Recognize AskUserQuestion tool names from MCP servers whose names contain underscores by stripping the `mcp__<server>__` prefix up to the first `__` separator.
+
 ## 0.3.0
 
 ### Minor Changes
