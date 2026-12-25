@@ -66,6 +66,42 @@ describe('composer paste handling', () => {
     expect(clipboard?.html).not.toContain('original-message')
     expect(clipboard?.plainText).not.toContain('original-message')
   })
+  it('keeps a reply token and its source when copied from a sent message and pasted into the composer', () => {
+    const promptText = '<blockquote>\n\nQuoted passage\n</blockquote>\nReply text'
+    const parts = createComposerUserMessageParts({
+      text: promptText,
+      tokens: [
+        {
+          id: 'reply:1',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Quoted passage',
+          sourceMessageId: 'original-message',
+          promptText,
+          index: 0,
+          textOffset: 0
+        }
+      ]
+    })
+    const clipboard = createComposerRichClipboardContentFromParts(parts)
+    const fragment = readComposerClipboardFragment(clipboard?.customFormats?.[COMPOSER_CLIPBOARD_FRAGMENT_MIME] ?? '')
+    const paste = getComposerClipboardPasteOverride(fragment, {})
+    expect(paste?.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'composerToken',
+          attrs: expect.objectContaining({
+            kind: 'reply',
+            sourceMessageId: 'original-message',
+            promptText
+          })
+        })
+      ])
+    )
+    expect(clipboard?.html).not.toContain('original-message')
+    expect(clipboard?.plainText).not.toContain('original-message')
+  })
+
   it('preserves LF newlines as composer hard breaks', () => {
     expect(createComposerPlainTextPasteContent('a\nb')).toEqual([
       { type: 'text', text: 'a' },
