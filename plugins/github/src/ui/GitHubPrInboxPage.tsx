@@ -68,6 +68,8 @@ import type {
 } from '../server/rpcContract'
 import {
   authStatusCache,
+  fetchAuthStatusFresh,
+  fetchPrInboxFresh,
   getGitHubIdentityKey,
   getLastGitHubIdentityKey,
   invalidatePrCaches,
@@ -514,10 +516,9 @@ export function GitHubPrInboxPage() {
       let accountVerified = false
       try {
         const displayedIdentity = activeIdentityRef.current ?? cachedIdentity
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force: confirmAccount }), {
-          force: confirmAccount,
-          shouldCache: () => listLoadSeqRef.current === seq
-        })
+        const authRes = confirmAccount
+          ? await fetchAuthStatusFresh('default', () => client.auth.status({ force: true }))
+          : await authStatusCache.fetch('default', () => client.auth.status({ force: false }))
         if (listLoadSeqRef.current !== seq) return
         let identityKey = syncGitHubIdentity(authRes)
         if (displayedIdentity !== null && displayedIdentity !== identityKey) {
@@ -562,38 +563,36 @@ export function GitHubPrInboxPage() {
           }
           return nextIdentity
         }
-        let nextInbox = await prInboxCache.fetch(
-          cacheKey,
-          async () => {
-            let result = await loadPage(query, undefined, refresh)
-            const cursors = new Set<string>()
-            while (
-              listLoadSeqRef.current === seq &&
-              result.items.length < loadedCount &&
-              result.hasNextPage &&
-              result.endCursor &&
-              !result.partialFailures?.length &&
-              (!result.viewerLogin || result.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
-            ) {
-              if (cursors.has(result.endCursor)) throw new Error(loadErrorMessage)
-              cursors.add(result.endCursor)
-              const page = await loadPage(query, result.endCursor, refresh)
-              if (page.viewerLogin && page.viewerLogin.toLowerCase() !== authRes.username?.toLowerCase()) {
-                if (listLoadSeqRef.current === seq) confirmViewer(page.viewerLogin)
-                throw new Error(loadErrorMessage)
-              }
-              result = mergePrInboxPage(result, page, queryIdentity)
+        const loadInboxPages = async () => {
+          let result = await loadPage(query, undefined, refresh)
+          const cursors = new Set<string>()
+          while (
+            listLoadSeqRef.current === seq &&
+            result.items.length < loadedCount &&
+            result.hasNextPage &&
+            result.endCursor &&
+            !result.partialFailures?.length &&
+            (!result.viewerLogin || result.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+          ) {
+            if (cursors.has(result.endCursor)) throw new Error(loadErrorMessage)
+            cursors.add(result.endCursor)
+            const page = await loadPage(query, result.endCursor, refresh)
+            if (page.viewerLogin && page.viewerLogin.toLowerCase() !== authRes.username?.toLowerCase()) {
+              if (listLoadSeqRef.current === seq) confirmViewer(page.viewerLogin)
+              throw new Error(loadErrorMessage)
             }
-            return result
-          },
-          {
-            force: refresh,
-            shouldCache: (val) =>
-              listLoadSeqRef.current === seq &&
-              !val.partialFailures?.length &&
-              (!val.viewerLogin || val.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+            result = mergePrInboxPage(result, page, queryIdentity)
           }
-        )
+          return result
+        }
+        const isCacheableInbox = (val: AccountPullRequestInbox) =>
+          !val.partialFailures?.length &&
+          (!val.viewerLogin || val.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+        let nextInbox = refresh
+          ? await fetchPrInboxFresh(cacheKey, loadInboxPages, isCacheableInbox)
+          : await prInboxCache.fetch(cacheKey, loadInboxPages, {
+              shouldCache: (val) => listLoadSeqRef.current === seq && isCacheableInbox(val)
+            })
         if (listLoadSeqRef.current !== seq) return
 
         if (

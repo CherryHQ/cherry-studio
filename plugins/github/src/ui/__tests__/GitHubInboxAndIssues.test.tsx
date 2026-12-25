@@ -1350,4 +1350,63 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       )
     )
   })
+  it('shares one in-flight PR list refresh when the page remounts before the response arrives', async () => {
+    const pendingList = Promise.withResolvers<AccountPullRequestInbox>()
+    mockInboxList.mockImplementationOnce(() => pendingList.promise)
+    mockInboxDetail.mockResolvedValue(makePrDetail(1))
+
+    const first = render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(mockInboxList).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(mockAuthStatus).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockInboxList).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      pendingList.resolve({
+        viewerLogin: 'alice',
+        viewerAvatarUrl: null,
+        repositories: ['CherryHQ/cherry-studio'],
+        items: [makePrItem(1, { title: 'Shared Remount PR' })],
+        hasNextPage: false,
+        endCursor: null,
+        counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+      })
+    })
+    expect(await screen.findByRole('button', { name: /Shared Remount PR/ })).toBeTruthy()
+    expect(mockInboxList).toHaveBeenCalledTimes(1)
+  })
+
+  it('shares one in-flight issue list refresh when the page remounts before the response arrives', async () => {
+    const pendingList = Promise.withResolvers<AccountIssueList>()
+    mockIssuesList.mockImplementationOnce(() => pendingList.promise)
+    mockIssuesDetail.mockResolvedValue(makeIssueDetail(1))
+
+    const first = render(<GitHubIssuesPage />)
+    await waitFor(() => expect(mockIssuesList).toHaveBeenCalledTimes(1))
+    first.unmount()
+
+    render(<GitHubIssuesPage />)
+    await waitFor(() => expect(mockAuthStatus).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockIssuesList).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      pendingList.resolve({
+        viewerLogin: 'alice',
+        viewerAvatarUrl: null,
+        repositories: ['CherryHQ/cherry-studio'],
+        items: [{ ...makeIssueDetail(1, { title: 'Shared Remount Issue' }), id: 'I_1', commentsCount: 0 }],
+        totalCount: 1
+      })
+    })
+    expect(await screen.findByRole('button', { name: /Shared Remount Issue/ })).toBeTruthy()
+    expect(mockIssuesList).toHaveBeenCalledTimes(1)
+  })
 })
