@@ -476,7 +476,7 @@ export interface MessageListActions {
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
   openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
-  openExternalUrl?: (url: string) => void | Promise<void>
+  openExternalUrl?: (url: string, options?: { preserveDefaultRouting?: boolean }) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
   openUserProfile?: () => void | Promise<void>
   /** Opens or closes the profile of the conversation's current Assistant or Agent. */

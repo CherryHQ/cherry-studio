@@ -51,15 +51,15 @@ vi.mock('@renderer/components/ErrorBoundary', () => ({
 }))
 
 vi.mock('@data/hooks/useCache', () => ({
-  useCache: vi.fn((key: string, initialValue: number) => [
-    persistCacheMock.state.windowByKey[key] ?? initialValue,
-    (width: number) => persistCacheMock.setWindowByKey(key, width)
+  useCache: vi.fn((key: string, initialValue: number | null) => [
+    key in persistCacheMock.state.windowByKey ? persistCacheMock.state.windowByKey[key] : initialValue,
+    (width: number | null) => persistCacheMock.setWindowByKey(key, width)
   ]),
   usePersistCache: vi.fn((key: string) => [
-    persistCacheMock.state.byKey[key] ?? persistCacheMock.state.width,
-    (width: number) => {
+    key in persistCacheMock.state.byKey ? persistCacheMock.state.byKey[key] : persistCacheMock.state.width,
+    (width: number | null) => {
       persistCacheMock.setByKey(key, width)
-      persistCacheMock.setWidth(width)
+      if (typeof width === 'number') persistCacheMock.setWidth(width)
     }
   ])
 }))
@@ -366,6 +366,76 @@ describe('RightPaneHost', () => {
     fireEvent.keyDown(handle, { key: 'End' })
 
     expect(persistCacheMock.setByKey).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [1200, 400],
+    [1500, 500]
+  ])('sizes an unresized browser from a %i px shell', (shellWidth, expected) => {
+    installTargetTrackingResizeObserver()
+    persistCacheMock.state.byKey['ui.chat.browser_pane.width'] = null
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.hasAttribute('data-chat-app-shell-root') ? shellWidth : 0, 500)
+    })
+    const { container } = render(
+      <div data-chat-app-shell-root>
+        <PersistentRightPaneHost open resizable widthPreset="browser" cacheKey="ui.chat.browser_pane.width">
+          browser
+        </PersistentRightPaneHost>
+      </div>
+    )
+    expect(container.querySelector('[data-right-pane-resize-handle]')).toHaveAttribute(
+      'aria-valuenow',
+      String(expected)
+    )
+    expect(persistCacheMock.setByKey).not.toHaveBeenCalled()
+  })
+
+  it('uses a saved browser width instead of the shell ratio', () => {
+    installTargetTrackingResizeObserver()
+    persistCacheMock.state.byKey['ui.chat.browser_pane.width'] = 620
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 500))
+    const { container } = render(
+      <div data-chat-app-shell-root>
+        <PersistentRightPaneHost open resizable widthPreset="browser" cacheKey="ui.chat.browser_pane.width">
+          browser
+        </PersistentRightPaneHost>
+      </div>
+    )
+    expect(container.querySelector('[data-right-pane-resize-handle]')).toHaveAttribute('aria-valuenow', '620')
+  })
+
+  it('resets browser pane width to null on splitter double-click so dynamic one-third sizing resumes', () => {
+    installTargetTrackingResizeObserver()
+    let shellWidth = 1200
+    persistCacheMock.state.byKey['ui.chat.browser_pane.width'] = 620
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.hasAttribute('data-chat-app-shell-root') ? shellWidth : 0, 500)
+    })
+    const renderUi = () => (
+      <div data-chat-app-shell-root>
+        <PersistentRightPaneHost open resizable widthPreset="browser" cacheKey="ui.chat.browser_pane.width">
+          browser
+        </PersistentRightPaneHost>
+      </div>
+    )
+    const { container, rerender } = render(renderUi())
+    const handle = container.querySelector('[data-right-pane-resize-handle]')
+    if (!handle) throw new Error('Expected resize handle')
+    expect(handle).toHaveAttribute('aria-valuenow', '620')
+
+    fireEvent.doubleClick(handle)
+    expect(persistCacheMock.setByKey).toHaveBeenCalledWith('ui.chat.browser_pane.width', null)
+    expect(persistCacheMock.state.byKey['ui.chat.browser_pane.width']).toBeNull()
+
+    rerender(renderUi())
+    expect(container.querySelector('[data-right-pane-resize-handle]')).toHaveAttribute('aria-valuenow', '400')
+
+    const shell = container.querySelector('[data-chat-app-shell-root]')
+    if (!shell) throw new Error('Expected shell root')
+    shellWidth = 1500
+    act(() => resizeTarget(shell))
+    expect(container.querySelector('[data-right-pane-resize-handle]')).toHaveAttribute('aria-valuenow', '500')
   })
 
   it('limits the splitter maximum and End key to the currently reachable width', () => {

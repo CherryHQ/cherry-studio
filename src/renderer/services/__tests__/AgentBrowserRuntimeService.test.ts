@@ -142,6 +142,28 @@ describe('conversation browser pages', () => {
     expect(runtime.openPage('one')).toBeDefined()
   })
 
+  it('preserves an active executing tab and reuses an existing matching tab when opening links', () => {
+    const targetId = runtime.openPage('one', 'https://example.com/target')!
+    const executingId = runtime.openPage('one', 'https://agent.example/form')!
+    runtime.update('one', { executing: true, ready: true }, executingId)
+
+    const otherId = runtime.openPage('one', 'https://example.com/other')!
+    expect(otherId).not.toBe(executingId)
+    expect(otherId).not.toBe(targetId)
+    expect(runtime.get('one')?.pageId).toBe(otherId)
+    expect(runtime.get('one', executingId)).toMatchObject({
+      sourceUrl: 'https://agent.example/form',
+      executing: true
+    })
+    expect(runtime.getPages('one')).toHaveLength(3)
+
+    const reusedId = runtime.openPage('one', 'https://example.com/target')
+    expect(reusedId).toBe(targetId)
+    expect(runtime.get('one')?.pageId).toBe(targetId)
+    expect(runtime.get('one', otherId)?.sourceUrl).toBe('https://example.com/other')
+    expect(runtime.getPages('one')).toHaveLength(3)
+  })
+
   it('releases every page only after the last application tab relinquishes the conversation', () => {
     runtime.openPage('one')
     runtime.openPage('one')

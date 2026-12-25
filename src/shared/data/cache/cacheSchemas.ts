@@ -172,6 +172,7 @@ export type UseCacheSchema = {
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
+  'ui.window.chat.browser_pane.width': number | null
   'ui.window.chat.artifact_pane.width': number
   'ui.window.chat.resource_pane.width': number
   'ui.window.chat.profile_pane.width': number
@@ -289,6 +290,7 @@ export const DefaultUseCache: UseCacheSchema = {
     selectedTerminalId: null
   },
   'ui.window.chat.sidebar.width': 275,
+  'ui.window.chat.browser_pane.width': null,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
   'ui.window.chat.profile_pane.width': 360,
@@ -554,6 +556,8 @@ export type RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': number
   'ui.chat.sidebar.width': number
   'ui.chat.artifact_pane.width': number
+  // A null browser width uses the current shell width until the user resizes the pane.
+  'ui.chat.browser_pane.width': number | null
   // Right-pane width for the topic/session list tab. Separate from the artifact pane's key so a
   // width dragged for an artifact never widens the list (and vice versa).
   'ui.chat.resource_pane.width': number
@@ -658,6 +662,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.sidebar.last_visible_width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.sidebar.width': DEFAULT_SIDEBAR_ICON_WIDTH,
   'ui.chat.sidebar.width': 275,
+  'ui.chat.browser_pane.width': null,
   'ui.chat.artifact_pane.width': 280,
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
