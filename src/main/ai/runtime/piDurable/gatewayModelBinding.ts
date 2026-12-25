@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
+import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -9,6 +10,7 @@ import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -48,7 +50,9 @@ export const PI_TOOL_IMAGE_RESIZE = {
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
-  input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
+  input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'> & {
+    agentContextId?: string
+  },
   provider: Provider,
   model: Model,
   onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
@@ -61,6 +65,7 @@ export async function createPiGatewayModelBinding(
 ): Promise<{
   modelRuntime: ModelRuntime
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
+  compaction?: AgentChange['compaction']
   onRetry?: typeof onRetry
 }> {
   if (!isPiCompatibleModel(provider, model)) {
@@ -265,5 +270,20 @@ export async function createPiGatewayModelBinding(
   }
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
-  return { modelRuntime, model: registered, ...(onRetry && { onRetry }) }
+  // Pi normally reserves 16K plus 32K for background compaction. Even the first tool
+  // exchange can cross both thresholds in a local 32K slot.
+  const reserveTokens = Math.min(16384, Math.floor(registered.contextWindow / 8))
+  const compaction =
+    provider.id === LOCAL_LLM_PROVIDER_ID
+      ? {
+          modelOverrides: {
+            [registered.provider + '/' + registered.id]: {
+              reserveTokens,
+              keepRecentTokens: reserveTokens,
+              backgroundTokens: 0
+            }
+          }
+        }
+      : undefined
+  return { modelRuntime, model: registered, compaction, ...(onRetry && { onRetry }) }
 }

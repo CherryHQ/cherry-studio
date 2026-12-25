@@ -8,7 +8,7 @@ const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: 
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { hasWindowsCudaLibraries, readGpu } = await import('../llamaAcceleration')
+const { hasWindowsCudaLibraries, readGpu, supportsBundledCuda } = await import('../llamaAcceleration')
 
 /** `readMetalWorkingSetBytes` caches per-run results, so each case needs a fresh module. */
 async function freshModule() {
@@ -58,6 +58,18 @@ it.each([
 const ADAPTER = { bus: 'PCIe', vram: 0, vramDynamic: false }
 const INTEL_IGPU = { ...ADAPTER, vendor: 'Intel Corporation', model: 'Intel UHD Graphics' }
 
+it('can use packaged CUDA on a driver-only NVIDIA system and ignores stale or virtual devices', () => {
+  const gpu = { ...ADAPTER, vendor: 'NVIDIA', model: 'GeForce RTX 5080', memoryTotal: 16384, driverVersion: '572.16' }
+  expect(supportsBundledCuda([INTEL_IGPU, gpu], 'win32')).toBe(true)
+  expect(supportsBundledCuda([gpu], 'linux')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '551.23' }], 'win32')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '551.61' }], 'win32')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '570.12' }], 'linux')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '570.26.01' }], 'linux')).toBe(true)
+  expect(supportsBundledCuda([{ ...gpu, driverVersion: '535.23' }], 'linux')).toBe(false)
+  expect(supportsBundledCuda([{ ...gpu, model: 'Virtual Display' }], 'win32')).toBe(false)
+})
+
 it('names the GPU the accelerated runtime targets rather than the first display adapter', async () => {
   const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({
@@ -74,6 +86,20 @@ it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async
     displays: []
   })
   expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd', memory: { kind: 'shared' } })
+})
+
+it.each([
+  ['AMD Radeon(TM) 880M', 'shared'],
+  ['AMD Radeon(TM) 890M Graphics', 'shared'],
+  ['AMD Radeon(TM) 8060S', 'shared'],
+  ['AMD Radeon(TM) RX 7600', 'dedicated'],
+  ['AMD Radeon(TM) Vega 56', 'dedicated']
+])('distinguishes reserved UMA from dedicated memory on %s with 8 GiB reported', async (model, kind) => {
+  graphics.mockResolvedValueOnce({
+    controllers: [{ ...ADAPTER, vendor: 'Advanced Micro Devices, Inc.', model, vram: 8192 }],
+    displays: []
+  })
+  expect((await readGpu('vulkan'))?.memory?.kind).toBe(kind)
 })
 
 it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', async () => {
@@ -117,7 +143,7 @@ it('reports the vendor and dedicated VRAM capacity of an adapter even without ll
 it('reports the vendor of the only adapter on a CPU-only machine', async () => {
   const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({ controllers: [INTEL_IGPU], displays: [] })
-  expect(await readGpu(undefined)).toEqual({ name: 'Intel UHD Graphics', vendor: 'intel' })
+  expect(await readGpu(undefined)).toEqual({ name: 'Intel UHD Graphics', vendor: 'intel', memory: { kind: 'shared' } })
 })
 
 it('skips virtual display adapters and treats generic Windows AMD Radeon Graphics as shared memory', async () => {

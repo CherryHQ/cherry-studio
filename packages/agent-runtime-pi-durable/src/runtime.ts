@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { ImageContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -162,11 +163,14 @@ export type ShellTaskLookupResult =
   | { readonly status: 'failed'; readonly reason: string }
 
 export type PiDurableSessionOptions = ConversationCreateOptions
+export interface PiDurableInputDraft extends InputDraft {
+  readonly images?: readonly ImageContent[]
+}
 export interface PiDurableThreadHandle extends ThreadHandle {
-  readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
+  readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
-    submitTurn(draft: InputDraft): Promise<SubmitResult>
-    submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitStagedFollowup(draft: PiDurableInputDraft): Promise<SubmitResult>
     submitShellTask(draft: ShellTaskContinuationDraft): Promise<ShellTaskSubmitResult>
     lookupShellTask(submissionId: string): Promise<ShellTaskLookupResult>
     followupsPaused(): boolean
@@ -901,7 +905,7 @@ export async function createPiDurableRuntime(
       }
     }
     function submit(
-      input: InputDraft,
+      input: PiDurableInputDraft,
       whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
@@ -945,7 +949,7 @@ export async function createPiDurableRuntime(
                 ...(state?.nativeInput && { nativeInput: state.nativeInput })
               }
             }
-            if (/^\/goal(?:\s|$)/.test(input.text)) {
+            if (!input.images?.length && /^\/goal(?:\s|$)/.test(input.text)) {
               await goalCommand(input.text.slice('/goal'.length).trim(), input.inputId)
               const state: InputState = { inputId: input.inputId, facts: ['locally-handled'], outcome: 'completed' }
               entry.projection.input(state)
@@ -954,7 +958,9 @@ export async function createPiDurableRuntime(
           }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.text,
+            content: input.images?.length
+              ? [...(input.text ? [{ type: 'text' as const, text: input.text }] : []), ...input.images]
+              : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),

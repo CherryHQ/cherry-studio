@@ -24,6 +24,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  agentContextId?: string
   cacheSessionId?: string
   agentSessionId: string
   replayRouteId?: string

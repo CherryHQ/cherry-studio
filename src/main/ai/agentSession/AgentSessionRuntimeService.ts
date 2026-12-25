@@ -118,6 +118,7 @@ import {
 } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -180,6 +181,7 @@ import {
   type ResolvedApproval,
   toolApprovalRegistry
 } from '../toolApproval/ToolApprovalRegistry'
+import type { ToolGuardInteractionState } from '../toolApproval/toolGuards'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
 import {
   type AgentSessionRuntimeConnectionTarget,
@@ -359,14 +361,10 @@ export interface AgentSessionRuntimeSnapshot {
   activeToolCount: number
 }
 
-export interface AgentSessionInteractionState {
-  autoApproveHeadlessTools?: boolean
-  readonlyEventTurn?: boolean
-  currentTurn: 'none' | 'interactive' | 'headless'
-  userResponse: 'unavailable' | 'stream' | 'message'
-}
+export type AgentSessionInteractionState = ToolGuardInteractionState
 
 type AgentSessionRun = {
+  localToolRefusal?: AgentSessionInteractionState['localToolRefusal']
   localTurnUsage?: LocalAgentTurnUsage
   taskIds: readonly string[]
   inputOutcomes?: Map<string, NativeInputState>
@@ -893,14 +891,16 @@ export class AgentSessionRuntimeService extends BaseService {
     contextId: string | undefined,
     toolCallId: string,
     approvalId: string,
-    approved: boolean
+    approved: boolean,
+    reason?: string
   ): void {
     const entry = this.entryForContext(sessionId, contextId)
     if (entry) {
       getAgentSessionRuntimeNativeTurn(entry.runtimeState)?.projection?.resolveToolApproval(
         toolCallId,
         approvalId,
-        approved
+        approved,
+        reason
       )
     }
     application
@@ -1005,6 +1005,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = getAgentSessionRuntimeCurrentTurn(entry.runtimeState)
     if (
       !turn ||
+      turn.localToolRefusal ||
       !connection?.predictPrompt ||
       !supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) ||
       entry.prediction?.replyId === turn.runId
@@ -2864,6 +2865,18 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(!decision.approved && { reasonSource: 'user' as const })
     })
     if (!dispatched) return { ok: false, reason: 'rejected' }
+    // A local model may retry a refused action with another tool. Only user feedback needs a reply.
+    if (!decision.approved) {
+      const entry = this.entryForContext(dispatched.sessionId, dispatched.contextId)
+      const turn = entry?.agentType === 'pi-durable' ? this.liveTurn(entry) : undefined
+      if (
+        turn &&
+        isUniqueModelId(turn.modelId) &&
+        parseUniqueModelId(turn.modelId).providerId === LOCAL_LLM_PROVIDER_ID
+      ) {
+        turn.localToolRefusal = decision.reason?.trim() ? 'text-only' : 'stop'
+      }
+    }
     this.presentedApprovals.delete(approvalId)
 
     if (dispatched.presentation === 'stream') {
@@ -2872,7 +2885,8 @@ export class AgentSessionRuntimeService extends BaseService {
         dispatched.contextId,
         dispatched.toolCallId,
         approvalId,
-        guardedDecision.approved
+        guardedDecision.approved,
+        decision.approved ? undefined : decision.reason
       )
     }
     return { ok: true, ...(decision.approved && !guardedDecision.approved && { approved: false }) }
@@ -5707,10 +5721,12 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
+    const local = turn?.localToolRefusal ? { localToolRefusal: turn.localToolRefusal } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
       return {
         currentTurn,
+        ...(replyTurn.localToolRefusal && { localToolRefusal: replyTurn.localToolRefusal }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
@@ -5719,6 +5735,7 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }
     const unattended: AgentSessionInteractionState = {
+      ...local,
       currentTurn,
       userResponse: 'unavailable',
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
@@ -5733,15 +5750,15 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
-      if (execution.kind === 'autonomous-turn') return { currentTurn, userResponse: 'message' }
+      if (execution.kind === 'autonomous-turn') return { ...local, currentTurn, userResponse: 'message' }
       const hasStream =
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-      return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+      return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
     }
     if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-    return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+    return { ...local, currentTurn, userResponse: hasStream ? 'stream' : 'message' }
   }
 
   private startRuntimeRootSpan(

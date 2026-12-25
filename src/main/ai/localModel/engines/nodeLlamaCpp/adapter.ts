@@ -23,7 +23,7 @@ export default {
     if (process.platform === 'darwin') return 'metal'
     const acceleration = preview
       ? preview.accelerator
-      : await (await import('../../acquisition/llamaAcceleration')).detectLlamaAcceleration()
+      : await (await import('../../acquisition/llamaAcceleration')).detectLlamaAcceleration(id)
     if (!acceleration) return 'cpu'
     if (preview && !artifacts.isReady(id)) return acceleration
     return artifacts.hasAccelerator(id, acceleration) ? acceleration : 'cpu'

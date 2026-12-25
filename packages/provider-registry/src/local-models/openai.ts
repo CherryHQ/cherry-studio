@@ -25,7 +25,7 @@ export const openai = [
         ],
         bindings: [
           {
-            engine: 'node-llama-cpp',
+            engine: 'llama-server',
             contextSize: 65536,
             group: 'OpenAI',
             id: 'gpt-oss-20b-mxfp4',

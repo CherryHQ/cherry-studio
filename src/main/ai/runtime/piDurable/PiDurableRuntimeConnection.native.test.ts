@@ -51,6 +51,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { v7 as uuid } from 'uuid'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -2144,6 +2145,132 @@ describe('desktop Pi Durable connection', () => {
       transport.createAgentObjectTransports = routes
     }
   })
+
+  it.each(['vision', 'text', 'cloud'])('includes managed composer images only for local vision (%s)', async (route) => {
+    const fileEntryId = uuid()
+    const bytes = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#123456' } })
+      .png()
+      .toBuffer()
+    const content = bytes.toString('base64')
+    const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
+    MockApplicationUtils.setService('FileManager', { read })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    dbh.db
+      .insert(fileEntryTable)
+      .values({
+        id: fileEntryId,
+        origin: 'internal',
+        name: 'sample',
+        ext: 'png',
+        size: bytes.length,
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+      .run()
+    snapshot.model = {
+      ...snapshot.model,
+      providerId: route === 'cloud' ? 'test' : 'local-llm',
+      inputModalities: route === 'text' ? ['text'] : ['text', 'image']
+    }
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, input: ['text', 'image'] }, stream: script.model })
+    )
+    const { connection, events } = await connect()
+    const parts = [
+      { type: 'text' as const, text: 'Which color?' },
+      {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'sample.png',
+        url: pathToFileURL(join(directory, 'sample.png')).href,
+        providerMetadata: { cherry: { fileEntryId } }
+      },
+      {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'other.png',
+        url: pathToFileURL(join(directory, 'other.png')).href
+      }
+    ]
+    const user = messages.saveMessage({
+      sessionId: input.sessionId,
+      message: { id: uuid(), role: 'user', data: { parts } }
+    })
+    await connection.send({ message: user })
+    await done(events)
+    const request = script.calls[0].messages.find((message) => message.role === 'user')
+    expect(JSON.stringify(request?.content)).toContain('other.png')
+    if (route === 'vision') {
+      expect(request?.content).toContainEqual({ type: 'image', mimeType: 'image/png', data: content })
+      expect(JSON.stringify(request?.content)).not.toContain('sample.png')
+      expect(read).toHaveBeenCalledTimes(1)
+    } else {
+      expect(request?.content).toContain('sample.png')
+      expect(read).not.toHaveBeenCalled()
+    }
+    expect(text(events)).toContain('Hello world')
+  })
+
+  it.each(['steer', 'followUp'] as const)(
+    'includes managed composer images in a %s submitted during an active turn',
+    async (kind) => {
+      const fileEntryId = uuid()
+      const bytes = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#123456' } })
+        .png()
+        .toBuffer()
+      const content = bytes.toString('base64')
+      const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
+      MockApplicationUtils.setService('FileManager', { read })
+      onTestFinished(() => MockApplicationUtils.resetServices())
+      dbh.db
+        .insert(fileEntryTable)
+        .values({
+          id: fileEntryId,
+          origin: 'internal',
+          name: 'sample',
+          ext: 'png',
+          size: bytes.length,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+        .run()
+      snapshot.model = { ...snapshot.model, providerId: 'local-llm', inputModalities: ['text', 'image'] }
+      mocks.binding.mockImplementation(async () =>
+        createTestBinding({ model: { ...MODEL, input: ['text', 'image'] }, stream: script.model })
+      )
+      setScript([assistantReply('next answer')])
+      const finish = holdResponse('first answer')
+      const { connection, events } = await connect()
+      await connection.send({ message: message('first') })
+      await expect.poll(() => text(events)).toBe('first answer')
+      const queued = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: {
+          id: uuid(),
+          role: 'user',
+          data: {
+            parts: [
+              { type: 'text', text: 'Queued image' },
+              {
+                type: 'file',
+                mediaType: 'image/png',
+                filename: 'sample.png',
+                url: pathToFileURL(join(directory, 'sample.png')).href,
+                providerMetadata: { cherry: { fileEntryId } }
+              }
+            ]
+          }
+        }
+      })
+      await expect(submitBusy(connection, kind, queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      finish()
+      await done(events)
+      const delivered = script.calls
+        .flatMap((call) => call.messages)
+        .find((item) => JSON.stringify(item.content).includes('Queued image'))
+      expect(delivered?.content).toContainEqual({ type: 'image', mimeType: 'image/png', data: content })
+      expect(JSON.stringify(delivered?.content)).not.toContain('sample.png')
+      expect(read).toHaveBeenCalledTimes(1)
+    }
+  )
 
   function message(text: string) {
     return messages.saveMessage({

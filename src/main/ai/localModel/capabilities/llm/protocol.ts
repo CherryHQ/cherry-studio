@@ -7,11 +7,19 @@ import type { RequestByEngine } from '../../engines/registry'
 
 /** `code` of the error a generation fails with when the prompt does not fit the model's context. */
 export const LLM_CONTEXT_OVERFLOW = 'context_overflow'
+export const LLM_OFFLOAD_FAILED = 'offload_failed'
 
 export type LlmWorkerGenerateEvent =
   | LanguageModelV3StreamPart
+  | { type: 'prefill'; percent: number }
   | { type: 'session_lost' }
   | { type: 'session_info'; session: LocalSessionInfo }
+
+export interface LlmLoadPlan {
+  backend: 'cpu' | 'metal' | 'cuda' | 'vulkan'
+  slots: number
+  cuda?: { runtimeDir: string; plugin: string }
+}
 
 export type LlmGenerationRequest = RequestByEngine[keyof RequestByEngine]
 
