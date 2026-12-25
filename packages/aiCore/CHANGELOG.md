@@ -6,6 +6,18 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.10
+
+### Patch Changes
+
+- [#30172](https://github.com/CherryHQ/cherry-studio/pull/30172) [`841e25f`](https://github.com/CherryHQ/cherry-studio/commit/841e25f1bb89b5da395a64e7811fbee7df0639eb) Thanks [@1lck](https://github.com/1lck)! - Keep tool-output truncation from emitting half a surrogate pair.
+
+## 2.6.9
+
+### Patch Changes
+
+- [#29885](https://github.com/CherryHQ/cherry-studio/pull/29885) [`ae61882`](https://github.com/CherryHQ/cherry-studio/commit/ae6188232a0779d53f9be9996f39443ab137f517) Thanks [@1lck](https://github.com/1lck)! - Keep the complete trailing line when context truncation lands exactly on a line boundary.
+
 ## 2.6.8
 
 ### Patch Changes

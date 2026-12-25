@@ -401,13 +401,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           <DeliveredAgentMessage
             message={message}
             delivery={message.delivery}
-            isLastMessage={isLastMessage}
-            isGrouped={isGrouped}
-            isProcessing={isProcessing}
-            showFooterActions={showUserFooterActions}
-            messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
-            onStartEditing={canStartEditing ? handleStartEditing : undefined}
-            onSelectContext={onSelectContext}
             messageFont={messageFont}
             fontSize={fontSize}
           />
@@ -509,25 +502,11 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
 const DeliveredAgentMessage = ({
   message,
   delivery,
-  isLastMessage,
-  isGrouped,
-  isProcessing,
-  showFooterActions,
-  messageContainerRef,
-  onStartEditing,
-  onSelectContext,
   messageFont,
   fontSize
 }: {
   message: MessageListItem
   delivery: NonNullable<MessageListItem['delivery']>
-  isLastMessage: boolean
-  isGrouped?: boolean
-  isProcessing: boolean
-  showFooterActions: boolean
-  messageContainerRef: React.RefObject<HTMLDivElement>
-  onStartEditing?: (messageId: string) => void
-  onSelectContext?: (msgId: string) => void
   messageFont: string
   fontSize: number
 }) => {
@@ -558,86 +537,65 @@ const DeliveredAgentMessage = ({
   }
 
   return (
-    <div className="flex w-full flex-col items-start">
-      <IncomingAgentMessage
-        disclosureKey={`session-delivery:${message.id}`}
-        messageId={message.id}
-        defaultExpanded={Boolean(failureLabel) || Boolean(message.waitingForModel) || message.status === 'paused'}
-        data-testid="delivered-agent-message"
-        title={senderLabel}
-        previewText={previewText}
-        badge={
-          failureLabel ? (
-            <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
-              <span className="shrink-0 text-xs text-error">{failureLabel}</span>
-            </Tooltip>
-          ) : undefined
-        }
-        action={
-          actions.navigateToRoute
-            ? {
-                label: t('message.tools.sessionCreate.open'),
-                ariaDescription: failureReason,
-                onClick: () =>
-                  void actions.navigateToRoute?.({
-                    path: '/app/agents',
-                    query: { sessionId: delivery.sender.sessionId }
-                  })
-              }
-            : undefined
-        }
-        footer={
-          <>
-            <UserMessageNotice message={message} />
-            {showFooterActions && (
-              <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
-                <div className={USER_MESSAGE_FOOTER_ACTIONS_CLASS}>
-                  <span className="shrink-0">
-                    {dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}
-                  </span>
-                  <MessageMenuBar
-                    message={message}
-                    isLastMessage={isLastMessage}
-                    isAssistantMessage={false}
-                    isGrouped={isGrouped}
-                    isProcessing={isProcessing}
-                    messageContainerRef={messageContainerRef}
-                    onStartEditing={onStartEditing}
-                    onSelectContext={onSelectContext}
-                    variant="header"
-                  />
-                  <SiblingNavigator messageId={message.id} />
-                </div>
-              </div>
-            )}
-          </>
-        }>
-        {(attachments.images.length > 0 || attachments.files.length > 0) && (
-          <div className="mb-2 flex max-w-full flex-col items-start">
-            {attachments.images.length > 0 && (
-              <MessageImageBlock sources={attachments.images} thumbnail className="mb-2 justify-start" />
-            )}
-            {attachments.files.map((file) => (
-              <MessageAttachments
-                key={file.key}
-                handle={file.handle}
-                inputFilePreview={file.inputFilePreview}
-                name={file.name}
-                ext={file.ext}
-                createdAt={message.createdAt}
-              />
-            ))}
+    <div className="flex w-full gap-2.5">
+      <span aria-hidden="true" className="w-[30px] shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col items-start">
+        <IncomingAgentMessage
+          disclosureKey={`session-delivery:${message.id}`}
+          messageId={message.id}
+          defaultExpanded={Boolean(failureLabel) || message.status === 'paused'}
+          variant="timeline"
+          data-testid="delivered-agent-message"
+          title={senderLabel}
+          titleAction={
+            actions.navigateToRoute
+              ? {
+                  title: t('message.tools.sessionCreate.open'),
+                  ariaDescription: failureReason,
+                  onClick: () =>
+                    void actions.navigateToRoute?.({
+                      path: '/app/agents',
+                      query: { sessionId: delivery.sender.sessionId }
+                    })
+                }
+              : undefined
+          }
+          previewText={previewText}
+          badge={
+            failureLabel ? (
+              <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
+                <span className="shrink-0 text-xs text-error">{failureLabel}</span>
+              </Tooltip>
+            ) : undefined
+          }
+          footer={<UserMessageNotice message={message} />}>
+          {(attachments.images.length > 0 || attachments.files.length > 0) && (
+            <div className="mb-2 flex max-w-full flex-col items-start">
+              {attachments.images.length > 0 && (
+                <MessageImageBlock sources={attachments.images} thumbnail className="mb-2 justify-start" />
+              )}
+              {attachments.files.map((file) => (
+                <MessageAttachments
+                  key={file.key}
+                  handle={file.handle}
+                  inputFilePreview={file.inputFilePreview}
+                  name={file.name}
+                  ext={file.ext}
+                  createdAt={message.createdAt}
+                />
+              ))}
+            </div>
+          )}
+          <div
+            data-ui="part:message-content"
+            className="message-content-container mt-0 w-full max-w-full"
+            style={messageContentStyle}>
+            <MessageErrorBoundary>
+              <MessageContent message={message} hoistAttachments />
+            </MessageErrorBoundary>
           </div>
-        )}
-        <div
-          data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full"
-          style={messageContentStyle}>
-          <MessageErrorBoundary>
-            <MessageContent message={message} hoistAttachments />
-          </MessageErrorBoundary>
-        </div>
-      </IncomingAgentMessage>
+        </IncomingAgentMessage>
+      </div>
     </div>
   )
 }

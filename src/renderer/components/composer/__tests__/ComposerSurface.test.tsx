@@ -3166,6 +3166,38 @@ describe('ComposerSurface', () => {
     expect(selectFile).not.toHaveBeenCalled()
   })
 
+  it('locates a line-comment reference token using the latest onLocateFileRange without recreating renderToken', async () => {
+    const lineCommentToken = {
+      id: 'line-comment:/tmp/demo.md:1',
+      kind: 'reference' as const,
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Clarify range',
+      promptText: '`/tmp/demo.md:4-8`\n```\nline 4\n```\nClarify range'
+    }
+    const locateFileRange = vi.fn()
+    const nodeViewProps = { selected: false, nodeViewProps: { getPos: () => 3, node: { nodeSize: 1 } } }
+    const view = render(<ComposerSurface {...baseProps} tokens={[]} managedTokenKinds={[]} />)
+
+    await waitFor(() => expect(mocks.editorPresetOptions?.renderToken).toBeDefined())
+    const retainedRenderToken = mocks.editorPresetOptions.renderToken
+
+    view.rerender(
+      <ComposerSurface
+        {...baseProps}
+        onLocateFileRange={locateFileRange}
+        tokens={[lineCommentToken]}
+        managedTokenKinds={[]}
+      />
+    )
+    expect(mocks.editorPresetOptions.renderToken).toBe(retainedRenderToken)
+
+    render(<>{retainedRenderToken(lineCommentToken, nodeViewProps)}</>)
+    fireEvent.click(screen.getByRole('link', { name: 'demo.md · L4–8' }))
+
+    expect(locateFileRange).toHaveBeenCalledExactlyOnceWith('/tmp/demo.md', { line: 4, endLine: 8 })
+  })
+
   it('renders pasted text file tokens with a show-in-input action that replaces the token', async () => {
     const pastedFile = {
       id: 'file-1',

@@ -660,7 +660,7 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
     output: z.object({
       current: z.string().optional(),
       latest: z.string().optional(),

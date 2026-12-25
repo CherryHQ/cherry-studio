@@ -14,6 +14,7 @@ import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
+  agentService,
   agentSessionMessageService,
   agentSessionService,
   fileEntryService,
@@ -26,6 +27,7 @@ const {
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
+  agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
   agentSessionMessageService: {
     getSessionMessage: vi.fn(),
     getSessionToolOutput: vi.fn(),
@@ -46,6 +48,7 @@ const {
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('@data/services/AgentService', () => ({ agentService }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
@@ -130,6 +133,7 @@ const agentJobsService = {
 const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
 const ipcApiService = { send: vi.fn() }
+const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -165,6 +169,8 @@ beforeEach(() => {
         return fileManager
       case 'LocalAgentAuthService':
         return localAgentAuthService
+      case 'LocalAgentInstallService':
+        return localAgentInstallService
       case 'IpcApiService':
         return ipcApiService
       default:
@@ -971,10 +977,15 @@ describe('aiHandlers — agent sessions & tasks', () => {
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(agent)
     expect(createAgent).toHaveBeenCalledWith(request)
 
-    const localAgent = { id: 'agent-local', type: 'local' as const, localRuntime: { enabled: true } }
+    const localAgent = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
     createAgent.mockResolvedValue(localAgent)
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(localAgent)
     expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledWith('kilo')
   })
 
   // Relative paths reported by a session's tools are resolved against that session's workspace,
@@ -1019,6 +1030,120 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     expect(aiService.respondToolApproval).toHaveBeenCalledWith(payload, undefined)
     expect(windowManager.getWindow).not.toHaveBeenCalled()
+  })
+})
+
+describe('aiHandlers — local agent enable-time notifications', () => {
+  it('notifies the installer when update_settings enables a local agent', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+    const updated = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentService.updateAgent.mockReturnValue(updated)
+
+    await expect(
+      aiHandlers['ai.local_agents.update_settings'](
+        { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+        ctx
+      )
+    ).resolves.toBe(updated)
+
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+  })
+
+  it('does not notify the installer when update_settings keeps an already enabled local agent enabled', async () => {
+    agentService.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+    agentService.updateAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.local_agents.update_settings'](
+      { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+      ctx
+    )
+
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when creating an enabled local agent and skips disabled ones', async () => {
+    const request = {
+      type: 'local' as const,
+      name: 'Kilo',
+      model: null,
+      localRuntime: { enabled: true, presetId: 'kilo' as const }
+    }
+    const created = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    createAgent.mockResolvedValue(created)
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toBe(created)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    createAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toMatchObject({ id: 'agent-disabled' })
+    expect(localAgentAuthService.onLocalAgentDisabled).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('notifies the installer when restoring an enabled local agent and skips disabled ones', async () => {
+    const restored = {
+      id: 'agent-local',
+      type: 'local' as const,
+      localRuntime: { enabled: true, presetId: 'kilo' }
+    }
+    agentLifecycleService.restoreAgent.mockResolvedValue(restored)
+
+    await expect(aiHandlers['ai.agent.restore']({ agentId: 'agent-local' }, ctx)).resolves.toBe(restored)
+    expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
+    expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
+
+    localAgentInstallService.onLocalAgentEnabled.mockClear()
+    agentLifecycleService.restoreAgent.mockResolvedValue({
+      id: 'agent-disabled',
+      type: 'local' as const,
+      localRuntime: { enabled: false, presetId: 'kilo' }
+    })
+
+    await aiHandlers['ai.agent.restore']({ agentId: 'agent-disabled' }, ctx)
+    expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-disabled')
+    expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('forwards the opt-in autoUpgrade flag on ai.local_agents.version while keeping default lookups read-only', async () => {
+    const version = { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+    localAgentInstallService.getVersion.mockResolvedValue(version)
+
+    await expect(aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true }, ctx)).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenCalledWith('kilo', true, { autoUpgrade: undefined })
+
+    await expect(
+      aiHandlers['ai.local_agents.version']({ presetId: 'kilo', latest: true, autoUpgrade: true }, ctx)
+    ).resolves.toBe(version)
+    expect(localAgentInstallService.getVersion).toHaveBeenLastCalledWith('kilo', true, { autoUpgrade: true })
   })
 })
 

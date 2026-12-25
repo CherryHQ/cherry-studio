@@ -91,7 +91,7 @@
     },
     {
       "path": "docs/dev/references/ai/local-models.md",
-      "sources": ["src/main/ai/localModel","src/main/ai/provider/custom/localLlm","src/renderer/hooks/useLocalModel.ts","src/shared/data/cache/cacheSchemas.ts","src/shared/data/presets/localLlm.ts","src/shared/data/presets/localModel.ts","src/shared/ipc/schemas/localModel.ts"]
+      "sources": ["src/main/ai/localModel","src/main/ai/provider/custom/localLlm","src/renderer/hooks/useLocalModel.ts","src/renderer/hooks/useLocalModelCatalog.ts","src/renderer/hooks/useLocalModelResidency.ts","src/renderer/pages/settings/DependenciesSettings","src/shared/data/cache/cacheSchemas.ts","src/shared/data/presets/localLlm.ts","src/shared/data/presets/localModel.ts","src/shared/ipc/schemas/localModel.ts"]
     },
     {
       "path": "docs/dev/references/ai/mcp-skills-client.md",
@@ -99,7 +99,7 @@
     },
     {
       "path": "docs/dev/references/ai/model-retry.md",
-      "sources": ["src/main/ai/provider/deepseekOutputBudget.ts","src/main/ai/runtime/aiSdk/retry","src/renderer/pages/settings/ModelSettings/ModelSettings.tsx"]
+      "sources": ["src/main/ai/provider/deepseekOutputBudget.ts","src/main/ai/runtime/aiSdk/retry","src/main/services/cherryCloud/auto","src/renderer/pages/settings/ModelSettings/ModelSettings.tsx"]
     },
     {
       "path": "docs/dev/references/ai/observability.md",

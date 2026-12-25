@@ -70,6 +70,7 @@ import {
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { TopicType } from '@renderer/types/topic'
@@ -115,6 +116,7 @@ import {
 } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
+import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 import { isVisionModel } from '@shared/utils/model'
 
@@ -128,8 +130,8 @@ import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { NativeQueuedFollowups } from '../NativeQueuedFollowups'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
+import type { QueuedSessionDeliveryItem } from '../queuedSessionDeliveries'
 import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
-import { shouldSuggestSubscriptionModel } from '../subscriptionModelSuggestion'
 import {
   createComposerSkillCommandToken,
   isSameComposerSerializedDraft,
@@ -154,13 +156,15 @@ import {
   type AgentComposerDraftCacheKey,
   appendConversationDraft,
   getAgentDraftCacheKey,
+  getAgentDraftCacheRevision,
   getAgentDraftTokens,
   getCachedSkillTokens,
   getSkillFromCachedToken,
   readAgentDraftCache,
   type RestoredAgentComposerDraftCache,
   toConversationDraft,
-  writeAgentDraftCache
+  writeAgentDraftCache,
+  writeAgentDraftCacheIfCurrent
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
 import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
@@ -194,6 +198,7 @@ const logger = loggerService.withContext('AgentComposer')
 const AGENT_SKILLS_LAUNCHER_ID = 'agent-skills'
 const AGENT_NEW_SESSION_TOOL_ID = 'composer:new-session'
 const EMPTY_ACCESSIBLE_PATHS: readonly AbsoluteFilePath[] = []
+const EMPTY_QUEUED_SESSION_DELIVERIES: readonly QueuedSessionDeliveryItem[] = []
 
 const createSkillQuickPanelItems = (
   skills: readonly LocalSkill[],
@@ -263,10 +268,16 @@ type Props = {
   canChangeModel?: boolean
   onModelSelect?: (model: Model | undefined) => void | Promise<void>
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel?: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries?: readonly QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
   compactWhenSingleLine?: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   /** Sends during a running turn steer it instead of queueing, for windows that cannot keep a queue alive. */
@@ -302,10 +313,13 @@ const AgentComposerRoot = ({
   canChangeModel = true,
   onModelSelect,
   isStreaming,
-  messages,
+  suggestSubscriptionModel = false,
+  queuedSessionDeliveries = EMPTY_QUEUED_SESSION_DELIVERIES,
+  promptSuggestionMessages,
   sendDisabled = false,
   compactWhenSingleLine = false,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy = false,
@@ -346,7 +360,6 @@ const AgentComposerRoot = ({
   if (launchOptions?.queuedItemId) launchIdentityRef.current.queued = true
   const launchInitialDraft = launchIdentityRef.current.queued ? undefined : launchIdentityRef.current.initialDraft
   // A draft handed over from another window remounts the composer around the merged draft.
-  const handoffDraftRef = useRef<RestoredAgentComposerDraftCache | null>(null)
   const [handoffRevision, setHandoffRevision] = useState(0)
   const composerInstanceKey = `${sessionId}:${launchIdentityRef.current.initialDraft === undefined ? 'default' : 'launch'}:${handoffRevision}`
   const resolvedWorkspaceId = workspaceId ?? session?.workspaceId ?? null
@@ -356,31 +369,30 @@ const AgentComposerRoot = ({
     instanceKey: string
     draft: RestoredAgentComposerDraftCache
   } | null>(null)
-  const scopedComposerInstanceKey = `${composerInstanceKey}:${workspaceKey}`
+  const scopedComposerInstanceKey = `${composerInstanceKey}:${agentId}:${workspaceKey}`
   if (initialDraftRef.current?.instanceKey !== scopedComposerInstanceKey) {
     let draft: RestoredAgentComposerDraftCache
     if (launchInitialDraft === undefined) {
-      draft = handoffDraftRef.current ?? readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
+      draft = readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
       if (launchIdentityRef.current.queued) launchIdentityRef.current.ordinaryDraftRestored = true
     } else {
-      // A launch draft is never cached, so a scope change (switching the session workspace)
-      // has to carry the live edits over itself — re-seeding the template would silently
-      // discard whatever the user has written into it. Files stay behind: they belong to the
-      // workspace being left.
-      const seed = launchIdentityRef.current.consumed ? actionsRef.current.getDraft() : launchInitialDraft
+      // Carry live launch-draft edits across agent/workspace changes instead of re-seeding the template.
+      const carriedAcrossScopeChange = launchIdentityRef.current.consumed
+      const seed = carriedAcrossScopeChange ? actionsRef.current.getDraft() : launchInitialDraft
       const edited =
         launchOptions?.initialParts && launchOptions.editing
           ? createEditableMessageDraft(launchOptions.initialParts, launchOptions.editing.messageId)
           : undefined
       launchIdentityRef.current.consumed = true
+      const nextTokens = edited?.draftTokens ?? [...seed.tokens]
       draft = {
         text: edited?.text ?? seed.text,
-        tokens: edited?.draftTokens ?? [...seed.tokens],
+        tokens: nextTokens,
         files: edited?.files ?? [],
         knowledgeBaseIds: getKnowledgeBaseIdsFromParts(launchOptions?.initialParts ?? []) ?? [],
         workspaceKey,
         agentId,
-        shouldValidateSkills: false
+        shouldValidateSkills: carriedAcrossScopeChange && getCachedSkillTokens(nextTokens).length > 0
       }
     }
     if (agent?.type === 'local') {
@@ -390,7 +402,8 @@ const AgentComposerRoot = ({
           draft,
           (token) => token.kind === 'knowledge' || (token.kind === 'skill' && !isComposerSkillCommandToken(token))
         ),
-        knowledgeBaseIds: []
+        knowledgeBaseIds: [],
+        shouldValidateSkills: false
       }
     }
     initialDraftRef.current = { instanceKey: scopedComposerInstanceKey, draft }
@@ -405,21 +418,17 @@ const AgentComposerRoot = ({
     const takeHandoffs = () => {
       const drafts = takeAgentDraftHandoffs(sessionId)
       if (drafts.length === 0) return
-      handoffDraftRef.current = drafts.reduce(
+      const mergedDraft = drafts.reduce(
         appendConversationDraft,
         readAgentDraftCache(draftCacheKey, { workspaceKey, agentId })
       )
+      // Persist before remounting so the new composer observes this revision and the replaced one cannot overwrite it.
+      writeAgentDraftCache(draftCacheKey, mergedDraft)
       setHandoffRevision((revision) => revision + 1)
     }
     takeHandoffs()
     return subscribeAgentDraftHandoff(sessionId, takeHandoffs)
   }, [agentId, draftCacheKey, draftPersistenceEnabled, sessionId, workspaceKey])
-  // Passive effects run after the replaced composer saved its own draft on unmount, so this write wins.
-  useEffect(() => {
-    if (!handoffDraftRef.current) return
-    writeAgentDraftCache(draftCacheKey, handoffDraftRef.current)
-    handoffDraftRef.current = null
-  }, [draftCacheKey, handoffRevision])
   const handleNewSessionShortcut = useCallback(() => {
     void onCreateEmptySession?.()
   }, [onCreateEmptySession])
@@ -544,10 +553,13 @@ const AgentComposerRoot = ({
         canChangeModel={canChangeModel}
         onModelSelectProp={onModelSelect}
         isStreaming={isStreaming}
-        messages={messages}
+        suggestSubscriptionModel={suggestSubscriptionModel}
+        queuedSessionDeliveries={queuedSessionDeliveries}
+        promptSuggestionMessages={promptSuggestionMessages}
         sendDisabled={sendDisabled}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={previewInputFile}
+        onLocateFileRange={onLocateFileRange}
         launchOptions={launchOptions}
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
@@ -602,10 +614,13 @@ interface InnerProps {
   canChangeModel: boolean
   onModelSelectProp?: Props['onModelSelect']
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
+  suggestSubscriptionModel: boolean
+  queuedSessionDeliveries: readonly QueuedSessionDeliveryItem[]
+  promptSuggestionMessages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   compactWhenSingleLine: boolean
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: ComposerSurfaceProps['onLocateFileRange']
   launchOptions?: AgentComposerLaunchOptions
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
@@ -705,10 +720,13 @@ const AgentComposerInner = ({
   canChangeModel,
   onModelSelectProp,
   isStreaming,
-  messages,
+  suggestSubscriptionModel,
+  queuedSessionDeliveries,
+  promptSuggestionMessages,
   sendDisabled,
   compactWhenSingleLine,
   previewInputFile,
+  onLocateFileRange,
   launchOptions,
   onEditQueuedFollowup,
   steerWhileBusy,
@@ -760,10 +778,7 @@ const AgentComposerInner = ({
   const { t } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
-  const suggestSubscriptionModel = useMemo(
-    () => !!agent && canChangeModel && !!messages && shouldSuggestSubscriptionModel(messages),
-    [agent, canChangeModel, messages]
-  )
+  const showSubscriptionModelNotice = Boolean(agent && canChangeModel && suggestSubscriptionModel)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
   const missingModelMessage =
     agent?.type === 'local' && !agent.localRuntime?.enabled
@@ -870,7 +885,6 @@ const AgentComposerInner = ({
   )
   const consumedLaunchAcceptanceRef = useRef<string | null>(null)
   const hasDurableFollowUp = runtimeControls?.durableFollowUp ?? false
-  const inputDelivery = runtimeControls?.delivery?.status
   const [isDirectSending, setIsDirectSending] = useState(false)
   const directSendInFlightRef = useRef(false)
   const composerMountedRef = useRef(true)
@@ -998,7 +1012,32 @@ const AgentComposerInner = ({
   )
 
   useEffect(() => {
-    if (!shouldValidateSkills || isAvailableSkillsLoading || availableSkillsError) return
+    if (supportsCherrySkills && supportsKnowledgeBases) return
+
+    const draft = { text, tokens: draftTokens }
+    const supportedDraft = excludeComposerDraftTokens(
+      draft,
+      (token) =>
+        (!supportsKnowledgeBases && token.kind === 'knowledge') ||
+        (!supportsCherrySkills && token.kind === 'skill' && !isComposerSkillCommandToken(token))
+    )
+    if (supportedDraft !== draft) {
+      actionsRef.current.replaceDraft(supportedDraft)
+      setText(supportedDraft.text)
+      setDraftTokens(supportedDraft.tokens)
+      draftTokensRef.current = supportedDraft.tokens
+    }
+    if (!supportsCherrySkills) {
+      setSelectedSkills((prev) => (prev.length === 0 ? prev : []))
+      setShouldValidateSkills(false)
+    }
+    if (!supportsKnowledgeBases) {
+      setSelectedKnowledgeBases((prev) => (prev.length === 0 ? prev : []))
+    }
+  }, [actionsRef, draftTokens, setSelectedKnowledgeBases, setText, supportsCherrySkills, supportsKnowledgeBases, text])
+
+  useEffect(() => {
+    if (!shouldValidateSkills || !supportsCherrySkills || isAvailableSkillsLoading || availableSkillsError) return
 
     const draft = { text, tokens: draftTokens }
     const validatedDraft = excludeComposerDraftTokens(draft, (token) => {
@@ -1026,6 +1065,7 @@ const AgentComposerInner = ({
     setText,
     shouldValidateSkills,
     skillByFilename,
+    supportsCherrySkills,
     text
   ])
   const generatedTextDraft = useRef({
@@ -1184,8 +1224,15 @@ const AgentComposerInner = ({
     remountsOnScopeChange: true
   })
 
-  const persistedOnceRef = useRef(false)
+  const draftCacheRevisionRef = useRef(getAgentDraftCacheRevision(draftCacheKey))
+  const draftCacheMountedRef = useRef(false)
   useEffect(() => {
+    if (draftCacheMountedRef.current) return
+    draftCacheMountedRef.current = true
+    draftCacheRevisionRef.current = getAgentDraftCacheRevision(draftCacheKey)
+  }, [draftCacheKey])
+  const persistedOnceRef = useRef(false)
+  const persistDraft = useEffectEvent(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
     if (!persistedOnceRef.current) {
       persistedOnceRef.current = true
@@ -1194,31 +1241,42 @@ const AgentComposerInner = ({
 
     syncKnowledgeBaseIds()
     const draft = actionsRef.current.getDraft()
-    writeAgentDraftCache(draftCacheKey, {
+    draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, {
       text: draft.text,
       tokens: draft.tokens,
       commandIntent: commandIntentFor(draft.text),
       files,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
+      knowledgeBaseIds: supportsKnowledgeBases ? knowledgeBaseIdsRef.current : [],
       workspaceKey,
       agentId,
       shouldValidateSkills
     })
+  })
+  const previousPersistenceInputsRef = useRef<readonly unknown[] | undefined>(undefined)
+  useEffect(() => {
+    const inputs = [
+      ordinaryDraftPersistenceEnabled,
+      draftTokens,
+      files,
+      isInputHistoryActive,
+      isKnowledgeBaseDraftHydrated,
+      selectedKnowledgeBases,
+      text,
+      shouldValidateSkills
+    ]
+    // Activity reconnects passive effects even when the draft inputs have not changed.
+    const previous = previousPersistenceInputsRef.current
+    previousPersistenceInputsRef.current = inputs
+    if (previous && inputs.every((input, index) => Object.is(input, previous[index]))) return
+    persistDraft()
   }, [
-    actionsRef,
-    agentId,
-    commandIntentFor,
-    cancelGeneratedText,
-    draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
     files,
     isInputHistoryActive,
     isKnowledgeBaseDraftHydrated,
-    knowledgeBaseIdsRef,
-    syncKnowledgeBaseIds,
+    selectedKnowledgeBases,
     text,
-    workspaceKey,
     shouldValidateSkills
   ])
 
@@ -1227,16 +1285,21 @@ const AgentComposerInner = ({
     // Managed-sync token changes never reach `draftTokens` (isSyncingTokensRef suppresses
     // onTokensChange), so the cache must come from one surface serialization, not the shadow state.
     const draft = actionsRef.current.getDraft()
-    writeAgentDraftCache(draftCacheKey, {
-      text: draft.text,
-      tokens: draft.tokens,
-      commandIntent: commandIntentFor(draft.text),
-      files: filesRef.current,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
-      workspaceKey,
-      agentId,
-      shouldValidateSkills
-    })
+    const revision = writeAgentDraftCacheIfCurrent(
+      draftCacheKey,
+      {
+        text: draft.text,
+        tokens: draft.tokens,
+        commandIntent: commandIntentFor(draft.text),
+        files: filesRef.current,
+        knowledgeBaseIds: supportsKnowledgeBases ? knowledgeBaseIdsRef.current : [],
+        workspaceKey,
+        agentId,
+        shouldValidateSkills
+      },
+      draftCacheRevisionRef.current
+    )
+    if (revision !== null) draftCacheRevisionRef.current = revision
   })
   useEffect(() => () => persistFinalDraft(), [draftCacheKey, ordinaryDraftPersistenceEnabled, workspaceKey])
 
@@ -1851,7 +1914,7 @@ const AgentComposerInner = ({
       tokens: getAgentDraftTokens(draft.tokens),
       commandIntent: commandIntentFor(draft.text),
       files: filesRef.current,
-      knowledgeBaseIds: knowledgeBaseIdsRef.current,
+      knowledgeBaseIds: supportsKnowledgeBases ? knowledgeBaseIdsRef.current : [],
       workspaceKey,
       agentId,
       shouldValidateSkills
@@ -1865,6 +1928,7 @@ const AgentComposerInner = ({
     isInputHistoryActive,
     knowledgeBaseIdsRef,
     shouldValidateSkills,
+    supportsKnowledgeBases,
     workspaceKey
   ])
 
@@ -1898,11 +1962,11 @@ const AgentComposerInner = ({
       setDraftTokens([])
       draftTokensRef.current = []
       if (ordinaryDraftPersistenceEnabled) {
-        writeAgentDraftCache(draftCacheKey, {
+        draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, {
           text: '',
           tokens: [],
           files: [],
-          knowledgeBaseIds: knowledgeBaseIdsRef.current,
+          knowledgeBaseIds: supportsKnowledgeBases ? knowledgeBaseIdsRef.current : [],
           workspaceKey,
           agentId
         })
@@ -1923,6 +1987,7 @@ const AgentComposerInner = ({
     resetHistoryIndex,
     setFiles,
     setText,
+    supportsKnowledgeBases,
     workspaceKey
   ])
 
@@ -1930,6 +1995,12 @@ const AgentComposerInner = ({
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
+  const usesNativeFollowupQueue = hasDurableFollowUp && Boolean(onEditQueuedFollowup)
+  const openDeliverySender = useCallback((delivery: QueuedSessionDeliveryItem) => {
+    openRoute(CONVERSATION_ROUTES.agent.path, {
+      [CONVERSATION_ROUTES.agent.keyParam]: delivery.senderSessionId
+    })
+  }, [])
   const {
     items: queuedFollowups,
     enqueue: enqueueFollowup,
@@ -1956,7 +2027,9 @@ const AgentComposerInner = ({
       queuedEditOwnershipRef.current = null
       setQueuedEditOwnership(null)
       if (resolution === 'restore-ordinary') {
-        if (draftPersistenceEnabled) writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
+        if (draftPersistenceEnabled) {
+          draftCacheRevisionRef.current = writeAgentDraftCache(draftCacheKey, ownership.ordinaryDraft)
+        }
         applyOrdinaryDraft(ownership.ordinaryDraft)
       }
       return true
@@ -2019,7 +2092,7 @@ const AgentComposerInner = ({
     : true
   const promptSuggestion = useAgentPromptSuggestion({
     sessionId,
-    messages,
+    messages: promptSuggestionMessages,
     model,
     localModelId: localInfo?.activeModel?.id,
     supported: promptSuggestionSupported,
@@ -2546,7 +2619,7 @@ const AgentComposerInner = ({
               ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               <SubscriptionModelNotice
-                providerFailed={suggestSubscriptionModel}
+                providerFailed={showSubscriptionModelNotice}
                 currentModel={model}
                 filter={agentModelFilter}
                 includeAgentOnlyModels
@@ -2554,17 +2627,6 @@ const AgentComposerInner = ({
               />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
-              )}
-              {inputDelivery && (
-                <div role="status" className="mb-2 text-xs text-muted-foreground">
-                  {t(
-                    inputDelivery === 'accepted'
-                      ? 'agent.session_delivery.status.accepted'
-                      : inputDelivery === 'queued'
-                        ? 'agent.tasks.runSummary.queued'
-                        : 'common.unknown'
-                  )}
-                </div>
               )}
               {(compaction.status === 'failed' || compaction.status === 'unknown') && (
                 <Alert
@@ -2575,17 +2637,21 @@ const AgentComposerInner = ({
                   description={compaction.error}
                 />
               )}
-              {hasDurableFollowUp && onEditQueuedFollowup ? (
+              {usesNativeFollowupQueue ? (
                 <NativeQueuedFollowups
                   key={runtimeTopicId}
                   topicId={runtimeTopicId}
                   canSteer={isStreaming}
                   onEdit={launchOptions?.editing ? undefined : onEditQueuedFollowup}
+                  deliveries={queuedSessionDeliveries}
+                  onOpenDelivery={openDeliverySender}
                 />
               ) : null}
-              {queuedFollowups.length > 0 ? (
+              {queuedFollowups.length > 0 || (!usesNativeFollowupQueue && queuedSessionDeliveries.length > 0) ? (
                 <QueuedFollowupsDock
                   items={queuedFollowups}
+                  deliveries={usesNativeFollowupQueue ? undefined : queuedSessionDeliveries}
+                  onOpenDelivery={usesNativeFollowupQueue ? undefined : openDeliverySender}
                   paused={followupPaused}
                   onTogglePause={() => setFollowupPaused(!followupPaused)}
                   onSteer={sendFollowup}
@@ -2642,6 +2708,7 @@ const AgentComposerInner = ({
           renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
+          onLocateFileRange={onLocateFileRange}
           deferQuickPanel={deferQuickPanel}
           {...controlSlots}
           renderAboveControls={aboveControls ? () => aboveControls : undefined}
@@ -2663,11 +2730,10 @@ const AgentComposerInner = ({
 
 export { MissingAgentHomeComposer } from './agent/MissingAgentHomeComposer'
 
-// Agent changes reset the composer root; session/workspace isolation is owned by AgentComposerRoot.
+// Session, agent, and workspace scoping are owned by AgentComposerRoot so draft edits survive scope switches.
 const AgentComposer = (props: Props) => {
   return (
     <AgentComposerRoot
-      key={props.agentId}
       {...props}
       deferQuickPanel
       renderControls={props.externalContextControls ? renderAgentInputControls : renderAgentToolbarControls}
@@ -2678,7 +2744,6 @@ const AgentComposer = (props: Props) => {
 export const AgentHomeComposer = (props: Props) => {
   return (
     <AgentComposerRoot
-      key={props.agentId}
       {...props}
       canChangeAgent={props.canChangeAgent ?? true}
       forceNarrowLayout

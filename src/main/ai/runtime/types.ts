@@ -211,9 +211,13 @@ type RuntimeStreamControl =
   | Extract<CherryUIMessageChunk, { type: 'data-retry' | 'tool-input-available' }>
   | {
       type: 'message-metadata'
-      messageMetadata: ({ stats: MessageStats; totalTokens?: number } | { localTurnUsage: LocalAgentTurnUsage }) & {
-        [K in Exclude<keyof CherryUIMessageMetadata, 'stats' | 'totalTokens' | 'localTurnUsage'>]?: never
-      }
+      messageMetadata: ({ stats: MessageStats; totalTokens?: number } | { localTurnUsage: LocalAgentTurnUsage }) &
+        Pick<CherryUIMessageMetadata, 'answeredModel'> & {
+          [K in Exclude<
+            keyof CherryUIMessageMetadata,
+            'stats' | 'totalTokens' | 'localTurnUsage' | 'answeredModel'
+          >]?: never
+        }
     }
 
 export type AgentControlChunk =
@@ -553,6 +557,9 @@ export interface AgentSessionRuntimeDriver {
   reclaimPurgedSessions?(purgedResumeTokens: ReadonlySet<string>): Promise<{ removed: string[] }>
   /** Scoped autoGC for an explicitly reclaimable Pi Durable store. */
   reclaimDurableBackend?(durableStoreId: string): Promise<string[]>
+  compactDurableBackend?(durableStoreId: string, ownEditOperationId?: string): Promise<void>
+  /** Remove unreferenced durable store files and sidecars left by interrupted or failed compaction. */
+  reclaimOrphanDurableFiles?(options: { freshnessGateMs: number; now: number }): Promise<string[]>
   /** Scoped autoGC for an explicitly reclaimable Claude Code transcript. */
   reclaimTranscript?(contextId: string, nativeThreadId: string, configDir?: string | null): Promise<string[]>
   /**
