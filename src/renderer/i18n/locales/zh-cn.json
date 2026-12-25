@@ -4522,6 +4522,7 @@
   "provider.alayanew": "Alaya NeW",
   "provider.amd-tokenlab": "AMD GPU Cloud (Global)",
   "provider.anthropic": "Anthropic",
+  "provider.apistore": "API Store",
   "provider.aws-bedrock": "AWS Bedrock",
   "provider.azure-openai": "Azure OpenAI",
   "provider.baichuan": "百川",

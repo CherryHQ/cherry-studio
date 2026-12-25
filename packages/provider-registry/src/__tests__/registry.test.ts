@@ -22,6 +22,31 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships API Store as an OpenAI-compatible chat provider', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('apistore')
+
+    expect(provider).toMatchObject({
+      name: 'API Store',
+      availableInEditions: ['global', 'cn'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.apistore.cloud/v1',
+          reasoningFormat: { type: 'openai-chat' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://apistore.cloud/keys',
+          docs: 'https://apistore.cloud/docs',
+          models: 'https://apistore.cloud/models',
+          official: 'https://apistore.cloud'
+        }
+      }
+    })
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')
