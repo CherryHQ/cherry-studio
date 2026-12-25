@@ -28,6 +28,7 @@ export const githubServerPlugin = defineServerPlugin({
       getSettings,
       memoryCache: ctx.memoryCache,
       persistCache: ctx.persistCache,
+      cache: ctx.cache,
       dataDir: ctx.paths.data,
       reposDir: ctx.paths.userAssets
     })
