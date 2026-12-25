@@ -5,6 +5,7 @@ import { gt } from 'semver'
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import { LOCAL_EMBEDDING_DIMENSIONS } from '@shared/data/presets/localEmbedding'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -37,6 +38,43 @@ interface BundleBase {
 }
 
 type BuiltinBundle = BundleBase & NativeBinding
+
+function builtinDisplay(bundle: (typeof LOCAL_MODEL_BUNDLES)[BuiltinLocalModelBundleId]) {
+  const { display, runtime } = bundle
+  const { files, provenance }: BundleBase = bundle
+  const sources = files.flatMap((file) => file.sources ?? [])
+  const hf = sources.find((source) => source.source === 'huggingface')
+  const ms = sources.find((source) => source.source === 'modelscope')
+  const repository = 'repository' in display ? display.repository : (hf?.repo ?? files[0]?.repo)
+  const revision = 'revision' in display ? display.revision : (hf?.revision ?? 'main')
+  const modelScope =
+    'modelScope' in display
+      ? display.modelScope
+      : ms
+        ? { repo: ms.repo, revision: ms.revision }
+        : repository && files[0]?.repo
+          ? { repo: repository, revision: 'master' }
+          : undefined
+  return {
+    ...display,
+    ...(bundle.task === 'embedding' && { dimensions: LOCAL_EMBEDDING_DIMENSIONS }),
+    engine: runtime.engine,
+    repository,
+    revision,
+    modelScope,
+    license: provenance?.license.spdx,
+    repoLinks: [
+      ...new Set(
+        [
+          repository,
+          ...files.map((file) => file.repo),
+          ...sources.filter((source) => source.source === 'huggingface').map((source) => source.repo)
+        ].filter((repo): repo is string => !!repo)
+      )
+    ],
+    files: files.flatMap(({ relPath, sizeBytes }) => (sizeBytes === undefined ? [] : [{ relPath, sizeBytes }]))
+  }
+}
 
 export interface ChatBundle extends BundleBase, ChatBinding {
   weightsDir?: string
@@ -104,6 +142,12 @@ export const LOCAL_MODEL_BUNDLES = {
     runtime: { engine: 'sherpa-onnx', architecture: 'funasr-nano' }
   }
 } as const satisfies Record<BuiltinLocalModelBundleId, BuiltinBundle>
+
+export const builtinModelRecords = Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({
+  id: bundle.id,
+  bundle,
+  display: builtinDisplay(bundle)
+}))
 
 export function findBuiltinBundle(id: LocalModelBundleId): BuiltinBundle | undefined {
   return Object.hasOwn(LOCAL_MODEL_BUNDLES, id) ? LOCAL_MODEL_BUNDLES[id as BuiltinLocalModelBundleId] : undefined

@@ -57,7 +57,10 @@ function publishLocalModelStatus(id: LocalModelBundleId, snapshot: LocalModelSta
 }
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string) => key,
+    i18n: { language: 'en-US', exists: (key: string) => key.endsWith('.ocr.name') || key.endsWith('.embedding.name') }
+  })
 }))
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
@@ -85,8 +88,27 @@ const HOST = {
 const LISTED_MODELS = {
   host: HOST,
   models: [
-    { id: EMBEDDING, task: 'embedding' },
-    { id: OCR, task: 'ocr' }
+    {
+      id: EMBEDDING,
+      task: 'embedding',
+      display: {
+        name: 'Qwen3 Embedding 0.6B',
+        format: 'onnx',
+        engine: 'transformers',
+        quant: 'Q8',
+        files: [{ relPath: 'onnx/model_quantized.onnx', sizeBytes: 613527631 }]
+      }
+    },
+    {
+      id: OCR,
+      task: 'ocr',
+      display: {
+        name: 'PP-OCRv6 medium',
+        format: 'onnx',
+        engine: 'paddle-ocr',
+        repoLinks: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
+      }
+    }
   ]
 }
 
@@ -124,6 +146,17 @@ describe('LocalModelsSection', () => {
       'local_model.get_loaded_models',
       'local_model.list'
     ])
+  })
+
+  it('shows the engine and files for an embedding model without a chat release', async () => {
+    mockRoutes(() => undefined)
+    renderSection()
+    const detail = within(await screen.findByRole('article', { name: 'Qwen3 Embedding 0.6B' }))
+    expect(detail.getByText('ONNX')).toBeVisible()
+    expect(detail.getByText('transformers')).toBeVisible()
+    expect(detail.getByText('Q8')).toBeVisible()
+    await userEvent.click(detail.getByRole('tab', { name: /title.files/ }))
+    expect(detail.getByText('onnx/model_quantized.onnx')).toBeVisible()
   })
 
   it('uses refreshed catalog metadata for known releases in both search and the row', async () => {
@@ -624,7 +657,8 @@ describe('LocalModelsSection', () => {
     const asr = 'funasr-nano-int8'
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'local-voice::apple-system-asr')
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') return { models: [{ id: asr, task: 'asr' }] }
+      if (route === 'local_model.list')
+        return { models: [{ id: asr, task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } }] }
       if (route === 'local_model.download') return { result: 'ready' }
       if (route === 'ai.voice.models.list') return { models: [] }
       return undefined
@@ -651,8 +685,8 @@ describe('LocalModelsSection', () => {
           host: HOST,
           models: [
             ...LISTED_MODELS.models,
-            { id: 'funasr-nano-int8', task: 'asr' },
-            { id: 'kokoro-multi-lang-v1.1', task: 'tts' },
+            { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } },
+            { id: 'kokoro-multi-lang-v1.1', task: 'tts', display: { nameKey: 'settings.voice.model.kokoro_tts' } },
             listedChat(chat)
           ]
         }
@@ -867,7 +901,7 @@ describe('LocalModelsSection', () => {
       if (route !== 'local_model.list') return undefined
       return {
         models: [
-          { id: EMBEDDING, task: 'embedding' },
+          LISTED_MODELS.models[0],
           { ...listedChat(chat), memory: { bytes: 9_135_007_808, contextSize: 65_536, fit: 'runnable' } }
         ]
       }
@@ -1210,8 +1244,8 @@ describe('LocalModelsSection', () => {
         ? {
             host: { ...HOST, gpuVendor: 'apple' },
             models: [
-              { id: EMBEDDING, task: 'embedding', weightBytes: 600_000_000 },
-              { id: OCR, task: 'ocr', weightBytes: 130_000_000 },
+              { ...LISTED_MODELS.models[0], weightBytes: 600_000_000 },
+              { ...LISTED_MODELS.models[1], weightBytes: 130_000_000 },
               { ...listedChat(recommendedId), weightBytes: 3_200_000_000, memory: { fit: 'recommended' } },
               {
                 ...listedChat(amdId),
@@ -1374,7 +1408,12 @@ describe('LocalModelsSection', () => {
   it('hides unsupported model downloads while retaining the supported ASR card', async () => {
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list')
-        return { models: [...LISTED_MODELS.models, { id: 'funasr-nano-int8', task: 'asr' }] }
+        return {
+          models: [
+            ...LISTED_MODELS.models,
+            { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } }
+          ]
+        }
       if (route === 'ai.voice.models.list') return { models: [] }
       return undefined
     })

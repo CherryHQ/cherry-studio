@@ -125,6 +125,11 @@ export const localModelRequestSchemas = {
             .object({
               name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
               summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              dimensions: z.number().int().positive().optional(),
+              sampleRate: z.number().int().positive().optional(),
+              nameKey: z.string().optional(),
+              logo: z.string().optional(),
+              engine: z.string().optional(),
               vendor: z.string().optional(),
               modelId: z.string().optional(),
               format: z.string().optional(),

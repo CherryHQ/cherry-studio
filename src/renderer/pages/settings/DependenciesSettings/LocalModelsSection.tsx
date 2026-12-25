@@ -1,7 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import {
   type LucideIcon,
-  Boxes,
   Check,
   CircleAlert,
   CircleHelp,
@@ -10,14 +9,11 @@ import {
   Ellipsis,
   ExternalLink,
   MessageSquareText,
-  Mic,
   Minus,
   RefreshCw,
-  ScanText,
   SlidersHorizontal,
   ThumbsUp,
   Trash2,
-  Volume2,
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
@@ -40,7 +36,6 @@ import {
   Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
-import { type IconRef, providerIconRef } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
@@ -57,7 +52,6 @@ import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsSty
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_EMBEDDING_MODEL_NAME } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
@@ -153,68 +147,7 @@ function formatEta(seconds: number): string {
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
 }
 
-// Non-chat bundles have no registry display metadata.
-const MODEL_CARDS = {
-  'qwen3-asr-1.7b-8bit': {
-    icon: <Mic className="size-4" />,
-    nameKey: 'settings.voice.model.qwen3_asr',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit',
-    sources: ['Qwen/Qwen3-ASR-1.7B-hf']
-  },
-  'kokoro-multi-lang-v1.1': {
-    icon: <Volume2 className="size-4" />,
-    nameKey: 'settings.voice.model.kokoro_tts',
-    summaryKey: 'settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1',
-    sources: ['csukuangfj/kokoro-multi-lang-v1_1']
-  },
-  'qwen3-tts-0.6b-customvoice-8bit': {
-    icon: <Volume2 className="size-4" />,
-    nameKey: 'settings.voice.model.qwen3_tts',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-tts-0.6b-customvoice-8bit',
-    sources: ['Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice']
-  },
-  'funasr-nano-int8': {
-    icon: <Mic className="size-4" />,
-    nameKey: 'settings.voice.model.funasr',
-    logo: providerIconRef('modelscope'),
-    summaryKey: 'settings.dependencies.localModels.summary.funasr-nano-int8',
-    sources: ['csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30']
-  },
-  'qwen3-embedding-0.6b': {
-    icon: <Boxes className="size-4" />,
-    name: LOCAL_EMBEDDING_MODEL_NAME,
-    searchAliasKey: 'settings.dependencies.localModels.embedding.name',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-embedding-0.6b',
-    sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
-  },
-  'pp-ocrv6-medium': {
-    icon: <ScanText className="size-4" />,
-    name: 'PP-OCRv6 medium',
-    searchAliasKey: 'settings.dependencies.localModels.ocr.name',
-    logo: providerIconRef('paddleocr'),
-    summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
-    sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
-  }
-} as const satisfies Record<
-  string,
-  {
-    icon: ReactNode
-    /** Only when the model's id does not resolve to its vendor's logo. */
-    logo?: IconRef
-    nameKey?: string
-    searchAliasKey?: string
-    name?: string
-    summaryKey?: string
-    sources: readonly string[]
-  }
->
-
 const EMPTY_CATALOG: ListedModel[] = []
-type BuiltinCard = (typeof MODEL_CARDS)[keyof typeof MODEL_CARDS]
-
-function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
-  return Object.hasOwn(MODEL_CARDS, id) ? (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id] : undefined
-}
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
@@ -322,24 +255,25 @@ function useModelRows(models: ListedModel[]) {
     () =>
       models.map((model) => {
         const { id, display } = model
-        const card = model.task === 'llm' ? undefined : builtinCardFor(id)
-        const title = card
-          ? 'name' in card
-            ? card.name
-            : t(card.nameKey)
-          : (resolveLocalizedText(display?.name, language) ?? id)
+        const title = display?.nameKey ? t(display.nameKey) : (resolveLocalizedText(display?.name, language) ?? id)
         const suffix = display?.quant && ` ${display.quant}`
         const name = suffix && title.endsWith(suffix) ? title.slice(0, -suffix.length) : title
         // Only use bundled translations when the catalog lacks the current language.
         const summaryKey = `settings.dependencies.localModels.summary.${id}`
-        const summary = card
-          ? t(card.summaryKey)
-          : resolveLocalizedText(display?.summary, language, i18n?.exists(summaryKey) ? t(summaryKey) : undefined)
+        const summary = resolveLocalizedText(
+          display?.summary,
+          language,
+          i18n?.exists(summaryKey) ? t(summaryKey) : undefined
+        )
+        const alias = `settings.dependencies.localModels.${model.task}.name`
         const search = [
           id,
           name,
-          card && 'searchAliasKey' in card ? t(card.searchAliasKey) : '',
+          i18n?.exists(alias) ? t(alias) : '',
           display?.vendor,
+          display?.format,
+          display?.engine,
+          ...(display?.repoLinks ?? []),
           display?.quant,
           display?.repository,
           model.versions?.available?.engine,
@@ -348,7 +282,7 @@ function useModelRows(models: ListedModel[]) {
         ]
           .join(' ')
           .toLowerCase()
-        return { ...model, card, name, summary, search, normalizedSearch: normalizeSearchText(search) }
+        return { ...model, name, summary, search, normalizedSearch: normalizeSearchText(search) }
       }),
     [models, language, t, i18n]
   )
@@ -385,7 +319,6 @@ const ModelRow = memo(function ModelRow({
   weightBytes,
   versions,
   name,
-  card,
   summary,
   state,
   busy,
@@ -402,7 +335,7 @@ const ModelRow = memo(function ModelRow({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { removing, uninstall } = useUninstallLocalModel(id, name)
 
-  const sources = card?.sources ?? display?.repoLinks ?? []
+  const sources = display?.repoLinks ?? []
   const {
     status,
     isStatusResolved,
@@ -524,7 +457,7 @@ const ModelRow = memo(function ModelRow({
     action = (
       <Button
         type="button"
-        variant={isChat ? 'default' : 'outline'}
+        variant="default"
         size="sm"
         className="h-8"
         disabled={removing || status === 'unsupported'}
@@ -685,7 +618,7 @@ const ModelRow = memo(function ModelRow({
   )
   return (
     <LocalModelDetail
-      model={{ id, task, display, name, summary, versions, weightBytes, card }}
+      model={{ id, task, display, name, summary, versions, weightBytes }}
       release={release}
       variants={variants}
       actions={actions}

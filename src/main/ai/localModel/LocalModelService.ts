@@ -38,6 +38,7 @@ import { engineDefinitions } from './engines/registry'
 import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
+  builtinModelRecords,
   LOCAL_MODEL_BUNDLES,
   describeChatBundle,
   findBuiltinBundle,
@@ -278,19 +279,14 @@ export class LocalModelService extends BaseService {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
     const { candidates, overrides, assessments } = this.recommendations({ host, cloudHost })
 
-    const bundleEntries: Array<{
-      id: LocalModelBundleId
-      bundle: ModelBundle
-      display?: ChatModelRecord['display']
-    }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(candidates)]
-
+    const bundleEntries = [...builtinModelRecords, ...this.chats(candidates)]
     const models = bundleEntries.map(({ id, bundle, display }) => {
       const { task } = bundle
       const files = bundle.task === 'llm' ? bundle.release.files : bundle.files
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
-      if (task !== 'llm') return { id, task, weightBytes }
+      if (task !== 'llm') return { id, task, weightBytes, display }
       const versions = chatVersions(id, candidates)
       const { available } = versions
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined

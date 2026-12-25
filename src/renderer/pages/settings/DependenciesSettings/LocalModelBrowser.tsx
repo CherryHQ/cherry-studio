@@ -1,4 +1,8 @@
 import {
+  Mic,
+  Volume2,
+  Boxes,
+  ScanText,
   ArrowUpDown,
   ChevronsUpDown,
   Download,
@@ -36,7 +40,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem
 } from '@cherrystudio/ui'
-import { type IconRef, useIcon } from '@cherrystudio/ui/icons'
+import { resolveProviderIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { ipcApi } from '@renderer/ipc'
 import { formatFileSize } from '@renderer/utils/file'
@@ -45,20 +49,22 @@ import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
 import { CATEGORY_LABEL_KEYS, type CategoryTab, GROUP_TITLE_KEYS, type ListedModel } from './localModelCatalog'
 
-type BrowserEntry = ListedModel & { name: string; summary?: string; card?: { logo?: IconRef; icon: ReactNode } }
+type BrowserEntry = ListedModel & { name: string; summary?: string }
 type Release = NonNullable<NonNullable<ListedModel['versions']>['available']>
 const releaseFor = ({ versions }: BrowserEntry) => versions?.installed ?? versions?.pending ?? versions?.available
 const publisher = ({ display }: BrowserEntry) =>
   display?.repository?.split('/')[0] ?? display?.repoLinks?.[0]?.split('/')[0] ?? display?.vendor
 function Logo({ model, size }: { model: BrowserEntry; size: number }) {
-  const Icon = useIcon(model.card?.logo ?? getModelLogoRef(model))
+  const logo = model.display?.logo
+  const Icon = useIcon((logo && resolveProviderIconRef(logo)) || getModelLogoRef(model))
+  const Fallback = { asr: Mic, tts: Volume2, embedding: Boxes, ocr: ScanText, llm: Cpu }[model.task]
   return Icon ? (
     <Icon.Avatar size={size} className="shrink-0 rounded-xl" />
   ) : (
     <span
       style={{ width: size, height: size }}
       className="grid shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-      {model.card?.icon ?? <Cpu size={16} />}
+      <Fallback size={16} />
     </span>
   )
 }
@@ -152,13 +158,16 @@ function ModelIntroduction({ url, summary, pending }: { url?: string; summary?: 
 
 function Variant({ model, release, showSize = false }: { model: BrowserEntry; release?: Release; showSize?: boolean }) {
   const { display, weightBytes } = model
+  const engine = release?.engine ?? display?.engine
   return (
     <>
-      <span className="text-sm font-medium">{display?.quant?.replace(/^MLX /, '')}</span>
-      <span className="flex min-w-0 items-center gap-1.5 text-sm font-normal text-foreground">
-        <Cpu size={14} className="shrink-0" />
-        <span className="truncate">{release?.engine === 'mlx' ? 'MLX' : release?.engine}</span>
-      </span>
+      {display?.quant && <span className="text-sm font-medium">{display.quant.replace(/^MLX /, '')}</span>}
+      {engine && (
+        <span className="flex min-w-0 items-center gap-1.5 text-sm font-normal text-foreground">
+          <Cpu size={14} className="shrink-0" />
+          <span className="truncate">{engine === 'mlx' ? 'MLX' : engine}</span>
+        </span>
+      )}
       {display?.adaptedBy && <span className="truncate text-xs">{display.adaptedBy}</span>}
       {showSize && weightBytes != null && (
         <span className="ms-auto shrink-0 text-xs tabular-nums">{formatFileSize(weightBytes)}</span>
@@ -228,7 +237,7 @@ export function LocalModelDetail({
                   <ExternalLink size={13} />
                 </a>
               ) : (
-                <span title={vendor}>{model.task === 'llm' ? publisher(model) : t(GROUP_TITLE_KEYS[model.task])}</span>
+                <span title={vendor}>{publisher(model) ?? t(GROUP_TITLE_KEYS[model.task])}</span>
               )}
               {license ?? data?.cardData?.license}
             </div>
@@ -273,6 +282,8 @@ export function LocalModelDetail({
         <div className="flex flex-wrap items-center gap-1.5">
           {scale && <Badge variant="secondary">{scale}</Badge>}
           {display?.format && <Badge variant="secondary">{formatLabel(model)}</Badge>}
+          {display?.dimensions && <Badge variant="secondary">{display.dimensions}D</Badge>}
+          {display?.sampleRate && <Badge variant="secondary">{display.sampleRate / 1000} kHz</Badge>}
           {context && (
             <Badge variant="secondary" title={t('agent.right_pane.info.context')}>
               {context % 1024 === 0 ? context / 1024 + 'K' : context}
@@ -283,86 +294,77 @@ export function LocalModelDetail({
           ))}
         </div>
       )}
-      {model.task !== 'llm' ? (
-        <>
-          <div>{children}</div>
-          <p className="text-sm text-muted-foreground">{summary}</p>
-        </>
-      ) : (
-        <>
-          <section className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {variants.length === 1 ? (
-                <div className="flex min-w-0 items-center gap-3">
-                  <Variant model={model} release={release} />
-                </div>
-              ) : (
-                <h4 className="text-sm font-semibold">{t('settings.dependencies.localModels.plan')}</h4>
-              )}
-              {children}
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {variants.length === 1 ? (
+            <div className="flex min-w-0 items-center gap-3">
+              <Variant model={model} release={release} />
             </div>
-            {variants.length > 1 && (
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" className="min-h-11 h-auto w-full justify-start gap-3 px-3 py-2">
-                    <Variant model={model} release={release} />
-                    <ChevronsUpDown className="ms-auto shrink-0" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width)">
-                  {variants.map((v) => (
-                    <DropdownMenuItem key={v.id} onSelect={() => select(v.id)} className="gap-3 py-2.5">
-                      <Variant model={v} showSize release={v.id === model.id ? release : releaseFor(v)} />
-                      <Check className={v.id === model.id ? '' : 'invisible'} />
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+          ) : (
+            <h4 className="text-sm font-semibold">{t('settings.dependencies.localModels.plan')}</h4>
+          )}
+          {children}
+        </div>
+        {variants.length > 1 && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="min-h-11 h-auto w-full justify-start gap-3 px-3 py-2">
+                <Variant model={model} release={release} />
+                <ChevronsUpDown className="ms-auto shrink-0" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width)">
+              {variants.map((v) => (
+                <DropdownMenuItem key={v.id} onSelect={() => select(v.id)} className="gap-3 py-2.5">
+                  <Variant model={v} showSize release={v.id === model.id ? release : releaseFor(v)} />
+                  <Check className={v.id === model.id ? '' : 'invisible'} />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </section>
+      <Tabs defaultValue="intro" variant="underline" className="min-h-44 flex-1 gap-2">
+        <div className="flex items-center justify-between pe-2 has-[[role=tab]:first-child[data-state=active]]:[&>span]:hidden">
+          <TabsList>
+            <TabsTrigger value="intro">{t('settings.dependencies.localModels.introduction')}</TabsTrigger>
+            {files.length > 0 && (
+              <TabsTrigger value="files">
+                {t('title.files')} <span className="text-muted-foreground tabular-nums">{files.length}</span>
+              </TabsTrigger>
             )}
-          </section>
-          <Tabs defaultValue="intro" variant="underline" className="min-h-44 flex-1 gap-2">
-            <div className="flex items-center justify-between pe-2 has-[[role=tab]:first-child[data-state=active]]:[&>span]:hidden">
-              <TabsList>
-                <TabsTrigger value="intro">{t('settings.dependencies.localModels.introduction')}</TabsTrigger>
-                {files.length > 0 && (
-                  <TabsTrigger value="files">
-                    {t('title.files')} <span className="text-muted-foreground tabular-nums">{files.length}</span>
-                  </TabsTrigger>
-                )}
-              </TabsList>
-              {files.length > 1 && <span className="text-sm font-medium tabular-nums">{formatFileSize(total)}</span>}
-            </div>
-            <TabsContent value="intro" className="min-h-0">
-              <ScrollArea
-                className="h-72 @2xl:h-full"
-                viewportProps={{ className: 'overscroll-contain [overflow-anchor:none]' }}
-                contentProps={{ className: 'pe-3' }}>
-                <ModelIntroduction url={readme} summary={summary} pending={locating} />
-              </ScrollArea>
-            </TabsContent>
-            <TabsContent value="files" className="min-h-0 data-[state=active]:flex flex-col gap-2">
-              <ScrollArea
-                className="max-h-72 @2xl:max-h-none @2xl:flex-1"
-                viewportProps={{ className: 'overscroll-contain' }}
-                contentProps={{ className: 'space-y-2 pe-2' }}>
-                {files.map((file) => (
-                  <div key={file.relPath} className="flex items-center gap-2 text-sm leading-5">
-                    <File size={14} className="shrink-0 text-muted-foreground" />
-                    <span className="truncate" title={file.relPath}>
-                      {file.relPath}
-                    </span>
-                    <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">
-                      {formatFileSize(file.sizeBytes)}
-                    </span>
-                  </div>
-                ))}
-              </ScrollArea>
-            </TabsContent>
-          </Tabs>
-        </>
-      )}
+          </TabsList>
+          {files.length > 1 && <span className="text-sm font-medium tabular-nums">{formatFileSize(total)}</span>}
+        </div>
+        <TabsContent value="intro" className="min-h-0">
+          <ScrollArea
+            className="h-72 @2xl:h-full"
+            viewportProps={{ className: 'overscroll-contain [overflow-anchor:none]' }}
+            contentProps={{ className: 'pe-3' }}>
+            <ModelIntroduction url={readme} summary={summary} pending={locating} />
+          </ScrollArea>
+        </TabsContent>
+        <TabsContent value="files" className="min-h-0 data-[state=active]:flex flex-col gap-2">
+          <ScrollArea
+            className="max-h-72 @2xl:max-h-none @2xl:flex-1"
+            viewportProps={{ className: 'overscroll-contain' }}
+            contentProps={{ className: 'space-y-2 pe-2' }}>
+            {files.map((file) => (
+              <div key={file.relPath} className="flex items-center gap-2 text-sm leading-5">
+                <File size={14} className="shrink-0 text-muted-foreground" />
+                <span className="truncate" title={file.relPath}>
+                  {file.relPath}
+                </span>
+                <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">
+                  {formatFileSize(file.sizeBytes)}
+                </span>
+              </div>
+            ))}
+          </ScrollArea>
+        </TabsContent>
+      </Tabs>
     </article>
   )
 }
