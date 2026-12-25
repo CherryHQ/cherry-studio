@@ -152,15 +152,19 @@ describe('ChatMarkdown code entries', () => {
     }
   )
 
-  it.each(['`const count = 1`', '```javascript\n' + path + '\n```', '```text\n/tmp/first.ts\n/tmp/second.ts\n```'])(
-    'keeps ordinary or multiline code as code: %s',
-    async (content) => {
-      render(<ChatMarkdownRuntime block={{ id: 'ordinary-code', content, status: 'success' }} />)
+  it.each([
+    '`const count = 1`',
+    '`pnpm test:main src/main/ipc/handlers/__tests__/file.test.ts src/main/ipc/__tests__/IpcRouter.test.ts`',
+    '`git diff src/renderer/utils/filePath.ts`',
+    '`./scripts/run.sh --watch`',
+    '```javascript\n' + path + '\n```',
+    '```text\n/tmp/first.ts\n/tmp/second.ts\n```'
+  ])('keeps ordinary or multiline code as code: %s', async (content) => {
+    render(<ChatMarkdownRuntime block={{ id: 'ordinary-code', content, status: 'success' }} />)
 
-      expect(await screen.findByRole('code')).toBeInTheDocument()
-      expect(screen.queryByRole('link')).not.toBeInTheDocument()
-    }
-  )
+    expect(await screen.findByRole('code')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
 
   it('does not promote POSIX code paths on Windows', async () => {
     mocks.isWin = true
