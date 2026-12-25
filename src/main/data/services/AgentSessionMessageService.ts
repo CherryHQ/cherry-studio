@@ -3937,6 +3937,91 @@ export class AgentSessionMessageService {
     }
   }
 
+  hasPendingApproval(sessionId: string): boolean {
+    return (
+      application
+        .get('DbService')
+        .getDb()
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            eq(sessionMessagesTable.role, 'assistant'),
+            eq(sessionMessagesTable.status, 'pending'),
+            sql`EXISTS (SELECT 1 FROM agent_session_message_part AS part
+        WHERE part.message_id = ${sessionMessagesTable.id} AND json_extract(part.payload, '$.state') = 'approval-requested')`
+          )
+        )
+        .get() !== undefined
+    )
+  }
+
+  findOwnerlessPendingMessages(sessionId: string): { id: string }[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'assistant'),
+          eq(sessionMessagesTable.status, 'pending'),
+          canRepairAfterCrash(),
+          isNull(sessionMessagesTable.deliveryStatus),
+          sql`NOT EXISTS (SELECT 1 FROM agent_session_message_part AS part
+        WHERE part.message_id = ${sessionMessagesTable.id} AND json_extract(part.payload, '$.state') = 'approval-requested')`,
+          sql`NOT EXISTS (SELECT 1 FROM agent_session_message AS delivery_message
+        WHERE delivery_message.delivery_turn_ref = ${sessionMessagesTable.id}
+        AND delivery_message.delivery_status IN ('accepted', 'delivering'))`
+        )
+      )
+      .all()
+  }
+
+  settlePendingAssistant(
+    sessionId: string,
+    messageId: string,
+    status: 'paused' | 'error',
+    updateParts: (parts: CherryMessagePart[]) => CherryMessagePart[]
+  ): boolean {
+    const settled = application.get('DbService').withWriteTx((tx) => {
+      const pending = and(
+        eq(sessionMessagesTable.sessionId, sessionId),
+        eq(sessionMessagesTable.id, messageId),
+        eq(sessionMessagesTable.role, 'assistant'),
+        eq(sessionMessagesTable.status, 'pending')
+      )
+      const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+      if (row?.role !== 'assistant' || row.status !== 'pending') return false
+      const session = tx
+        .select({ updatedAt: sessionTable.updatedAt })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .get()!
+      const updatedAt = Math.max(Date.now(), session.updatedAt + 1)
+      const changed = tx.update(sessionMessagesTable).set({ status, updatedAt }).where(pending).run().changes > 0
+      if (changed) {
+        const entries: MessagePartEntry[] = updateParts(row.data.parts).map((payload, index) => [
+          row.partIds?.[index] ? asMessagePartId(row.partIds[index]) : newMessagePartId(),
+          { payload, pos: row.partPositions?.[index] ?? null }
+        ])
+        replaceAgentSessionMessagePartsTx(tx, {
+          sessionId,
+          messageId,
+          body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+          timestampMs: updatedAt
+        })
+        agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+        agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
+      }
+      return changed
+    })
+    if (settled) this.publishDeliveryMutation([{ sessionId, messageId, kind: 'projection' }], [sessionId])
+    return settled
+  }
+
   /** Legacy orphans plus native agent types whose caller owns restart terminalization. */
   findCrashOrphanedAssistantMessages(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): Array<{
     id: string

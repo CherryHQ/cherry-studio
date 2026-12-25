@@ -447,6 +447,7 @@ type RuntimeState = AgentSessionRuntimeState<AgentSessionRun, QueuedAgentSession
 type RuntimeStateEvent = AgentSessionRuntimeStateEvent<AgentSessionRun, QueuedAgentSessionInput>
 
 type AgentSessionRuntimeEntry = {
+  streamTurnId?: string
   prediction?: {
     requestId?: string
     replyId: string
@@ -530,6 +531,7 @@ type AgentSessionRuntimeEntry = {
 }
 
 class AgentSessionRuntimeTerminalListener implements StreamListener {
+  readonly terminalPhase = 'runtime' as const
   readonly id: string
 
   constructor(
@@ -727,6 +729,157 @@ export class AgentSessionRuntimeService extends BaseService {
   >()
   /** Shutdown wins over pause-release compensation (same posture as JobManager). */
   private isShuttingDown = false
+  private readonly retiredReservations = new WeakSet<AgentSessionRun>()
+  private readonly pendingHeldSettlements = new Map<
+    AgentSessionRuntimeEntry,
+    {
+      streamTurnId: string
+      outcome: { status: 'aborted' } | { status: 'error'; error: ReturnType<typeof serializeError> }
+    }
+  >()
+
+  private flushHeldSettlement(entry: AgentSessionRuntimeEntry): void {
+    const pending = this.pendingHeldSettlements.get(entry)
+    if (!pending) return
+    const manager = application.get('AiStreamManager')
+    if (manager.getHeldPublicationTurnId(entry.topicId) !== pending.streamTurnId) {
+      this.pendingHeldSettlements.delete(entry)
+      return
+    }
+    if (
+      !entry.closing &&
+      this.willContinueTopic(entry.topicId) &&
+      (this.liveTurn(entry) || entry.runtimeState.queue.length)
+    )
+      return
+    if (
+      manager.settleHeldTopicStream({
+        topicId: entry.topicId,
+        expectedStreamTurnId: pending.streamTurnId,
+        outcome: pending.outcome
+      })
+    )
+      this.pendingHeldSettlements.delete(entry)
+  }
+
+  private readonly unhandedTurns = new Map<
+    AgentSessionRun,
+    {
+      entry: AgentSessionRuntimeEntry
+      heldStreamTurnId?: string
+      outcome?: { status: 'paused' } | { status: 'error'; error: ReturnType<typeof serializeError> }
+    }
+  >()
+
+  acceptTurnReservation(sessionId: string, turnId: string, streamTurnId?: string): void {
+    const entry = this.entryForTurn(sessionId, (turn) => turn.turnId === turnId)
+    if (!entry) return
+    const turn = this.currentTurn(entry)
+    if (!turn || turn.turnId !== turnId) return
+    this.unhandedTurns.delete(turn)
+    entry.streamTurnId = streamTurnId
+    const execution = entry.runtimeState.execution
+    if (execution.kind === 'autonomous-turn' && execution.deferred) {
+      const deferred = this.unhandedTurns.get(execution.deferred.turn)
+      if (deferred?.entry === entry) deferred.heldStreamTurnId = streamTurnId
+    }
+  }
+
+  hasUnhandedTurnReservation(sessionId: string): boolean {
+    return [...this.unhandedTurns.values()].some((reservation) => reservation.entry.sessionId === sessionId)
+  }
+
+  private dropReplacedReservation(sessionId: string, assistantMessageId: string): void {
+    for (const [prior, reservation] of this.unhandedTurns) {
+      if (reservation.entry.sessionId === sessionId && prior.runId === assistantMessageId) {
+        this.unhandedTurns.delete(prior)
+        this.retiredReservations.add(prior)
+      }
+    }
+  }
+
+  private reserveUnhandedTurn(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
+    if (this.unhandedTurns.has(turn)) return
+    this.dropReplacedReservation(entry.sessionId, turn.runId)
+    this.unhandedTurns.set(turn, {
+      entry,
+      heldStreamTurnId:
+        entry.streamTurnId ??
+        application.get('CacheService').getShared(`topic.stream.statuses.${entry.topicId}`)?.turnId
+    })
+  }
+
+  private async cancelUnhandedTurn(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): Promise<void> {
+    const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+    if (reply && (entry.closing || this.currentTurn(entry) !== turn)) return
+    const reservation = this.unhandedTurns.get(turn)
+    if (!reservation) return
+    if (!reservation.outcome && (turn.projection || turn.localTurnUsage || turn.forkAnchor)) {
+      this.persistUnhandedRuntimeTurn(entry, turn, reply)
+      this.flushHeldSettlement(entry)
+      return
+    }
+    return this.settleUnhandedTurn(entry, turn, { status: 'paused' })
+  }
+
+  private async settleUnhandedTurn(
+    entry: AgentSessionRuntimeEntry,
+    turn: AgentSessionRun,
+    outcome: { status: 'paused' } | { status: 'error'; error: unknown }
+  ): Promise<void> {
+    const reservation = this.unhandedTurns.get(turn)
+    if (reservation?.entry !== entry) return
+    reservation.outcome ??=
+      outcome.status === 'paused' ? { status: 'paused' } : { status: 'error', error: serializeError(outcome.error) }
+    const chosenOutcome = reservation.outcome
+    try {
+      agentSessionMessageService.settlePendingAssistant(
+        entry.sessionId,
+        turn.runId,
+        chosenOutcome.status,
+        (storedParts) => {
+          const parts = finalizeInterruptedParts(storedParts, chosenOutcome.status)
+          if (chosenOutcome.status === 'error') parts.push({ type: 'data-error', data: chosenOutcome.error })
+          return parts
+        }
+      )
+    } catch (error) {
+      logger.error('Failed to settle unhanded agent turn', { sessionId: entry.sessionId, turnId: turn.turnId, error })
+      throw error
+    }
+    this.unhandedTurns.delete(turn)
+    this.retiredReservations.add(turn)
+    if (this.isCurrentEntry(entry)) this.markTurnTerminal(entry.sessionId, chosenOutcome.status, turn.turnId)
+    if (
+      reservation.heldStreamTurnId &&
+      application.get('AiStreamManager').getHeldPublicationTurnId?.(entry.topicId) === reservation.heldStreamTurnId
+    ) {
+      this.pendingHeldSettlements.set(entry, {
+        streamTurnId: reservation.heldStreamTurnId,
+        outcome:
+          chosenOutcome.status === 'paused' ? { status: 'aborted' } : { status: 'error', error: chosenOutcome.error }
+      })
+      this.flushHeldSettlement(entry)
+    } else if (chosenOutcome.status === 'error' && !reservation.heldStreamTurnId && this.isCurrentEntry(entry)) {
+      application.get('AiStreamManager').broadcastTopicError(entry.topicId, turn.modelId, chosenOutcome.error)
+    }
+  }
+
+  createTurnAdmissionGuard(sessionId: string, turnId: string): () => boolean {
+    const entry = this.entryForTurn(sessionId, (candidate) => candidate.turnId === turnId)
+    const turn = entry ? this.currentTurn(entry) : undefined
+    return () =>
+      Boolean(
+        entry &&
+        turn &&
+        turn.turnId === turnId &&
+        this.isCurrentEntry(entry) &&
+        this.currentTurn(entry) === turn &&
+        this.isTurnLive(entry, turn) &&
+        !turn.abortController.signal.aborted
+      )
+  }
+
   private blockedRecovery = new Set<string>()
   private recovery?: Promise<void>
   private readonly secondaryRoots = new Map<string, AgentSessionRuntimeEntry>()
@@ -1426,6 +1579,7 @@ export class AgentSessionRuntimeService extends BaseService {
       trustedNotifyChannels: input.trustedNotifyChannels
     })
     const { turnId } = turn
+    this.dropReplacedReservation(input.sessionId, turn.runId)
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
     if (input.headless !== true) {
       this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
@@ -1448,6 +1602,7 @@ export class AgentSessionRuntimeService extends BaseService {
       existing.interactionWindowId = undefined
       existing.messageSnapshot = messageSnapshot
       existing.branchHead = input.assistantMessageId
+      this.reserveUnhandedTurn(existing, turn)
       this.applyRuntimeStateEvent(existing, { type: 'begin-turn', turn, clearQueue: true })
 
       return {
@@ -1476,6 +1631,7 @@ export class AgentSessionRuntimeService extends BaseService {
       pendingInputs: existing?.pendingInputs
     }
     this.entries.set(input.sessionId, entry)
+    this.reserveUnhandedTurn(entry, turn)
     this.setBranchStream(input.sessionId, entry.topicId)
     this.syncRuntimeActivity()
 
@@ -2020,6 +2176,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!entry || entry.closing || !turn || turn.turnId !== input.turnId) {
       throw new Error(`No active agent runtime turn ${input.turnId} for session ${input.sessionId}`)
     }
+    // A direct stream can open synchronously before the manager registers its generation.
+    this.unhandedTurns.delete(turn)
     if (input.interactionWindowId) entry.interactionWindowId = input.interactionWindowId
 
     const start = async (controller: NonNullable<AgentSessionRun['controller']>) => {
@@ -2352,11 +2510,29 @@ export class AgentSessionRuntimeService extends BaseService {
     if (interrupt && attempt) attempt.interrupt = true
     const priorClosing = this.closingSessions.get(sessionId)
     entry?.prediction?.controller.abort()
-    if (!entry) return priorClosing?.promise ?? Promise.resolve()
-    if (priorClosing?.entry === entry) return priorClosing.promise
+    if (priorClosing && (!entry || priorClosing.entry === entry)) {
+      // A Stop joining the stream's close must still retry any failed placeholder writes after drain.
+      return priorClosing.promise.then(async () => {
+        const current = this.entries.get(sessionId)
+        if ((!current || current === priorClosing.entry) && this.hasUnhandedTurnReservation(sessionId))
+          await this.closeSession(sessionId)
+      })
+    }
+    if (!entry) {
+      return Promise.all(
+        [...this.unhandedTurns]
+          .filter(([, owner]) => owner.entry.sessionId === sessionId)
+          .map(([turn, owner]) => this.settleUnhandedTurn(owner.entry, turn, { status: 'paused' }))
+      ).then(() => {
+        for (const pending of this.pendingHeldSettlements.keys()) {
+          if (pending.sessionId === sessionId) this.flushHeldSettlement(pending)
+        }
+      })
+    }
     const closing = this.closeEntry(entry, interrupt, reason)
       .then(() => {
         entry.usageAttribution?.close()
+        delete entry.closing
         if (this.entries.get(sessionId) === entry && !entry.pendingInputs?.size) {
           this.entries.delete(sessionId)
           this._onRuntimeIdle.fire({ sessionId })
@@ -3010,6 +3186,13 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     if (!turn || turn.abortController.signal.aborted) return false
     turn.abortController.abort(reason)
+    if (this.unhandedTurns.has(turn)) {
+      const connection = this.currentConnection(entry)
+      const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      // Let closeEntry drain native output before persisting a turn that can still receive it.
+      if (!turn.projection && !(connection && !connection.retainOnStop && reply?.admission === 'admitted'))
+        void this.settleUnhandedTurn(entry, turn, { status: 'paused' }).catch(() => undefined)
+    }
     return true
   }
 
@@ -5571,6 +5754,7 @@ export class AgentSessionRuntimeService extends BaseService {
           .finally(() => {
             if (this.inFlightTurnStarts.get(entry) === launch) this.inFlightTurnStarts.delete(entry)
             this.applyRuntimeStateEvent(entry, { type: 'launch-finished', target })
+            this.flushHeldSettlement(entry)
             resolve()
           })
       })
@@ -5636,6 +5820,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private suspendTurn(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): void {
+    this.reserveUnhandedTurn(entry, turn)
     const suspended = application.get('AiStreamManager').suspendUnadmittedRuntimeTurn(entry.topicId)
     this.closeTurn(turn)
     void suspended
@@ -5670,6 +5855,7 @@ export class AgentSessionRuntimeService extends BaseService {
       },
       { publishDataChange: true }
     )
+    this.reserveUnhandedTurn(entry, turn)
     agentSessionMessageService.linkReply(entry.sessionId, turn.taskIds, turn.runId)
     this.attachPendingRunCheckpoints(entry, turn)
     if (!background) entry.branchHead = turn.runId
@@ -5694,10 +5880,11 @@ export class AgentSessionRuntimeService extends BaseService {
         !this.isCurrentEntry(entry) ||
         entry.closing ||
         this.currentTurn(entry) !== turn ||
-        !this.isTurnLive(entry, turn)
+        !this.isTurnLive(entry, turn) ||
+        turn.abortController.signal.aborted
       ) {
         rootSpan?.end()
-        return
+        return this.cancelUnhandedTurn(entry, turn)
       }
       const messages = createRuntimeSeedMessages(turn.userMessage, turn.runId)
       if (rootSpan)
@@ -5708,7 +5895,7 @@ export class AgentSessionRuntimeService extends BaseService {
           messages
         })
       this.applyRuntimeStateEvent(entry, { type: 'turn-stream-attaching', turn })
-      application.get('AiStreamManager').startRuntimeTurn({
+      const admission = await application.get('AiStreamManager').startRuntimeTurn({
         taskIds: turn.taskIds,
         topicId: entry.topicId,
         modelId: turn.modelId,
@@ -5730,10 +5917,18 @@ export class AgentSessionRuntimeService extends BaseService {
           new TraceFlushListener(entry.topicId)
         ]
       })
+      if (admission?.mode === 'cancelled') return this.cancelUnhandedTurn(entry, turn)
     } catch (error) {
       rootSpan?.setStatus({ code: SpanStatusCode.ERROR, message: 'Reply preparation failed' })
       rootSpan?.end()
-      this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
+      if (this.retiredReservations.has(turn)) return
+      if (entry.closing || turn.abortController.signal.aborted) return this.cancelUnhandedTurn(entry, turn)
+      const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      if (this.unhandedTurns.has(turn) && reply?.admission !== 'admitted') {
+        await this.settleUnhandedTurn(entry, turn, { status: 'error', error })
+      } else {
+        this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
+      }
     }
   }
 
@@ -6219,13 +6414,66 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private async closeSecondary(entry: AgentSessionRuntimeEntry, interrupt = false): Promise<void> {
     await this.closeEntry(entry, interrupt)
+    delete entry.closing
     if (this.secondaryRoots.get(entry.secondaryContextId!) === entry)
       this.secondaryRoots.delete(entry.secondaryContextId!)
+  }
+
+  private persistUnhandedRuntimeTurn(
+    entry: AgentSessionRuntimeEntry,
+    turn: AgentSessionRun,
+    reply: ReturnType<typeof getAgentSessionRuntimeReply>
+  ): void {
+    if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
+    if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
+    let status: 'success' | 'paused' | 'error' =
+      reply?.deliveryFailure || reply?.terminal?.status === 'error'
+        ? 'error'
+        : reply?.delivery.kind === 'settled'
+          ? reply.delivery.status
+          : (reply?.terminal?.status ?? 'paused')
+    const baseParts = turn.projection?.parts(turn.runId) ?? []
+    let parts = baseParts
+    if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
+      status = 'error'
+      parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
+    } else if (status === 'error') {
+      parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
+    }
+    const message: CherryUIMessage = {
+      id: turn.runId,
+      role: 'assistant',
+      parts
+    }
+    new AgentSessionMessageBackend({
+      sessionId: entry.sessionId,
+      assistantMessageId: turn.runId,
+      modelId: getProviderModelId(turn.modelId),
+      localTurnUsage: () => turn.localTurnUsage,
+      runtimeResumeToken: () => entry.lastResumeToken,
+      contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
+      forkAnchor: () => turn.forkAnchor,
+      projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
+      partBody: (messageId) => turn.projection?.partBody(messageId),
+      onPersisted: () => {
+        turn.projection?.committedReply(turn.runId)
+        ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
+        entry.usageAttribution?.flush(turn.runId)
+      }
+    }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
+    if (this.unhandedTurns.delete(turn)) this.retiredReservations.add(turn)
+    this.closeTurn(turn)
   }
 
   private async closeEntry(entry: AgentSessionRuntimeEntry, interrupt = false, reason?: 'idle'): Promise<void> {
     this.clearIdleTimer(entry)
     entry.closing = true
+    const heldStreamTurnId =
+      entry.streamTurnId && application.get('AiStreamManager').getHeldPublicationTurnId(entry.topicId)
+    if (heldStreamTurnId && heldStreamTurnId === entry.streamTurnId && !this.pendingHeldSettlements.has(entry)) {
+      this.pendingHeldSettlements.set(entry, { streamTurnId: heldStreamTurnId, outcome: { status: 'aborted' } })
+      this.flushHeldSettlement(entry)
+    }
     const turns = getAgentSessionRuntimeTurns(entry.runtimeState)
     const streamDrain = Promise.allSettled(
       turns.map((turn) => application.get('AiStreamManager').drainRuntimeReply(entry.topicId, turn.runId))
@@ -6239,7 +6487,22 @@ export class AgentSessionRuntimeService extends BaseService {
     if (connectionLoop) await connectionLoop
     await streamDrain
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
+      if (this.retiredReservations.has(turn)) continue
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      const reservation = this.unhandedTurns.get(turn)
+      if (
+        reservation &&
+        (reservation.outcome ||
+          !(
+            turn.projection ||
+            reply?.terminal ||
+            reply?.deliveryFailure ||
+            turn.localTurnUsage ||
+            turn.forkAnchor ||
+            reply?.delivery.kind === 'reserved'
+          ))
+      )
+        continue
       if (reply?.delivery.kind === 'settled' && entry.persistedMessageIds?.has(turn.runId)) {
         this.closeTurn(turn)
         continue
@@ -6249,45 +6512,13 @@ export class AgentSessionRuntimeService extends BaseService {
         !['reserved', 'unopened', 'attaching', 'suspending', 'failed'].includes(reply?.delivery.kind ?? '')
       )
         continue
-      if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
-      if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
-      let status: 'success' | 'paused' | 'error' =
-        reply?.deliveryFailure || reply?.terminal?.status === 'error'
-          ? 'error'
-          : reply?.delivery.kind === 'settled'
-            ? reply.delivery.status
-            : (reply?.terminal?.status ?? 'paused')
-      const baseParts = turn.projection?.parts(turn.runId) ?? []
-      let parts = baseParts
-      if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
-        status = 'error'
-        parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
-      } else if (status === 'error') {
-        parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
-      }
-      const message: CherryUIMessage = {
-        id: turn.runId,
-        role: 'assistant',
-        parts
-      }
-      new AgentSessionMessageBackend({
-        sessionId: entry.sessionId,
-        assistantMessageId: turn.runId,
-        modelId: getProviderModelId(turn.modelId),
-        localTurnUsage: () => turn.localTurnUsage,
-        runtimeResumeToken: () => entry.lastResumeToken,
-        contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
-        forkAnchor: () => turn.forkAnchor,
-        projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
-        partBody: (messageId) => turn.projection?.partBody(messageId),
-        onPersisted: () => {
-          turn.projection?.committedReply(turn.runId)
-          ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
-          entry.usageAttribution?.flush(turn.runId)
-        }
-      }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
-      this.closeTurn(turn)
+      this.persistUnhandedRuntimeTurn(entry, turn, reply)
     }
+    await Promise.allSettled(
+      [...this.unhandedTurns]
+        .filter(([, owner]) => owner.entry === entry)
+        .map(([turn]) => this.settleUnhandedTurn(entry, turn, { status: 'paused' }))
+    )
     if (this.entries.get(entry.sessionId) === entry) {
       try {
         this.clearApiRetry(entry)
@@ -6309,8 +6540,8 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     this.closeConnection(entry, false)
     this.applyRuntimeStateEvent(entry, { type: 'reset' })
+    this.flushHeldSettlement(entry)
     entry.stopping?.confirmed()
-    delete entry.closing
   }
 
   private closeFailedPolicyUpdateConnection(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {
