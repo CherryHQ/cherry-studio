@@ -158,6 +158,8 @@ export type UseCacheSchema = {
   'chat.composer_draft.${topicId}': CacheValueTypes.CacheChatComposerDraft
   // Unsent field values of a render_ui call, keyed by message and tool call. Renderer memory only; restart discards them.
   'chat.gen_ui.draft.${messageId}.${toolCallId}': Record<string, unknown> | null
+  // Unsubmitted historical-message edit draft, keyed by message. Renderer memory only.
+  'chat.message_edit_draft.${messageId}': CacheValueTypes.CacheMessageEditDraft
   // Message-list scroll position memory, keyed per topic / agent session.
   // `null` = follow the latest message (at bottom or never scrolled).
   'chat.scroll_anchor.${topicId}': CacheValueTypes.ChatScrollAnchor | null
@@ -279,6 +281,12 @@ export const DefaultUseCache: UseCacheSchema = {
     modelMultiSelectMode: false
   },
   'chat.gen_ui.draft.${messageId}.${toolCallId}': null,
+  'chat.message_edit_draft.${messageId}': {
+    text: '',
+    tokens: [],
+    files: [],
+    knowledgeBaseIds: []
+  },
   'chat.scroll_anchor.${topicId}': null,
   'agent.resource_tabs.${sessionId}': {
     order: [],

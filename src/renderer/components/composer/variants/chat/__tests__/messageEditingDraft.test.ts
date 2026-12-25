@@ -5,7 +5,7 @@ import { FILE_TYPE } from '@shared/types/file'
 
 import { createComposerDraftContent, serializeComposerDocument } from '../../../composerDraft'
 import type { ComposerSerializedToken } from '../../../tokens'
-import { createEditableMessageDraft, replaceEditedMessageParts } from '../messageEditingDraft'
+import { createEditableMessageDraft, replaceEditedMessageParts, resolveCachedEditFile } from '../messageEditingDraft'
 
 const imageParts = [
   {
@@ -86,9 +86,13 @@ describe('createEditableMessageDraft', () => {
       MESSAGE_ID
     )
 
-    const labels = draft.draftTokens.filter((token) => token.kind === 'file').map((token) => token.label)
-    expect(labels.sort()).toEqual(['notes.txt', 'shot.png'])
+    const fileTokens = draft.draftTokens.filter((token) => token.kind === 'file')
+    expect(fileTokens.map((token) => token.label).sort()).toEqual(['notes.txt', 'shot.png'])
     expect(draft.files.map((file) => file.previewUrl)).toEqual(['file:///tmp/notes.txt', 'file:///tmp/shot.png'])
+    expect(draft.originalFileTokens).toEqual([
+      { tokenId: fileTokens.find((token) => token.payload === draft.files[0])?.id, partIndex: 1 },
+      { tokenId: fileTokens.find((token) => token.payload === draft.files[1])?.id, partIndex: 2 }
+    ])
   })
 
   // The stored part has no filesystem path, so without the URL the edit composer has no image to preview.
@@ -317,4 +321,13 @@ describe('replaceEditedMessageParts', () => {
       editedParts
     )
   })
+})
+
+it('never binds a cached file to another attachment at its former position', () => {
+  const a = { type: 'file', url: 'file:///A.pdf', filename: 'A.pdf', mediaType: 'application/pdf' } as const
+  const b = { ...a, url: 'file:///B.pdf', filename: 'B.pdf' }
+  const draft = createEditableMessageDraft([a, b], 'msg')
+  expect(resolveCachedEditFile([b, a], draft.files[0])).toBe(a)
+  expect(resolveCachedEditFile([b], draft.files[0])).toBeUndefined()
+  expect(resolveCachedEditFile([a, a], draft.files[0])).toBeUndefined()
 })

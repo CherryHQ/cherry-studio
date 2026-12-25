@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
+import { MessageEditingProvider } from '@renderer/components/chat/editing/MessageEditingContext'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import {
   ResourcePaneCountButton,
@@ -281,8 +282,12 @@ const Chat: FC<Props> = (props) => {
   const assistantName =
     assistantContext.assistant?.name ??
     (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
-  // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
-  const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
+  // ChatContent is keyed by topic; keep width-derived layout and editing state outside that remount boundary.
+  const center = (
+    <ChatLayoutModeProvider>
+      <MessageEditingProvider>{centerContent}</MessageEditingProvider>
+    </ChatLayoutModeProvider>
+  )
 
   return (
     <ConversationShell
