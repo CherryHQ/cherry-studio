@@ -23,8 +23,8 @@ import { useToolApprovalComposerOverrides } from '@renderer/components/composer/
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { cacheService } from '@renderer/data/CacheService'
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -57,11 +57,8 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
-import {
-  AGENT_SESSION_CLOSING_CACHE_KEY,
-  agentSessionEditFailureReasons,
-  type AgentSessionEditFailureReason
-} from '@shared/ai/agentSessionEdit'
+import { agentSessionEditFailureReasons, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
+import type { AgentSessionReadinessSnapshot } from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -277,6 +274,7 @@ export interface AgentChatRuntimeState {
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   composerContext: ComposerContextValue
   editing?: AgentSessionEditDraft
+  readiness: AgentSessionReadinessSnapshot
   editBusy: boolean
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
@@ -627,8 +625,8 @@ export function useAgentChatRuntimeState({
     permissionRequestComponent
   })
 
-  const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
-  const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
+  const readiness = useAgentSessionReadiness(sessionId)
+  const editBusy = isPending || readiness.busy || editPending || toolApprovalComposerOverrides.length > 0
   const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
@@ -738,6 +736,7 @@ export function useAgentChatRuntimeState({
     respondToolApproval,
     composerContext,
     editing,
+    readiness,
     editBusy,
     startEditing,
     cancelEditing,

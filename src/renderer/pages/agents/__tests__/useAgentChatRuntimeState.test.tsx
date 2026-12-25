@@ -25,7 +25,7 @@ import { toast } from '@renderer/services/toast'
 import type * as ToastServiceModule from '@renderer/services/toast'
 import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
-import { AGENT_SESSION_CLOSING_CACHE_KEY } from '@shared/ai/agentSessionEdit'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { ActiveExecution, AiStreamOpenResponse } from '@shared/ai/transport'
@@ -330,25 +330,45 @@ describe('useAgentChatRuntimeState', () => {
   })
 
   it('blocks edit entry while the session is closing even after the stream stops', async () => {
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY('session-1'), true)
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'closing'
+    })
     const { result } = renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
     )
 
+    expect(result.current.readiness).toEqual({ busy: true, reason: 'closing' })
     expect(result.current.editBusy).toBe(true)
     await act(() => result.current.startEditing('user-1'))
     expect(mocks.editTarget).not.toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
-  it('allows edit entry when the session is no longer closing', async () => {
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY('session-1'), false)
+  it('blocks edit entry and exposes readiness for other main-owned idle blockers', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'fork_pending'
+    })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+
+    expect(result.current.readiness).toEqual({ busy: true, reason: 'fork_pending' })
+    expect(result.current.editBusy).toBe(true)
+    await act(() => result.current.startEditing('user-1'))
+    expect(mocks.editTarget).not.toHaveBeenCalled()
+  })
+
+  it('allows edit entry when the session is ready', async () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
     const draft = { messageId: 'user-1', version: 'version-1', parts: [{ type: 'text' as const, text: 'Original' }] }
     mocks.editTarget.mockResolvedValue(draft)
     const { result } = renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
     )
 
+    expect(result.current.readiness).toEqual({ busy: false })
     expect(result.current.editBusy).toBe(false)
     await act(() => result.current.startEditing('user-1'))
     expect(mocks.editTarget).toHaveBeenCalledWith({ sessionId: 'session-1', messageId: 'user-1' })

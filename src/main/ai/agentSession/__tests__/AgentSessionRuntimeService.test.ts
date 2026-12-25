@@ -42,6 +42,13 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
+import {
+  AGENT_SESSION_BUSY_REASONS,
+  AGENT_SESSION_BUSY_SCOPES,
+  AGENT_SESSION_READINESS_CACHE_KEY,
+  type AgentSessionBusyReason,
+  type AgentSessionBusyScope
+} from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -225,7 +232,7 @@ const { AgentSessionForkOperations } = await import('../fork')
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')
 const { toolApprovalRegistry } = await import('../../toolApproval/ToolApprovalRegistry')
-const busyScopes = ['foreground', 'runtime', 'archive', 'idle'] as const
+const busyScopes = AGENT_SESSION_BUSY_SCOPES
 const followupQueue = defaultServiceInstances.ComposerFollowupQueueService.hasQueuedItemsForSession
 
 function registerPendingApproval() {
@@ -1107,6 +1114,153 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
+    it('enforces the exhaustive reason x scope busy contract matrix', async () => {
+      const matrix: Record<AgentSessionBusyReason, Record<AgentSessionBusyScope, boolean>> = {
+        close_failed: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        edit_in_progress: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        workspace_change: { foreground: true, runtime: true, archive: false, idle: true, teardown: true },
+        shutting_down: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        write_quiesced: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        closing: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        stopping: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        connecting: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        fork_pending: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        pending_approval: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        slash_command_pending: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        foreground_busy: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        queued_followups: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        background_work: { foreground: false, runtime: true, archive: true, idle: true, teardown: true }
+      }
+
+      const setupReason: Record<
+        AgentSessionBusyReason,
+        (service: InstanceType<typeof AgentSessionRuntimeService>) => () => void
+      > = {
+        close_failed: (service) => {
+          ;(service as any).failedClosures.set('session-1', new Set([{}]))
+          return () => (service as any).failedClosures.clear()
+        },
+        edit_in_progress: (service) => {
+          ;(service as any).forks.edits.set('session-1', { operationId: 'op-1' })
+          return () => (service as any).forks.edits.delete('session-1')
+        },
+        workspace_change: (service) => {
+          ;(service as any).workspaceChanges.add('session-1')
+          return () => (service as any).workspaceChanges.delete('session-1')
+        },
+        shutting_down: (service) => {
+          ;(service as any).isShuttingDown = true
+          return () => {
+            ;(service as any).isShuttingDown = false
+          }
+        },
+        write_quiesced: (service) => {
+          const hold = service.pause('matrix')
+          return () => hold.dispose()
+        },
+        closing: (service) => {
+          const entry = getEntry(service)
+          entry.closing = true
+          return () => {
+            delete entry.closing
+          }
+        },
+        stopping: (service) => {
+          const entry = getEntry(service)
+          entry.stopping = { connection: entry.connection }
+          return () => {
+            delete entry.stopping
+          }
+        },
+        connecting: (service) => {
+          const entry = getEntry(service)
+          ;(service as any).connectionAttempts.set(entry, { id: 'attempt-1', promise: Promise.resolve(true) })
+          return () => (service as any).connectionAttempts.delete(entry)
+        },
+        fork_pending: (service) => {
+          ;(service as any).forks.pending.set('fork-1', { sourceSessionId: 'session-1' })
+          return () => (service as any).forks.pending.delete('fork-1')
+        },
+        pending_approval: () => {
+          registerPendingApproval()
+          return () => toolApprovalRegistry.clear('matrix')
+        },
+        slash_command_pending: (service) => {
+          const entry = getEntry(service)
+          entry.slashCommandRequestId = 'cmd-1'
+          return () => {
+            delete entry.slashCommandRequestId
+          }
+        },
+        foreground_busy: (service) => {
+          service.beginTurn(baseTurnInput)
+          return () => service.markTurnTerminal('session-1', 'success')
+        },
+        queued_followups: () => {
+          followupQueue.mockReturnValue(true)
+          return () => followupQueue.mockReturnValue(false)
+        },
+        background_work: (service) => {
+          const entry = getEntry(service)
+          ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+          return () => (service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
+        }
+      }
+
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      getEntry(service).connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      try {
+        for (const reason of AGENT_SESSION_BUSY_REASONS) {
+          const teardown = setupReason[reason](service)
+          try {
+            for (const scope of AGENT_SESSION_BUSY_SCOPES) {
+              const expected = matrix[reason][scope]
+              const actual = service.getSessionBusyState('session-1', { scope })
+              expect(actual, `${reason} x ${scope}`).toEqual(expected ? { busy: true, reason } : { busy: false })
+            }
+          } finally {
+            teardown()
+          }
+        }
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('broadcasts readiness snapshots for background work, workspace change, approvals, and queued follow-ups', async () => {
+      const service = new AgentSessionRuntimeService()
+      await (service as any).onInit()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      mocks.cacheSetShared.mockClear()
+      const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY('session-1')
+      try {
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'background_work' })
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+
+        registerPendingApproval()
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'pending_approval' })
+        toolApprovalRegistry.clear('readiness-test')
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+
+        await service.changeWorkspace('session-1', async () => {
+          expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, {
+            busy: true,
+            reason: 'workspace_change'
+          })
+        })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
     it('closes idle primary and secondary entries only after checking archive busy state', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
@@ -1126,6 +1280,10 @@ describe('AgentSessionRuntimeService', () => {
           expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: false })
         }
         expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
+        expect(service.getSessionBusyState('session-1', { scope: 'teardown' })).toEqual({
           busy: true,
           reason: 'foreground_busy'
         })
@@ -5771,13 +5929,16 @@ describe('AgentSessionRuntimeService', () => {
 
     const closing = service.closeSession('session-1')
 
-    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.closing.session-1', true)
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'closing'
+    })
     expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
 
     closed.resolve()
     await closing
 
-    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.closing.session-1', false)
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
     expect(() => service.assertSessionEditable('session-1')).not.toThrow()
   })
 
