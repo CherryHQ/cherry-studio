@@ -2,7 +2,7 @@ import { ListTodo } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'
@@ -24,7 +24,7 @@ export function AgentPlanBlock({ data, live = false }: { data: unknown; live?: b
         </div>
         {markdown.path && <ClickableFilePath path={markdown.path} />}
       </div>
-      <StreamText source={markdown.content} live={live} settings={technical} markdown>
+      <StreamText source={markdown.content} live={live} settings={sourceCode} markdown>
         {(shown, busy) => (
           <ChatMarkdown
             block={{ id: markdownId, content: shown, status: busy ? 'streaming' : 'success' }}

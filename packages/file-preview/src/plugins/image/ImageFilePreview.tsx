@@ -108,7 +108,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
   return (
     <FilePreviewLayout.Frame>
       <ImageFilePreviewToolbar disabled={status !== 'ready'} transformControls={transformControls} />
-      <FilePreviewLayout.Content>
+      <FilePreviewLayout.Content fitViewport>
         <div className="relative flex h-full min-h-full min-w-full items-center justify-center p-4">
           {status === 'loading' && (
             <div

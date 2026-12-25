@@ -1,23 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type {
-  ButtonHTMLAttributes,
-  InputHTMLAttributes,
-  MouseEvent,
-  ReactElement,
-  ReactNode,
-  TextareaHTMLAttributes
-} from 'react'
-import { cloneElement, isValidElement } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
+import { workspaceStatusCache } from '../githubDataCache'
 import { GitHubHeaderControl } from '../GitHubHeaderControl'
 
 const mockWorkspaceStatus = vi.fn()
 const mockRunStacked = vi.fn()
-const mockPull = vi.fn()
 const mockNotify = vi.fn()
 const mockOpenRightPanel = vi.fn()
 
@@ -26,8 +18,7 @@ const mockRpcClient = {
     status: (...args: unknown[]) => mockWorkspaceStatus(...args)
   },
   action: {
-    runStacked: (...args: unknown[]) => mockRunStacked(...args),
-    pull: (...args: unknown[]) => mockPull(...args)
+    runStacked: (...args: unknown[]) => mockRunStacked(...args)
   }
 }
 
@@ -35,7 +26,9 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginEvent: () => {},
   usePluginRpcClient: () => mockRpcClient,
-  usePluginTranslation: () => ({ t: (key: string) => key })
+  usePluginTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+  })
 }))
 
 vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
@@ -56,9 +49,6 @@ vi.mock('@cherrystudio/ui', () => {
       {children}
     </button>
   )
-  const Badge = ({ children, className }: { children?: ReactNode; className?: string; variant?: string }) => (
-    <span className={className}>{children}</span>
-  )
   const Checkbox = ({ checked, onCheckedChange }: { checked?: boolean; onCheckedChange?: (next: boolean) => void }) => (
     <input
       type="checkbox"
@@ -74,31 +64,6 @@ vi.mock('@cherrystudio/ui', () => {
   const DialogFooter = ({ children }: { children?: ReactNode; className?: string }) => <div>{children}</div>
   const DialogHeader = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const DialogTitle = ({ children }: { children?: ReactNode }) => <h2>{children}</h2>
-  const DropdownMenu = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DropdownMenuTrigger = ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => {
-    if (asChild && isValidElement(children)) {
-      const child = children as ReactElement<{ onClick?: (e: MouseEvent) => void }>
-      // eslint-disable-next-line @eslint-react/no-clone-element -- test stub reproduces Radix asChild slot
-      return cloneElement(child, {})
-    }
-    return <button type="button">{children}</button>
-  }
-  const DropdownMenuContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DropdownMenuItem = ({
-    children,
-    disabled,
-    onSelect
-  }: {
-    children?: ReactNode
-    disabled?: boolean
-    onSelect?: () => void
-  }) => (
-    <button type="button" disabled={disabled} onClick={() => onSelect?.()}>
-      {children}
-    </button>
-  )
-  const DropdownMenuLabel = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DropdownMenuSeparator = () => <hr />
   const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
   const Label = ({ children, htmlFor }: { children?: ReactNode; htmlFor?: string }) => (
     <label htmlFor={htmlFor}>{children}</label>
@@ -108,9 +73,6 @@ vi.mock('@cherrystudio/ui', () => {
   }
 
   return {
-    Badge,
-    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
-    Skeleton: () => <div />,
     Button,
     Checkbox,
     Dialog,
@@ -119,12 +81,6 @@ vi.mock('@cherrystudio/ui', () => {
     DialogFooter,
     DialogHeader,
     DialogTitle,
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuLabel,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
     Input,
     Label,
     Textarea
@@ -158,9 +114,9 @@ function makeStatus(overrides?: Partial<WorkspaceGitHubStatus>): WorkspaceGitHub
 
 describe('GitHubHeaderControl', () => {
   beforeEach(() => {
+    workspaceStatusCache.clear()
     mockWorkspaceStatus.mockReset()
     mockRunStacked.mockReset()
-    mockPull.mockReset()
     mockNotify.mockReset()
     mockOpenRightPanel.mockReset()
   })
@@ -169,114 +125,137 @@ describe('GitHubHeaderControl', () => {
     cleanup()
   })
 
-  it('drops delayed cross-workspace status responses so an older workspace cannot overwrite default-branch state', async () => {
-    let resolveWsA!: (status: WorkspaceGitHubStatus) => void
-    let resolveWsB!: (status: WorkspaceGitHubStatus) => void
-
-    mockWorkspaceStatus
-      .mockImplementationOnce(
-        () =>
-          new Promise<WorkspaceGitHubStatus>((resolve) => {
-            resolveWsA = resolve
-          })
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<WorkspaceGitHubStatus>((resolve) => {
-            resolveWsB = resolve
-          })
-      )
-
-    const { rerender } = render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws-a' } as never} />)
-
-    rerender(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws-b' } as never} />)
-
-    await act(async () => {
-      resolveWsB(makeStatus({ branch: 'main', isDefaultBranch: true, dirtyCount: 1, workingTreeClean: false }))
-    })
-    await waitFor(() => expect(screen.getByText('main')).toBeTruthy())
-
-    // Late arrival for workspace A on a feature branch must be ignored
-    await act(async () => {
-      resolveWsA(makeStatus({ branch: 'feat/ws-a', isDefaultBranch: false, dirtyCount: 1, workingTreeClean: false }))
-    })
-
-    expect(screen.getByText('main')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
-    expect(screen.getByText('guard.default_branch.title')).toBeTruthy()
+  it('hides outside GitHub repositories', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ isGitHubRepo: false }))
+    render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await act(async () => {})
+    expect(screen.queryByTestId('github-quick-action-btn')).toBeNull()
   })
 
-  it('dispatches push-only action with expectedBranch when clicking Push, and honors prDefaultDraft in Create PR dialog', async () => {
+  it('opens the PR panel for an existing open PR', async () => {
     mockWorkspaceStatus.mockResolvedValue(
-      makeStatus({ branch: 'feat/push-only', ahead: 2, dirtyCount: 0, prDefaultDraft: true })
+      makeStatus({
+        pr: {
+          number: 42,
+          title: 'Add PR actions',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+          headRefName: 'feat/test',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 1,
+          checksPassed: 1,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('PR #42')).toBeTruthy())
+
+    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
+    expect(mockOpenRightPanel).toHaveBeenCalledWith('github-pr')
+    expect(screen.queryByText('header.quick.create_pr')).toBeNull()
+  })
+
+  it('opens the PR panel instead of the dialog when gh is unavailable', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ ghInstalled: false, ghAuthenticated: false }))
+    render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('header.quick.create_pr')).toBeTruthy())
+
+    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
+    expect(mockOpenRightPanel).toHaveBeenCalledWith('github-pr')
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+  })
+
+  it('submits commit_push_pr with expected branch and honors prDefaultDraft', async () => {
+    mockWorkspaceStatus.mockResolvedValue(
+      makeStatus({ branch: 'feat/create', dirtyCount: 1, workingTreeClean: false, prDefaultDraft: true })
     )
     mockRunStacked.mockResolvedValue({
       ok: true,
-      branch: 'feat/push-only',
-      committed: false,
+      branch: 'feat/create',
+      committed: true,
       pushed: true,
-      summary: 'pushed'
+      prUrl: 'https://github.com/CherryHQ/cherry-studio/pull/9',
+      prNumber: 9,
+      summary: 'committed, pushed, opened PR #9'
     })
 
     render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
     await waitFor(() => expect(screen.getByTestId('github-quick-action-btn')).toBeTruthy())
 
     fireEvent.click(screen.getByTestId('github-quick-action-btn'))
-    await waitFor(() =>
-      expect(mockRunStacked).toHaveBeenCalledWith(
-        expect.objectContaining({
-          workspacePath: '/ws',
-          action: 'push',
-          expectedBranch: 'feat/push-only',
-          featureBranch: false
-        })
-      )
-    )
+    expect(screen.getByTestId<HTMLInputElement>('mock-checkbox').checked).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'header.quick.create_pr' }))
-    const checkbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
-    expect(checkbox.checked).toBe(true)
+    fireEvent.change(screen.getByLabelText('dialog.pr_title_label'), { target: { value: 'feat: add PR flow' } })
+    const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'dialog.create_pr.submit' })
+    await waitFor(() => expect(submitButton.disabled).toBe(false))
+    await act(async () => {
+      fireEvent.click(submitButton)
+    })
+
+    expect(mockRunStacked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspacePath: '/ws',
+        sessionId: 's1',
+        action: 'commit_push_pr',
+        expectedBranch: 'feat/create',
+        featureBranch: false,
+        prTitle: 'feat: add PR flow',
+        draft: true
+      })
+    )
+    expect(mockOpenRightPanel).toHaveBeenCalledWith('github-pr')
   })
 
-  it('closes open action or guard dialogs and requires reconfirmation when active branch changes before submit', async () => {
-    mockWorkspaceStatus.mockResolvedValueOnce(
-      makeStatus({ branch: 'feat/original', isDefaultBranch: false, dirtyCount: 1, workingTreeClean: false })
-    )
+  it('guards create PR on the default branch and carries the feature-branch choice', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ branch: 'main', isDefaultBranch: true }))
     render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
-    await waitFor(() => expect(screen.getByText('feat/original')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('header.quick.create_pr')).toBeTruthy())
 
-    // Open Commit & Push dialog while on feat/original
+    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
+    expect(screen.getByText('guard.default_branch.title:{"branch":"main"}')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'guard.default_branch.checkout_feature' }))
+    expect(screen.getByText('dialog.description_new_branch')).toBeTruthy()
+
+    mockRunStacked.mockResolvedValue({
+      ok: true,
+      branch: 'feat/main-fix',
+      createdBranch: 'feat/main-fix',
+      committed: true,
+      pushed: true,
+      summary: 'opened PR'
+    })
+    fireEvent.change(screen.getByLabelText('dialog.pr_title_label'), { target: { value: 'Fix main' } })
+    const submitButton = screen.getByRole<HTMLButtonElement>('button', { name: 'dialog.create_pr.submit' })
+    await waitFor(() => expect(submitButton.disabled).toBe(false))
+    await act(async () => {
+      fireEvent.click(submitButton)
+    })
+
+    expect(mockRunStacked).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'commit_push_pr', featureBranch: true })
+    )
+  })
+
+  it('closes open dialogs and requires reconfirmation when the active branch changes', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ branch: 'feat/original', dirtyCount: 1 }))
+    render(<GitHubHeaderControl scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('header.quick.create_pr')).toBeTruthy())
+
     fireEvent.click(screen.getByTestId('github-quick-action-btn'))
     expect(screen.getByTestId('mock-dialog')).toBeTruthy()
 
-    // Branch switches externally to default branch before user submits
-    mockWorkspaceStatus.mockResolvedValueOnce(
-      makeStatus({ branch: 'main', isDefaultBranch: true, dirtyCount: 1, workingTreeClean: false })
-    )
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ branch: 'feat/other', dirtyCount: 1 }))
     await act(async () => {
       dispatchGitHubWorkspaceRefresh('/ws')
     })
 
-    await waitFor(() => expect(screen.getByText('main')).toBeTruthy())
-    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('mock-dialog')).toBeNull())
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.branch_changed_reconfirm' })
     expect(mockRunStacked).not.toHaveBeenCalled()
-    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.branch_changed_reconfirm' })
-
-    // Re-triggering now opens the Default Branch Guard instead of submitting on main
-    fireEvent.click(screen.getByTestId('github-quick-action-btn'))
-    expect(screen.getByText('guard.default_branch.title')).toBeTruthy()
-
-    // Switching branches again while Default Branch Guard is open closes the guard and warns too
-    mockNotify.mockClear()
-    mockWorkspaceStatus.mockResolvedValueOnce(
-      makeStatus({ branch: 'feat/next', isDefaultBranch: false, dirtyCount: 1, workingTreeClean: false })
-    )
-    await act(async () => {
-      dispatchGitHubWorkspaceRefresh('/ws')
-    })
-
-    await waitFor(() => expect(screen.getByText('feat/next')).toBeTruthy())
-    expect(screen.queryByTestId('mock-dialog')).toBeNull()
-    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.branch_changed_reconfirm' })
   })
 })

@@ -11,6 +11,31 @@ import {
 } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-acp/tools', () => {
+  it('only anchors a completed, unambiguous replacement in the matching file', () => {
+    const path = '/repo/a.ts'
+    const edit = { kind: 'edit' as const, filePath: path, oldString: 'old', newString: 'new' }
+    const diff = { type: 'diff' as const, path: 'a.ts', oldText: 'keep\nold', newText: 'keep\nnew' }
+    const tool = { title: 'Edit', status: 'completed' as const, rawInput: { path: 'a.ts' }, content: [diff] }
+    expect(projectAcpToolCall(tool, undefined, edit)).toMatchObject({ oldStartLine: 2, newStartLine: 2 })
+    expect(projectAcpToolCall({ ...tool, locations: [{ path, line: 12 }] }, undefined, edit)).toEqual(edit)
+    for (const content of [
+      [],
+      [diff, diff],
+      [{ ...diff, path: 'other.ts' }],
+      [{ ...diff, oldText: 'old\nold', newText: 'old\nnew' }],
+      [{ ...diff, newText: 'formatted\nnew' }]
+    ]) {
+      expect(projectAcpToolCall({ ...tool, content }, undefined, edit)).toEqual(edit)
+    }
+    for (const status of ['failed', 'in_progress'] as const) {
+      expect(projectAcpToolCall({ ...tool, status }, undefined, edit)).toEqual(edit)
+    }
+    for (const metadata of [{ partial: true }, { oldStartLine: 9 }, { newStartLine: 7 }, { replaceAll: true }]) {
+      const native = { ...edit, ...metadata }
+      expect(projectAcpToolCall(tool, undefined, native)).toEqual(native)
+    }
+  })
+
   it('projects strict ACP v1 spec execute, edit, and read calls into Tier 1 canonical tools', () => {
     expect(
       projectAcpToolCall({
@@ -266,4 +291,45 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       prompt: 'Summarize'
     })
   })
+})
+
+it('only recovers matching snapshots after completion replaces the approval preview', () => {
+  const path = '/repo/a.ts'
+  const previousDiff = { type: 'diff' as const, path, oldText: 'before', newText: 'after' }
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'after' },
+    rawOutput: 'saved',
+    previousDiff
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({
+    kind: 'write',
+    hunks: [{ oldString: 'before', newString: 'after' }]
+  })
+  for (const diff of [
+    { ...previousDiff, path: '/other' },
+    { ...previousDiff, newText: 'changed' },
+    { ...previousDiff, oldText: null }
+  ]) {
+    const write = projectAcpToolCall({ ...tool, previousDiff: diff })
+    expect(write).not.toHaveProperty('created')
+    expect(write).not.toHaveProperty('hunks')
+  }
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('hunks')
+})
+
+it('requires a completed creation receipt for the exact target before counting a text-only write', () => {
+  const path = '/repo/a.ts'
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'one\ntwo' },
+    rawOutput: 'File created successfully at: ' + path
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({ kind: 'write', created: true })
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('created')
+  expect(projectAcpToolCall({ ...tool, rawOutput: tool.rawOutput + '.bak' })).not.toHaveProperty('created')
 })

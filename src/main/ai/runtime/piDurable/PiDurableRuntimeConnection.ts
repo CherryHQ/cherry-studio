@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
+import { application } from '@application'
 import {
   hasProductInputId,
   isPartBatch,
@@ -31,15 +32,17 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
-import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
@@ -110,6 +113,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.context?.id
   }
 
+  get durableThreadId(): string | undefined {
+    return this.handle?.thread.id
+  }
+
   get sessionId(): string {
     return this.input.sessionId
   }
@@ -150,7 +157,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private stopGeneration = 0
   private admission: Promise<unknown> = Promise.resolve()
   private runEnded?: PromiseWithResolvers<void>
-  private nextOrigin: AutonomousTurnOrigin = { kind: 'background-work' }
   private providerSessionId?: string
   private readonly turnUsage = new PiTurnUsage()
   private reconcileChain: Promise<unknown> = Promise.resolve()
@@ -167,8 +173,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     | { state: 'attached' | 'closing'; resource: DurableChildResource }
     | { state: 'releasing'; pending: Promise<void> }
   >()
-  /** Origins and context ids of finished children whose native history was released. */
-  private readonly releasedChildren = new Map<string, { id: string; origin: Subagent['origin']; contextId: string }>()
+  /** Archived child origins, with context IDs when previously attached in this connection. */
+  private readonly releasedChildren = new Map<string, { id: string; origin: Subagent['origin']; contextId?: string }>()
   private readonly childTasks = new PiChildTasks(
     (id) => this.childOrigin(id),
     (event) => this.events.push(event)
@@ -235,10 +241,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return {
       event: (event) => (event.type === 'error' ? this.fail(event.error) : this.events.push(event)),
       behavior: (event) => this.onBehavior(event),
-      usage: (usage, sessionId, responseId) => {
+      usage: (usage, sessionId, responseId, answeredModel) => {
         if (sessionId === this.providerSessionId) {
           if (responseId) this.events.push({ type: 'response-start', responseId })
-          this.recordUsage(usage)
+          this.recordUsage(usage, answeredModel)
         }
       },
       retry: (event, sessionId) => this.onModelRetry(event, sessionId),
@@ -426,7 +432,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         this.queued.clear()
         this.placed.clear()
         this.releasedChildren.clear()
-        this.nextOrigin = { kind: 'background-work' }
 
         nextHost.context = boundary.context
         access.root = nextHost
@@ -445,6 +450,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
         await handle.release()
         await access.owner.retireRoot(oldRoot)
+        application.get('AgentTaskNotificationService').invalidateShellWakeups({
+          conversationId: terminalConversationId.parse(this.input.sessionId),
+          contextId: oldContext.id
+        })
       } catch (error) {
         void this.close().catch((cause) =>
           logger.warn('Could not retire Durable connection after a context switch', { cause })
@@ -556,6 +565,31 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           lookupInput: this.runtime.lookupInput
         }
     )
+  }
+
+  async submitShellTaskContinuation(
+    input: Parameters<NonNullable<AgentRuntimeConnection['submitShellTaskContinuation']>>[0]
+  ) {
+    const handle = this.handle
+    if (!handle || this.closing || this.clearing) {
+      return { status: 'rejected' as const, code: 'closed', message: 'Durable runtime is unavailable' }
+    }
+    if (this.sending || this.active || this.compacting) {
+      return { status: 'busy' as const }
+    }
+    const result = await handle.durable.submitShellTask(input)
+    if (result.status === 'admitted' || result.status === 'in_flight') {
+      await this.observation?.drain()
+    }
+    return result
+  }
+
+  async lookupShellTaskContinuation(submissionId: string) {
+    const handle = this.handle
+    if (!handle || this.closing) {
+      return { status: 'failed' as const, reason: 'closed' }
+    }
+    return handle.durable.lookupShellTask(submissionId)
   }
 
   get threadInput(): AgentRuntimeInput | undefined {
@@ -790,6 +824,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private onObservation(batch: DurableObservation): void {
     const placements: string[] = []
     try {
+      const initial = !this.projection
       this.projection ??= new ThreadProjection(
         this.handle!.thread,
         this.context!.id,
@@ -823,16 +858,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               }
               if (!placements.length)
                 this.beginAutonomous(
-                  batch.backgroundResults.status === 'confirmed'
-                    ? batch.backgroundResults.value.notification
-                    : undefined,
-                  recoveredInputId
+                  batch.turnOrigin,
+                  batch.shellTaskNotification?.toolCallIds ??
+                    (batch.backgroundResults.status === 'confirmed'
+                      ? batch.backgroundResults.value.notification
+                      : undefined),
+                  recoveredInputId,
+                  batch.shellTaskNotification?.replyId
                 )
             }
             this.active = nowActive
-            for (const relation of event.subagents ?? [])
-              if (relation.child && !this.releasedChildren.has(this.childKey(relation.child.id)))
-                this.attachChild(relation.child.id)
+            this.observeSnapshotChildren(event.subagents, initial)
           } else if (event.type === 'activity.changed') this.active = event.activity.state === 'active'
           else if (event.type === 'input.changed') this.captureInput(event.input, placements)
           else if (event.type === 'subagent.upsert' && event.subagent.child) this.attachChild(event.subagent.child.id)
@@ -897,7 +933,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  private beginAutonomous(sourceToolCallIds?: readonly string[], recoveredInputId?: string) {
+  private beginAutonomous(
+    turnOrigin: DurableObservation['turnOrigin'],
+    sourceToolCallIds?: readonly string[],
+    recoveredInputId?: string,
+    targetReplyId?: string
+  ) {
     this.sending = true
     this.autonomous = true
     this.failure = undefined
@@ -905,11 +946,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.events.push({
       type: 'autonomous-turn-state',
       state: 'started',
-      origin: this.nextOrigin,
+      origin: turnOrigin ?? { kind: 'background-work' },
       sourceToolCallIds,
+      ...(targetReplyId ? { targetReplyId } : {}),
       recoveredInputId
     })
-    this.nextOrigin = { kind: 'background-work' }
   }
 
   private captureInput(input: InputState, placements?: string[]) {
@@ -976,11 +1017,23 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (event.type === 'subagents') {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
-      if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
       if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
         if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)
       }
+    }
+  }
+
+  private observeSnapshotChildren(relations: readonly Subagent[] | undefined, initial: boolean) {
+    for (const { child, origin } of relations ?? []) {
+      if (!child) continue
+      const key = this.childKey(child.id)
+      if (this.children.has(key) || this.releasedChildren.has(key)) continue
+      // Startup explicitly opens live children and pending archives. Later snapshots can repair a missed upsert.
+      if (initial) {
+        this.access!.owner.registerChild(child.id, this.context!.id)
+        this.releasedChildren.set(key, { id: child.id, origin })
+      } else this.attachChild(child.id)
     }
   }
 
@@ -1133,6 +1186,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           {
             ...access,
             observe: (sink) => {
+              let initial = true
               return access.observe(async (event) => {
                 try {
                   await sink(event)
@@ -1144,9 +1198,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                   if (event.type === 'subagent.upsert' && event.subagent.child)
                     void this.observeChild(event.subagent.child.id)
                   if (event.type === 'snapshot') {
-                    for (const child of event.subagents ?? [])
-                      if (child.child && !this.releasedChildren.has(this.childKey(child.child.id)))
-                        void this.observeChild(child.child.id)
+                    this.observeSnapshotChildren(event.subagents, initial)
+                    initial = false
                   }
                   // Run state and input outcomes change only with these events; streamed content does not.
                   if (
@@ -1239,7 +1292,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await projection.drain()
     const { sessionId } = projection.context
     const id = randomUUID()
-    messages.saveMessage({ sessionId, message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } } })
+    saveMessageWithDeferredToolMedia({
+      sessionId,
+      message: { id, role: 'user', data: { parts: [{ type: 'text', text }] } }
+    })
     const draft = prepareNativeSubmission(sessionId, id, contextId)
     await projection.refresh()
     const [{ recoveryIndex }, { BACKGROUND_CONTEXT }] = await Promise.all([
@@ -1322,8 +1378,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return work
   }
 
-  private recordUsage(usage: Usage) {
-    this.events.push({ type: 'message-metadata', messageMetadata: this.turnUsage.record(usage) })
+  private recordUsage(usage: Usage, answeredModel: ModelSnapshot | undefined) {
+    this.events.push({
+      type: 'message-metadata',
+      messageMetadata: { ...this.turnUsage.record(usage), ...(answeredModel && { answeredModel }) }
+    })
   }
 
   private fail(error: unknown) {

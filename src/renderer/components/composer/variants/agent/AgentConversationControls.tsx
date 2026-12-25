@@ -59,6 +59,7 @@ export interface AgentConversationControlsProps {
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
+  agentNameRef?: React.Ref<HTMLSpanElement>
   showModelControl?: boolean
   agentTriggerMode: 'selector' | 'edit' | 'hidden'
   canChangeModel: boolean
@@ -78,6 +79,7 @@ function AgentControl({
   side,
   iconOnly = false,
   agentTriggerMode,
+  agentNameRef,
   onAgentDialogCloseAutoFocus,
   onAgentChange
 }: Pick<
@@ -89,6 +91,7 @@ function AgentControl({
   | 'side'
   | 'iconOnly'
   | 'agentTriggerMode'
+  | 'agentNameRef'
   | 'onAgentDialogCloseAutoFocus'
   | 'onAgentChange'
 >) {
@@ -117,6 +120,7 @@ function AgentControl({
           agent={agent}
           avatarSize={20}
           iconOnly={iconOnly}
+          nameRef={agentNameRef}
           classNames={{
             name: 'max-w-40 text-xs',
             container: 'gap-1.5'
@@ -230,15 +234,7 @@ function ModelControl({
         )}>
         {modelDisplayLabel}
       </span>
-      <ChevronDown
-        size={compact ? 13 : 14}
-        aria-hidden
-        className={cn(
-          'text-muted-foreground',
-          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
-          iconOnly && model && 'hidden'
-        )}
-      />
+      {!compact && !(iconOnly && model) && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 

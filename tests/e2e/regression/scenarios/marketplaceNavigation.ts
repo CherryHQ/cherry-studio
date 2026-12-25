@@ -1,21 +1,26 @@
 import { expect, type Page } from '@playwright/test'
 
-import { openLaunchpadApp } from '../helpers/navigation'
-import { closeSettings, openMcpServers } from '../helpers/settings'
+import { openMarketplace, selectSidebarApp } from '../helpers/navigation'
+import { openMcpServers } from '../helpers/settings'
 
 export async function marketplaceNavigation(page: Page): Promise<void> {
-  await openLaunchpadApp(page, 'Marketplace')
-  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
-  const types = marketplace.getByRole('complementary', { name: 'Resource types' })
-  await types.getByRole('button', { name: /^All\b/ }).click()
-  for (const name of ['Skill', 'Agent', 'MCP']) {
-    await expect(marketplace.getByRole('heading', { name, exact: true })).toBeVisible()
-  }
-  await types.getByRole('button', { name: /^Skill\b/ }).click()
-  await expect(marketplace.getByRole('button', { name: 'Add subscription source', exact: true })).toBeVisible()
-  await types.getByRole('button', { name: /^Agent\b/ }).click()
-  await expect(marketplace.getByLabel('Categories', { exact: true })).toBeVisible()
-  await types.getByRole('button', { name: /\bMCP\b/ }).click()
+  const marketplace = await openMarketplace(page)
+  const skill = marketplace.getByTestId('marketplace-type-skill')
+  await skill.click()
+  await expect(skill).toHaveAttribute('aria-pressed', 'true')
+  await marketplace.getByRole('button', { name: /^Skill source: / }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add subscription source', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  const agent = marketplace.getByTestId('marketplace-type-agent')
+  await agent.click()
+  await expect(agent).toHaveAttribute('aria-pressed', 'true')
+  await expect(marketplace.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
+
+  const mcp = marketplace.getByTestId('marketplace-type-mcp')
+  await mcp.click()
+  await expect(mcp).toHaveAttribute('aria-pressed', 'true')
+  await expect(marketplace.getByRole('button', { name: 'More sources', exact: true })).toBeVisible()
   const search = marketplace.getByRole('textbox', { name: 'Search resources', exact: true })
   await search.fill('@cherry/filesystem')
   await expect(marketplace.getByText('@cherry/filesystem', { exact: true })).toBeVisible()
@@ -24,5 +29,5 @@ export async function marketplaceNavigation(page: Page): Promise<void> {
   await search.clear()
   await expect(marketplace.getByText('@cherry/filesystem', { exact: true })).toBeVisible()
   await openMcpServers(page)
-  await closeSettings(page)
+  await selectSidebarApp(page, 'Chat')
 }

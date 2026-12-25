@@ -6,6 +6,7 @@ import { Badge, Button, Markdown, Tooltip } from '@cherrystudio/ui'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 
 import { useMessageListActions } from '../MessageListProvider'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import type { MessageListItem } from '../types'
 import { scheduledRunReportTaskName } from '../utils/scheduledRunReport'
 import { MessageDisclosure } from './MessageDisclosure'
@@ -31,6 +32,7 @@ export function ScheduledRunReportCard({
 }): React.ReactElement {
   const { t } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
+  const viewRun = React.use(ScheduledRunNavigationContext)
   const failed = delivery?.status === 'failed' || delivery?.outcome === 'failed'
   const errorMessage = delivery?.error?.message
   const trimmedReport = reportText?.trim() ?? ''
@@ -65,19 +67,20 @@ export function ScheduledRunReportCard({
             </Badge>
           </Tooltip>
         )}
-        {navigateToRoute && (
+        {(viewRun || navigateToRoute) && (
           <Button
             variant="ghost"
             size="sm"
             className="h-6 shrink-0 gap-0.5 px-1.5 text-xs font-normal text-muted-foreground"
-            onClick={() =>
-              void navigateToRoute({
+            onClick={() => {
+              if (viewRun) return viewRun(scheduledRun.taskId, scheduledRun.runId)
+              void navigateToRoute?.({
                 path: '/app/scheduled-tasks',
                 query: { taskId: scheduledRun.taskId, runId: scheduledRun.runId }
               })
-            }>
+            }}>
             {t('agent.session_delivery.scheduled_run.open')}
-            <ArrowUpRight aria-hidden className="size-3" />
+            {!viewRun && <ArrowUpRight aria-hidden className="size-3" />}
           </Button>
         )}
       </div>

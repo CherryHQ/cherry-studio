@@ -3,7 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { cn } from '@cherrystudio/ui/lib/utils'
+import MessageImageBlock from '@renderer/components/chat/messages/blocks/MessageImageBlock'
 import MessageTimelineMarker from '@renderer/components/chat/messages/blocks/MessageTimelineMarker'
+import { MessageUserLayout } from '@renderer/components/chat/messages/frame/MessageUserLayout'
+import { useMessageRenderConfig } from '@renderer/components/chat/messages/MessageListProvider'
 import {
   agentWorkspaceProvisioningService,
   type ProvisioningActivity
@@ -90,13 +94,17 @@ function ProgressRing({ stage }: { stage?: WorkspaceEnvironmentProgress }) {
 
 export function WorkspaceProvisioningCard({
   sessionId,
-  activity
+  activity,
+  showPreview = true
 }: {
   sessionId: string
   activity: ProvisioningActivity
+  showPreview?: boolean
 }) {
   const { t } = useTranslation()
   const { t: translate } = usePluginNamespaceTranslation(activity.pluginId)
+  const { messageStyle } = useMessageRenderConfig()
+  const bubble = messageStyle === 'bubble'
   const { stages, status } = activity
   const failed = status === 'failed'
   const done = status === 'completed'
@@ -119,16 +127,58 @@ export function WorkspaceProvisioningCard({
             ? translate(current.stageKey, { defaultValue: t('agent.session.derived_workspace.creating') })
             : t('agent.session.derived_workspace.creating')
   const cancel = () => agentWorkspaceProvisioningService.decide(sessionId, 'cancel')
+  const images = [...(activity.images ?? [])]
+  const hasPreview =
+    showPreview && (!done || activity.text.length > 0 || activity.files.length > 0 || images.length > 0)
+  const attachments = (images.length > 0 || activity.files.length > 0) && (
+    <div
+      className={cn(
+        'flex max-w-full flex-col',
+        bubble ? 'items-end' : 'items-start',
+        !bubble && activity.text && 'mt-2'
+      )}>
+      {images.length > 0 && (
+        <MessageImageBlock
+          sources={images}
+          thumbnail
+          className={cn(bubble ? 'mb-2 justify-end' : 'justify-start', activity.files.length > 0 && 'mb-2')}
+        />
+      )}
+      {activity.files.length > 0 && (
+        <div className="text-xs text-muted-foreground">
+          {activity.files.map((name, index) => (
+            <div key={index}>{name}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+  const promptText = activity.text && (
+    <div
+      className={cn(
+        'message-content-container mt-0 max-w-full whitespace-pre-wrap wrap-anywhere',
+        bubble && 'self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5'
+      )}>
+      {activity.text}
+    </div>
+  )
   return (
     <div className={done ? 'py-1' : 'py-3'}>
-      {(!done || activity.text || activity.files.length > 0) && (
-        <div className="mb-6 ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap wrap-anywhere">
-          {activity.text}
-          {activity.files.map((name, index) => (
-            <div className="text-xs text-muted-foreground" key={index}>
-              {name}
-            </div>
-          ))}
+      {hasPreview && (
+        <div className="mb-6">
+          <MessageUserLayout>
+            {bubble ? (
+              <>
+                {attachments}
+                {promptText}
+              </>
+            ) : (
+              <>
+                {promptText}
+                {attachments}
+              </>
+            )}
+          </MessageUserLayout>
         </div>
       )}
       {done ? (

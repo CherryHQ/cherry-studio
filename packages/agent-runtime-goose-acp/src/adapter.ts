@@ -1,6 +1,8 @@
 import type { Document } from 'yaml'
 
 import type { AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
+import { commonAcpToolFields, extractAcpTextFromOutput, isPlainRecord } from '@cherrystudio/agent-runtime-acp/tools'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { gooseCli } from './cli'
 
@@ -78,5 +80,28 @@ const profile = {
 
 export const goosePreset = {
   id: gooseCli.id,
+  protocol: {
+    projectToolCall(tool, output) {
+      const goose = tool._meta?.goose
+      const args = tool.rawInput
+      if (
+        !isPlainRecord(goose) ||
+        !isPlainRecord(goose.toolCall) ||
+        !isPlainRecord(args) ||
+        typeof args.path !== 'string'
+      )
+        return
+      const name = goose.toolCall.toolName
+      const common = { ...commonAcpToolFields(tool), filePath: args.path, output: output ?? tool.content }
+      if (name === 'write' && typeof args.content === 'string') {
+        const receipt = extractAcpTextFromOutput(common.output)
+        const created =
+          tool.status === 'completed' && receipt?.replace(/ \(\d+ lines?\)$/, '') === 'Created ' + args.path
+        return { kind: 'write', ...common, content: args.content, ...(created && { created: true }) }
+      }
+      if (name === 'edit' && typeof args.before === 'string' && typeof args.after === 'string')
+        return { kind: 'edit', ...common, oldString: args.before, newString: args.after }
+    }
+  } satisfies AcpHarnessAdapter,
   profile
 }

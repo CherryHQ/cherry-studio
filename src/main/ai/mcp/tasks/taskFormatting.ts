@@ -55,6 +55,20 @@ export function partitionTaskInputRequests(inputRequests: Record<string, unknown
   return { autoEntries, interactiveEntries }
 }
 
+/** Canonical JSON serialization sorting object keys while preserving array order. */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : stableStringify(item))).join(',')}]`
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${stableStringify(entryValue)}`).join(',')}}`
+}
+
 /** Stable digest tying a confirmation response to the exact server, tool, and input prompt. */
 export function computeQuestionDigest(
   serverId: string,
@@ -64,6 +78,19 @@ export function computeQuestionDigest(
   return crypto
     .createHash('sha256')
     .update(JSON.stringify({ serverId, toolName, inputRequests }))
+    .digest('hex')
+    .slice(0, 16)
+}
+
+/** Canonical digest ignoring object property order so equivalent prompts deduplicate wakeups. */
+export function computeCanonicalQuestionDigest(
+  serverId: string,
+  toolName: string,
+  inputRequests: Record<string, unknown>
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(stableStringify({ serverId, toolName, inputRequests }))
     .digest('hex')
     .slice(0, 16)
 }

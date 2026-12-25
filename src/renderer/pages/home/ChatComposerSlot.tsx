@@ -1,5 +1,6 @@
 import { memo } from 'react'
 
+import { usePreference } from '@data/hooks/usePreference'
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
@@ -38,6 +39,7 @@ interface ChatComposerSlotBaseProps {
   assistantContext?: ChatComposerResolvedContext
   providers?: Provider[]
   onConversationControlsChange?: ChatConversationControlsChangeHandler
+  suggestSubscriptionModel?: boolean
 }
 
 type ChatComposerSlotProps =
@@ -59,9 +61,11 @@ function ChatComposerSlot({
   composerContext,
   assistantContext,
   providers,
-  onConversationControlsChange
+  onConversationControlsChange,
+  suggestSubscriptionModel
 }: ChatComposerSlotProps) {
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
+  const [narrowMode] = usePreference('chat.narrow_mode')
   const fallback =
     placement === 'home' ? (
       <ChatPlacementComposer
@@ -82,6 +86,7 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     ) : (
       <ChatPlacementComposer
@@ -103,10 +108,18 @@ function ChatComposerSlot({
         externalContextControls
         compactWhenSingleLine={compactWhenSingleLine}
         onConversationControlsChange={onConversationControlsChange}
+        suggestSubscriptionModel={suggestSubscriptionModel}
       />
     )
 
-  return <ConversationComposerSlot topicId={topic.id} composerContext={composerContext} fallback={fallback} />
+  return (
+    <ConversationComposerSlot
+      topicId={topic.id}
+      composerContext={composerContext}
+      narrowMode={placement === 'home' || narrowMode}
+      fallback={fallback}
+    />
+  )
 }
 
 export default memo(ChatComposerSlot)

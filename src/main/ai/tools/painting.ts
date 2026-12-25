@@ -37,6 +37,7 @@ import { type GenerateImageToolInput, editInputImageLimit, limitGenerateImageInp
 
 const logger = loggerService.withContext('Painting')
 
+export const GENERATE_IMAGE_TITLE = 'Generate image'
 export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the user's painting model. Pass image_ids only for edits; needs a configured model.`
 
 /**

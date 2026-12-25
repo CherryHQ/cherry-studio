@@ -13,7 +13,11 @@ import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudM
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
+  CHERRY_CLOUD_PROVIDER_ID,
+  CHERRYAI_PROVIDER_ID
+} from '@shared/data/presets/cherryai'
 import { createUniqueModelId, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CherryCloudPlanModel } from '@shared/ipc/schemas/cherryCloud'
@@ -63,7 +67,8 @@ export function useCherryCloudModelSelectorPolicy({
         tags,
         description: getModelDescription(model),
         disabled: isModelUnavailable(model),
-        priority: isModelFree(model) ? 1 : 0
+        // Auto leads the Cloud models; the stored rows keep the order they were synced in.
+        priority: model.id === CHERRY_CLOUD_AUTO_MODEL_ID ? -1 : isModelFree(model) ? 1 : 0
       }
     },
     [getModelDescription, isModelFree, isModelUnavailable]

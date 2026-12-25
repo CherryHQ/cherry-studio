@@ -904,6 +904,21 @@ describe('failure and capability contracts', () => {
     }
   })
 
+  it('truncates provider error text without emitting half a surrogate pair', async () => {
+    const bounded = 'a'.repeat(499) + '😀'
+    const providerError = await setup(querit, JSON.stringify({ error_code: 401, error_msg: bounded }))
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(providerError).toMatchObject({ kind: 'provider', code: 'provider_error' })
+    expect(providerError.message).toBe('a'.repeat(499))
+
+    const httpError = await setup(querit, JSON.stringify({ error_msg: bounded }), 500)
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(httpError).toMatchObject({ kind: 'http', status: 500 })
+    expect(httpError.message).toBe(`querit request failed: HTTP 500 ${'a'.repeat(499)}`)
+  })
+
   it('propagates cancellation before and after transport without returning partial results', async () => {
     const controller = new AbortController()
     const { client, requests } = setup(tavily, fixture('tavily-response.json'))

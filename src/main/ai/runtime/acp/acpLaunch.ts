@@ -85,7 +85,9 @@ export async function prepareAcpChatLaunch(
   const leases = [prepared?.gateway, modelBinding].filter((lease) => lease !== undefined)
   const gateway: AcpChatGateway | undefined = leases.length
     ? {
-        dispose: async () => void (await Promise.all(leases.map((lease) => lease.dispose()))),
+        dispose: async () => {
+          await Promise.all(leases.map((lease) => lease.dispose()))
+        },
         modelSwitch: prepared?.gateway?.modelSwitch
       }
     : undefined

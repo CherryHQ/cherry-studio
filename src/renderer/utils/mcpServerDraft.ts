@@ -29,7 +29,10 @@ export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpSer
 }
 
 export const toUpdateMcpServerDto = (server: McpServerDraft): UpdateMcpServerDto => {
-  return stripReadonlyMcpServerFields(server)
+  // Tool switches are patched independently and may have changed since the form opened.
+  const dto = stripReadonlyMcpServerFields(server)
+  delete dto.toolSettings
+  return dto
 }
 
 export function mcpImportConflictMessage(error: unknown, t: TFunction): string | undefined {

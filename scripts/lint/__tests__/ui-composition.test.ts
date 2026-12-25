@@ -8,6 +8,7 @@ function lint(source: string, filename = 'example.tsx') {
   return lintFixture(source, filename, {
     jsPlugins: [fileURLToPath(new URL('../ui-composition.mjs', import.meta.url))],
     rules: {
+      'cherry-ui/explicit-nested-button-icon-size': 'error',
       'cherry-ui/no-popover-menu': 'error',
       'cherry-ui/no-header-in-setting-group': 'error',
       'cherry-ui/dropdown-consistent-inset': 'error',
@@ -205,5 +206,42 @@ describe('cherry-ui/no-dark-variant-shadowing', () => {
       )
     `)
     expect(good).toEqual([])
+  })
+})
+
+describe('cherry-ui/explicit-nested-button-icon-size', () => {
+  it('flags unsized Lucide icons behind DOM wrappers, including slotted buttons with an extra wrapper', () => {
+    const messages = lint(`
+      import { Button as Action, InputGroupButton } from '@cherrystudio/ui'
+      import { Plus as Add } from 'lucide-react'
+      export const Bad = () => <>
+        <Action><span>{ready && <Add />}</span></Action>
+        <Action asChild><a><span><Add /></span></a></Action>
+        <InputGroupButton><div className="size-4"><Add /></div></InputGroupButton>
+      </>
+    `)
+    expect(messages.map((message) => message.ruleId)).toEqual(
+      Array(3).fill('cherry-ui/explicit-nested-button-icon-size')
+    )
+  })
+
+  it('allows direct children, explicit dimensions, scoped wrapper styles and unrelated imports', () => {
+    expect(
+      lint(`
+      import * as UI from '@cherrystudio/ui'
+      import * as Icons from 'lucide-react'
+      import { Button } from 'other-ui'
+      export const Good = () => <>
+        <UI.Button><>{ready && <Icons.Plus />}</></UI.Button>
+        <UI.Button asChild><a><Icons.Plus /></a></UI.Button>
+        <UI.Button><span><Icons.Plus size={12} /></span></UI.Button>
+        <UI.Button><span><Icons.Plus className={cn('size-4', active && 'rotate-90')} /></span></UI.Button>
+        <UI.Button><span className="[&>svg]:!size-4"><Icons.Plus /></span></UI.Button>
+        <UI.Button className="[&_svg]:size-4"><span><Icons.Plus /></span></UI.Button>
+        <UI.Button><span><Icons.Plus style={{width: 12, height: 12}} /></span></UI.Button>
+        <Button><span><Icons.Plus /></span></Button>
+      </>
+    `)
+    ).toEqual([])
   })
 })
