@@ -73,8 +73,7 @@ afterEach(() => {
 
 describe('GGUF installation identity', () => {
   const source = LocalModelReleaseSchema.parse({
-    ...bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!,
-    engine: 'node-llama-cpp'
+    ...bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
   })
   const storage = localModelStorageService
   function release(contents: string) {
@@ -197,21 +196,6 @@ describe('GGUF installation identity', () => {
     expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(next.installSubdir)
   })
 
-  it('tracks both runtime references across restart and releases the old one after commit', async () => {
-    const old = await stage('one')
-    await storage.commitRelease(old)
-    const next = materializeChatModel(LocalModelReleaseSchema.parse({ ...old.release, engine: 'llama-server' })).bundle
-    await storage.beginRelease(next)
-    storage.restoreInstallations()
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(true)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
-    const pending = storage.getPendingInstallation(old.id)
-    assert(pending)
-    await storage.commitRelease(pending.bundle)
-    expect(storage.referencesRuntime('node-llama-cpp')).toBe(false)
-    expect(storage.referencesRuntime('llama-server')).toBe(true)
-  })
-
   it('keeps verified weights usable offline during an interrupted replacement, then switches on commit', async () => {
     const old = await stage('one')
     await storage.commitRelease(old)
@@ -252,11 +236,6 @@ describe('GGUF installation identity', () => {
     }).bundle
     expect(storage.isCommitted(updated)).toBe(true)
     expect(storage.isCommitted(materializeChatModel(release('two')).bundle)).toBe(false)
-    expect(
-      storage.isCommitted(
-        materializeChatModel(LocalModelReleaseSchema.parse({ ...updated.release, engine: 'llama-server' })).bundle
-      )
-    ).toBe(false)
   })
 
   it('reuses identical weights without activating changed sampling before commit', async () => {

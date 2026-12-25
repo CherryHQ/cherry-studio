@@ -1,10 +1,8 @@
-import { readFileSync } from 'node:fs'
-
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { FUNASR_SUPPORTED_PLATFORM_KEYS } from '@shared/ai/localVoice'
 
-import { SHARED_ARTIFACTS, getRuntimeRelease, runtimeArchives, isArtifactSupported } from '../runtimeArtifacts'
+import { SHARED_ARTIFACTS, getRuntimeRelease, runtimeArchives } from '../runtimeArtifacts'
 
 const artifacts = Object.values(SHARED_ARTIFACTS)
 describe('runtime artifacts', () => {
@@ -27,21 +25,6 @@ describe('runtime artifacts', () => {
   it.each(artifacts)('$id installs each platform into its own directory', (artifact) => {
     const subdirs = Object.values(artifact.platforms).map((files) => files.installSubdir)
     expect(new Set(subdirs).size).toBe(subdirs.length)
-  })
-
-  it.each(['linux-x64', 'win32-x64'])('separates the %s base from complete accelerator groups', (platform) => {
-    const artifact = SHARED_ARTIFACTS['node-llama-cpp']
-    const release = getRuntimeRelease(artifact, platform)!
-    expect(release.base).not.toHaveProperty('accelerators')
-    expect(release.base.entryFile).toBe('llama-addon.node')
-    expect(release.accelerators?.cuda?.map((item) => item.entryFile)).toEqual([
-      expect.stringMatching(/ggml-cuda/),
-      'llama-addon.node'
-    ])
-    expect(release.accelerators?.vulkan?.map((item) => item.entryFile)).toEqual(['llama-addon.node'])
-    expect(new Set(runtimeArchives(release).map((item) => item.installSubdir)).size).toBe(4)
-    expect(getRuntimeRelease(artifact, 'darwin-arm64')?.accelerators).toBeUndefined()
-    expect(getRuntimeRelease(artifact, 'darwin-x64')).toBeUndefined()
   })
 
   it.each(['linux-x64', 'win32-x64'])(
@@ -95,33 +78,5 @@ describe('runtime artifacts', () => {
       entryFile: 'sherpa-onnx.node',
       supportFiles: ['onnxruntime_providers_shared.dll', 'onnxruntime.dll', 'sherpa-onnx-c-api.dll']
     })
-  })
-
-  it('downloads node-llama-cpp binaries built for the JS loader the app ships', () => {
-    const appPackage = JSON.parse(readFileSync(new URL('../../../../../../package.json', import.meta.url), 'utf8'))
-
-    expect(SHARED_ARTIFACTS['node-llama-cpp'].version).toBe(appPackage.dependencies['node-llama-cpp'])
-  })
-
-  it('installs node-llama-cpp binaries under the folder name its loader looks up', () => {
-    const platforms = SHARED_ARTIFACTS['node-llama-cpp'].platforms
-    expect(Object.keys(platforms).sort()).toEqual(['darwin-arm64', 'linux-x64', 'win32-x64'])
-    for (const files of Object.values(platforms)) {
-      const packageFolder = files.tarballPrefix.split('/').filter(Boolean).pop()
-      expect(files.installSubdir.split('/').pop()).toBe(packageFolder)
-      expect(files.entryFile).toBe('llama-addon.node')
-      expect(files.supportFiles).toContain('_nlcBuildMetadata.json')
-    }
-  })
-
-  it('does not offer the node-llama-cpp runtime on a macOS release its binaries cannot load', () => {
-    const onMac = (version: string) =>
-      vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => version })
-
-    onMac('13.6.1')
-    expect(isArtifactSupported(SHARED_ARTIFACTS['node-llama-cpp'])).toBe(false)
-    onMac('14.0')
-    expect(isArtifactSupported(SHARED_ARTIFACTS['node-llama-cpp'])).toBe(true)
-    vi.unstubAllGlobals()
   })
 })

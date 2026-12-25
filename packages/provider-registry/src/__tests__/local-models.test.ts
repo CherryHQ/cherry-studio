@@ -57,7 +57,7 @@ describe('local releases', () => {
     const [family] = qwen.filter((m) => m.modelId === 'qwen3-5-4b')
     const variant = family.variants.find((v) => v.quant === 'UD-IQ2_XXS')!
     const portable = {
-      engine: 'node-llama-cpp' as const,
+      engine: 'llama-server' as const,
       id: 'portable',
       name: 'Qwen',
       group: 'Qwen',
@@ -129,13 +129,10 @@ describe('local releases', () => {
     expect(gguf.filter((entry) => entry.engine !== 'llama-server').map((entry) => entry.id)).toEqual([])
   })
 
-  it('preserves an explicit text engine and rejects an engine incompatible with a projector', () => {
-    // Old snapshots without an engine keep their installed native binding.
-    const text = { ...data.models[0], engine: undefined }
-    expect(LocalModelReleaseSchema.parse(text).engine).toBe('node-llama-cpp')
-    expect(LocalModelReleaseSchema.parse({ ...text, engine: 'llama-server' }).engine).toBe('llama-server')
-    const media = data.models.find((m) => m.inputModalities.includes('image'))!
-    expect(LocalModelReleaseSchema.safeParse({ ...media, engine: 'node-llama-cpp' }).success).toBe(false)
+  it('defaults text GGUF to the server and rejects retired bindings', () => {
+    const text = data.models.find((model) => model.format === 'gguf' && model.inputModalities.length === 1)!
+    expect(LocalModelReleaseSchema.parse({ ...text, engine: undefined }).engine).toBe('llama-server')
+    expect(LocalModelReleaseSchema.safeParse({ ...text, engine: 'node-llama-cpp' }).success).toBe(false)
   })
 
   it('round-trips MLX installations and rejects incomplete or mixed engine releases', () => {

@@ -101,8 +101,6 @@ files:
   - "!node_modules/@huggingface/transformers/node_modules/onnxruntime-web/**" # same package, nested copy
   - "!node_modules/onnxruntime-node/bin/**" # native binary is downloaded on first use (Toolchain/onnxruntime), never bundled — see OnnxRuntimeBinaryService
   - "!node_modules/sherpa-onnx-{darwin,linux,win}-*/**" # binaries are downloaded on first use; only the JS wrapper ships
-  - "!node_modules/@node-llama-cpp/**" # llama.cpp binaries are downloaded on first use; only the JS wrapper ships
-  - "!node_modules/node-llama-cpp/llama/gitRelease.bundle" # llama.cpp source for local compiles, which the app never runs
   - "!**/*.{h,iobj,ipdb,tlog,recipe,vcxproj,vcxproj.filters,Makefile,*.Makefile}" # filter .node build files
   - "resources/**/*"
   - "!resources/terminal/shellIntegration/**"
@@ -333,6 +331,7 @@ releaseInfo:
     - [Chat] Keep short collapsible row chevrons inline, snap near-full rows to the message column's trailing edge, and remove the redundant success status text from completed shell rows.
     - [Agents] Show filenames instead of full paths for Read and NotebookEdit tool links.
     - [Local Models] Get hardware-aware model and runtime recommendations, resume downloads and see local Agent preparation progress. If GPU memory is insufficient, action required — reduce the context or select CPU mode.
+    - [Local Models] Fix GGUF loading on Apple Silicon and allow supported models to share work between GPU and CPU when VRAM is limited.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -412,6 +411,7 @@ releaseInfo:
     - [聊天] 短文案折叠行保持箭头跟随文字，接近行宽的折叠行箭头对齐消息列右边缘，并移除已完成 shell 行多余的「成功」状态文案。
     - [智能体] Read 和 NotebookEdit 工具链接改为显示文件名而非完整路径。
     - [本地模型] 根据硬件推荐模型和推理框架，支持断点续传并显示本地智能体的准备进度。显存不足时，请缩短上下文或选择 CPU 模式。
+    - [本地模型] 修复 Apple 芯片上 GGUF 模型加载失败的问题，支持显存不足时由 GPU 和 CPU 共同运行模型。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。

@@ -634,7 +634,7 @@ it('installs two models concurrently with one shared executable and keeps it aft
   }
 })
 
-it('shares verified GGUF bytes across engine bindings and only reclaims the last reference', async () => {
+it('shares verified GGUF bytes across releases and only reclaims the last reference', async () => {
   const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
   const { materializeChatModel } = await import('../modelBundles')
   const { localModelStorageService: storage } = await import('../LocalModelStorageService')
@@ -649,7 +649,7 @@ it('shares verified GGUF bytes across engine bindings and only reclaims the last
     sizeBytes: contents.length,
     sha256: createHash('sha256').update(contents).digest('hex')
   }
-  const a = materializeChatModel({ ...source, id: 'node-test', engine: 'node-llama-cpp', files: [file] }).bundle
+  const a = materializeChatModel({ ...source, id: 'first-test', files: [file] }).bundle
   const b = materializeChatModel({
     ...source,
     id: 'server-test',

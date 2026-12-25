@@ -36,7 +36,7 @@ const manifestSchema = z.object({
   release: LocalModelReleaseSchema,
   runtimes: z.array(
     z.object({
-      id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
+      id: z.enum(['llama-server', 'mlx-node', 'ffmpeg']),
       version: z.string().trim().min(1)
     })
   ),
