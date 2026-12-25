@@ -33,9 +33,11 @@ const ASR = 'funasr-nano-int8'
 
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
-  readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
-  readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
   availableLlamaAccelerators: () => []
+}))
+vi.mock('../acquisition/gpuHardware', () => ({
+  readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
+  readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' })
 }))
 
 vi.mock('../acquisition/npuDetection', () => ({ readNpuName: async () => 'Test NPU' }))
@@ -391,7 +393,9 @@ async function stubRadeonHost(
     vi.spyOn(os, 'totalmem').mockReturnValue(total * gib),
     vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('vulkan'),
     vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['vulkan']),
-    vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd', memory: { kind: 'shared' } })
+    vi
+      .spyOn(await import('../acquisition/gpuHardware'), 'readGpu')
+      .mockResolvedValue({ name: gpuName, vendor: 'amd', memory: { kind: 'shared' } })
   ]
   onTestFinished(() => {
     for (const mock of mocks) mock.mockRestore()
@@ -785,7 +789,7 @@ it('publishes all catalog statuses in one shared cache write', async () => {
 it('keeps shared GPU memory out of the dedicated VRAM display and preserves a zero free reading', async ({
   onTestFinished
 }) => {
-  const acceleration = await import('../acquisition/llamaAcceleration')
+  const acceleration = await import('../acquisition/gpuHardware')
   vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
   const gpu = vi
     .spyOn(acceleration, 'readGpu')
@@ -802,7 +806,7 @@ it('keeps shared GPU memory out of the dedicated VRAM display and preserves a ze
 })
 
 it('passes capacity from the selected GPU without a llama accelerator (Intel Arc Pro B60)', async () => {
-  const accelMod = await import('../acquisition/llamaAcceleration')
+  const accelMod = await import('../acquisition/gpuHardware')
   const readGpuSpy = vi.spyOn(accelMod, 'readGpu').mockResolvedValueOnce({
     name: 'Intel Arc Pro B60',
     vendor: 'intel',

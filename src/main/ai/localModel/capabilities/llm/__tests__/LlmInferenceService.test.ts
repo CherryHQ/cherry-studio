@@ -266,15 +266,23 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
       clientRequestMock.mockReset()
     })
     const gpu = { kind: 'dedicated', totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }
-    probe.mockResolvedValue({ backend: 'cuda', gpuMemory: gpu })
+    probe.mockResolvedValue({
+      backend: 'cuda',
+      gpuMemory: gpu,
+      totalBytes: 32 * 1024 ** 3,
+      availableBytes: 20 * 1024 ** 3
+    })
     clientRequestMock.mockImplementation(async (_method, _input, options) => {
       const plan = await options.onHostCall('prepareLoad', null, new AbortController().signal)
       expect(plan.backend).toBe('cuda')
+      if (gpu.freeBytes === 1024 ** 3) expect(plan).toMatchObject({ slots: 1, fitTargetMiB: 256 })
       return { finishReason: 'stop' }
     })
     const generate = () => service.generate('lfm2.5-1.2b-q4_k_m', { prompt: [] }, { onEvent: vi.fn() })
     await expect(generate()).rejects.toThrow(/accelerator|runtime/i)
     cudaPaths.mockReturnValue({ runtimeDir: '/cuda', plugin: '/cuda/plugin' })
+    await expect(generate()).resolves.toMatchObject({ finishReason: 'stop' })
+    gpu.freeBytes = 1024 ** 3
     await expect(generate()).resolves.toMatchObject({ finishReason: 'stop' })
     gpu.freeBytes = 0
     await expect(generate()).rejects.toThrow(/budget/i)

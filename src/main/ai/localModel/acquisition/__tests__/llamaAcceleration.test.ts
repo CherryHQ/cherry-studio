@@ -13,12 +13,13 @@ vi.mock('electron', () => ({ app: { getGPUInfo } }))
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { readGpu, supportsBundledCuda } = await import('../llamaAcceleration')
+const { readGpu } = await import('../gpuHardware')
+const { supportsBundledCuda } = await import('../llamaAcceleration')
 
 /** `readMetalWorkingSetBytes` caches per-run results, so each case needs a fresh module. */
 async function freshModule() {
   vi.resetModules()
-  return await import('../llamaAcceleration')
+  return { ...(await import('../gpuHardware')), ...(await import('../llamaAcceleration')) }
 }
 
 beforeEach(() => {
@@ -56,6 +57,7 @@ it.each([
   vi.stubGlobal('process', { ...process, platform, arch: 'x64' })
   try {
     const { detectLlamaAcceleration } = await freshModule()
+    graphics.mockResolvedValue({ controllers: [] })
     getGPUInfo.mockResolvedValue({ gpuDevice: [{ vendorId: 0x1002 }] })
     vi.mocked(access).mockImplementation(async (file) => {
       if (path.win32.basename(String(file)) !== library) throw new Error('File not found')

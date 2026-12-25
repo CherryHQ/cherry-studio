@@ -2,7 +2,8 @@ import os from 'node:os'
 
 import type { LocalChatSettings } from '@shared/data/presets/localLlm'
 
-import { detectLlamaAcceleration, readGpu, readMetalWorkingSetBytes } from '../../acquisition/llamaAcceleration'
+import { readGpu, readMetalWorkingSetBytes } from '../../acquisition/gpuHardware'
+import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
 import { getSharedArtifact } from '../../acquisition/runtimeArtifacts'
 import type { ChatBundle } from '../../installation/modelBundles'
 import { resolveChatPlan } from '../../runtime/executionPlan'
@@ -47,7 +48,12 @@ export function planChatRuntime(bundle: ChatBundle, host: Host, settings: LocalC
     contextSize: runtime.maxContextSize,
     mode,
     parallel: engine === 'llama-server',
+    allowPartialOffload: engine === 'llama-server',
     placement: target.placement
   })
-  return { ...memory, backend, mode }
+  const fitTargetMiB =
+    gpuMemory?.kind === 'dedicated' && gpuMemory.freeBytes !== undefined && memory.gpuBudgetBytes !== undefined
+      ? Math.ceil((gpuMemory.freeBytes - memory.gpuBudgetBytes) / 1024 ** 2)
+      : undefined
+  return { ...memory, backend, mode, fitTargetMiB }
 }

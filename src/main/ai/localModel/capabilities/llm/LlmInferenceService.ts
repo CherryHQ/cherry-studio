@@ -217,7 +217,12 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       const cuda = engine === 'llama-server' && backend === 'cuda' ? llamaServerCudaPaths() : undefined
       if (engine === 'llama-server' && backend === 'cuda' && !cuda) throw new Error(t('local_model.errors.accelerator'))
       this.allocation = { releaseId: bundle.releaseId, memory: plan }
-      return { backend, slots, ...(cuda && { cuda }) }
+      return {
+        backend,
+        slots,
+        ...(cuda && { cuda }),
+        ...(plan.fitTargetMiB !== undefined && { fitTargetMiB: plan.fitTargetMiB })
+      }
     }
   }
 

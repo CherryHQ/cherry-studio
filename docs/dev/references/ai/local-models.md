@@ -603,6 +603,12 @@ and driver information. A compatible NVIDIA driver lets the installer select the
 runtime and plugin. A Vulkan loader makes Vulkan a candidate. The server verifies the selected
 device and layer placement when loading the model. CPU mode disables GPU offload.
 
+Hardware discovery works before any engine is installed. The llama.cpp adapter uses automatic
+layer placement and requires at least one layer on the requested GPU. When a single context
+exceeds the dedicated GPU budget, the planner can admit one slot using the remaining host RAM
+budget. It reserves the unused part of free VRAM with `--fit-target`. Shared memory only
+counts once. A mixed placement qualifies as runnable without promising GPU-only performance.
+
 The process differs from the other tasks because a chat model is large and conversations
 are long:
 

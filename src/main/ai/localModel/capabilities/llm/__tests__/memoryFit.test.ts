@@ -41,6 +41,22 @@ describe('planChatMemory', () => {
     })
   })
 
+  it('admits a single mixed slot only when independent RAM and VRAM budgets cover it', () => {
+    const options = { allowPartialOffload: true, parallel: true }
+    expect(planChatMemory(undefined, desktop, 7 * GiB, options)).toMatchObject({
+      fit: 'runnable',
+      slots: 1,
+      budgetBytes: 18 * GiB
+    })
+    for (const limited of [
+      { ...desktop, availableBytes: 0 },
+      { ...desktop, gpuMemory: { ...gpu, freeBytes: 0 } },
+      { ...desktop, gpuMemory: { kind: 'shared' as const }, totalBytes: 12 * GiB }
+    ]) {
+      expect(planChatMemory(undefined, limited, 7 * GiB, options).fit).toBe('not_recommended')
+    }
+  })
+
   it('reports pressure from current GPU counters without promising a split placement', () => {
     const busy = { ...desktop, gpuMemory: { ...gpu, freeBytes: 0 } }
     expect(planChatMemory(undefined, busy, 3 * GiB)).toMatchObject({ fit: 'not_recommended', pressure: true })
