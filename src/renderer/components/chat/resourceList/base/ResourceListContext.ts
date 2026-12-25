@@ -210,6 +210,7 @@ export type ResourceListViewGroup<T extends ResourceListItemBase> = {
 }
 
 export type ResourceListViewSection<T extends ResourceListItemBase> = {
+  showHeader: boolean
   section: ResourceListSection
   groups: ResourceListViewGroup<T>[]
   allItems: T[]
