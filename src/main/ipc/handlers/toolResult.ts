@@ -1,3 +1,4 @@
+import { classifyShellCommandPrograms } from '@main/ai/toolApproval/commandPolicy'
 import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 import type { toolResultRequestSchemas } from '@shared/ipc/schemas/toolResult'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -27,5 +28,9 @@ export const toolResultHandlers: IpcHandlersFor<typeof toolResultRequestSchemas>
     } catch {
       return null
     }
+  },
+  'tool_result.classify_shell_commands': async ({ commands }, { senderId }) => {
+    if (senderId === null) return commands.map(() => null)
+    return classifyShellCommandPrograms(commands)
   }
 }

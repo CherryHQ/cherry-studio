@@ -4,6 +4,7 @@
 // helpers (the guard itself is private).
 import path from 'node:path'
 
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PosixRelativeFilePath } from '@shared/utils/file'
@@ -62,6 +63,7 @@ vi.mock('@main/utils/file', () => ({
 }))
 
 const {
+  assertKnowledgeFileTargetAvailable,
   getKnowledgeMaterialDir,
   getKnowledgeBaseFilePath,
   getKnowledgeSourceRelativePath,
@@ -85,6 +87,22 @@ function enoent(): NodeJS.ErrnoException {
 }
 
 describe('pathStorage relative-path safety', () => {
+  beforeEach(() => {
+    MockMainPreferenceServiceUtils.resetMocks()
+  })
+
+  it.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('reports the conflicting file target in %s', async (language, prefix) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+    lstatMock.mockResolvedValueOnce({})
+
+    await expect(assertKnowledgeFileTargetAvailable(BASE_ID, 'paper.md')).rejects.toMatchObject({
+      message: prefix + path.join(MATERIAL_DIR, 'paper.md')
+    })
+  })
+
   describe('getKnowledgeBaseFilePath', () => {
     it.each([
       ['parent traversal', '../escape.md'],

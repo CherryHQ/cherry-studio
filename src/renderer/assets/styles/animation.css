@@ -259,6 +259,20 @@
   will-change: background-position;
 }
 
+.animation-shimmer-status {
+  --animation-shimmer-mid: color-mix(in srgb, var(--foreground) 92%, transparent);
+  --animation-shimmer-end: color-mix(in srgb, var(--foreground) 34%, transparent);
+  animation-duration: 2.2s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animation-shimmer-status {
+    animation: none;
+    background: none;
+    color: var(--muted-foreground);
+  }
+}
+
 /* 呼吸动画：轻微放大缩小，表示正在处理 */
 @keyframes animation-breathe {
   0%,
@@ -353,5 +367,20 @@
     /* No flashing under reduced motion — hold a steady tint instead so the
        jump target stays visibly marked until the class is removed */
     background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+}
+
+/* Keep answer actions out of the tab order until the final buffered unit is visible. */
+[data-stream-action]:disabled,
+[data-stream-result]:has([data-stream-text][aria-busy='true']) [data-stream-action],
+.message-assistant:has([data-stream-text][aria-busy='true']) [data-stream-action]:not([data-stream-action='copy']),
+.message-assistant:has([data-stream-text][aria-busy='true']:not([data-message-translation] *))
+  [data-stream-action='copy'] {
+  visibility: hidden;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stream-action] {
+    transition: opacity 200ms ease-out;
   }
 }

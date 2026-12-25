@@ -2,11 +2,19 @@ import type { ReactNode } from 'react'
 
 import { Separator } from '@cherrystudio/ui'
 
-export default function MessageTimelineMarker({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
+export default function MessageTimelineMarker({
+  children,
+  busy = false,
+  interactive = false
+}: {
+  children: ReactNode
+  busy?: boolean
+  interactive?: boolean
+}) {
   return (
     <div
       className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground"
-      role={busy ? 'status' : 'separator'}
+      role={busy ? 'status' : interactive ? 'group' : 'separator'}
       aria-live={busy ? 'polite' : undefined}>
       <Separator
         aria-hidden="true"

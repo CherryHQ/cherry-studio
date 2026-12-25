@@ -3,17 +3,24 @@ import { memo } from 'react'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
 interface ImageToolButtonProps {
-  tooltip: string
+  label: string
+  showTooltip?: boolean
   icon: React.ReactNode
   onClick: () => void
+  tabIndex?: number
 }
 
-const ImageToolButton = ({ tooltip, icon, onClick }: ImageToolButtonProps) => {
+const ImageToolButton = ({ label, showTooltip, icon, onClick, tabIndex }: ImageToolButtonProps) => {
+  const button = (
+    <Button className="rounded-full" onClick={onClick} size="icon" aria-label={label} tabIndex={tabIndex}>
+      {icon}
+    </Button>
+  )
+  if (!showTooltip) return button
+
   return (
-    <Tooltip content={tooltip} delay={500}>
-      <Button className="rounded-full" onClick={onClick} size="icon" aria-label={tooltip}>
-        {icon}
-      </Button>
+    <Tooltip content={label} delay={500} asChild>
+      {button}
     </Tooltip>
   )
 }

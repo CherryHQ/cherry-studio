@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { InvalidArgumentError, TypeValidationError } from '@ai-sdk/provider'
+import { InvalidArgumentError, InvalidResponseDataError, TypeValidationError } from '@ai-sdk/provider'
 import { node } from '@elysia/node'
 import { startMockChatServer } from '@test-helpers/http/mockChatServer'
 import { APICallError, generateText, streamText, type UIMessageChunk } from 'ai'
@@ -443,11 +443,7 @@ async function sdkSseFailure() {
         return 'synthetic error'
       }
     })
-    const drain = (async () => {
-      for await (const chunk of ui) {
-        void chunk
-      }
-    })()
+    const drain = Array.fromAsync(ui)
     const request = await fixture.nextRequest()
     expect(request.body.stream).toBe(true)
     request.fail(phrases[0])
@@ -1414,6 +1410,99 @@ describe('upstream proxy 413', () => {
     expect(await request(error)).toEqual({
       status: 413,
       payload: { type: 'error', error: { type: 'request_too_large', message: fallback.message } }
+    })
+  })
+})
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+  const zodCause = Object.assign(
+    new Error(
+      '[{"code":"invalid_union","note":"No matching discriminator","discriminator":"type","options":["message_start","content_block_start","content_block_delta","content_block_stop","error","message_delta","message_stop","ping"],"path":["type"]}]'
+    ),
+    { name: 'ZodError' }
+  )
+
+  it('surfaces the provider error message without ZodError cause when an Anthropic stream emits an untyped error object', () => {
+    const validation = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: zodCause
+    })
+    const retained = internalGatewayError(validation, serializeError(validation))
+    const frame = JSON.parse(buildStreamErrorFrame('anthropic', retained).split('\ndata: ')[1])
+    expect(frame).toEqual({
+      type: 'error',
+      error: {
+        type: 'api_error',
+        message: timeoutText
+      }
+    })
+    expect(JSON.stringify(frame)).not.toContain('ZodError')
+    expect(JSON.stringify(frame)).not.toContain('Type validation failed')
+  })
+
+  it('preserves explicit HTTP status and error type from an untyped provider error object while redacting bare keys', () => {
+    const bareKey = 'sk-ant-api03-secretvalue1234567890'
+    const validation = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          code: 'rate_limit_exceeded',
+          status: 429,
+          message: `Too many requests for ${bareKey}`
+        }
+      },
+      cause: zodCause
+    })
+    const err = objectGatewayError(validation, serializeError(validation), 'anthropic') as Error & {
+      status?: number
+      error?: { type: string; error: { type: string; message: string } }
+    }
+    expect(err.status).toBe(429)
+    expect(err.error).toEqual({
+      type: 'error',
+      error: {
+        type: 'rate_limit_error',
+        code: 'rate_limit_exceeded',
+        message: 'Too many requests for <redacted>'
+      }
+    })
+    expect(JSON.stringify(err.error)).not.toContain(bareKey)
+  })
+})
+
+describe('InvalidResponseDataError upstream classification (#12397)', () => {
+  it('maps statusless AI_InvalidResponseDataError to 502 with a safe public message and preserves details internally', () => {
+    const rawError = new InvalidResponseDataError({
+      data: { secret: 'MARKER_PRIVATE_MESSAGE' },
+      message: "Expected 'function.name' to be a string."
+    })
+    const serialized = serializeError(rawError)
+
+    // Public frame (without internalGatewayError details) gets 502-level safe message without leaking data.
+    const publicFrame = JSON.parse(buildStreamErrorFrame('openai', serialized).split('data: ')[1])
+    expect(publicFrame).toEqual({
+      error: {
+        message: 'Upstream provider returned malformed response data',
+        type: 'server_error',
+        code: 'internal_error'
+      }
+    })
+    expect(JSON.stringify(publicFrame)).not.toContain('MARKER_PRIVATE_MESSAGE')
+
+    // Authenticated internal runtime (piDurable) receives 502 status with the upstream diagnostic message.
+    const internalErr = objectGatewayError(rawError, serialized, 'openai') as Error & {
+      status?: number
+      error?: { error: { message: string; type: string; code: string } }
+    }
+    expect(internalErr.status).toBe(502)
+    expect(internalErr.error).toEqual({
+      error: {
+        message: "Expected 'function.name' to be a string.",
+        type: 'server_error',
+        code: 'internal_error'
+      }
     })
   })
 })

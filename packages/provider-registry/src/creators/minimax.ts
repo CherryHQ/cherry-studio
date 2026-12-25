@@ -13,6 +13,7 @@ const m3Parameters = {
 }
 
 const adaptiveEfforts: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const flashEfforts: ReasoningEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
 
 export default defineCreator({
   id: 'minimax',
@@ -21,6 +22,7 @@ export default defineCreator({
   idPrefixes: ['minimax', 'abab'],
   reasoningFamilies: [
     { pattern: '^minimax-m(?:4|3[.-]1-flash)$', effort: adaptiveEfforts, toggle: false },
+    { pattern: '^minimax-deepseek-flash$', effort: flashEfforts, toggle: true },
     { pattern: 'minimax-m\\d' }
   ],
   models: [
@@ -43,6 +45,16 @@ export default defineCreator({
       contextWindow: 1_000_000,
       parameterSupport: m3Parameters,
       reasoning: { controls: [{ kind: 'effort', values: adaptiveEfforts, default: 'max' }] }
+    },
+    {
+      id: 'minimax-deepseek-flash',
+      name: 'DeepSeek-Flash',
+      capabilities: ['reasoning', 'function-call', 'image-recognition'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 393_216,
+      reasoning: { controls: [{ kind: 'effort', values: flashEfforts, default: 'max' }] }
     },
     { id: 'minimax-m2-1' },
     {

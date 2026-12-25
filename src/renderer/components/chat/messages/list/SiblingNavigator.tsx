@@ -29,7 +29,7 @@ interface Props {
 const SiblingNavigator: FC<Props> = ({ messageId }) => {
   const currentItemRef = useRef<HTMLDivElement>(null)
   const { t } = useTranslation()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const messageUi = useMessageListUi()
   const siblings = messageUi.getMessageSiblings?.(messageId)
 

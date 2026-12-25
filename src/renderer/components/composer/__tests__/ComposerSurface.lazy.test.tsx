@@ -57,9 +57,7 @@ vi.mock('@renderer/components/SendMessageButton', () => ({
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => (key === 'chat.input.ai_disclaimer' ? '内容由 AI 生成，仅供参考' : key)
-  })
+  useTranslation: () => ({ t: (key: string) => key })
 }))
 
 vi.mock('../ComposerSurfaceRuntime', () => {
@@ -146,7 +144,6 @@ function Harness(overrides: Partial<ComposerSurfaceProps> = {}) {
 
 describe('deferred ComposerSurface', () => {
   beforeEach(() => {
-    vi.stubGlobal('__APP_EDITION__', 'global')
     vi.stubGlobal('DataTransfer', FakeDataTransfer)
     mocks.runtimeIntent = undefined
     mocks.runtimeTokens = []
@@ -168,17 +165,6 @@ describe('deferred ComposerSurface', () => {
 
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     expect(mocks.runtimeLoads).toBe(0)
-  })
-
-  it('shows the AI-generated content disclaimer only in the CN edition', () => {
-    const view = render(<Harness showAiDisclaimer />)
-
-    expect(screen.queryByText('内容由 AI 生成，仅供参考')).not.toBeInTheDocument()
-
-    vi.stubGlobal('__APP_EDITION__', 'cn')
-    view.rerender(<Harness showAiDisclaimer />)
-
-    expect(screen.getByText('内容由 AI 生成，仅供参考')).toBeInTheDocument()
   })
 
   it('keeps a whitespace-only draft on the fallback without loading the runtime', () => {
@@ -625,6 +611,15 @@ describe('deferred ComposerSurface', () => {
     fireEvent.click(send)
 
     expect(mocks.onSendDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the next compact composer without showing the regular fallback when the editor is loaded', async () => {
+    const view = render(<Harness key="first" compactWhenSingleLine text="First draft" />)
+    expect(await screen.findByTestId('composer-runtime')).toHaveTextContent('First draft')
+
+    view.rerender(<Harness key="second" compactWhenSingleLine text="Second draft" />)
+
+    expect(screen.getByTestId('composer-runtime')).toHaveTextContent('Second draft')
   })
 
   it('names the fallback pause action for screen readers', () => {

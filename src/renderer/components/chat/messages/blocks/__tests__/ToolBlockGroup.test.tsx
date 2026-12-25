@@ -1,10 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { ipcApi } from '@renderer/ipc'
 
+import { type ToolCallIdentity, type ToolCallView, type ToolExecutionState } from '../../tools/model/toolCallView'
 import type { ToolRenderItem } from '../../tools/toolResponse'
-import { ToolBlockGroup, ToolBlockGroupContent, ToolBlockGroupHeaderContent } from '../ToolBlockGroup'
+import type { MessageListItem } from '../../types'
+import { MessagePartsScopeProvider } from '../MessagePartsContext'
+import MessageProcessGroup from '../MessageProcessGroup'
+import { clearShellCommandProgramCache, seedShellCommandProgramCache } from '../shellCommandProgram'
+import { ToolBlockGroupContent } from '../ToolBlockGroup'
 
 vi.mock('@renderer/components/ErrorBoundary', () => ({
   ErrorBoundary: ({ children }: any) => <>{children}</>
@@ -22,18 +28,22 @@ vi.mock('motion/react', () => {
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, number>) => {
+    t: (key: string, params?: Record<string, unknown>) => {
       const count = Number(params?.count ?? 0)
       if (key === 'message.tools.groupHeader') return `${count} tool calls`
-      if (key === 'message.tools.digest.editedFiles') return count === 1 ? 'Edited 1 file' : `Edited ${count} files`
-      if (key === 'message.tools.digest.ranCommands') return count === 1 ? 'Ran 1 command' : `Ran ${count} commands`
       if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
+      if (key === 'message.tools.digest.readFileSections')
+        return count === 1 ? `Read ${params?.file} (1 section)` : `Read ${params?.file} (${count} sections)`
       if (key === 'message.tools.digest.searches') return count === 1 ? '1 search' : `${count} searches`
       if (key === 'message.tools.digest.exploredFiles')
         return count === 1 ? 'Explored 1 file' : `Explored ${count} files`
-      if (key === 'message.tools.digest.updatedPlan') return 'Updated plan'
+      if (key === 'message.tools.digest.webLookups') return count === 1 ? '1 web lookup' : `${count} web lookups`
+      if (key === 'message.tools.digest.shellProgramCommands')
+        return count === 1 ? `Ran 1 ${params?.program} command` : `Ran ${count} ${params?.program} commands`
+      if (key === 'message.tools.digest.mcpServerCalls')
+        return count === 1 ? `${params?.server} · 1 call` : `${params?.server} · ${count} calls`
+      if (key === 'message.tools.digest.mcpToolCalls') return `${params?.server} · ${params?.tool} ×${count}`
       if (key === 'message.tools.digest.failedCount') return `${count} failed`
-      if (key === 'message.tools.digest.moreSteps') return `, +${count} more`
       if (key === 'message.tools.digest.waitingApproval') return 'Waiting for approval'
       if (key === 'message.tools.digest.waitingApprovalCount') return `Waiting for approval (${count})`
       if (key === 'message.tools.digest.separator') return ', '
@@ -42,228 +52,105 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('../../tools/shared/GenericTools', () => ({
-  getEffectiveStatus: (status: string | undefined, isWaiting: boolean) => {
-    if (status === 'pending') return isWaiting ? 'waiting' : 'invoking'
-    return status ?? 'pending'
-  }
-}))
-
-vi.mock('../../tools/ToolHeader', () => ({
+vi.mock('../../tools/frame/ToolPartRenderer', () => ({
   __esModule: true,
-  getReadableToolActivity: (toolName: string) =>
-    toolName === PROVIDER_WEB_SEARCH_TOOL_NAME
-      ? { label: 'message.tools.activity.search', description: 'message.tools.activity.webSearch' }
-      : toolName.startsWith('mcp__') ||
-          ['do_magic', 'fetch_markdown', 'send_email', 'web_search'].some((name) => toolName.includes(name))
-        ? undefined
-        : { label: 'Check', description: 'Project checks' },
-  default: ({ shimmer, toolResponse, status }: any) => (
-    <div data-testid="mock-tool-header" data-shimmer={String(!!shimmer)}>
-      {toolResponse?.tool?.name}:{status ?? toolResponse?.status}
-      {toolResponse?.arguments?.file_path ? `:${toolResponse.arguments.file_path}` : ''}
-    </div>
-  )
-}))
-
-vi.mock('../../tools/MessageTools', () => ({
-  __esModule: true,
-  default: ({ toolResponse }: any) => <div data-testid="mock-message-tools">{toolResponse?.tool?.name}</div>
+  default: ({ view }: { view: ToolCallView }) => <div data-testid="mock-message-tools">{view.identity.displayName}</div>
 }))
 
 vi.mock('../BlockErrorFallback', () => ({ __esModule: true, default: () => null }))
 
-const items = [
-  {
-    id: 'tool-a',
-    toolResponse: {
-      id: 'tool-a',
-      toolCallId: 'tool-a',
-      tool: { id: 'tool-a', name: 'Read', type: 'builtin' },
-      arguments: {},
-      status: 'pending',
-      response: undefined
+function makeItem(
+  id: string,
+  overrides: {
+    name?: string
+    toolType?: ToolCallIdentity['toolType']
+    phase?: ToolExecutionState['phase']
+    input?: Record<string, unknown>
+    canonical?: CanonicalToolCall
+    part?: ToolRenderItem['part']
+  } = {}
+): ToolRenderItem {
+  const name = overrides.name ?? 'Read'
+  const phase = overrides.phase ?? 'done'
+  const execution: ToolExecutionState =
+    phase === 'running'
+      ? { phase: 'running' }
+      : phase === 'awaiting-approval'
+        ? { phase: 'awaiting-approval' }
+        : phase === 'error'
+          ? { phase: 'error', errorText: 'failed' }
+          : phase === 'streaming-input'
+            ? { phase: 'streaming-input' }
+            : phase === 'denied' || phase === 'aborted'
+              ? { phase }
+              : { phase: 'done', output: { storage: 'inline', raw: {}, isError: false } }
+
+  return {
+    id,
+    ...(overrides.part ? { part: overrides.part } : {}),
+    view: {
+      id,
+      identity: {
+        toolCallId: id,
+        wireName: name,
+        displayName: name,
+        toolType: overrides.toolType ?? 'builtin'
+      },
+      ...(overrides.canonical ? { canonical: overrides.canonical } : {}),
+      input: overrides.input ?? {},
+      execution,
+      turnEnded: false
     }
-  },
-  {
-    id: 'tool-b',
-    toolResponse: {
-      id: 'tool-b',
-      toolCallId: 'tool-b',
-      tool: { id: 'tool-b', name: 'Write', type: 'builtin' },
-      arguments: {},
-      status: 'done',
-      response: {}
-    }
   }
-] as ToolRenderItem[]
+}
 
-const readDoneItem = {
-  ...items[0],
-  toolResponse: {
-    ...items[0].toolResponse,
-    status: 'done',
-    response: {}
-  }
-} as ToolRenderItem
+describe('ToolBlockGroupContent', () => {
+  afterEach(() => clearShellCommandProgramCache())
 
-const runningEditItem = {
-  id: 'tool-c',
-  toolResponse: {
-    id: 'tool-c',
-    toolCallId: 'tool-c',
-    tool: { id: 'tool-c', name: 'Edit', type: 'builtin' },
-    arguments: {},
-    status: 'pending',
-    response: undefined
-  }
-} as ToolRenderItem
-
-const errorEditItem = {
-  ...runningEditItem,
-  toolResponse: {
-    ...runningEditItem.toolResponse,
-    status: 'error',
-    response: { isError: true }
-  }
-} as ToolRenderItem
-
-describe('ToolBlockGroup', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('keeps a nested tool group collapsed until its own header is clicked', () => {
-    render(<ToolBlockGroup items={[readDoneItem]} />)
-
-    const trigger = screen.getByRole('button', { name: 'Project checks' })
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-
-    expect(screen.queryByTestId('mock-message-tools')).toBeNull()
-
-    fireEvent.click(trigger)
-
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-
-    expect(screen.getByTestId('mock-message-tools')).toHaveTextContent('Read')
-  })
-
-  it('opens on request and stays closed once the user closes it', () => {
-    render(<ToolBlockGroup items={[readDoneItem]} defaultExpanded />)
-
-    const trigger = screen.getByRole('button', { name: 'Project checks' })
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByTestId('mock-message-tools')).toHaveTextContent('Read')
-
-    fireEvent.click(trigger)
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  })
-
-  it.each([
-    {
-      toolName: 'run_command',
-      canonicalTool: {
-        kind: 'generic' as const,
-        name: 'run_command',
-        title: 'Run workspace check',
-        category: 'shell' as const
-      }
-    }
-  ])('uses the canonical tool title with $toolName', ({ toolName, canonicalTool }) => {
-    const item = {
-      ...readDoneItem,
-      toolResponse: {
-        ...readDoneItem.toolResponse,
-        tool: { ...readDoneItem.toolResponse.tool, name: toolName },
-        canonicalTool
-      }
-    } as ToolRenderItem
-    render(<ToolBlockGroup items={[item]} />)
-
-    const trigger = screen.getByRole('button', { name: 'Run workspace check' })
-    fireEvent.click(trigger)
-    expect(screen.getByTestId('mock-message-tools')).toHaveTextContent(toolName)
-  })
-
-  it('puts a call’s stated intent above its row and in the group title', () => {
-    const intentItem = {
-      ...readDoneItem,
-      toolResponse: {
-        ...readDoneItem.toolResponse,
-        arguments: { command: 'gh pr view 225', intent: 'Read the PR summary' }
-      }
-    } as ToolRenderItem
-    render(<ToolBlockGroup items={[readDoneItem, intentItem]} defaultExpanded />)
-
-    expect(screen.getByRole('button', { name: 'Read the PR summary' })).toBeInTheDocument()
-    const [plainRow, intentRow] = screen.getAllByTestId('mock-message-tools')
-    expect(screen.getAllByTestId('tool-intent')).toHaveLength(1)
-    expect(screen.getByTestId('tool-intent')).toHaveTextContent('Read the PR summary')
-    expect(screen.getByTestId('tool-intent').compareDocumentPosition(intentRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(plainRow.compareDocumentPosition(screen.getByTestId('tool-intent'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-  })
-
-  it('folds adjacent same-kind calls with intents under their shared title, and keeps other calls listed', () => {
-    const call = (id: string, name: string, intent?: string) =>
-      ({
-        ...readDoneItem,
-        id,
-        toolResponse: {
-          ...readDoneItem.toolResponse,
-          id,
-          toolCallId: id,
-          tool: { id, name, type: 'builtin' },
-          arguments: intent ? { intent } : {}
-        }
-      }) as ToolRenderItem
+  it('folds consecutive same-type reads lazily without printing intent and leaves singletons ungrouped', () => {
+    const call = (id: string, name: string, input: Record<string, unknown> = {}) => makeItem(id, { name, input })
     render(
       <ToolBlockGroupContent
         items={[
-          call('a', 'Read', 'Read the first half of the diff'),
-          call('b', 'Read', 'Read the second half of the diff'),
-          call('c', 'send_email', 'Tell the reviewer'),
-          call('d', 'Read'),
-          call('e', 'Read')
+          call('a', 'Read', { file_path: 'src/first.ts', intent: 'Read the first half of the diff' }),
+          call('b', 'Read', { file_path: 'src/second.ts', intent: 'Read the second half of the diff' }),
+          call('c', 'send_email', { intent: 'Tell the reviewer' }),
+          call('d', 'Read', { file_path: 'src/third.ts' }),
+          call('e', 'Read', { file_path: 'src/fourth.ts' })
         ]}
       />
     )
 
-    const fold = screen.getByRole('button', { name: 'Project checks' })
-    const exploreFold = screen.getByTestId('explore-tool-fold-trigger')
-    expect(fold).toHaveAttribute('aria-expanded', 'false')
-    expect(exploreFold).toHaveAttribute('aria-expanded', 'false')
-    expect(exploreFold).toHaveTextContent('Read 2 files')
-    expect(screen.queryByText('Read the first half of the diff')).toBeNull()
-    expect(screen.getByText('Tell the reviewer')).toBeInTheDocument()
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
+    const triggers = screen.getAllByTestId('tool-subfold-trigger')
+    expect(triggers).toHaveLength(2)
+    expect(triggers[0]).toHaveTextContent('Read 2 files')
+    expect(triggers[0]).toHaveTextContent('first.ts, second.ts')
+    expect(triggers[1]).toHaveTextContent('Read 2 files')
+    expect(triggers[1]).toHaveTextContent('third.ts, fourth.ts')
+    expect(screen.queryByText(/half of the diff|Tell the reviewer/)).toBeNull()
+    // Only the standalone send_email row is mounted while sub-folds are collapsed.
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual(['send_email'])
 
-    fireEvent.click(fold)
-    fireEvent.click(exploreFold)
-    expect(screen.getByText('Read the first half of the diff')).toBeInTheDocument()
-    expect(screen.getByText('Read the second half of the diff')).toBeInTheDocument()
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
+    fireEvent.click(triggers[0])
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
+      'Read',
+      'Read',
+      'send_email'
+    ])
   })
 
-  it('folds consecutive successful exploration calls while breaking on edits, errors, and running tools', () => {
+  it('folds adjacent read/search exploration and same-program Bash calls while keeping edits, errors, and running Bash standalone', () => {
+    seedShellCommandProgramCache([
+      { command: 'git status', result: { program: 'git', detail: 'status' } },
+      { command: 'cd /repo && git diff', result: { program: 'git', detail: 'diff' } },
+      { command: 'git log', result: { program: 'git', detail: 'log' } }
+    ])
     const call = (
       id: string,
       name: string,
-      status: ToolRenderItem['toolResponse']['status'] = 'done',
+      phase: ToolExecutionState['phase'] = 'done',
       argumentsMap: Record<string, unknown> = {}
-    ) =>
-      ({
-        ...readDoneItem,
-        id,
-        toolResponse: {
-          ...readDoneItem.toolResponse,
-          id,
-          toolCallId: id,
-          tool: { id, name, type: 'builtin' },
-          arguments: argumentsMap,
-          status,
-          response: status === 'error' ? { isError: true } : status === 'done' ? {} : undefined
-        }
-      }) as ToolRenderItem
+    ) => makeItem(id, { name, phase, input: argumentsMap })
 
     render(
       <ToolBlockGroupContent
@@ -271,210 +158,148 @@ describe('ToolBlockGroup', () => {
           call('r1', 'Read', 'done', { file_path: 'a.ts' }),
           call('g1', 'Grep', 'done', { pattern: 'foo' }),
           call('e1', 'Edit', 'done', { file_path: 'a.ts' }),
+          call('b1', 'Bash', 'done', { command: 'git status' }),
+          call('b2', 'Bash', 'done', { command: 'cd /repo && git diff' }),
+          call('b3', 'Bash', 'running', { command: 'git log' }),
           call('r2', 'Read', 'error', { file_path: 'b.ts' }),
-          call('r3', 'Read', 'invoking', { file_path: 'c.ts' })
+          call('r3', 'Read', 'running', { file_path: 'c.ts' })
         ]}
       />
     )
 
-    const exploreTriggers = screen.getAllByTestId('explore-tool-fold-trigger')
-    expect(exploreTriggers).toHaveLength(1)
-    expect(exploreTriggers[0]).toHaveTextContent('Explored 1 file, 1 search')
-    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual(['Edit', 'Read', 'Read'])
-
-    fireEvent.click(exploreTriggers[0])
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
+    const triggers = screen.getAllByTestId('tool-subfold-trigger')
+    expect(triggers).toHaveLength(2)
+    expect(triggers[0]).toHaveTextContent('Read 1 file, 1 search')
+    expect(triggers[0]).toHaveTextContent('a.ts, foo')
+    expect(triggers[1]).toHaveTextContent('Ran 2 git commands')
+    expect(triggers[1]).toHaveTextContent('status, diff')
+    // Standalone rows: Edit, running Bash, errored Read, and trailing singleton running Read.
+    expect(screen.getAllByTestId('mock-message-tools').map((n) => n.textContent)).toEqual([
+      'Edit',
+      'Bash',
+      'Read',
+      'Read'
+    ])
   })
 
-  it('renders aggregated digest and error badge for completed multi-tool headers', () => {
-    const editDone = {
-      ...runningEditItem,
-      toolResponse: {
-        ...runningEditItem.toolResponse,
-        arguments: { file_path: 'src/app.ts' },
-        status: 'done' as const,
-        response: {}
-      }
-    } as ToolRenderItem
-    const failedRead = {
-      ...readDoneItem,
-      id: 'tool-fail',
-      toolResponse: {
-        ...readDoneItem.toolResponse,
-        id: 'tool-fail',
-        toolCallId: 'tool-fail',
-        arguments: { file_path: 'src/missing.ts' },
-        status: 'error' as const,
-        response: { isError: true }
-      }
-    } as ToolRenderItem
-
-    render(<ToolBlockGroupHeaderContent items={[editDone, failedRead]} showLatestWhenComplete semanticToolTitle />)
-
-    expect(screen.getByText('Edited 1 file, Read 1 file')).toBeInTheDocument()
-    expect(screen.getByTestId('tool-group-error-badge')).toHaveTextContent('1 failed')
-  })
-
-  it('prefixes waiting approval items immediately with waiting status and no shimmer', () => {
-    const waitingItem = {
-      id: 'tool-wait',
-      part: {
-        type: 'tool-Bash',
-        toolCallId: 'tool-wait',
-        state: 'approval-requested',
-        input: { command: 'rm -rf tmp' }
-      },
-      toolResponse: {
-        id: 'tool-wait',
-        toolCallId: 'tool-wait',
-        tool: { id: 'tool-wait', name: 'Bash', type: 'builtin' as const },
-        canonicalTool: { kind: 'shell' as const, command: 'rm -rf tmp', title: 'Run rm -rf tmp' },
-        arguments: { command: 'rm -rf tmp' },
-        status: 'pending' as const,
-        response: undefined
-      }
-    } as unknown as ToolRenderItem
+  it('preheats uncached shell commands via main-process IPC and folds matching programs automatically', async () => {
+    const spy = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce([
+      { program: 'git', detail: 'status' },
+      { program: 'git', detail: 'diff' }
+    ] as never)
 
     render(
-      <ToolBlockGroupHeaderContent
-        items={[readDoneItem, waitingItem]}
-        isLiveProgress
-        showLatestWhenComplete
-        semanticToolTitle
-      />
-    )
-
-    const label = screen.getByText('Waiting for approval · Run rm -rf tmp')
-    expect(label.className).not.toContain('animation-shimmer')
-  })
-
-  it('shows live progress instead of the summary while any tool is still running', () => {
-    render(<ToolBlockGroupHeaderContent items={items} summary="2 tool calls" />)
-
-    expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking')
-    expect(screen.queryByText('2 tool calls')).toBeNull()
-  })
-
-  it('updates the header immediately when live progress ends', () => {
-    const { rerender } = render(
-      <ToolBlockGroupHeaderContent
-        items={[]}
-        activityLabel="Thinking..."
-        summary="Thinking..."
-        isLiveProgress
-        showLatestWhenComplete
-      />
-    )
-
-    expect(screen.getByText('Thinking...')).toBeInTheDocument()
-
-    rerender(<ToolBlockGroupHeaderContent items={[]} summary="Reasoning content" />)
-
-    expect(screen.getByText('Reasoning content')).toBeInTheDocument()
-    expect(screen.queryByText('Thinking...')).toBeNull()
-  })
-
-  it('updates the displayed item data when the live candidate key stays the same', () => {
-    vi.useFakeTimers()
-
-    const { rerender } = render(
-      <ToolBlockGroupHeaderContent items={[items[0]]} summary="1 tool call" isLiveProgress showLatestWhenComplete />
-    )
-
-    expect(screen.getByTestId('mock-tool-header')).not.toHaveTextContent('/tmp/a.ts')
-
-    rerender(
-      <ToolBlockGroupHeaderContent
+      <ToolBlockGroupContent
         items={[
-          {
-            ...items[0],
-            toolResponse: {
-              ...items[0].toolResponse,
-              arguments: { file_path: '/tmp/a.ts' }
-            }
-          }
+          makeItem('g1', { name: 'Bash', phase: 'done', input: { command: 'bash -lc "git status"' } }),
+          makeItem('g2', { name: 'Bash', phase: 'done', input: { command: 'cd /repo && git diff' } })
         ]}
-        summary="1 tool call"
-        isLiveProgress
-        showLatestWhenComplete
       />
     )
 
-    expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking:/tmp/a.ts')
+    await waitFor(() => {
+      const trigger = screen.getByTestId('tool-subfold-trigger')
+      expect(trigger).toHaveTextContent('Ran 2 git commands')
+      expect(trigger).toHaveTextContent('status, diff')
+    })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith('tool_result.classify_shell_commands', {
+      commands: [
+        { command: 'bash -lc "git status"', dialect: 'bash' },
+        { command: 'cd /repo && git diff', dialect: 'bash' }
+      ]
+    })
+    spy.mockRestore()
   })
 
-  it('shows error tool headers immediately without waiting for the stability delay', () => {
-    vi.useFakeTimers()
+  it('skips shell classification IPC for isolated singletons and multi-line or oversized scripts', async () => {
+    const spy = vi.spyOn(ipcApi, 'request')
 
-    const { rerender } = render(
-      <ToolBlockGroupHeaderContent items={[items[0]]} summary="1 tool call" isLiveProgress showLatestWhenComplete />
-    )
-
-    rerender(
-      <ToolBlockGroupHeaderContent
-        items={[readDoneItem, errorEditItem]}
-        summary="2 tool calls"
-        isLiveProgress
-        showLatestWhenComplete
+    render(
+      <ToolBlockGroupContent
+        items={[
+          makeItem('g1', { name: 'Bash', phase: 'done', input: { command: 'git status' } }),
+          makeItem('e1', { name: 'Edit', phase: 'done', input: { file_path: 'a.ts' } }),
+          makeItem('g2', { name: 'Bash', phase: 'done', input: { command: 'git status\ngit diff' } }),
+          makeItem('g3', { name: 'Bash', phase: 'done', input: { command: `echo ${'x'.repeat(17 * 1024)}` } })
+        ]}
       />
     )
 
-    expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Edit:error')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(spy).not.toHaveBeenCalled()
+    spy.mockRestore()
   })
+})
 
-  it('switches immediately from an error header to new live progress', () => {
-    vi.useFakeTimers()
+it('promotes adjacent reads into a calm sub-fold, pins parent open when sub-fold opens, and persists across remount', () => {
+  const message = { id: 'inspect-group', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
+  const reads = ['a.ts', 'b.ts'].map((file, idx) => makeItem(`r-${idx}`, { input: { file_path: file } }))
+  const renderGroup = (count: number, active: boolean) => (
+    <MessagePartsScopeProvider messageId={message.id} parts={[]}>
+      <MessageProcessGroup
+        message={message}
+        toolItems={reads.slice(0, count)}
+        phase={active ? 'active' : 'completed'}
+        defaultExpanded={active}>
+        {() => <ToolBlockGroupContent items={reads.slice(0, count)} />}
+      </MessageProcessGroup>
+    </MessagePartsScopeProvider>
+  )
+  const { rerender, unmount } = render(renderGroup(1, true))
+  expect(screen.queryByTestId('tool-subfold-trigger')).toBeNull()
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
 
-    const { rerender } = render(
-      <ToolBlockGroupHeaderContent
-        items={[errorEditItem]}
-        summary="1 tool call"
-        isLiveProgress
-        showLatestWhenComplete
-      />
-    )
+  rerender(renderGroup(2, true))
+  const subfold = screen.getByTestId('tool-subfold-trigger')
+  expect(subfold).toHaveAttribute('aria-expanded', 'false')
+  expect(subfold).toHaveTextContent('Read 2 files')
+  expect(screen.queryByTestId('mock-message-tools')).toBeNull()
 
-    expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Edit:error')
+  fireEvent.click(subfold)
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
 
-    rerender(
-      <ToolBlockGroupHeaderContent
-        items={[errorEditItem, items[0]]}
-        summary="2 tool calls"
-        isLiveProgress
-        showLatestWhenComplete
-      />
-    )
+  // Because the user expanded the child sub-fold, the parent group stays open through settlement and remount.
+  rerender(renderGroup(2, false))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
 
-    expect(screen.getByTestId('mock-tool-header')).toHaveTextContent('Read:invoking')
+  unmount()
+  render(renderGroup(2, false))
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('tool-subfold-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+})
+
+it('uses a stable status through concurrent calls and drops the suffix and shimmer on approval', () => {
+  const message = { id: 'progress-group', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
+  const shell = makeItem('a', {
+    name: 'Bash',
+    phase: 'running',
+    input: { intent: 'Private purpose', command: 'sensitive command' }
   })
-
-  it('renders semantic titles with shimmer while live and static text when complete', () => {
-    const { rerender } = render(
-      <ToolBlockGroupHeaderContent
-        items={[items[0]]}
-        summary="1 tool call"
-        isLiveProgress
-        showLatestWhenComplete
-        semanticToolTitle
-      />
-    )
-
-    const liveText = screen.getByText('Project checks')
-    expect(liveText.className).toContain('animation-shimmer')
-    expect(screen.queryByTestId('beat-loader')).toBeNull()
-
-    rerender(
-      <ToolBlockGroupHeaderContent
-        items={[readDoneItem]}
-        summary="1 tool call"
-        isLiveProgress={false}
-        showLatestWhenComplete
-        semanticToolTitle
-      />
-    )
-
-    const doneText = screen.getByText('Project checks')
-    expect(doneText.className).not.toContain('animation-shimmer')
-    expect(screen.queryByTestId('beat-loader')).toBeNull()
-  })
+  const read = makeItem('b', { phase: 'running' })
+  const approval = makeItem('c', { phase: 'awaiting-approval' })
+  const view = (items: ToolRenderItem[]) => (
+    <MessageProcessGroup message={message} phase="active" toolItems={items}>
+      {() => <ToolBlockGroupContent items={items} />}
+    </MessageProcessGroup>
+  )
+  const { rerender } = render(view([shell]))
+  const header = screen.getByRole('button')
+  const status = header.querySelector('.animation-shimmer')
+  expect(status).not.toBeNull()
+  expect(header).toHaveTextContent('message.tools.labels.bash')
+  expect(header).not.toHaveTextContent(/Private purpose|sensitive command/)
+  rerender(view([shell, read]))
+  expect(header.querySelector('.animation-shimmer')).toBe(status)
+  expect(header).toHaveTextContent('2 tool calls')
+  fireEvent.click(header)
+  expect(header).not.toHaveTextContent('2 tool calls')
+  expect(screen.queryByText('Private purpose')).toBeNull()
+  rerender(view([shell, read, approval]))
+  expect(header.querySelector('.animation-shimmer')).toBeNull()
+  expect(header).toHaveTextContent('Waiting for approval')
 })

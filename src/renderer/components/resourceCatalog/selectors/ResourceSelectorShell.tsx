@@ -260,6 +260,8 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
           <AssistantAvatarImage
             src={item.avatarSrc}
             alt={item.name}
+            size={20}
+            animated={false}
             className="size-5 shrink-0 rounded-full object-cover"
             fallback={leading}
           />

@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { buildToolResponseFromPart, isSubagentCanonicalTool, isSubagentToolResponse } from '../toolResponse'
+import { projectToolCall } from '../model/projectToolCall'
+import { getToolCallRawOutput } from '../model/toolCallView'
+import { isSubagentCanonicalTool, isSubagentToolCall } from '../toolResponse'
 
-describe('toolResponse adapter', () => {
+describe('projectToolCall & subagent classification', () => {
   it('preserves canonical ACP tool identity and details instead of classifying native tools as MCP', () => {
-    const response = buildToolResponseFromPart({
+    const view = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'acp-edit',
       toolName: 'Edit example',
@@ -24,10 +26,10 @@ describe('toolResponse adapter', () => {
         }
       }
     } as unknown as CherryMessagePart)
-    expect(response).toMatchObject({
-      tool: { name: 'Edit example', type: 'provider' },
-      canonicalTool: { kind: 'generic', title: 'Edit example', locations: [{ path: '/example', line: 2 }] },
-      arguments: {}
+    expect(view).toMatchObject({
+      identity: { displayName: 'Edit example', toolType: 'provider' },
+      canonical: { kind: 'generic', title: 'Edit example', locations: [{ path: '/example', line: 2 }] },
+      input: {}
     })
   })
 
@@ -47,16 +49,14 @@ describe('toolResponse adapter', () => {
         }
       }
     } as unknown as CherryMessagePart
-    expect(buildToolResponseFromPart(part)).toMatchObject({
-      status: 'invoking',
-      tool: { type: 'provider', name: 'Bash' },
-      response: [{ type: 'text', text: 'first output' }]
-    })
-    expect(
-      buildToolResponseFromPart({ ...(part as Record<string, unknown>), preliminary: false } as CherryMessagePart)
-    ).toMatchObject({
-      status: 'done'
-    })
+
+    const running = projectToolCall(part)!
+    expect(running.execution.phase).toBe('running')
+    expect(running.identity).toMatchObject({ toolType: 'provider', displayName: 'Bash' })
+    expect(getToolCallRawOutput(running)).toEqual([{ type: 'text', text: 'first output' }])
+
+    const done = projectToolCall({ ...(part as Record<string, unknown>), preliminary: false } as CherryMessagePart)!
+    expect(done.execution.phase).toBe('done')
   })
 
   it('maps structured dynamic-tool output metadata to MCP tool fields', () => {
@@ -78,16 +78,21 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
-    expect(response.status).toBe('done')
-    expect(response.tool.type).toBe('mcp')
-    expect(response.tool.name).toBe('search_docs')
-    expect((response.tool as any).description).toBe('Search project documentation')
-    expect((response.tool as any).serverId).toBe('docs-server')
-    expect((response.tool as any).serverName).toBe('Docs')
-    expect(response.response).toBe('ok')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
+    expect(view.execution.phase).toBe('done')
+    expect(view.identity).toMatchObject({
+      toolType: 'mcp',
+      displayName: 'search_docs',
+      mcp: {
+        serverId: 'docs-server',
+        serverName: 'Docs',
+        toolName: 'search_docs',
+        description: 'Search project documentation'
+      }
+    })
+    expect(getToolCallRawOutput(view)).toBe('ok')
   })
 
   it('uses raw MCP metadata instead of a hashed non-ASCII wire id for display', () => {
@@ -109,13 +114,17 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
 
-    expect(response.tool.name).toBe('识别发票')
-    expect((response.tool as any).description).toBe('识别票据中的结构化字段')
-    expect((response.tool as any).serverName).toBe('票据 OCR')
+    expect(view.identity).toMatchObject({
+      displayName: '识别发票',
+      mcp: {
+        serverName: '票据 OCR',
+        description: '识别票据中的结构化字段'
+      }
+    })
   })
 
   it.each([
@@ -147,12 +156,12 @@ describe('toolResponse adapter', () => {
       ...stateFields
     }
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
 
-    expect(response.tool.name).toBe('识别发票')
-    expect((response.tool as any).serverName).toBe('票据 OCR')
+    expect(view.identity.displayName).toBe('识别发票')
+    expect(view.identity.mcp?.serverName).toBe('票据 OCR')
   })
 
   it('keeps structured MCP arrays bare for dedicated tool renderers', () => {
@@ -169,8 +178,8 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.response).toEqual(results)
+    const view = projectToolCall(part)
+    expect(view ? getToolCallRawOutput(view) : undefined).toEqual(results)
   })
 
   it('preserves MCP content arrays as CallToolResult-shaped responses', () => {
@@ -191,15 +200,11 @@ describe('toolResponse adapter', () => {
       output
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.response).toBe(output)
+    const view = projectToolCall(part)
+    expect(view ? getToolCallRawOutput(view) : undefined).toEqual(output)
   })
 
   it('parses the cherry-tools wire name into server + tool (no metadata path)', () => {
-    // Real production shape (from the agent_session_message table): a dynamic-tool part whose
-    // toolName is the full `mcp__cherry-tools__web_search`, with NO output metadata. The single-
-    // underscore wire name splits cleanly on the last `__` into server `cherry-tools` / tool
-    // `web_search`.
     const part = {
       type: 'dynamic-tool',
       toolCallId: 'call-cherry',
@@ -209,17 +214,17 @@ describe('toolResponse adapter', () => {
       output: { content: '[]' }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
-    expect(response.tool.type).toBe('mcp')
-    expect(response.tool.name).toBe('web_search')
-    expect((response.tool as any).serverId).toBe('cherry-tools')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
+    expect(view.identity).toMatchObject({
+      toolType: 'mcp',
+      displayName: 'web_search',
+      mcp: { serverId: 'cherry-tools', toolName: 'web_search' }
+    })
   })
 
   it('keeps a successful tool_invoke as a meta (non-mcp) tool despite leaked inner result metadata', () => {
-    // A completed tool_invoke carries the inner tool's result metadata (`type: 'mcp'`,
-    // `serverName`). The outer meta-tool must NOT be reshaped into an MCP response.
     const part = {
       type: 'tool-tool_invoke',
       toolCallId: 'call-meta',
@@ -231,16 +236,15 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
-    expect(response.tool.type).not.toBe('mcp')
-    expect(response.tool.name).toBe('tool_invoke')
-    // Inner arguments stay intact for the meta renderer to unwrap.
-    expect(response.arguments).toEqual({ name: 'mcp__duckduckgo__search', params: { query: 'latest tech news' } })
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
+    expect(view.identity.toolType).not.toBe('mcp')
+    expect(view.identity.displayName).toBe('tool_invoke')
+    expect(view.input).toEqual({ name: 'mcp__duckduckgo__search', params: { query: 'latest tech news' } })
   })
 
-  it('maps output-error to error status and error-shaped response', () => {
+  it('maps output-error to error phase and error-shaped output', () => {
     const part = {
       type: 'dynamic-tool',
       toolCallId: 'call-2',
@@ -249,14 +253,14 @@ describe('toolResponse adapter', () => {
       errorText: 'failed'
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.status).toBe('error')
-    expect(response?.response).toMatchObject({
+    const view = projectToolCall(part)
+    expect(view?.execution.phase).toBe('error')
+    expect(view ? getToolCallRawOutput(view) : undefined).toMatchObject({
       isError: true
     })
   })
 
-  it('maps tool-* streaming MCP part to invoking and displays the tool segment', () => {
+  it('maps tool-* streaming MCP part to running and displays the tool segment', () => {
     const part = {
       type: 'tool-mcp__assistant__read',
       toolCallId: 'call-3',
@@ -264,10 +268,10 @@ describe('toolResponse adapter', () => {
       input: { file_path: '/tmp/a.ts' }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.status).toBe('invoking')
-    expect(response?.toolCallId).toBe('call-3')
-    expect(response?.tool.name).toBe('read')
+    const view = projectToolCall(part)
+    expect(view?.execution.phase).toBe('running')
+    expect(view?.identity.toolCallId).toBe('call-3')
+    expect(view?.identity.displayName).toBe('read')
   })
 
   it('keeps real Claude Code dynamic tool calls on the provider renderer path', () => {
@@ -286,13 +290,13 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.status).toBe('pending')
-    expect(response?.tool.type).toBe('provider')
-    expect(response?.tool.name).toBe('CustomTool')
+    const view = projectToolCall(part)
+    expect(view?.execution.phase).toBe('awaiting-approval')
+    expect(view?.identity.toolType).toBe('provider')
+    expect(view?.identity.displayName).toBe('CustomTool')
   })
 
-  it('projects a persisted denial and its reason into cancelled tool history', () => {
+  it('projects a persisted denial and its reason into denied tool history', () => {
     const part = {
       type: 'dynamic-tool',
       toolName: 'Bash',
@@ -303,15 +307,15 @@ describe('toolResponse adapter', () => {
       callProviderMetadata: { cherry: { transport: 'pi', toolName: 'bash' } }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
+    const view = projectToolCall(part)
 
-    expect(response).toMatchObject({
-      status: 'cancelled',
+    expect(view).toMatchObject({
+      execution: { phase: 'denied', reason: 'use a copy instead' },
       approval: { approved: false, reason: 'use a copy instead' }
     })
   })
 
-  it('projects a persisted approval into pending tool history', () => {
+  it('projects a persisted approval into running tool history', () => {
     const part = {
       type: 'dynamic-tool',
       toolName: 'Bash',
@@ -322,15 +326,15 @@ describe('toolResponse adapter', () => {
       callProviderMetadata: { cherry: { transport: 'pi', toolName: 'bash' } }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
+    const view = projectToolCall(part)
 
-    expect(response).toMatchObject({
-      status: 'pending',
+    expect(view).toMatchObject({
+      execution: { phase: 'running' },
       approval: { approved: true }
     })
   })
 
-  it('projects a persisted denial without a reason into cancelled tool history', () => {
+  it('projects a persisted denial without a reason into denied tool history', () => {
     const part = {
       type: 'dynamic-tool',
       toolName: 'Bash',
@@ -341,13 +345,13 @@ describe('toolResponse adapter', () => {
       callProviderMetadata: { cherry: { transport: 'pi', toolName: 'bash' } }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
+    const view = projectToolCall(part)
 
-    expect(response).toMatchObject({
-      status: 'cancelled',
+    expect(view).toMatchObject({
+      execution: { phase: 'denied' },
       approval: { approved: false }
     })
-    expect(response?.approval?.reason).toBeUndefined()
+    expect(view?.approval?.reason).toBeUndefined()
   })
 
   it('marks provider-executed Responses tools as provider tools', () => {
@@ -360,9 +364,9 @@ describe('toolResponse adapter', () => {
       providerExecuted: true
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.tool.type).toBe('provider')
-    expect(response?.tool.name).toBe('webSearch')
+    const view = projectToolCall(part)
+    expect(view?.identity.toolType).toBe('provider')
+    expect(view?.identity.displayName).toBe('webSearch')
   })
 
   it.each<[string, string, string, CanonicalToolCall]>([
@@ -387,11 +391,11 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.status).toBe('done')
-    expect(response?.tool.type).toBe('provider')
-    expect(response?.tool.name).toBe(expectedName)
-    expect(response?.canonicalTool).toBeDefined()
+    const view = projectToolCall(part)
+    expect(view?.execution.phase).toBe('done')
+    expect(view?.identity.toolType).toBe('provider')
+    expect(view?.identity.displayName).toBe(expectedName)
+    expect(view?.canonical).toBeDefined()
   })
 
   it.each([
@@ -422,11 +426,11 @@ describe('toolResponse adapter', () => {
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    const normalized = buildToolResponseFromPart(part)
-    expect(normalized?.canonicalTool).toMatchObject(expectedCanonical)
-    expect(normalized?.arguments).toEqual(original)
+    const normalized = projectToolCall(part)
+    expect(normalized?.canonical).toMatchObject(expectedCanonical)
+    expect(normalized?.input).toEqual(original)
     expect(part.input).toEqual(original)
-    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.canonicalTool).toBeUndefined()
+    expect(projectToolCall({ ...part, callProviderMetadata: undefined })?.canonical).toBeUndefined()
   })
 
   it('does not reinterpret an untagged lowercase dynamic tool as an agent builtin', () => {
@@ -439,9 +443,9 @@ describe('toolResponse adapter', () => {
       output: 'ok'
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.tool.type).toBe('mcp')
-    expect(response?.tool.name).toBe('read')
+    const view = projectToolCall(part)
+    expect(view?.identity.toolType).toBe('mcp')
+    expect(view?.identity.displayName).toBe('read')
   })
 
   it('renders every native Pi multi_edit hunk without changing the stored arguments', () => {
@@ -476,9 +480,9 @@ describe('toolResponse adapter', () => {
     }
     // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(input)
-    const response = buildToolResponseFromPart(part)
-    expect(response?.tool.name).toBe('MultiEdit')
-    expect(response?.canonicalTool).toMatchObject({
+    const view = projectToolCall(part)
+    expect(view?.identity.displayName).toBe('MultiEdit')
+    expect(view?.canonical).toMatchObject({
       kind: 'multi_edit',
       filePath: '/workspace/input.py',
       edits: [
@@ -486,9 +490,9 @@ describe('toolResponse adapter', () => {
         { oldString: 'before second', newString: 'after second' }
       ]
     })
-    expect(response?.arguments).toEqual(original)
+    expect(view?.input).toEqual(original)
     expect(input).toEqual(original)
-    expect(buildToolResponseFromPart({ ...part, callProviderMetadata: undefined })?.canonicalTool).toBeUndefined()
+    expect(projectToolCall({ ...part, callProviderMetadata: undefined })?.canonical).toBeUndefined()
   })
 
   it('keeps migrated agent dynamic-tool calls without metadata on the provider renderer path', () => {
@@ -501,10 +505,10 @@ describe('toolResponse adapter', () => {
       output: 'ok'
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.status).toBe('done')
-    expect(response?.tool.type).toBe('provider')
-    expect(response?.tool.name).toBe('WebSearch')
+    const view = projectToolCall(part)
+    expect(view?.execution.phase).toBe('done')
+    expect(view?.identity.toolType).toBe('provider')
+    expect(view?.identity.displayName).toBe('WebSearch')
   })
 
   it('parses Claude Code MCP tool ids as MCP tools without display metadata', () => {
@@ -522,13 +526,17 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
-    expect(response.tool.type).toBe('mcp')
-    expect(response.tool.name).toBe('resolve-library-id')
-    expect((response.tool as any).serverId).toBe('8171b5f3-c666-4ead-b2ab-bb9ac244af57')
-    expect((response.tool as any).serverName).toBe('8171b5f3-c666-4ead-b2ab-bb9ac244af57')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
+    expect(view.identity).toMatchObject({
+      toolType: 'mcp',
+      displayName: 'resolve-library-id',
+      mcp: {
+        serverId: '8171b5f3-c666-4ead-b2ab-bb9ac244af57',
+        serverName: '8171b5f3-c666-4ead-b2ab-bb9ac244af57'
+      }
+    })
   })
 
   it('uses migrated cherry tool metadata from callProviderMetadata before name fallbacks', () => {
@@ -552,14 +560,18 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response).toBeTruthy()
-    if (!response) throw new Error('Expected tool response')
-    expect(response.tool.type).toBe('mcp')
-    expect(response.tool.name).toBe('search_docs')
-    expect((response.tool as any).description).toBe('Search desktop docs')
-    expect((response.tool as any).serverId).toBe('search-server')
-    expect((response.tool as any).serverName).toBe('Search')
+    const view = projectToolCall(part)
+    expect(view).toBeTruthy()
+    if (!view) throw new Error('Expected ToolCallView')
+    expect(view.identity).toMatchObject({
+      toolType: 'mcp',
+      displayName: 'search_docs',
+      mcp: {
+        description: 'Search desktop docs',
+        serverId: 'search-server',
+        serverName: 'Search'
+      }
+    })
   })
 
   it('extracts parent tool id from Claude Code provider metadata', () => {
@@ -577,8 +589,8 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.parentToolUseId).toBe('parent-call')
+    const view = projectToolCall(part)
+    expect(view?.identity.parentToolCallId).toBe('parent-call')
   })
 
   it('extracts parent tool id from the runtime-neutral cherry metadata (dsh subagents)', () => {
@@ -597,11 +609,11 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart
 
-    const response = buildToolResponseFromPart(part)
-    expect(response?.parentToolUseId).toBe('parent-call')
+    const view = projectToolCall(part)
+    expect(view?.identity.parentToolCallId).toBe('parent-call')
   })
 
-  it('does not synthesize a tool response without an AI SDK toolCallId', () => {
+  it('does not synthesize a ToolCallView without an AI SDK toolCallId', () => {
     const part = {
       type: 'dynamic-tool',
       toolName: 'CustomTool',
@@ -610,7 +622,7 @@ describe('toolResponse adapter', () => {
       approval: { id: 'approval-missing-call' }
     } as unknown as CherryMessagePart
 
-    expect(buildToolResponseFromPart(part)).toBeNull()
+    expect(projectToolCall(part)).toBeNull()
   })
 
   it('maps canonical ACP AskUserQuestion parts and extracts approval options separately from input', () => {
@@ -622,7 +634,7 @@ describe('toolResponse adapter', () => {
         options: [{ label: 'Staging' }, { label: 'Prod' }]
       }
     ]
-    const completedAcpAsk = buildToolResponseFromPart({
+    const completedAcpAsk = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'acp-ask-1',
       toolName: 'AskUserQuestion',
@@ -644,19 +656,17 @@ describe('toolResponse adapter', () => {
     } as unknown as CherryMessagePart)
 
     expect(completedAcpAsk).toMatchObject({
-      tool: { name: 'AskUserQuestion', type: 'provider' },
-      canonicalTool: {
-        kind: 'ask_user_question'
-      },
-      arguments: {
+      identity: { displayName: 'AskUserQuestion', toolType: 'provider' },
+      canonical: { kind: 'ask_user_question' },
+      input: {
         questions: [{ question: 'Deploy target?', header: 'Deploy target?', multiSelect: false }]
-      },
-      response: {
-        answers: { 'Deploy target?': 'Prod' }
       }
     })
+    expect(completedAcpAsk ? getToolCallRawOutput(completedAcpAsk) : undefined).toEqual({
+      answers: { 'Deploy target?': 'Prod' }
+    })
 
-    const permissionPrompt = buildToolResponseFromPart({
+    const permissionPrompt = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'acp-ask-perm',
       toolName: 'AskUserQuestion',
@@ -679,17 +689,17 @@ describe('toolResponse adapter', () => {
     } as unknown as CherryMessagePart)
 
     expect(permissionPrompt).toMatchObject({
-      tool: { name: 'AskUserQuestion', type: 'provider' },
-      canonicalTool: { kind: 'ask_user_question' },
+      identity: { displayName: 'AskUserQuestion', toolType: 'provider' },
+      canonical: { kind: 'ask_user_question' },
       approvalPrompt: {
         options: [{ optionId: 'allow', decision: 'accept', label: 'allow', name: 'Allow' }]
       }
     })
-    expect((permissionPrompt?.arguments as Record<string, unknown>)?.localPermissionOptions).toBeUndefined()
+    expect((permissionPrompt?.input as Record<string, unknown>)?.localPermissionOptions).toBeUndefined()
   })
 
   it('classifies only canonical kind subagent (or legacy Agent/Task without canonicalTool) as subagent tasks', () => {
-    const projectedSubagent = buildToolResponseFromPart({
+    const projectedSubagent = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'subagent-1',
       toolName: 'Tool',
@@ -708,11 +718,11 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart)
 
-    expect(projectedSubagent?.tool.name).toBe('Task')
-    expect(isSubagentCanonicalTool(projectedSubagent?.canonicalTool)).toBe(true)
-    expect(isSubagentToolResponse(projectedSubagent)).toBe(true)
+    expect(projectedSubagent?.identity.displayName).toBe('Task')
+    expect(isSubagentCanonicalTool(projectedSubagent?.canonical)).toBe(true)
+    expect(isSubagentToolCall(projectedSubagent)).toBe(true)
 
-    const auxiliaryMessageTool = buildToolResponseFromPart({
+    const auxiliaryMessageTool = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'msg-sub-1',
       toolName: 'message_subagent',
@@ -733,11 +743,11 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart)
 
-    expect(auxiliaryMessageTool?.tool.name).toBe('message_subagent')
-    expect(isSubagentCanonicalTool(auxiliaryMessageTool?.canonicalTool)).toBe(false)
-    expect(isSubagentToolResponse(auxiliaryMessageTool)).toBe(false)
+    expect(auxiliaryMessageTool?.identity.displayName).toBe('message_subagent')
+    expect(isSubagentCanonicalTool(auxiliaryMessageTool?.canonical)).toBe(false)
+    expect(isSubagentToolCall(auxiliaryMessageTool)).toBe(false)
 
-    const workflowTool = buildToolResponseFromPart({
+    const workflowTool = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'wf-1',
       toolName: 'Workflow',
@@ -762,11 +772,11 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart)
 
-    expect(workflowTool?.tool.name).toBe('Workflow')
-    expect(isSubagentCanonicalTool(workflowTool?.canonicalTool)).toBe(false)
-    expect(isSubagentToolResponse(workflowTool)).toBe(false)
+    expect(workflowTool?.identity.displayName).toBe('Workflow')
+    expect(isSubagentCanonicalTool(workflowTool?.canonical)).toBe(false)
+    expect(isSubagentToolCall(workflowTool)).toBe(false)
 
-    const legacyAgent = buildToolResponseFromPart({
+    const legacyAgent = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'legacy-agent-1',
       toolName: 'Agent',
@@ -775,10 +785,10 @@ describe('toolResponse adapter', () => {
       output: 'ok'
     } as unknown as CherryMessagePart)
 
-    expect(legacyAgent?.canonicalTool).toBeUndefined()
-    expect(isSubagentToolResponse(legacyAgent)).toBe(true)
+    expect(legacyAgent?.canonical).toBeUndefined()
+    expect(isSubagentToolCall(legacyAgent)).toBe(true)
 
-    const subagentControlTool = buildToolResponseFromPart({
+    const subagentControlTool = projectToolCall({
       type: 'dynamic-tool',
       toolCallId: 'sub-ctrl-1',
       toolName: 'SendMessage',
@@ -800,8 +810,8 @@ describe('toolResponse adapter', () => {
       }
     } as unknown as CherryMessagePart)
 
-    expect(subagentControlTool?.tool.name).toBe('SendMessage')
-    expect(isSubagentCanonicalTool(subagentControlTool?.canonicalTool)).toBe(false)
-    expect(isSubagentToolResponse(subagentControlTool)).toBe(false)
+    expect(subagentControlTool?.identity.displayName).toBe('SendMessage')
+    expect(isSubagentCanonicalTool(subagentControlTool?.canonical)).toBe(false)
+    expect(isSubagentToolCall(subagentControlTool)).toBe(false)
   })
 })

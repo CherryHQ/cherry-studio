@@ -1,4 +1,4 @@
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 const MASKED_EDITING_MODEL = /^(?:google\/|models\/)?gemini-nano-banana-3(?:$|-)/i
@@ -13,14 +13,12 @@ const MASK_REJECTING_ADAPTER_FAMILIES: ReadonlySet<string> = new Set(['google-ve
 
 /** The adapter family the painting image call resolves to, when the provider is known. */
 function resolveImageAdapterFamily(
-  provider: Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'> | undefined
+  provider: Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'> | undefined,
+  model?: Pick<Model, 'endpointTypes'>
 ): string | undefined {
   if (!provider) return undefined
-  const imageEndpoint = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.adapterFamily
-  if (imageEndpoint) return imageEndpoint
-  return provider.defaultChatEndpoint
-    ? provider.endpointConfigs?.[provider.defaultChatEndpoint]?.adapterFamily
-    : undefined
+  const endpointType = model?.endpointTypes?.[0] ?? provider.defaultChatEndpoint
+  return endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
 }
 
 /**
@@ -30,9 +28,10 @@ function resolveImageAdapterFamily(
  */
 export function supportsMaskedEditing(
   modelId: string | undefined,
-  provider?: Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'>
+  provider?: Pick<Provider, 'defaultChatEndpoint' | 'endpointConfigs'>,
+  model?: Pick<Model, 'endpointTypes'>
 ): boolean {
   if (!modelId || !MASKED_EDITING_MODEL.test(modelId)) return false
-  const adapterFamily = resolveImageAdapterFamily(provider)
+  const adapterFamily = resolveImageAdapterFamily(provider, model)
   return !adapterFamily || !MASK_REJECTING_ADAPTER_FAMILIES.has(adapterFamily)
 }

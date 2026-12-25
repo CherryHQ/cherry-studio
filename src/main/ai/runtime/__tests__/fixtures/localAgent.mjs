@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -347,6 +347,8 @@ const finish = (turnId = 'turn') => {
     })
 }
 
+let sharedSession = 0
+const pendingChats = new Map()
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG, `${line}\n`)
@@ -355,6 +357,55 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     callbacks.get(id)(message)
     callbacks.delete(id)
     return
+  }
+  if (scenario === 'shared') {
+    if (
+      protocol === 'codex' &&
+      (process.env.CHERRY_BROWSER_MCP_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.automation')))
+    )
+      process.exit(1)
+    if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
+      process.exit(1)
+    if (method === 'session/cancel') {
+      const sessionId = message.params.sessionId
+      const prompt = pendingChats.get(sessionId)
+      pendingChats.delete(sessionId)
+      if (prompt !== undefined) reply(prompt, { stopReason: 'cancelled' })
+      return
+    }
+    if (method === 'thread/unsubscribe')
+      return reply(id, { status: message.params.threadId === 'fresh-history' ? 'notLoaded' : 'unsubscribed' })
+    if (method === 'thread/resume')
+      return reply(id, { thread: { id: message.params.threadId }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/new') return reply(id, { sessionId: 'chat-' + ++sharedSession })
+    if (method === 'thread/start')
+      return reply(id, { thread: { id: 'chat-' + ++sharedSession }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/prompt') {
+      const { sessionId } = message.params
+      pendingChats.set(sessionId, id)
+      void requestClient('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'same-call', kind: 'execute', title: 'Run check' },
+        options: [
+          { optionId: 'once', name: 'Once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+        ]
+      }).then(({ result }) => {
+        if (!pendingChats.delete(sessionId)) return
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: sessionId + '-' + result.outcome.outcome }
+            }
+          }
+        })
+        reply(id, { stopReason: 'end_turn' })
+      })
+      return
+    }
   }
   if (method === 'initialize') {
     if (scenario === 'startup-error') {
@@ -377,11 +428,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       protocol === 'acp'
         ? {
             protocolVersion: 1,
-            agentInfo: { name: 'fixture', version: '1.0' },
+            agentInfo: { name: 'fixture', version: scenario === 'acp-antigravity-warning-grant' ? '1.6.1' : '1.0' },
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
-              ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
+              ...(scenario === 'acp-http-mcp' || (scenario === 'shared' && process.env.FIXTURE_MCP === 'http')
+                ? { mcpCapabilities: { http: true } }
+                : {}),
               ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
               ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
@@ -702,6 +755,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
             modes: {
@@ -933,6 +989,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       (scenario === 'no-rollout' || (scenario === 'lost-rollout' && message.params.threadId === 'lost-thread'))
     ) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
+    }
+    if (
+      method === 'thread/resume' &&
+      scenario === 'codex-provider-mismatch' &&
+      message.params.modelProvider === 'cherry-studio'
+    ) {
+      return emit({
+        id,
+        error: { code: -32602, message: 'thread/resume: model_provider mismatch: thread uses a different provider' }
+      })
     }
     cwd = message.params.cwd
     const threadMode =
@@ -1166,9 +1232,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               ? 'process.kill(process.pid,"SIGTERM")'
               : scenario.startsWith('terminal-limit:')
                 ? 'process.stdout.write("prefix你好🌸!")'
-                : 'process.stdout.write("prefix你好🌸")'
+                : scenario === 'terminal-relative-cwd'
+                  ? 'process.stdout.write(process.cwd())'
+                  : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
           sessionId: 'native-session',
+          ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
               ? 'echo command result'
@@ -1893,6 +1962,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return reply(id, { stopReason: 'end_turn', _meta: { promptId: 'different-prompt' } })
       return reply(id, { stopReason: 'end_turn' })
     }
+    if (scenario === 'no-models') update({ sessionUpdate: 'usage_update', used: 10, size: 100 })
     if (scenario === 'config-extra') update({ sessionUpdate: 'config_option_update', configOptions: [] })
     if (scenario === 'session-title') {
       update({ sessionUpdate: 'session_info_update', title: 'Native updated title' })

@@ -1386,42 +1386,57 @@ describe('NotesPage print payloads', () => {
     await renderReadyNotesPage()
 
     await act(async () => mocks.moveNote!(source.id, parent.id, 'inside'))
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
     expect(window.api.file.checkFileName).not.toHaveBeenCalled()
     expect(mocks.prepareMutation).not.toHaveBeenCalled()
   })
 
-  it.each(['inside', 'before', 'after'] as const)(
-    'leaves a folder in place when dropped %s a descendant',
-    async (position) => {
-      const nested = {
-        ...mocks.noteNode,
-        id: '/notes/projects/weekly',
-        externalPath: '/notes/projects/weekly',
-        treePath: '/projects/weekly',
-        name: 'weekly',
-        type: 'folder' as const,
-        children: []
-      }
-      const parent = {
-        ...nested,
-        id: '/notes/projects',
-        externalPath: '/notes/projects',
-        treePath: '/projects',
-        name: 'projects',
-        children: [nested]
-      }
-      mocks.projectedNodes = [parent, mocks.noteNode]
-      mocks.showWorkspace = true
-      await renderReadyNotesPage()
-      vi.mocked(window.api.file.moveDir).mockRejectedValueOnce(new Error('EINVAL'))
-
-      await act(async () => mocks.moveNote!(parent.id, nested.id, position))
-
-      expect(toast.error).not.toHaveBeenCalledWith('notes.move_failed')
-      expect(window.api.file.moveDir).not.toHaveBeenCalled()
-      expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  it.each([
+    ['inside', 'folder'],
+    ['before', 'folder'],
+    ['after', 'folder'],
+    ['before', 'file'],
+    ['after', 'file']
+  ] as const)('warns without moving a folder dropped %s a descendant %s', async (position, targetType) => {
+    const leaf = {
+      ...mocks.noteNode,
+      id: '/notes/projects/weekly/deep.md',
+      externalPath: '/notes/projects/weekly/deep.md',
+      treePath: '/projects/weekly/deep',
+      name: 'deep'
     }
-  )
+    const nested = {
+      ...mocks.noteNode,
+      id: '/notes/projects/weekly',
+      externalPath: '/notes/projects/weekly',
+      treePath: '/projects/weekly',
+      name: 'weekly',
+      type: 'folder' as const,
+      children: [leaf]
+    }
+    const parent = {
+      ...nested,
+      id: '/notes/projects',
+      externalPath: '/notes/projects',
+      treePath: '/projects',
+      name: 'projects',
+      children: [nested]
+    }
+    mocks.projectedNodes = [parent, mocks.noteNode]
+    mocks.showWorkspace = true
+    await renderReadyNotesPage()
+    vi.mocked(window.api.file.moveDir).mockRejectedValueOnce(new Error('EINVAL'))
+
+    const target = targetType === 'folder' ? nested : leaf
+    await act(async () => mocks.moveNote!(parent.id, target.id, position))
+
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith('notes.move_into_subtree_rejected')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(window.api.file.checkFileName).not.toHaveBeenCalled()
+    expect(window.api.file.moveDir).not.toHaveBeenCalled()
+    expect(mocks.prepareMutation).not.toHaveBeenCalled()
+  })
 
   it('keeps the moved note selected until the tree projects its new path', async () => {
     const folder = {

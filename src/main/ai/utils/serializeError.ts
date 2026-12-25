@@ -1,13 +1,18 @@
 import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
-import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import {
+  classifyProviderErrorCodes,
+  getProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  serializeNestedProviderError
+} from '@shared/ai/providerError'
 import type { SerializedError } from '@shared/types/error'
 import type { Serializable } from '@shared/types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isErrorCategory } from '@shared/utils/errorCategory'
 import { hasReportingOwner } from '@shared/utils/errorReporting'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 
-const MAX_PROVIDER_ERROR_TYPE_LENGTH = 500
+import { getAttachedErrorAttribution } from './errorAttribution'
 
 function readHttpStatus(value: unknown, min: 100 | 400): number | undefined {
   const status =
@@ -65,8 +70,9 @@ function findSqliteError(error: unknown): { name: string; code: string; message:
 export function serializeError(error: unknown): SerializedError {
   const ownership: Record<string, Serializable> = hasReportingOwner(error) ? { reportingHandled: true } : {}
   if (APICallError.isInstance(error) || JSONParseError.isInstance(error) || TypeValidationError.isInstance(error)) {
-    return { ...(serializeNestedProviderError(error) as SerializedError), ...ownership }
+    return { ...(serializeNestedProviderError(error, getAttachedErrorAttribution) as SerializedError), ...ownership }
   }
+  const attached = getAttachedErrorAttribution(error)
   const sqliteError = findSqliteError(error)
   if (sqliteError) {
     return {
@@ -116,8 +122,11 @@ export function serializeError(error: unknown): SerializedError {
     if ('availableProviders' in e) serialized.availableProviders = e.availableProviders as string[]
     if ('availableTools' in e) serialized.availableTools = (e.availableTools as string[]) ?? null
     if ('reason' in e) serialized.reason = e.reason as string
-    if ('lastError' in e) serialized.lastError = serializeNestedProviderError(e.lastError)
-    if ('errors' in e) serialized.errors = (e.errors as unknown[]).map(serializeNestedProviderError)
+    if ('lastError' in e) serialized.lastError = serializeNestedProviderError(e.lastError, getAttachedErrorAttribution)
+    if ('errors' in e)
+      serialized.errors = (e.errors as unknown[]).map((nested) =>
+        serializeNestedProviderError(nested, getAttachedErrorAttribution)
+      )
     if ('originalError' in e) serialized.originalError = serializeError(e.originalError)
     if ('functionality' in e) serialized.functionality = e.functionality as string
     if ('provider' in e) serialized.provider = e.provider as string
@@ -132,6 +141,9 @@ export function serializeError(error: unknown): SerializedError {
     if ('detailI18nValues' in e) serialized.detailI18nValues = toSerializable(e.detailI18nValues)
     if ('providerErrorCategory' in e && isErrorCategory(e.providerErrorCategory)) {
       serialized.providerErrorCategory = e.providerErrorCategory
+    }
+    if ('providerErrorCodeCategory' in e && isErrorCategory(e.providerErrorCodeCategory)) {
+      serialized.providerErrorCodeCategory = e.providerErrorCodeCategory
     }
     if ('claudeCodeExitCategory' in e && isErrorCategory(e.claudeCodeExitCategory)) {
       serialized.claudeCodeExitCategory = e.claudeCodeExitCategory
@@ -153,25 +165,36 @@ export function serializeError(error: unknown): SerializedError {
       serialized.processExitSignal = e.processExitSignal
     }
 
+    if (attached && serialized.errorSource !== 'local' && serialized.i18nKey === undefined) {
+      if (serialized.providerId === undefined) serialized.providerId = attached.providerId
+      if (serialized.modelId === undefined && attached.modelId) serialized.modelId = attached.modelId
+    }
     return serialized
   }
   const safeMessage = getSafeProviderErrorMessage({ data: error })
   let statusCode: number | undefined
   let category: ErrorCategory | undefined
+  let providerErrorCodeCategory: ErrorCategory | undefined
   if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
     const record = error as Record<string, unknown>
+    if (record.errorSource !== 'local' && attached) {
+      ownership.providerId = attached.providerId
+      if (attached.modelId) ownership.modelId = attached.modelId
+    }
     if (record.errorSource !== 'local' && typeof record.message === 'string') {
       statusCode =
         readHttpStatus(record.statusCode, 100) ?? readHttpStatus(record.status, 100) ?? readHttpStatus(record.code, 400)
       if (statusCode !== undefined) {
-        const errorType =
-          typeof record.type === 'string' && record.type.length <= MAX_PROVIDER_ERROR_TYPE_LENGTH
-            ? record.type.trim()
-            : ''
+        const errorCodes = getProviderErrorCodes({ data: record })
         category = classifyErrorCategory({
-          text: [safeMessage, errorType].filter(Boolean).join('\n'),
+          text: safeMessage,
+          codes: errorCodes,
           status: statusCode
         })
+        const structuredCodeCategory = classifyProviderErrorCodes({ data: record })
+        if (structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit') {
+          providerErrorCodeCategory = structuredCodeCategory
+        }
       }
     }
   }
@@ -182,6 +205,7 @@ export function serializeError(error: unknown): SerializedError {
     ...(statusCode !== undefined
       ? { statusCode, ...(category && category !== 'unknown' ? { providerErrorCategory: category } : {}) }
       : plainErrorFacts(error)),
+    ...(providerErrorCodeCategory ? { providerErrorCodeCategory } : {}),
     ...ownership
   }
 }

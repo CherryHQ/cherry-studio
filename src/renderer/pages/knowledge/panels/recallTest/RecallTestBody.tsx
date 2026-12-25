@@ -14,7 +14,7 @@ const RecallResultSummary = () => {
   } = useRecallResult()
 
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-border-subtle px-4 py-3 text-xs leading-4 text-foreground-tertiary">
+    <div className="flex items-center justify-between gap-4 border-b-[0.5px] border-border px-4 py-3 text-xs leading-4 text-foreground-tertiary">
       <div className="flex items-center gap-2.5">
         <span className="flex items-center gap-0.5">
           <Sparkles className="size-3" />

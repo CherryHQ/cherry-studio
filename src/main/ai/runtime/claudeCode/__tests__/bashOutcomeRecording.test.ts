@@ -20,7 +20,6 @@ vi.mock('@logger', () => ({ loggerService: { withContext: () => loggerMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService: {} }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: {} }))
 vi.mock('@main/ai/toolApproval/ToolApprovalRegistry', () => ({ toolApprovalRegistry: { abort: vi.fn() } }))
-vi.mock('@main/ai/tools/adapters/claudeCode/agentTools', () => ({ createClaudeAgentToolPolicySnapshot: vi.fn() }))
 vi.mock('@main/core/lifecycle', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@main/core/lifecycle')
   class StubBase {}
@@ -148,7 +147,7 @@ describe('bashOutcomeHook', () => {
   let toolGuardHook: HookCallback
   let subagentStopHook: HookCallback
 
-  beforeEach(() => {
+  beforeEach(async () => {
     applicationMock.get.mockImplementation((name: string) => {
       if (name === 'ClaudeCodeSessionStateService') return svc
       if (name === 'AgentSessionRuntimeService') return { getInteractionState: () => undefined }
@@ -156,6 +155,22 @@ describe('bashOutcomeHook', () => {
     })
     vi.mocked(evaluateToolGuards).mockClear()
     svc.disposeToolPolicySnapshot(SESSION)
+    const snapshot = await svc.ensureToolPolicySnapshot(
+      SESSION,
+      {
+        id: 'agent-1',
+        type: 'claude-code',
+        name: 'Agent',
+        model: null,
+        modelName: null,
+        orderKey: 'a0',
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01'
+      },
+      {}
+    )
+    snapshot.setPermissionMode('default')
+    snapshot.permissionModePending = undefined
 
     const hooks = buildClaudeCodeHooks({
       sessionId: SESSION,
@@ -167,7 +182,6 @@ describe('bashOutcomeHook', () => {
       supportsImages: false,
       sandboxed: false
     })
-    // PreToolUse: [toolGuardHook, skillDependencyAdvisoryHook].
     toolGuardHook = hooks!.PreToolUse![0].hooks[0]
     // PostToolUse: [postToolTimingHook, bashOutcomeHook] — the outcome hook is the second entry.
     bashOutcomeHook = hooks!.PostToolUse![0].hooks[1]
@@ -378,13 +392,13 @@ describe('bashOutcomeHook', () => {
     expect(result.hookSpecificOutput?.additionalContext).toBeUndefined()
   })
 
-  it('breaks the run when an assistant-files MCP tool mutates the workspace', async () => {
+  it('breaks the run when a files MCP tool mutates the workspace', async () => {
     for (let i = 0; i < BASH_NO_PROGRESS_THRESHOLD; i++) {
       await fire(bashSuccess({ stdout: 'error TS2322' }))
     }
     await fire({
       hook_event_name: 'PostToolUse',
-      tool_name: 'mcp__assistant-files__save_attachment',
+      tool_name: 'mcp__files__save_attachment',
       tool_input: {},
       tool_response: {},
       tool_use_id: 'tu-4'

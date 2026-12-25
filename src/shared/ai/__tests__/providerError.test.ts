@@ -1,8 +1,11 @@
+import { GatewayInternalServerError } from '@ai-sdk/gateway'
 import { APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '../../types/error'
+import { toExecutionFailure } from '../executionFailure'
 import {
+  extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
@@ -286,6 +289,29 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
   })
 })
 
+describe('structured provider error categories', () => {
+  it.each([
+    [{ responseBody: JSON.stringify({ error: { code: 'invalid_api_key' } }) }, 'auth'],
+    [{ data: { detail: { error: { type: 'rate_limit_exceeded' } } } }, 'rate_limit'],
+    [{ message: '400: {"code":"invalid_api_key"}' }, 'auth'],
+    [{ data: { type: 'invalid_request_error' } }, undefined],
+    [{}, undefined]
+  ] as const)('redacts %j while retaining only recovery categories', (source, category) => {
+    const error = serializeNestedProviderError(
+      new APICallError({
+        message: 'Invalid API key',
+        url: 'https://provider.invalid',
+        requestBodyValues: {},
+        statusCode: 400,
+        ...source
+      })
+    )
+    expect(error).toMatchObject({ responseBody: null, data: null })
+    if (category) expect(error).toHaveProperty('providerErrorCodeCategory', category)
+    else expect(error).not.toHaveProperty('providerErrorCodeCategory')
+  })
+})
+
 describe('Groq service-tier serialization', () => {
   it('freshly classifies actual API and retry errors as permission', () => {
     const body =
@@ -311,6 +337,100 @@ describe('Groq service-tier serialization', () => {
   })
 })
 
+describe('nested Gateway failures', () => {
+  it('keeps only safe HTTP diagnostics from a real Gateway error nested in RetryError', () => {
+    const error = new GatewayInternalServerError({ message: '', statusCode: 504, cause: new Error('private prompt') })
+    const retry = new RetryError({ message: 'Failed after retries', reason: 'maxRetriesExceeded', errors: [error] })
+    const result = serializeNestedProviderError(retry)
+    expect(result).toMatchObject({
+      lastError: { name: 'GatewayInternalServerError', statusCode: 504, isRetryable: true, stack: null, cause: null }
+    })
+    expect(JSON.stringify(result)).not.toContain('private prompt')
+    expect(result).not.toHaveProperty('lastError.generationId')
+  })
+})
+
+describe('SenseNova security rejection', () => {
+  const providerMessage = 'Inappropriate input/output rejected for security reasons'
+  const recordedBody = JSON.stringify({
+    error: {
+      message: providerMessage,
+      type: 'invalid_request_error',
+      code: '18'
+    }
+  })
+
+  it('serializes the recorded 400 payload as content and maps execution failure to content_filter', () => {
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.sensenova.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: recordedBody,
+      isRetryable: false
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: providerMessage,
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
+    const failure = toExecutionFailure(serialized as SerializedError, 'sensenova::model')
+    expect(failure).toMatchObject({
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
+    })
+  })
+
+  it('keeps an invalid-parameter 400 with code 18 as bad_request', () => {
+    const invalidParameter = 'Invalid parameter'
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.sensenova.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: { message: invalidParameter, type: 'invalid_request_error', code: '18' }
+      }),
+      isRetryable: false
+    })
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: invalidParameter,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+  })
+
+  it('keeps an HTTP 400 parameter error quoting the SenseNova refusal sentence as bad_request (#28022)', () => {
+    const diagnostic = `Invalid value for 'response_format': "${providerMessage}"`
+    const error = new APICallError({
+      message: 'Bad Request',
+      url: 'https://api.example.invalid/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({
+        error: {
+          message: diagnostic,
+          type: 'invalid_request_error',
+          param: 'response_format',
+          code: 'invalid_value'
+        }
+      }),
+      isRetryable: false
+    })
+
+    const serialized = serializeNestedProviderError(error)
+    expect(serialized).toMatchObject({
+      message: diagnostic,
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+    const failure = toExecutionFailure(serialized as SerializedError, 'openai-compatible::model')
+    expect(failure.failure?.reasonCode).not.toBe('content_filter')
+  })
+})
+
 // These cases catch payload echoes and false diagnoses before evidence is discarded.
 describe('response processing diagnostics', () => {
   const sentinel = 'SENTINEL_PAYLOAD_9f3'
@@ -330,6 +450,280 @@ describe('response processing diagnostics', () => {
       statusCode: 200,
       ...options
     })
+
+  describe('DashScope moderation errors', () => {
+    const sentence = 'Input text data may contain inappropriate content.'
+    const code = 'data_inspection_failed'
+    const body = JSON.stringify({
+      error: { code, param: null, message: sentence, type: code },
+      id: 'chatcmpl-<redacted>'
+    })
+    const frame = `data: ${body}`
+    const workError = `400: ${JSON.stringify({ message: frame, error: { message: frame, type: 'invalid_request_error', code: 'bad_request' } })}`
+
+    it.each(['\r\n\r\ndata: [DONE]\r\n\r\n', '\r\ndata: [DONE]', '\n\ndata:[DONE]', '\r data: [DONE]  '])(
+      'preserves the moderation reason through serialization and execution failure with %j',
+      (suffix) => {
+        const data = { error: { message: frame + suffix, type: 'invalid_request_error', code: 'bad_request' } }
+        const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody: JSON.stringify(data), data })
+        const serialized = serializeNestedProviderError(error) as SerializedError
+
+        expect(serialized).toMatchObject({
+          providerErrorCategory: 'content',
+          message: sentence,
+          responseBody: null,
+          data: null
+        })
+        expect(toExecutionFailure(serialized, 'dashscope::qwen')).toMatchObject({
+          message: sentence,
+          failure: { reasonCode: 'content_filter' }
+        })
+      }
+    )
+
+    it('recognizes a moderation frame carried only by the SDK message', () => {
+      const message = `data: ${JSON.stringify({ error: { type: code, message: 'Request declined.' } })}\r\n\r\ndata: [DONE]`
+      expect(serializeNestedProviderError(wrapper({ message, statusCode: 400 }))).toMatchObject({
+        providerErrorCategory: 'content',
+        message: 'Request declined.'
+      })
+    })
+
+    it('extracts the provider explanation from the Work envelope', () => {
+      expect(getSafeProviderErrorMessage({ message: workError })).toBe(sentence)
+    })
+
+    it.each([
+      [body, sentence, 'content'],
+      [frame, sentence, 'content'],
+      [
+        `data: ${JSON.stringify({ error: { type: code, message: 'Request declined.' } })}`,
+        'Request declined.',
+        'content'
+      ],
+      ['{"error":{"message":"Invalid parameter"}}', 'Invalid parameter', 'bad_request'],
+      ['data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Bad Request', 'bad_request'],
+      [
+        `data: ${JSON.stringify({
+          error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { code }
+        })}\r\n\r\ndata: [DONE]`,
+        'Bad Request',
+        'bad_request'
+      ],
+      [
+        `data: ${JSON.stringify({
+          error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { message: sentence }
+        })}`,
+        'Bad Request',
+        'bad_request'
+      ],
+      ['data: {"error":{"message":"Invalid parameter: timeout"}}', 'Bad Request', 'bad_request']
+    ])('preserves the diagnosis and safe message for %s', (responseBody, message, providerErrorCategory) => {
+      const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      expect(serializeNestedProviderError(error)).toMatchObject({
+        message,
+        providerErrorCategory,
+        statusCode: 400,
+        responseBody: null,
+        data: null,
+        requestBodyValues: null
+      })
+    })
+
+    it.each([
+      'data: {"error":{"code":"data_inspection_failed",',
+      'data: {"error":{"code":"data_inspection_failed",\r\n\r\ndata: [DONE]',
+      'data: {"prompt":"private"}\r\n\r\ndata: [DONE]',
+      `${frame} data: [DONE]`,
+      `${frame}\r\n\r\ndata: [DONE]\r\n\r\ndata: {"prompt":"private"}`,
+      'data: {"prompt":"private"}',
+      `data: ${JSON.stringify({ error: { code, message: JSON.stringify({ prompt: 'private' }) } })}`
+    ])('does not expose malformed or private frames for %s', (responseBody) => {
+      expect(getSafeProviderErrorMessage({ responseBody })).toBe('')
+    })
+
+    it('redacts credentials in framed explanations', () => {
+      const responseBody = `data: ${JSON.stringify({ error: { message: sentence + ' Authorization: Bearer secret-token' } })}`
+      const text = getSafeProviderErrorMessage({ responseBody })
+      expect(text).toContain(sentence)
+      expect(text).not.toContain('secret-token')
+    })
+
+    it('keeps HTTP 400 invalid_parameter echoing DashScope moderation wording as bad_request (#28032)', () => {
+      const diagnostic = `Invalid value for 'response_format': "${sentence}"`
+      const error = wrapper({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody: JSON.stringify({
+          error: {
+            message: diagnostic,
+            type: 'invalid_request_error',
+            param: 'response_format',
+            code: 'invalid_parameter'
+          }
+        })
+      })
+
+      expect(serializeNestedProviderError(error)).toMatchObject({
+        message: diagnostic,
+        providerErrorCategory: 'bad_request',
+        statusCode: 400
+      })
+    })
+
+    it('ignores data-framed invalid_parameter echoing DashScope moderation wording', () => {
+      const frameInvalidParam = `data: ${JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: `Invalid value for 'response_format': "${sentence}"`
+        }
+      })}`
+
+      expect(getSafeProviderErrorMessage({ responseBody: frameInvalidParam })).toBe('')
+      expect(
+        serializeNestedProviderError(
+          wrapper({ message: 'Bad Request', statusCode: 400, responseBody: frameInvalidParam })
+        )
+      ).toMatchObject({
+        message: 'Bad Request',
+        providerErrorCategory: 'bad_request',
+        statusCode: 400
+      })
+    })
+
+    it.each([
+      [
+        'invalid_parameter with quoted SAFETY finishReason',
+        { error: { code: 'invalid_parameter', message: 'Generation stopped: finishReason="SAFETY"' } },
+        'Generation stopped: finishReason="SAFETY"'
+      ],
+      [
+        'invalid_parameter with temperature diagnostic preceding quoted SAFETY finishReason',
+        {
+          error: {
+            code: 'invalid_parameter',
+            message: 'Invalid value for \'temperature\': -1; Generation stopped: finishReason="SAFETY"'
+          }
+        },
+        'Invalid value for \'temperature\': -1; Generation stopped: finishReason="SAFETY"'
+      ],
+      [
+        'invalid_parameter with parameter diagnostic preceding quoted policy name',
+        {
+          error: {
+            code: 'invalid_parameter',
+            message: 'Invalid value for \'response_format\': "foo"; Your request was blocked by our "safety system".'
+          }
+        },
+        'Invalid value for \'response_format\': "foo"; Your request was blocked by our "safety system".'
+      ],
+      [
+        'plain prose with quoted policy name',
+        { error: { message: 'Your request was blocked by our "safety system".' } },
+        'Your request was blocked by our "safety system".'
+      ]
+    ] as const)('preserves genuine moderation evidence for %s', (_label, payload, expectedMessage) => {
+      const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody: JSON.stringify(payload) })
+      const serialized = serializeNestedProviderError(error) as SerializedError
+
+      expect(serialized).toMatchObject({
+        message: expectedMessage,
+        providerErrorCategory: 'content',
+        statusCode: 400
+      })
+      expect(toExecutionFailure(serialized, 'google::gemini')).toMatchObject({
+        message: expectedMessage,
+        failure: { reasonCode: 'content_filter' }
+      })
+    })
+
+    it('rejects SSE validation frames with embedded multiline data_inspection_failed in message', () => {
+      const frameWithEmbeddedCode = `data: ${JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+        }
+      })}`
+
+      expect(getSafeProviderErrorMessage({ responseBody: frameWithEmbeddedCode })).toBe('')
+      const serialized = serializeNestedProviderError(
+        wrapper({ message: 'Bad Request', statusCode: 400, responseBody: frameWithEmbeddedCode })
+      ) as SerializedError
+      expect(serialized).toMatchObject({
+        message: 'Bad Request',
+        providerErrorCategory: 'bad_request',
+        statusCode: 400
+      })
+      expect(toExecutionFailure(serialized, 'dashscope::qwen')).toMatchObject({
+        message: 'Bad Request',
+        failure: { reasonCode: 'unknown' }
+      })
+    })
+
+    it('keeps non-SSE JSON validation responses with embedded multiline data_inspection_failed as bad_request', () => {
+      const diagnostic = 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+      const responseBody = JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: diagnostic
+        }
+      })
+
+      const serialized = serializeNestedProviderError(
+        wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      ) as SerializedError
+      expect(serialized).toMatchObject({
+        message: diagnostic,
+        providerErrorCategory: 'bad_request',
+        statusCode: 400
+      })
+      expect(toExecutionFailure(serialized, 'dashscope::qwen')).toMatchObject({
+        message: diagnostic,
+        failure: { reasonCode: 'unknown' }
+      })
+    })
+
+    it('keeps invalid_parameter with next-line quoted moderation echo as bad_request', () => {
+      const diagnostic =
+        'Invalid value for \'response_format\':\n"Inappropriate input/output rejected for security reasons"'
+      const responseBody = JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: diagnostic
+        }
+      })
+
+      const serialized = serializeNestedProviderError(
+        wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      ) as SerializedError
+      expect(serialized).toMatchObject({
+        message: diagnostic,
+        providerErrorCategory: 'bad_request',
+        statusCode: 400
+      })
+    })
+
+    it('preserves content classification for standalone data_inspection_failed accompanied by generic bad_request code', () => {
+      const diagnostic = 'Request declined.\ndata_inspection_failed'
+      const responseBody = JSON.stringify({
+        error: {
+          code: 'bad_request',
+          message: diagnostic
+        }
+      })
+
+      const serialized = serializeNestedProviderError(
+        wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      ) as SerializedError
+      expect(serialized).toMatchObject({
+        message: diagnostic,
+        providerErrorCategory: 'content',
+        statusCode: 400
+      })
+    })
+  })
 
   it.each([
     ['empty SDK body', () => wrapper({ cause: new EmptyResponseBodyError({ message: sentinel }) }), empty],
@@ -571,5 +965,177 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     expect(container).not.toContain('private')
     const plainText = 'Compaction failed: Summarization failed: 400 Bad Request'
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
+  })
+})
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+
+  it('unwraps the provider error message and classifies completed-HTTP timeout text as server, not network or parse', () => {
+    const error = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      name: 'AI_TypeValidationError',
+      message: timeoutText,
+      providerErrorCategory: 'server',
+      stack: null,
+      cause: null
+    })
+  })
+
+  it('preserves specific provider error categories (e.g. rate_limit) and redacts labeled and bare secrets', () => {
+    const bareKey = 'sk-proj-secretvalue1234567890123'
+    const rateLimited = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          status: 429,
+          message: `Rate limit exceeded for Bearer secret-token and ${bareKey}`
+        }
+      },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(rateLimited) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 429,
+      providerErrorCategory: 'rate_limit'
+    })
+    expect(String(serialized.message)).toContain('<redacted>')
+    expect(String(serialized.message)).not.toContain('secret-token')
+    expect(String(serialized.message)).not.toContain(bareKey)
+  })
+
+  it('classifies using the full pre-truncation message so long context-overflow errors stay context_length', () => {
+    const longOverflow = `${'a'.repeat(550)} context_length_exceeded`
+    const error = new TypeValidationError({
+      value: { error: { status: 400, message: longOverflow } },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length'
+    })
+    expect(String(serialized.message).length).toBeLessThanOrEqual(501)
+  })
+
+  it('keeps non-error TypeValidationError payloads redacted behind the generic structure diagnostic', () => {
+    const error = new TypeValidationError({
+      value: { content: 'PRIVATE_MODEL_OUTPUT' },
+      cause: new Error('Invalid structure')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      message: 'Type validation failed: unexpected data structure. Check the provider endpoint and model.',
+      providerErrorCategory: 'parse'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('PRIVATE_MODEL_OUTPUT')
+  })
+
+  it.each([
+    {
+      label: 'standalone data_inspection_failed line under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+        }
+      }
+    },
+    {
+      label: 'quoted security rejection under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          type: 'invalid_request_error',
+          status: 400,
+          message: 'response_format: "Inappropriate input/output rejected for security reasons"'
+        }
+      }
+    },
+    {
+      label: 'quoted moderation phrase under invalid_value',
+      payload: {
+        error: {
+          code: 'invalid_value',
+          status: 400,
+          message: 'Received: "Input text data may contain inappropriate content."'
+        }
+      }
+    },
+    {
+      label: 'quoted safety token under invalid_parameter',
+      payload: {
+        error: {
+          code: 'invalid_parameter',
+          status: 400,
+          message: 'response_format: "safety"'
+        }
+      }
+    }
+  ])('passes structured codes separately so $label stays bad_request', ({ payload }) => {
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'bad_request'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'bad_request'
+    })
+  })
+
+  it('keeps genuine structured moderation codes classified as content', () => {
+    const payload = {
+      error: {
+        code: 'data_inspection_failed',
+        type: 'invalid_request_error',
+        status: 400,
+        message: 'Input data may contain inappropriate content.'
+      }
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      status: 400,
+      category: 'content'
+    })
+
+    const error = new TypeValidationError({
+      value: payload,
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'content'
+    })
+  })
+
+  it('unwraps flat { code, message } provider error payloads without an outer error wrapper (#20940)', () => {
+    const payload = {
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'",
+      request_id: 'req-123'
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'"
+    })
+
+    // Non-error Responses event envelopes must not be mistaken for flat error payloads.
+    expect(
+      extractProviderErrorFromValidationValue({
+        type: 'response.output_text.delta',
+        code: 'noop',
+        message: 'not an error'
+      })
+    ).toBeUndefined()
   })
 })

@@ -29,7 +29,7 @@ import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
-const CODEX_PROVIDER = 'cherry-studio'
+export const CODEX_PROVIDER = 'cherry-studio'
 const CODEX_KEY_VARIABLE = 'CHERRY_STUDIO_API_KEY'
 // Blanked so the user's own settings cannot route a bound launch to another provider or add its headers.
 const CLAUDE_PROVIDER_RESETS = [
@@ -210,6 +210,8 @@ async function applyBinding(
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
+      // Local gateway drops Anthropic's server-side `safeguards`; keep local auto-mode checks active.
+      CLAUDE_CODE_AUTO_MODE_SERVER: env.CLAUDE_CODE_AUTO_MODE_SERVER ?? '0',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
     }

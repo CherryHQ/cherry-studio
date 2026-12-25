@@ -1,14 +1,6 @@
 import { getToolName, isDataUIPart, isToolUIPart } from 'ai'
 
 import {
-  getTaskActiveText,
-  getTaskId,
-  getTaskTitle,
-  isDeletedTaskStatus,
-  isTaskRecord,
-  normalizeTaskStatus
-} from '@renderer/components/chat/messages/tools/agent'
-import {
   type AgentToolOutput,
   AgentToolsType,
   isBackgroundAgentOutput
@@ -22,6 +14,7 @@ import { getCanonicalToolName, isSubagentCanonicalTool } from '@renderer/compone
 import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionTaskEvents } from '@shared/ai/agentSessionBackgroundTasks'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import { LocalAgentPlanSchema } from '@shared/ai/localAgent'
 import { type DeferredToolResultRef, isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { type AgentTaskEventPartData, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
@@ -51,8 +44,8 @@ export interface AgentToolFlowProjection {
 }
 
 /**
- * An item on the main agent's own plan — written incrementally through the task ledger
- * (`TaskCreate` / `TaskUpdate` / `TaskList`) or as a full-list `TodoWrite` snapshot.
+ * An item on the main agent's own plan, projected onto `data-agent-plan` entries by
+ * the main-process runtime/session layer (covering Codex, ACP, TodoWrite, and task-ledger tools).
  * Completion is meaningful here, so this is the only list with a done/total ratio.
  */
 export interface AgentStatusTask {
@@ -330,16 +323,9 @@ export function isAgentFlowPart(part: CherryMessagePart): boolean {
 }
 
 export function isAgentStatusPart(part: CherryMessagePart): boolean {
-  if (part.type === 'data-agent-task-event') return true
+  if (part.type === 'data-agent-task-event' || part.type === 'data-agent-plan') return true
   if (!isToolUIPart(part)) return false
-  const name = getCanonicalToolName(part) ?? getToolNameFromPart(part)
-  return (
-    name === AgentToolsType.TaskCreate ||
-    name === AgentToolsType.TaskUpdate ||
-    name === AgentToolsType.TaskList ||
-    name === AgentToolsType.TodoWrite ||
-    isReportArtifactsTool(getToolNameFromPart(part))
-  )
+  return isReportArtifactsTool(getToolNameFromPart(part))
 }
 
 /** Builds newest-first candidates, stopping once an inline or excerpt URL makes older output irrelevant. */
@@ -810,161 +796,35 @@ export function buildAgentToolFlowProjection(
   }
 }
 
-interface TaskPlanProjectionState {
-  tasks: Map<string, AgentStatusTask>
-  /** Undefined until a TaskCreate is observed, preserving TaskList-only history. */
-  currentPlanTaskIds?: Set<string>
-  planMessageId?: string
-  listSnapshotMessageId?: string
-}
+type AgentPlanUpdate =
+  | { kind: 'entries'; planId?: string; tasks: AgentStatusTask[] }
+  | { kind: 'removed'; planId?: string }
 
-function applyTaskToolPart(
-  state: TaskPlanProjectionState,
-  part: CherryMessagePart,
-  fallbackId: string,
-  toolName: string | undefined,
-  messageId: string
-): boolean {
-  const taskMap = state.tasks
-  const input = getToolPartInput(part)
-  const output = getToolPartOutput(part)
+function getAgentPlanUpdate(part: CherryMessagePart): AgentPlanUpdate | undefined {
+  if (part.type !== 'data-agent-plan') return undefined
+  const parsed = LocalAgentPlanSchema.safeParse(part.data)
+  if (!parsed.success) return undefined
 
-  if (toolName === AgentToolsType.TaskCreate) {
-    const currentPlanCompleted =
-      taskMap.size > 0 && Array.from(taskMap.values()).every((task) => task.status === 'completed')
-    const currentPlanFromEarlierMessage =
-      state.currentPlanTaskIds !== undefined && state.planMessageId !== undefined && state.planMessageId !== messageId
-    const listOnlyFromEarlierMessage =
-      state.currentPlanTaskIds === undefined &&
-      taskMap.size > 0 &&
-      state.listSnapshotMessageId !== undefined &&
-      state.listSnapshotMessageId !== messageId
-    if (currentPlanCompleted || currentPlanFromEarlierMessage || listOnlyFromEarlierMessage) {
-      taskMap.clear()
-      state.currentPlanTaskIds = new Set()
-      state.planMessageId = messageId
-      state.listSnapshotMessageId = undefined
-    } else if (taskMap.size === 0 && !state.currentPlanTaskIds) {
-      state.currentPlanTaskIds = new Set()
-      state.planMessageId = messageId
-    }
-
-    const inputRecord = isTaskRecord(input) ? input : {}
-    const outputRecord = isTaskRecord(output) ? output : {}
-    const outputTask = isTaskRecord(outputRecord.task) ? outputRecord.task : undefined
-    const outputTextId =
-      typeof output === 'string' ? output.match(/^Task #(\S+) created successfully:/)?.[1] : undefined
-    const id =
-      (outputTask ? getTaskId(outputTask) : undefined) ?? outputTextId ?? getNextTaskOrdinalId(taskMap) ?? fallbackId
-    const title = (outputTask ? getTaskTitle(outputTask) : undefined) ?? getTaskTitle(inputRecord, id) ?? id
-    const activeText = getTaskActiveText(inputRecord)
-    taskMap.set(id, { id, title, activeText, status: 'pending' })
-    state.currentPlanTaskIds?.add(id)
-    return true
+  const planId = 'id' in part && typeof part.id === 'string' ? part.id : undefined
+  if (parsed.data.removed === true) {
+    return { kind: 'removed', planId }
   }
+  if (!Array.isArray(parsed.data.entries)) return undefined
 
-  if (toolName === AgentToolsType.TaskUpdate) {
-    const inputRecord = isTaskRecord(input) ? input : {}
-    const id = getTaskId(inputRecord) ?? (isTaskRecord(output) ? getTaskId(output) : undefined) ?? fallbackId
-    const taskStatus = inputRecord.status ?? (isTaskRecord(output) ? output.status : undefined)
-    if (isDeletedTaskStatus(taskStatus)) {
-      if (getToolPartState(part) !== 'output-available') return true
-      const deleted = (isRecord(output) && output.success === true) || output === `Updated task #${id} deleted`
-      if (!deleted) return true
-      taskMap.delete(id)
-      state.currentPlanTaskIds?.delete(id)
-      return true
-    }
-    const existing = taskMap.get(id)
-    const status = normalizeTaskStatus(inputRecord.status)
-    taskMap.set(id, {
-      id,
-      title: getTaskTitle(inputRecord, existing?.title ?? id) ?? existing?.title ?? id,
-      activeText: getTaskActiveText(inputRecord) ?? existing?.activeText,
-      status: status ?? existing?.status ?? 'pending'
-    })
-    return true
-  }
-
-  if (toolName === AgentToolsType.TaskList) {
-    const partState = getToolPartState(part)
-    if (partState !== 'output-available') return false
-
-    let rows: unknown[]
-    if (isTaskRecord(output) && Array.isArray(output.tasks)) {
-      rows = output.tasks
-    } else if (typeof output === 'string' && /^no tasks found\b/i.test(output.trim())) {
-      rows = []
-    } else {
-      return false
-    }
-
-    if (state.currentPlanTaskIds === undefined && state.listSnapshotMessageId === undefined) {
-      state.listSnapshotMessageId = messageId
-    }
-    const snapshotTaskIds = new Set<string>()
-    for (const task of rows) {
-      if (!isTaskRecord(task)) continue
-      const id = getTaskId(task)
-      if (!id) continue
-      snapshotTaskIds.add(id)
-      if (isDeletedTaskStatus(task.status)) {
-        taskMap.delete(id)
-        state.currentPlanTaskIds?.delete(id)
-        continue
-      }
-      const title = getTaskTitle(task, id)
-      if (!title) continue
-      if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
-      taskMap.set(id, {
-        id,
-        title,
-        status: normalizeTaskStatus(task.status) ?? 'pending'
-      })
-    }
-    for (const id of taskMap.keys()) {
-      if (!snapshotTaskIds.has(id)) {
-        taskMap.delete(id)
-        state.currentPlanTaskIds?.delete(id)
-      }
-    }
-    return true
-  }
-
-  return false
-}
-
-function getNextTaskOrdinalId(taskMap: Map<string, AgentStatusTask>): string | undefined {
-  for (let index = 1; index <= taskMap.size + 1; index += 1) {
-    const id = String(index)
-    if (!taskMap.has(id)) return id
-  }
-  return undefined
-}
-
-// Keyed on the canonical TodoWrite identity: every runtime's native todo tool normalizes onto
-// it through the transport-tagged tool-name mapping, so no runtime is special-cased here.
-function getTodoSnapshot(part: CherryMessagePart): AgentStatusTask[] | undefined {
-  if (getCanonicalToolName(part) !== AgentToolsType.TodoWrite || getToolPartState(part) !== 'output-available') {
-    return undefined
-  }
-
-  const input = getToolPartInput(part)
-  if (!isRecord(input) || !Array.isArray(input.todos)) return undefined
-
-  return input.todos.flatMap((todo, index) => {
-    if (!isRecord(todo) || typeof todo.content !== 'string') return []
-    const title = todo.content.trim()
+  const tasks: AgentStatusTask[] = parsed.data.entries.flatMap((entry, index) => {
+    const title = entry.content.trim()
     if (!title) return []
-
+    const activeText = entry.activeForm?.trim() || undefined
     return [
       {
-        id: `todo:${index}:${title}`,
+        id: entry.id ?? `plan:${planId ?? 'default'}:${index}:${title}`,
         title,
-        status: (typeof todo.status === 'string' ? normalizeTaskStatus(todo.status) : undefined) ?? 'pending'
+        status: entry.status,
+        ...(activeText ? { activeText } : {})
       }
     ]
   })
+  return { kind: 'entries', planId, tasks }
 }
 
 const RUN_TASK_TERMINAL_STATUSES = new Set<AgentRunTask['status']>(['completed', 'stopped', 'error'])
@@ -1040,9 +900,8 @@ export function buildAgentRightPaneStatus(
   /** Omitted means "trust the events" — production always passes it. */
   liveness?: AgentRunLiveness
 ): AgentRightPaneStatus {
-  const taskPlanState: TaskPlanProjectionState = { tasks: new Map() }
-  const taskMap = taskPlanState.tasks
-  let todoSnapshotTasks: AgentStatusTask[] | undefined
+  let planTasks: AgentStatusTask[] | undefined
+  let activeAgentPlanId: string | undefined
   let taskPlanMessageId: string | undefined
   const runTaskMap = new Map<string, AgentRunTask>()
   const runTaskOriginMessageIds = new Map<string, string>()
@@ -1053,25 +912,32 @@ export function buildAgentRightPaneStatus(
     parts.forEach((part, partIndex) => {
       if (isDataUIPart(part) && part.type === 'data-agent-task-event') {
         applyAgentTaskEvent(runTaskMap, part.data, message.id, runTaskOriginMessageIds)
+        return
+      }
+
+      if (isDataUIPart(part) && part.type === 'data-agent-plan') {
+        if (!hasPartParentToolCallId(part)) {
+          const planUpdate = getAgentPlanUpdate(part)
+          if (planUpdate?.kind === 'entries') {
+            planTasks = planUpdate.tasks
+            activeAgentPlanId = planUpdate.planId
+            taskPlanMessageId = message.id
+          } else if (
+            planUpdate?.kind === 'removed' &&
+            planTasks !== undefined &&
+            (planUpdate.planId === undefined || planUpdate.planId === activeAgentPlanId)
+          ) {
+            planTasks = []
+            activeAgentPlanId = undefined
+            taskPlanMessageId = message.id
+          }
+        }
+        return
       }
 
       if (!isToolUIPart(part)) return
       const toolName = getToolNameFromPart(part)
       const fallbackId = getToolCallId(part) ?? `${message.id}-${partIndex}`
-      // The plan has two writers — the incremental task ledger and full-list todo snapshots —
-      // and the most recent writer owns it: a later ledger write invalidates an earlier snapshot.
-      // Both writers are main-agent-only: spawned-run parts are parented under their Task call.
-      if (!hasPartParentToolCallId(part)) {
-        if (applyTaskToolPart(taskPlanState, part, fallbackId, getCanonicalToolName(part) ?? toolName, message.id)) {
-          todoSnapshotTasks = undefined
-          taskPlanMessageId = message.id
-        }
-        const todoSnapshot = getTodoSnapshot(part)
-        if (todoSnapshot !== undefined) {
-          todoSnapshotTasks = todoSnapshot
-          taskPlanMessageId = message.id
-        }
-      }
 
       if (isReportArtifactsTool(toolName)) {
         const parsed = reportArtifactsInputSchema.safeParse(getToolPartInput(part))
@@ -1112,19 +978,17 @@ export function buildAgentRightPaneStatus(
     }
   }
 
-  // The SDK's task tools share one id space with spawned runs, so `TaskList` output can echo a
-  // running subagent back into the plan. The runs section owns those ids; keep the plan to items
-  // that are only ever plan.
-  for (const id of runTaskMap.keys()) {
-    taskMap.delete(id)
-  }
-
+  // Spawned runs own IDs shared with task-ledger rows; filter any collision out of the plan.
   const isTaskPlanActive =
     taskPlanMessageId !== undefined && (!liveness || liveness.activeMessageIds.has(taskPlanMessageId))
-  const tasks = (todoSnapshotTasks ?? Array.from(taskMap.values())).map(
-    (task): AgentStatusTask =>
-      !isTaskPlanActive && task.status === 'in_progress' ? { ...task, status: 'pending', activeText: undefined } : task
-  )
+  const tasks = (planTasks ?? [])
+    .filter((task) => !runTaskMap.has(task.id))
+    .map(
+      (task): AgentStatusTask =>
+        !isTaskPlanActive && task.status === 'in_progress'
+          ? { ...task, status: 'pending', activeText: undefined }
+          : task
+    )
   const completedTaskCount = tasks.filter((task) => task.status === 'completed').length
 
   return {

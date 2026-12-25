@@ -14,13 +14,20 @@ import { markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
 import { WEB_FETCH_TOOL_NAME, webFetchInputSchema, webFetchOutputSchema } from '@shared/ai/builtinTools'
 
 import { makeEntitiesCodec } from '../../../outputCodec'
-import { fetchWeb, WEB_FETCH_DESCRIPTION, webLookupErrorSchema, webLookupModelOutput } from '../../../webLookup'
+import {
+  fetchWeb,
+  WEB_FETCH_TITLE,
+  WEB_FETCH_DESCRIPTION,
+  webLookupErrorSchema,
+  webLookupModelOutput
+} from '../../../webLookup'
 import { getToolCallContext } from '../context'
 import type { ToolEntry } from '../types'
 
 const webFetchResultSchema = z.union([webFetchOutputSchema, webLookupErrorSchema])
 
 const webFetchTool = tool({
+  title: WEB_FETCH_TITLE,
   description: WEB_FETCH_DESCRIPTION,
   inputSchema: webFetchInputSchema,
   outputSchema: webFetchResultSchema,

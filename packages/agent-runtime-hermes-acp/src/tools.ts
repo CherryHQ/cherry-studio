@@ -8,12 +8,14 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
-  resolveAcpToolName
+  resolveAcpToolName,
+  parseAcpUnifiedDiff,
+  projectAcpV4APatch
 } from '@cherrystudio/agent-runtime-acp/tools'
 
 export type HermesToolName =
@@ -79,20 +81,56 @@ export function projectHermesToolCall(tool: AcpToolCallState, output?: unknown):
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     case 'patch': {
-      const diff = mapAcpContentBlocks(tool, tool.content).find((b) => b.type === 'diff')
-      const targetPath = filePath ?? (diff?.type === 'diff' ? diff.path : undefined)
-      const oldString =
-        asString(args.old_string ?? args.oldText) ??
-        (diff?.type === 'diff' && diff.oldText != null ? diff.oldText : undefined)
-      const newString =
-        asString(args.new_string ?? args.newText ?? args.patch) ?? (diff?.type === 'diff' ? diff.newText : undefined)
+      const explicitOld = asString(args.old_string ?? args.oldText)
+      const explicitNew = asString(args.new_string ?? args.newText)
+      const replaceAll = asBoolean(args.replace_all)
+      if (explicitOld !== undefined || explicitNew !== undefined) {
+        return {
+          kind: 'edit',
+          ...common,
+          ...(filePath && { filePath }),
+          ...(explicitOld !== undefined && { oldString: explicitOld }),
+          ...(explicitNew !== undefined && { newString: explicitNew }),
+          ...(replaceAll !== undefined && { replaceAll }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      const rawPatch = asString(args.patch)
+      if (rawPatch !== undefined) {
+        const v4a = projectAcpV4APatch(rawPatch, tool, common, filePath, args, resolvedOutput)
+        if (v4a) return v4a
+        const unified = parseAcpUnifiedDiff(rawPatch)
+        if (unified && unified.length > 1) {
+          return {
+            kind: 'multi_edit',
+            ...common,
+            ...(filePath && { filePath }),
+            edits: unified,
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+        if (unified && unified.length === 1) {
+          const only = unified[0]
+          return {
+            kind: 'edit',
+            ...common,
+            ...(filePath && { filePath }),
+            oldString: only.oldString,
+            newString: only.newString,
+            ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+            ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+            ...(resolvedOutput !== undefined && { output: resolvedOutput })
+          }
+        }
+      }
+      const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+      if (acpFallback) return acpFallback
       return {
         kind: 'edit',
         ...common,
-        ...(targetPath && { filePath: targetPath }),
-        ...(oldString !== undefined && { oldString }),
-        ...(newString !== undefined && { newString }),
-        ...(asBoolean(args.replace_all) !== undefined && { replaceAll: asBoolean(args.replace_all) }),
+        ...(filePath && { filePath }),
+        ...(rawPatch !== undefined && { newString: rawPatch }),
+        ...(replaceAll !== undefined && { replaceAll }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
     }

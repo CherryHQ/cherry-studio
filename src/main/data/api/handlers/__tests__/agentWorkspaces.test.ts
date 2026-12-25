@@ -70,7 +70,7 @@ describe('agentWorkspaceHandlers', () => {
       agentWorkspaceHandlers['/agent-workspaces/:workspaceId'].PATCH({
         params: { workspaceId: workspace.id },
         body: {}
-      } as never)
+      })
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
 
     expect(updateMock).not.toHaveBeenCalled()

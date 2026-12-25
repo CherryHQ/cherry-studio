@@ -21,6 +21,8 @@ import {
   type ToolTodoItem
 } from '@cherrystudio/agent-runtime/tools'
 
+import { parseAcpUnifiedDiff } from './filePatches'
+
 export {
   asBoolean,
   asNumber,
@@ -43,6 +45,8 @@ export type {
   ToolKind as AcpToolKind
 }
 
+export { parseAcpUnifiedDiff, projectAcpV4APatch } from './filePatches'
+
 export interface AcpTerminalDetail {
   truncated: boolean
   exitCode?: number
@@ -52,6 +56,7 @@ export interface AcpTerminalDetail {
 export interface AcpToolCallState {
   title: string
   initialTitle?: string
+  previousDiff?: Extract<ToolCallContent, { type: 'diff' }>
   name?: string
   kind?: ToolKind | null
   status?: ToolCallStatus | null
@@ -85,7 +90,18 @@ export function resolveAcpSubagentSessionId(tool: AcpToolCallState, output?: unk
   return undefined
 }
 
-const RAW_INPUT_PATH_KEYS = ['path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file'] as const
+const RAW_INPUT_PATH_KEYS = [
+  'path',
+  'Path',
+  'file_path',
+  'filePath',
+  'TargetFile',
+  'target_file',
+  'old_path',
+  'oldPath',
+  'new_path',
+  'newPath'
+] as const
 const RAW_INPUT_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
 const ASK_USER_QUESTION_NAMES = new Set(['askuserquestion', 'askuser', 'askquestion', 'question'])
 
@@ -359,6 +375,7 @@ export function mapAcpContentBlocks(
           blocks.push({
             type: 'diff',
             path: item.path,
+            ...(item.oldText == null && { changeKind: 'added' as const }),
             ...(item.oldText !== undefined && { oldText: item.oldText }),
             newText: item.newText
           })
@@ -416,16 +433,18 @@ export function extractAcpTextFromOutput(value: unknown): string | undefined {
 export function normalizeAcpTodoItems(raw: unknown): ToolTodoItem[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
-    if (!isPlainRecord(entry) || typeof entry.content !== 'string') return []
+    if (!isPlainRecord(entry)) return []
+    const content = nonEmptyString(entry.content) ?? nonEmptyString(entry.title) ?? nonEmptyString(entry.subject)
+    if (!content) return []
     const status =
       entry.status === 'in_progress' || entry.status === 'inProgress'
         ? 'in_progress'
-        : entry.status === 'completed'
+        : entry.status === 'completed' || entry.status === 'done'
           ? 'completed'
           : 'pending'
     return [
       {
-        content: entry.content,
+        content,
         status,
         ...(typeof entry.activeForm === 'string' && { activeForm: entry.activeForm }),
         ...(typeof entry.priority === 'string' && { priority: entry.priority })
@@ -449,6 +468,59 @@ export function extractAcpFirstString(record: Record<string, unknown>, keys: rea
     if (value) return value
   }
   return undefined
+}
+
+export function projectAcpSameFileDiffFallback(
+  tool: AcpToolCallState,
+  common: ReturnType<typeof commonAcpToolFields>,
+  filePath: string | undefined,
+  resolvedOutput: unknown
+): CanonicalToolCall | undefined {
+  const diffBlocks = mapAcpContentBlocks(
+    tool,
+    Array.isArray(resolvedOutput) && tool.rawOutput == null ? (resolvedOutput as ToolCallContent[]) : tool.content
+  ).filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
+  if (diffBlocks.length === 0) return undefined
+  if (filePath && !diffBlocks.every((block) => block.path === filePath)) return undefined
+  if (diffBlocks.length > 1) {
+    const firstPath = diffBlocks[0].path
+    if (!diffBlocks.every((block) => block.path === firstPath)) return undefined
+    const targetPath = filePath ?? nonEmptyString(firstPath)
+    return {
+      kind: 'multi_edit',
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      edits: diffBlocks.map((block) => ({
+        oldString: block.oldText ?? '',
+        newString: block.newText,
+        ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+        ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+      })),
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  const only = diffBlocks[0]
+  const targetPath = filePath ?? nonEmptyString(only.path)
+  if (only.oldText == null) {
+    return {
+      kind: 'write',
+      created: true,
+      ...common,
+      ...(targetPath && { filePath: targetPath }),
+      content: only.newText,
+      ...(resolvedOutput !== undefined && { output: resolvedOutput })
+    }
+  }
+  return {
+    kind: 'edit',
+    ...common,
+    ...(targetPath && { filePath: targetPath }),
+    oldString: only.oldText,
+    newString: only.newText,
+    ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+    ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+    ...(resolvedOutput !== undefined && { output: resolvedOutput })
+  }
 }
 
 export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) {
@@ -477,7 +549,162 @@ export function resolveAcpShellFields(tool: AcpToolCallState, output?: unknown) 
   }
 }
 
-export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
+function isTextContentToolBlock(block: ToolContentBlock): boolean {
+  return (
+    block.type === 'markdown' || (block.type === 'media' && isPlainRecord(block.block) && block.block.type === 'text')
+  )
+}
+
+export function acpResultRecord(value: unknown) {
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return undefined
+    }
+  }
+  return isPlainRecord(value) ? value : undefined
+}
+
+export function projectAcpFilePatch(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined {
+  if (
+    tool.kind !== 'edit' ||
+    tool.status !== 'completed' ||
+    !isPlainRecord(tool.rawInput) ||
+    !isPlainRecord(tool.rawOutput)
+  )
+    return
+  const details = tool.rawOutput.details
+  if (!isPlainRecord(details)) return
+  return projectAcpPatchResult(tool, details.patch, details.created, output)
+}
+
+export function projectAcpPatchResult(
+  tool: AcpToolCallState,
+  patch: unknown,
+  created: unknown,
+  output?: unknown
+): CanonicalToolCall | undefined {
+  if (tool.status !== 'completed' || !isPlainRecord(tool.rawInput)) return
+  const args = tool.rawInput
+  const filePath = extractAcpFirstString(args, ['path', 'file_path', 'filePath'])
+  if (!filePath || tool.locations?.some((loc) => loc.path !== filePath)) return
+  const common = { ...commonAcpToolFields(tool), filePath, output: output ?? tool.rawOutput }
+  if (typeof args.content === 'string' && created === true)
+    return { kind: 'write', ...common, content: args.content, created: true }
+  if (typeof patch !== 'string') return
+  const normalized = patch.replaceAll('\r\n', '\n')
+  const headers = normalized.match(/^--- .*\n\+\+\+ .*$/gm)
+  if (headers?.length !== 1 || headers[0] !== `--- ${filePath}\n+++ ${filePath}`) return
+  const hunks = parseAcpUnifiedDiff(normalized, true)
+  if (!hunks) return
+  if (typeof args.content === 'string') return { kind: 'write', ...common, content: args.content, hunks }
+  return { kind: 'edit', ...common, hunks, replaceAll: asBoolean(args.replaceAll ?? args.replace_all) }
+}
+
+// A completion receipt can replace the full diff supplied for approval.
+export function previousAcpDiff(content: ToolCallContent[] | null | undefined) {
+  const diffs = content?.filter((item) => item.type === 'diff')
+  return diffs?.length === 1 && diffs[0].oldText != null ? diffs[0] : undefined
+}
+
+function withFileDiff(tool: AcpToolCallState, projected: CanonicalToolCall): CanonicalToolCall {
+  if (projected.kind === 'multi_edit' && projected.edits.length === 1) {
+    const entry = projected.edits[0]
+    const edit = withFileDiff(tool, { kind: 'edit', filePath: projected.filePath, ...entry })
+    if (edit.kind === 'edit' && edit.newStartLine !== undefined)
+      return { ...projected, edits: [{ ...entry, oldStartLine: edit.oldStartLine, newStartLine: edit.newStartLine }] }
+    return projected
+  }
+  if (tool.status !== 'completed' || (projected.kind !== 'write' && projected.kind !== 'edit')) return projected
+  if (projected.hunks?.length || (projected.kind === 'edit' && projected.partial)) return projected
+  if (projected.kind === 'write' && projected.created !== undefined) return projected
+
+  const diffs = tool.content?.filter((item) => item.type === 'diff')
+  if (diffs && diffs.length > 1) return projected
+  const diff = diffs?.[0] ?? tool.previousDiff
+  if (!diff) {
+    if (tool.kind !== 'edit' || projected.kind !== 'write' || !projected.filePath) return projected
+    const receipt = extractAcpTextFromOutput(tool.rawOutput ?? tool.content)
+    const created = 'File created successfully at: ' + projected.filePath
+    if (
+      receipt === created ||
+      receipt === created + ' The file state is current in your context; no need to read it back.' ||
+      receipt === created + ' (file state is current in your context — no need to Read it back)'
+    )
+      return { ...projected, created: true }
+    return projected
+  }
+  if (
+    !diffs?.length &&
+    (diff.oldText == null || !projected.filePath || (projected.kind === 'write' && projected.content !== diff.newText))
+  )
+    return projected
+  // Pi can send a relative argument path in the diff and an absolute path in locations.
+  if (projected.filePath && diff.path !== projected.filePath) {
+    const paths = extractAcpToolPaths(tool.rawInput)
+    const relative = diff.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (
+      paths.length !== 1 ||
+      paths[0] !== diff.path ||
+      !projected.filePath.replaceAll('\\', '/').endsWith('/' + relative)
+    )
+      return projected
+  }
+  const filePath = projected.filePath ?? diff.path
+  if (projected.kind === 'edit') {
+    // Native coordinates and replacement semantics belong to the harness.
+    const { oldString: before, newString: after, oldStartLine, newStartLine, replaceAll } = projected
+    if (oldStartLine !== undefined || newStartLine !== undefined || replaceAll || !after || before === after)
+      return projected
+    const { oldText, newText } = diff
+    // A location beyond both snapshots indicates a fragment with no reliable base line.
+    const location = tool.locations?.find(({ path, line }) => path === filePath && line != null)?.line
+    if (
+      location &&
+      location > 1 &&
+      location > newText.split('\n').length &&
+      location > (oldText ?? '').split('\n').length
+    )
+      return projected
+    // A full ACP snapshot starts at line one. The presenter trims unchanged context.
+    if (oldText != null && oldText === before && newText === after) {
+      // A diff repeating a replacement argument may be just the selected fragment.
+      const args = tool.rawInput
+      if (
+        isPlainRecord(args) &&
+        (Array.isArray(args.edits) ||
+          [args.old_string, args.oldString, args.oldText, args.old_text, args.old_str, args.before].includes(before))
+      )
+        return projected
+      return { ...projected, filePath, oldStartLine: 1, newStartLine: 1 }
+    }
+    if (!oldText || !before) return projected
+    const offset = oldText.indexOf(before)
+    if (offset < 0 || oldText.lastIndexOf(before) !== offset) return projected
+    // Require the exact replacement to reproduce the complete ACP snapshot.
+    const prefix = oldText.slice(0, offset)
+    if (prefix + after + oldText.slice(offset + before.length) !== newText) return projected
+    const line = prefix.split('\n').length
+    return { ...projected, filePath, oldStartLine: line, newStartLine: line }
+  }
+  const write = { ...projected, filePath, content: diff.newText }
+  return diff.oldText == null
+    ? { ...write, created: true }
+    : { ...write, hunks: [{ oldString: diff.oldText, newString: diff.newText }] }
+}
+
+export function projectAcpToolCall(
+  tool: AcpToolCallState,
+  output?: unknown,
+  specialized?: CanonicalToolCall
+): CanonicalToolCall {
+  // Harnesses identify the operation. The protocol can carry its final diff separately from rawOutput.
+  return withFileDiff(tool, specialized ?? projectAcpToolInput(tool, output))
+}
+
+/** Project the input before completion-only file evidence is applied. */
+export function projectAcpToolInput(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
   const resolvedOutput = output ?? tool.rawOutput ?? tool.content
   const rawArgs = isPlainRecord(tool.rawInput) ? tool.rawInput : undefined
   const common = commonAcpToolFields(tool)
@@ -497,6 +724,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     Array.isArray(resolvedOutput) && tool.rawOutput == null ? (resolvedOutput as ToolCallContent[]) : tool.content
   )
   const diffBlocks = blocks.filter((b): b is Extract<ToolContentBlock, { type: 'diff' }> => b.type === 'diff')
+  const nonTextBlocks = blocks.filter((b) => !isTextContentToolBlock(b))
   const terminalBlocks = blocks.filter(
     (b): b is Extract<ToolContentBlock, { type: 'terminal' }> => b.type === 'terminal'
   )
@@ -538,24 +766,96 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
     }
   }
 
-  if (tool.kind === 'edit' && blocks.length === diffBlocks.length && diffBlocks.length === 1) {
-    const only = diffBlocks[0]
+  const specPath = nonEmptyString(tool.locations?.[0]?.path)
+  if (tool.kind === 'edit') {
+    if (nonTextBlocks.length === diffBlocks.length && diffBlocks.length === 1) {
+      const only = diffBlocks[0]
+      if (only.oldText == null) {
+        return {
+          kind: 'write',
+          created: true,
+          ...common,
+          filePath: only.path,
+          content: only.newText,
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+      return {
+        kind: 'edit',
+        ...common,
+        filePath: only.path,
+        oldString: only.oldText,
+        newString: only.newText,
+        ...(only.oldStartLine !== undefined && { oldStartLine: only.oldStartLine }),
+        ...(only.newStartLine !== undefined && { newStartLine: only.newStartLine }),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    if (
+      diffBlocks.length > 1 &&
+      nonTextBlocks.length === diffBlocks.length &&
+      diffBlocks.every((block) => block.path === diffBlocks[0].path)
+    ) {
+      return {
+        kind: 'multi_edit',
+        ...common,
+        filePath: diffBlocks[0].path,
+        edits: diffBlocks.map((block) => ({
+          oldString: block.oldText ?? '',
+          newString: block.newText,
+          ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+          ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+        })),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
+    if (diffBlocks.length === 0 && nonTextBlocks.length === 0 && rawArgs) {
+      const editPath = specPath ?? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath'])
+      const oldText = asString(rawArgs.old_string ?? rawArgs.oldText ?? rawArgs.oldString ?? rawArgs.old_text)
+      const newText = asString(rawArgs.new_string ?? rawArgs.newText ?? rawArgs.newString ?? rawArgs.new_text)
+      if (editPath && oldText === undefined && newText === undefined && typeof rawArgs.content === 'string') {
+        return {
+          kind: 'write',
+          ...common,
+          filePath: editPath,
+          content: rawArgs.content,
+          output: resolvedOutput
+        }
+      }
+      if (editPath && (oldText !== undefined || newText !== undefined)) {
+        return {
+          kind: 'edit',
+          ...common,
+          filePath: editPath,
+          ...(asBoolean(rawArgs.replace_all ?? rawArgs.replaceAll) !== undefined && {
+            replaceAll: asBoolean(rawArgs.replace_all ?? rawArgs.replaceAll)
+          }),
+          ...(oldText !== undefined && { oldString: oldText }),
+          ...(newText !== undefined && { newString: newText }),
+          ...(resolvedOutput !== undefined && { output: resolvedOutput })
+        }
+      }
+    }
+  }
+
+  const readPath = specPath ?? (rawArgs ? extractAcpFirstString(rawArgs, ['path', 'file_path', 'filePath']) : undefined)
+  if (tool.kind === 'read' && readPath && blocks.every(isTextContentToolBlock)) {
     return {
-      kind: 'edit',
+      kind: 'read',
       ...common,
-      filePath: only.path,
-      ...(only.oldText != null && { oldString: only.oldText }),
-      newString: only.newText,
+      filePath: readPath,
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }
 
-  const specPath = nonEmptyString(tool.locations?.[0]?.path)
-  if (tool.kind === 'read' && specPath && blocks.length === 0) {
+  const fetchUrl = rawArgs ? nonEmptyString(rawArgs.url) : undefined
+  if (tool.kind === 'fetch' && fetchUrl) {
+    const prompt = rawArgs ? asString(rawArgs.prompt) : undefined
     return {
-      kind: 'read',
+      kind: 'web_fetch',
       ...common,
-      filePath: specPath,
+      url: fetchUrl,
+      ...(prompt !== undefined && { prompt }),
       ...(resolvedOutput !== undefined && { output: resolvedOutput })
     }
   }

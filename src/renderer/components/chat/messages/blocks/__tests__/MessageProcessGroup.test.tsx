@@ -6,6 +6,7 @@ import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiSta
 import type { MessageListItem } from '../../types'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessageProcessGroup from '../MessageProcessGroup'
+import { digestToolItems } from '../toolGroupDigest'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -15,40 +16,6 @@ vi.mock('react-i18next', () => ({
       return key
     }
   })
-}))
-
-vi.mock('../ToolBlockGroup', () => ({
-  ToolBlockGroupHeaderContent: ({
-    activityLabel,
-    digest,
-    elapsedText,
-    preferSummary,
-    semanticToolTitle,
-    summary,
-    suppressErrorBadge,
-    isLiveProgress
-  }: {
-    activityLabel?: string
-    digest?: { total: number; visibleCount: number; errorCount: number }
-    elapsedText?: string
-    preferSummary?: boolean
-    semanticToolTitle?: boolean
-    summary?: string
-    suppressErrorBadge?: boolean
-    isLiveProgress?: boolean
-  }) => (
-    <div
-      data-testid="process-header"
-      data-live-progress={String(Boolean(isLiveProgress))}
-      data-prefer-summary={String(Boolean(preferSummary))}
-      data-semantic-title={String(Boolean(semanticToolTitle))}
-      data-suppress-error-badge={String(Boolean(suppressErrorBadge))}
-      data-digest-visible={String(digest?.visibleCount ?? 0)}
-      data-digest-errors={String(digest?.errorCount ?? 0)}
-      data-activity-label={activityLabel ?? ''}>
-      {activityLabel ?? summary} {elapsedText}
-    </div>
-  )
 }))
 
 describe('MessageProcessGroup', () => {
@@ -111,6 +78,52 @@ describe('MessageProcessGroup', () => {
     expect(screen.getByTestId('process-header')).toHaveTextContent('2 seconds')
   })
 
+  it('keeps a fast read visible between calls and clears it when the turn ends', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    } as MessageListItem
+    const read = {
+      id: 'read',
+      view: {
+        id: 'read',
+        identity: { toolCallId: 'read', wireName: 'Read', displayName: 'Read', toolType: 'builtin' },
+        input: { file_path: 'a.ts' },
+        execution: { phase: 'done', output: { storage: 'inline', raw: 'ok', isError: false } },
+        turnEnded: false
+      }
+    } as const
+    const bash = {
+      ...read,
+      id: 'bash',
+      view: {
+        ...read.view,
+        identity: { ...read.view.identity, toolCallId: 'bash', wireName: 'Bash', displayName: 'Bash' },
+        execution: { phase: 'running' }
+      }
+    } as const
+    const group = (phase: 'active' | 'completed', items: Parameters<typeof digestToolItems>[0]) => (
+      <MessageProcessGroup
+        phase={phase}
+        message={message}
+        toolItems={[]}
+        digest={digestToolItems(items)}
+        defaultExpanded={false}>
+        {() => null}
+      </MessageProcessGroup>
+    )
+    const { rerender } = render(group('active', [read]))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('message.tools.labels.readFile')
+    rerender(group('active', [read, bash]))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('message.tools.labels.bash')
+    expect(screen.getByTestId('process-header')).not.toHaveTextContent('message.tools.labels.readFile')
+    rerender(group('completed', [read]))
+    expect(screen.getByTestId('process-header')).not.toHaveTextContent('message.tools.labels.readFile')
+  })
+
   it('excludes overlapping approval waits from the completed processing time', () => {
     const message = {
       id: 'message-1',
@@ -164,7 +177,7 @@ describe('MessageProcessGroup', () => {
       status: 'success'
     } as MessageListItem
 
-    const renderCompleted = (syncExpanded?: boolean, defaultExpanded = false) =>
+    const renderCompleted = (defaultExpanded = false) =>
       render(
         <MessagePartsScopeProvider messageId={message.id} parts={[]}>
           <MessageProcessGroup
@@ -172,26 +185,25 @@ describe('MessageProcessGroup', () => {
             outcome="success"
             message={message}
             toolItems={[]}
-            defaultExpanded={defaultExpanded}
-            syncExpanded={syncExpanded}>
+            defaultExpanded={defaultExpanded}>
             {() => <div>Process history</div>}
           </MessageProcessGroup>
         </MessagePartsScopeProvider>
       )
 
     it('expands a stale collapsed group when the thinking preference turns off', () => {
-      const { unmount } = renderCompleted(false, false)
+      const { unmount } = renderCompleted(false)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
       unmount()
 
       // A cached collapsed disclosure from when auto-collapse was on must
       // reconcile on remount once the preference turns off.
-      renderCompleted(true, true)
+      renderCompleted(true)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('collapses an expanded group when the thinking preference turns on', () => {
-      const { rerender } = renderCompleted(true, true)
+      const { rerender } = renderCompleted(true)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
 
       rerender(
@@ -201,8 +213,7 @@ describe('MessageProcessGroup', () => {
             outcome="success"
             message={message}
             toolItems={[]}
-            defaultExpanded={false}
-            syncExpanded={false}>
+            defaultExpanded={false}>
             {() => <div>Process history</div>}
           </MessageProcessGroup>
         </MessagePartsScopeProvider>
@@ -211,26 +222,71 @@ describe('MessageProcessGroup', () => {
     })
 
     it('leaves tool-only histories alone when no reasoning sync target is provided', () => {
-      renderCompleted(undefined, false)
+      renderCompleted(false)
       fireEvent.click(screen.getByTestId('completed-process-trigger'))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
     })
   })
 
-  it('forwards live tool digest and thinking activity on active phase, and suppresses error badge when paused', () => {
-    const failedTool = {
-      id: 'tool-1',
-      toolResponse: {
-        id: 'tool-1',
-        toolCallId: 'tool-1',
-        tool: { id: 'tool-1', name: 'Read', type: 'builtin' as const },
-        arguments: { file_path: 'a.ts' },
-        status: 'error' as const,
-        response: { isError: true }
+  it('retains the trigger and an explicit close through a failure and remount', () => {
+    const message = { id: 'message-1', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
+    const view = (phase: 'active' | 'completed') => (
+      <MessageProcessGroup
+        phase={phase}
+        message={message}
+        defaultExpanded={phase === 'active'}
+        outcome={phase === 'active' ? 'success' : 'error'}
+        toolItems={[]}>
+        {() => <div>Details</div>}
+      </MessageProcessGroup>
+    )
+    const { rerender, unmount } = render(view('active'))
+    const trigger = screen.getByRole('button')
+    fireEvent.click(trigger)
+    rerender(view('completed'))
+    expect(screen.getByRole('button')).toBe(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveTextContent('message.tools.error')
+    unmount()
+    render(view('completed'))
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps the active live header working after a local tool failure instead of hijacking to a failure count', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+    const failedRead = {
+      id: 'read-fail',
+      view: {
+        id: 'read-fail',
+        identity: { toolCallId: 'read-fail', wireName: 'Read', displayName: 'Read', toolType: 'builtin' },
+        input: { file_path: 'missing.ts' },
+        execution: { phase: 'error', errorText: 'ENOENT' },
+        turnEnded: false
       }
-    }
-    const baseMessage = {
-      id: 'message-2',
+    } as const
+
+    render(
+      <MessageProcessGroup phase="active" message={message} toolItems={[failedRead]} defaultExpanded={false}>
+        {() => <div>Failed row detail</div>}
+      </MessageProcessGroup>
+    )
+
+    const header = screen.getByTestId('process-header')
+    expect(header).toHaveAttribute('data-live-progress', 'true')
+    expect(header).toHaveTextContent('Processing')
+    expect(header).not.toHaveTextContent('message.tools.digest.failedCount')
+    expect(screen.queryByTestId('process-retry-reason')).toBeNull()
+  })
+
+  it('unifies active model retry into the header with a visible reason strip and clears it on settle', () => {
+    const message = {
+      id: 'message-1',
       role: 'assistant',
       topicId: 'topic-1',
       createdAt: '2026-01-01T00:00:00Z',
@@ -240,33 +296,49 @@ describe('MessageProcessGroup', () => {
     const { rerender } = render(
       <MessageProcessGroup
         phase="active"
-        message={baseMessage}
-        toolItems={[failedTool]}
-        thinkingPart={{ part: { type: 'reasoning', text: 'thinking', state: 'streaming' } }}>
-        {() => <div>Active history</div>}
+        message={message}
+        toolItems={[]}
+        retry={{ state: 'retrying', modelId: 'gpt-5', attempt: 2, reason: 'http 429: rate limit exceeded' }}
+        defaultExpanded={false}>
+        {() => <div>Steps</div>}
       </MessageProcessGroup>
     )
 
-    const activeHeader = screen.getByTestId('process-header')
-    expect(activeHeader).toHaveAttribute('data-live-progress', 'true')
-    expect(activeHeader).toHaveAttribute('data-prefer-summary', 'false')
-    expect(activeHeader).toHaveAttribute('data-semantic-title', 'true')
-    expect(activeHeader).toHaveAttribute('data-activity-label', 'message.tools.thinkingHeader')
+    const header = screen.getByTestId('process-header')
+    expect(header).toHaveAttribute('data-live-progress', 'true')
+    expect(header).toHaveTextContent('message.retry.status')
+    expect(header.querySelector('.animation-shimmer')).not.toBeNull()
+    expect(screen.getByTestId('process-retry-reason')).toHaveTextContent('http 429: rate limit exceeded')
 
     rerender(
-      <MessageProcessGroup
-        phase="completed"
-        outcome="error"
-        message={{ ...baseMessage, status: 'paused' }}
-        toolItems={[failedTool]}>
-        {() => <div>Paused history</div>}
+      <MessageProcessGroup phase="active" message={message} toolItems={[]} defaultExpanded={false}>
+        {() => <div>Steps</div>}
       </MessageProcessGroup>
     )
 
-    const completedHeader = screen.getByTestId('process-header')
-    expect(completedHeader).toHaveAttribute('data-prefer-summary', 'false')
-    expect(completedHeader).toHaveAttribute('data-suppress-error-badge', 'true')
-    expect(completedHeader).toHaveAttribute('data-digest-visible', '1')
-    expect(completedHeader).toHaveAttribute('data-digest-errors', '1')
+    expect(screen.getByTestId('process-header')).toHaveTextContent('Processing')
+    expect(screen.queryByTestId('process-retry-reason')).toBeNull()
+  })
+
+  it('omits the stack icon on normal headers and keeps child spinners/pulses suppressed inside the group', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+
+    render(
+      <MessageProcessGroup phase="active" message={message} toolItems={[]} defaultExpanded>
+        {() => <span data-testid="child-row">Step</span>}
+      </MessageProcessGroup>
+    )
+
+    expect(screen.getByTestId('process-header').querySelector('svg')).toBeNull()
+    const content = screen.getByTestId('live-tool-group-content')
+    expect(content.className).toContain('[&_.animate-spin]:animate-none')
+    expect(content.className).toContain('[&_.animate-pulse]:animate-none')
+    expect(screen.getByTestId('child-row')).toBeInTheDocument()
   })
 })

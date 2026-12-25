@@ -30,7 +30,7 @@ vi.mock('@application', async () => {
       requestWrite: mocks.requestWrite,
       reportBindingForSession: mocks.reportBinding,
       reportForSession: vi.fn(),
-      incidentForSession: () => undefined
+      incidentForSession: vi.fn()
     },
     NetworkService: { diagnoseEndpoint: mocks.diagnoseEndpoint }
   } as never)
@@ -43,13 +43,13 @@ vi.mock('@application', async () => {
   }
 })
 
-import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
+import { createAppServer } from '@main/ai/mcp/servers/appServer'
 
 import { openDoctorReadablePath, resolveDoctorReadablePath } from '../doctorTools'
 import { applyWrite, undoWrite, writeRisk } from '../doctorWrites'
 
 async function connect(): Promise<Client> {
-  return connectMcpTestClient(() => createDoctorServer('session-1'))
+  return connectMcpTestClient(() => createAppServer({ sessionId: 'session-1', hostAppTools: [], doctor: true }))
 }
 
 function text(result: unknown): string {
@@ -284,6 +284,19 @@ describe('doctor doctor_fix tool', () => {
 })
 
 describe('doctor server binding', () => {
+  it('provides failure triage and bounded fix instructions for the app server', async () => {
+    const client = await connect()
+    try {
+      expect(client.getInstructions()).toContain('configChangedSinceError')
+      expect(client.getInstructions()).toContain('mcp__app__doctor_fix')
+      expect(client.getInstructions()).not.toContain('mcp__doctor__')
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name)).toContain('doctor_fix')
+      expect(client.getInstructions()).toContain('InvalidToolInputError')
+    } finally {
+      await client.close()
+    }
+  })
   it('refuses read and probe tools outside an active doctor analysis', async () => {
     mocks.reportBinding.mockImplementation(() => {
       throw new Error('This session is not an active doctor analysis')
@@ -317,6 +330,42 @@ describe('doctor server binding', () => {
 })
 
 describe('doctor session tool', () => {
+  it('keeps readable session logs when a legacy shard cannot be read (#27625)', async () => {
+    const logs = path.join(userData, 'logs')
+    fs.mkdirSync(logs, { recursive: true })
+    const legacy = path.join(logs, 'app.2026-10-09.log.1')
+    const current = path.join(logs, 'app.2026-10-09.1.log')
+    fs.writeFileSync(legacy, JSON.stringify({ sessionId: 'session-1', message: 'legacy marker', timestamp: '01' }))
+    fs.writeFileSync(current, JSON.stringify({ sessionId: 'session-1', message: 'current marker', timestamp: '02' }))
+    const binding = vi.mocked(application.get('DoctorAgentService').incidentForSession)
+    binding.mockReturnValue({ topicId: 'agent-session:session-1', messageId: 'msg-1' })
+    const client = await connect()
+    const readLogs = () => client.callTool({ name: 'session', arguments: { action: 'logs' } })
+    try {
+      const control = await readLogs()
+      expect(JSON.parse(text(control))).toMatchObject({
+        count: 2,
+        entries: [{ message: 'legacy marker' }, { message: 'current marker' }]
+      })
+      // A directory at the shard path fails to read even where chmod cannot revoke access.
+      fs.unlinkSync(legacy)
+      fs.mkdirSync(legacy)
+      const result = await readLogs()
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(text(result))).toMatchObject({
+        count: 1,
+        skippedFileCount: 1,
+        entries: [{ message: 'current marker' }]
+      })
+      expect(text(result)).not.toContain(userData)
+    } finally {
+      binding.mockReset()
+      fs.rmSync(legacy, { recursive: true, force: true })
+      fs.unlinkSync(current)
+      await client.close()
+    }
+  })
+
   it('refuses to read any conversation when the analysis was not opened from a failed message', async () => {
     const client = await connect()
     const result = await client.callTool({ name: 'session', arguments: { action: 'overview' } })

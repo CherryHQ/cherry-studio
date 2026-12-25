@@ -32,7 +32,6 @@ import { sanitizeFilename } from '@shared/utils/file'
 import {
   ChannelAdapter,
   type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -547,16 +546,7 @@ export class WeComAdapter extends ChannelAdapter {
     }
   }
 
-  async onStreamError(
-    chatId: string,
-    _error: string,
-    opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
-    if (options?.suppressDelivery) {
-      this.responses.delete(this.key(chatId, opts))
-      return true
-    }
+  async onStreamError(chatId: string, _error: string, opts?: SendMessageOptions): Promise<boolean> {
     const context = this.responses.get(this.key(chatId, opts))
     const partial = context && context.lastFlush && !context.active ? context.text : ''
     await this.sendMessage(

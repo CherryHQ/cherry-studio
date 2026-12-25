@@ -7,10 +7,10 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
-  asProductMessageId,
+  asHarnessContextId,
+  inspectTurnBranchTx,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition,
-  resolvePreTurnBranchHeadTx
+  resolveExecutionTransition
 } from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
@@ -45,14 +45,35 @@ export function reserveDurableBranchTx(
   })
 }
 
+export function reserveClearedDurableContextTx(
+  tx: DbOrTx,
+  params: {
+    id: string
+    sessionId: string
+    durableStoreId: string
+    nativeThreadId: string
+    handoffCutoffMessageId: string
+  }
+) {
+  return contexts.reserveBranchTx(tx, {
+    id: params.id,
+    sessionId: params.sessionId,
+    runtimeKind: 'pi-durable',
+    durableStoreId: params.durableStoreId,
+    nativeThreadId: params.nativeThreadId,
+    status: 'active',
+    handoffCutoffMessageId: params.handoffCutoffMessageId,
+    handoffStatus: 'delivered'
+  })
+}
+
 export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
   agentSessionService.assertIndependentSession(sessionId)
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? root)
-    const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'pi-durable')
-    const existing = resolution.branchContext?.row
+    const view = inspectTurnBranchTx(tx, sessionId, messageId ?? root, 'pi-durable')
+    const existing = view.branchContext?.row
     if (existing) {
       if (existing.id === missingContextId) {
         detached = contexts.detachBranchTx(tx, existing.id)
@@ -62,16 +83,12 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
     }
     const plan = resolveExecutionTransition({
       target: { kind: 'pi-durable', agentId: '', agentUpdatedAt: '' },
-      branchContext: existing?.id === missingContextId ? undefined : resolution.branchContext,
-      branchHead: asProductMessageId(branchHead),
-      hasVisibleHistory: resolution.hasVisibleHistory
+      branchContext: view.branchContext,
+      branchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory,
+      ...(missingContextId ? { unavailableContextId: asHarnessContextId(missingContextId) } : {})
     })
-    const cutoff =
-      plan.kind === 'create_fresh' && plan.handoffCutoffMessageId
-        ? plan.handoffCutoffMessageId
-        : resolution.hasVisibleHistory
-          ? branchHead
-          : null
+    const cutoff = plan.kind === 'create_fresh' ? plan.handoffCutoffMessageId : null
     const store = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {
       sessionId,

@@ -26,6 +26,7 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
+import { clearOutboundMediaVariantCacheForTest } from '@main/ai/messages/outboundMediaBudget'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
@@ -39,9 +40,11 @@ import type { ProviderSettings } from '@shared/data/types/provider'
 import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
+  activeTurn: true,
   sessionId: 'agent-session',
   transport: vi.fn<typeof fetch>(),
   manager: undefined as AiStreamManager | undefined,
@@ -59,6 +62,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: {
       isInternalRequest: () => mocks.internal,
       getAgentSessionId: () => (mocks.internal ? mocks.sessionId : undefined),
+      getCredentialScope: () => undefined,
       createAgentObjectTransports: (input: Parameters<ApiGatewayService['createAgentObjectTransports']>[0]) => {
         const requestHeaders = new Headers()
         for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -76,14 +80,16 @@ vi.mock('@application', async () => {
             onRetryEvent: input.onRetryEvent,
             onModelTransportFailure: input.onModelTransportFailure,
             resolveUsage: () =>
-              mocks.internal
+              mocks.internal && mocks.activeTurn
                 ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
                 : undefined
           }
         })
       },
       resolveAgentSessionUsage: () =>
-        mocks.internal ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null } : undefined
+        mocks.internal && mocks.activeTurn
+          ? { agentSessionId: mocks.sessionId, assistantMessageId: 'answer', source: null }
+          : undefined
     }
   }
   return mockApplicationFactory(overrides)
@@ -177,6 +183,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
   beforeEach(() => {
     BaseService.resetInstances()
     mocks.internal = true
+    mocks.activeTurn = true
     mocks.sessionId = 'agent-session'
     mocks.manager = new AiStreamManager()
     mocks.ai = new AiService()
@@ -325,6 +332,37 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(body.cache_control).toBeUndefined()
     expect(body.tools?.[0].cache_control).toBeUndefined()
     expect(Array.isArray(body.system) && body.system[1].cache_control).toBeUndefined()
+  })
+
+  it('keeps Command Code sessions across HTTP and Pi Durable without active usage', async () => {
+    mocks.activeTurn = false
+    dbh.db
+      .update(userProviderTable)
+      .set({ presetProviderId: 'commandcode' })
+      .where(eq(userProviderTable.providerId, 'wire'))
+      .run()
+    addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    mocks.transport.mockImplementation(async () => anthropicResponse(false))
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'other-session', name: 'Other', workspaceId: 'agent-workspace', orderKey: 'a1' })
+      .run()
+    prepareClaudeBranch('other-session', '/workspace/.claude')
+    for (const sessionId of ['agent-session', 'other-session']) {
+      mocks.sessionId = sessionId
+      await request([{ role: 'user', content: 'Hi' }], false, { model: 'wire:' + cacheModelId })
+      const binding = await createPiGatewayModelBinding(
+        { sessionId },
+        providerService.getByProviderId('wire'),
+        modelService.getByKey('wire', cacheModelId)
+      )
+      const context = normalizeContext({ messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] })
+      const result = await binding.modelRuntime.streamSimple(binding.model, context, {}).result()
+      expect(result.stopReason).toBe('stop')
+    }
+    expect(
+      mocks.transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('CommandCode-Session-Id'))
+    ).toEqual(['agent-session', 'agent-session', 'other-session', 'other-session'])
   })
 
   it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
@@ -642,7 +680,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -724,6 +768,19 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     'handles a Responses developer-role repair for $scenario',
     async ({ message, param, retry, rejectAgain, external }) => {
       const model = 'o3'
+      dbh.db
+        .update(userProviderTable)
+        .set({
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily: 'openai',
+              dialect: { developerRole: true }
+            }
+          }
+        })
+        .where(eq(userProviderTable.providerId, 'wire'))
+        .run()
       addModel(model, ENDPOINT_TYPE.OPENAI_RESPONSES)
       mocks.internal = !external
       const sent: Array<{
@@ -890,7 +947,13 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       dbh.db
         .update(userProviderTable)
         .set({
-          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://openai.test/v1', adapterFamily } }
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://openai.test/v1',
+              adapterFamily,
+              ...(adapterFamily === 'openai' ? { dialect: { developerRole: true } } : {})
+            }
+          }
         })
         .where(eq(userProviderTable.providerId, 'wire'))
         .run()
@@ -1160,10 +1223,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         thinking: { type: 'disabled' },
         tool_choice: toolChoice
       })
-      if (toolChoice.type === 'none') {
-        expect(body.tools).toBeUndefined()
-        expect(body.tool_choice).toBeUndefined()
-      } else expect(body.tool_choice).toMatchObject(toolChoice)
+      expect(body.tool_choice).toMatchObject(toolChoice)
     }
   )
 
@@ -1410,6 +1470,218 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     })
 
     expect(sentBody.system).toMatchObject([{ type: 'text', text: `${billingBlock.text}\n\n${promptBlock.text}` }])
+  })
+
+  describe('request image budget', () => {
+    type SentBlock = { type: string; text?: string; source?: { media_type?: string }; content?: SentBlock[] }
+    const noisePng = (width: number, height: number) =>
+      sharp({
+        create: { width, height, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 80 } }
+      })
+        .png()
+        .toBuffer()
+    let sentBlocks: SentBlock[] = []
+    let data = ''
+
+    beforeEach(async () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'wire::vision-model',
+          providerId: 'wire',
+          modelId: 'vision-model',
+          name: 'vision-model',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a1',
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        })
+        .run()
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const messages: Array<{ content: string | SentBlock[] }> = JSON.parse(String(init?.body)).messages
+        sentBlocks = messages
+          .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
+          .flatMap((block) => [block, ...(block.content ?? [])])
+        return anthropicResponse(false)
+      })
+      // A decodable ~3.7 MiB screenshot, under the 4 MiB re-encode cap: six of them exceed the 20 MiB budget.
+      data = (await noisePng(1000, 1000)).toString('base64')
+      expect(data.length).toBeLessThan(4 * 1024 * 1024)
+      expect(data.length * 6).toBeGreaterThan(20 * 1024 * 1024)
+    })
+
+    const isBudgetPlaceholder = (text: unknown): boolean =>
+      typeof text === 'string' && text.startsWith('[media omitted from this request to fit budget;')
+    const image = (payload = data) => ({
+      type: 'image' as const,
+      source: { type: 'base64' as const, media_type: 'image/png' as const, data: payload }
+    })
+    const sentImages = () => sentBlocks.filter((block) => block.type === 'image')
+    const placeholders = () => sentBlocks.filter((block) => isBudgetPlaceholder(block.text))
+    const send = (history: MessageParam[]) =>
+      request(history, false, { model: 'wire:vision-model', thinking: { type: 'disabled' } })
+
+    it.each([
+      {
+        internal: true,
+        expectedTypes: ['image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg']
+      },
+      { internal: false, expectedTypes: ['image/png', 'image/png', 'image/png', 'image/png', 'image/png', 'image/png'] }
+    ])('compacts replayed PNG images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      clearOutboundMediaVariantCacheForTest()
+      mocks.internal = scenario.internal
+      const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
+      for (let index = 0; index < 6; index++) {
+        const id = `read-${index}`
+        history.push(
+          { role: 'assistant', content: [{ type: 'tool_use', id, name: 'echo', input: { value: index } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [image()] }] }
+        )
+      }
+
+      await send(history)
+
+      expect(sentImages().map((block) => block.source?.media_type)).toEqual(scenario.expectedTypes)
+      expect(placeholders()).toHaveLength(0)
+    })
+
+    it.each([
+      { internal: true, keptImages: 7, omittedImages: 15 },
+      { internal: false, keptImages: 22, omittedImages: 0 }
+    ])(
+      'bounds replayed tool images by count only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        clearOutboundMediaVariantCacheForTest()
+        mocks.internal = scenario.internal
+        const smallPng = (
+          await sharp({ create: { width: 16, height: 16, channels: 3, background: '#ff0000' } })
+            .png()
+            .toBuffer()
+        ).toString('base64')
+        const history: MessageParam[] = [{ role: 'user', content: 'Inspect all screenshots' }]
+        for (let index = 0; index < 22; index++) {
+          const id = `read-${index}`
+          history.push(
+            {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id, name: 'read', input: { path: `/tmp/s-${index}.png` } }]
+            },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [image(smallPng)] }] }
+          )
+        }
+
+        await send(history)
+
+        expect(sentImages()).toHaveLength(scenario.keptImages)
+        expect(placeholders()).toHaveLength(scenario.omittedImages)
+        if (scenario.omittedImages > 0) {
+          expect(placeholders()[0].text).toContain('Original file preserved at "/tmp/s-0.png"')
+        }
+      }
+    )
+
+    it.each([
+      { internal: true, mediaType: 'image/jpeg' },
+      { internal: false, mediaType: 'image/png' }
+    ])(
+      're-encodes an oversized current tool image only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        mocks.internal = scenario.internal
+        const large = (await noisePng(1300, 1000)).toString('base64')
+        expect(large.length).toBeGreaterThan(4 * 1024 * 1024)
+
+        await send([
+          { role: 'user', content: 'Look at the cover' },
+          { role: 'assistant', content: [{ type: 'tool_use', id: 'view', name: 'echo', input: { value: 1 } }] },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'view',
+                content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: large } }]
+              }
+            ]
+          }
+        ])
+
+        expect(sentImages().map((block) => block.source?.media_type)).toEqual([scenario.mediaType])
+        expect(placeholders()).toHaveLength(0)
+      }
+    )
+
+    it('keeps the current attachments when an assistant text tail gets a synthetic continuation', async () => {
+      await send([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Compare these' }, ...Array.from({ length: 6 }, image)]
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Looking at them now.' }] }
+      ])
+
+      expect(sentImages()).toHaveLength(6)
+      expect(placeholders()).toHaveLength(0)
+      expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
+    })
+
+    it('keeps the newest tool images when Claude Code runtime reminders follow them on a Chat Completions upstream', async () => {
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'wire::vision-chat',
+          providerId: 'wire',
+          modelId: 'vision-chat',
+          name: 'vision-chat',
+          capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          supportsStreaming: true,
+          isEnabled: true,
+          orderKey: 'a2',
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        })
+        .run()
+      let sent: Array<{ role: string; content?: unknown }> = []
+      mocks.transport.mockImplementation(async (_url, init) => {
+        sent = JSON.parse(String(init?.body)).messages
+        return new Response(
+          `data: ${JSON.stringify({
+            id: 'openai-result',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'vision-chat',
+            choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }]
+          })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } }
+        )
+      })
+
+      const response = await processMessage({
+        params: {
+          model: 'wire:vision-chat',
+          max_tokens: 2048,
+          messages: [
+            { role: 'user', content: 'Capture the six screens' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 'capture', name: 'echo', input: { value: 1 } }] },
+            {
+              role: 'user',
+              content: [{ type: 'tool_result', tool_use_id: 'capture', content: Array.from({ length: 6 }, image) }]
+            },
+            // Claude Code's mid-conversation runtime notice; Chat Completions receives it as a trailing user message.
+            { role: 'system', content: 'MCP server fixture connected.' }
+          ] as MessageParam[],
+          tools: [{ name: 'echo', input_schema: { type: 'object' } }]
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+
+      expect(response.status).toBe(200)
+      expect(sent.at(-1)).toMatchObject({ role: 'user' })
+      const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(6)
+      expect(parts.filter((part) => isBudgetPlaceholder(part.text))).toHaveLength(0)
+    })
   })
 
   it('breaks bound tool pinning when a new visible user message is merged into the tool_result message', async () => {

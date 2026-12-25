@@ -1,21 +1,19 @@
 import Ansi from 'ansi-to-react'
-import type { ComponentPropsWithoutRef } from 'react'
-import { memo, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 
-import { cn } from '@cherrystudio/ui/lib/utils'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
-import {
-  colorizeShellOutput,
-  shellColorPalettes,
-  TERMINAL_LINK_CLASS,
-  TERMINAL_SURFACE_CLASS
-} from '../shared/terminalOutputHelpers'
+import type { TerminalReading } from '../../blocks/MessagePartsContext'
+import { colorizeShellOutput, shellColorPalettes } from '../shared/terminalOutputHelpers'
+import { TerminalContainer } from './TerminalChrome'
+
+export { TerminalContainer, TerminalMetadataBadges } from './TerminalChrome'
 
 interface TerminalOutputProps {
   content: string
+  streaming?: boolean
+  reading?: TerminalReading
   commandMode?: boolean
   maxHeight?: string
   className?: string
@@ -23,6 +21,8 @@ interface TerminalOutputProps {
 
 export const TerminalOutput = memo(function TerminalOutput({
   content,
+  streaming = false,
+  reading,
   commandMode = false,
   maxHeight = '15rem',
   className
@@ -32,50 +32,37 @@ export const TerminalOutput = memo(function TerminalOutput({
   const palette = isDark ? shellColorPalettes.dark : shellColorPalettes.light
   const colorized = useMemo(() => colorizeShellOutput(content, commandMode, palette), [content, commandMode, palette])
 
+  const viewport = useRef<HTMLDivElement>(null)
+  const previousBottom = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    const node = viewport.current
+    if (!node || !reading) return
+    if (reading.scrollTop !== undefined) {
+      node.scrollTop = reading.scrollTop
+      previousBottom.current = Math.max(0, node.scrollHeight - node.clientHeight)
+    }
+    return () => {
+      const bottom = previousBottom.current
+      reading.scrollTop = bottom !== null && node.scrollTop >= bottom - 1 ? undefined : node.scrollTop
+    }
+  }, [reading])
+
+  useLayoutEffect(() => {
+    if (reading) reading.shown = content.length
+    const node = viewport.current
+    const bottom = previousBottom.current
+    if (!node || (!streaming && bottom === null)) return
+
+    // A scroll event can arrive after the next chunk. Check the reader's position against the previous layout.
+    const nextBottom = Math.max(0, node.scrollHeight - node.clientHeight)
+    if (bottom === null || node.scrollTop >= bottom - 1) node.scrollTop = nextBottom
+    previousBottom.current = streaming ? nextBottom : null
+  }, [content, streaming, reading])
+
   return (
-    <TerminalContainer className={className} style={{ maxHeight }}>
+    <TerminalContainer ref={viewport} className={className} style={{ maxHeight }}>
       <Ansi>{colorized}</Ansi>
     </TerminalContainer>
   )
 })
-
-export const TerminalMetadataBadges = ({
-  exitCode,
-  signal,
-  truncated
-}: {
-  exitCode?: number
-  signal?: string
-  truncated?: boolean
-}) => {
-  const { t } = useTranslation()
-  if (exitCode === undefined && !signal && !truncated) return null
-  return (
-    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-      {exitCode !== undefined && (
-        <span>
-          {t('message.tools.sections.exitCode')}: {exitCode}
-        </span>
-      )}
-      {signal && (
-        <span>
-          {t('message.tools.sections.signal')}: {signal}
-        </span>
-      )}
-      {truncated && <span>{t('error.truncatedBadge')}</span>}
-    </div>
-  )
-}
-
-export const TerminalContainer = ({ className, style, ...props }: ComponentPropsWithoutRef<'div'>) => (
-  <div
-    className={cn(
-      "m-0 overflow-y-auto rounded-md px-2.5 py-2 font-['Menlo','Monaco','Courier_New',monospace] text-xs leading-normal break-all whitespace-pre-wrap [&_a]:underline [&_a]:decoration-dotted [&_a]:underline-offset-2 **:[[role=link]]:underline **:[[role=link]]:decoration-dotted **:[[role=link]]:underline-offset-2",
-      TERMINAL_SURFACE_CLASS,
-      TERMINAL_LINK_CLASS,
-      className
-    )}
-    style={{ maxHeight: '15rem', ...style }}
-    {...props}
-  />
-)

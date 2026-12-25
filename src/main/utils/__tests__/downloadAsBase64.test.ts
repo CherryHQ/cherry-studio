@@ -144,6 +144,20 @@ describe('downloadImageAsBase64', () => {
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
   })
 
+  it('ignores inherited object property names as image extensions', async () => {
+    mockNetFetch
+      .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
+      .mockResolvedValueOnce(
+        binaryResponse(UNKNOWN_BYTES, {
+          'content-disposition': 'attachment; filename="generated.constructor"',
+          'content-type': 'application/octet-stream'
+        })
+      )
+
+    await expect(downloadImageAsBase64('https://example.com/result.constructor')).resolves.toBeNull()
+    await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
+  })
+
   it('rejects non-image file types detected from bytes', async () => {
     mockNetFetch.mockResolvedValue(binaryResponse(PDF_BYTES, { 'content-type': 'image/png' }))
 
