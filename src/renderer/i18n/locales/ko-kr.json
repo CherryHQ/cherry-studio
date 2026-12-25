@@ -3247,6 +3247,8 @@
   "local_agents.auth_zcode_zai_browser_hint": "브라우저에서 Z.AI OAuth로 로그인합니다(Z.AI 글로벌 접속 필요).",
   "local_agents.auth_zcode_zai_setup": "Z.AI Coding Plan(터미널)",
   "local_agents.auth_zcode_zai_setup_hint": "터미널에서 zcode-acp setup으로 Z.AI Coding Plan API 키를 저장합니다.",
+  "local_agents.auto_update": "CLI 자동 업데이트",
+  "local_agents.auto_update_hint": "앱 내 업그레이드를 지원하는 활성화된 CLI를 자동으로 업데이트합니다. 진행 중인 대화는 중단되지 않습니다.",
   "local_agents.badge": "로컬",
   "local_agents.beta_badge": "Beta",
   "local_agents.beta_tooltip": "에이전트는 현재 베타 버전이며 기능과 CLI 호환성이 지속적으로 개선되고 있습니다.",

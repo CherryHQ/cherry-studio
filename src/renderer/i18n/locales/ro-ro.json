@@ -3251,6 +3251,8 @@
   "local_agents.auth_zcode_zai_browser_hint": "Conectați-vă prin Z.AI OAuth în browser (necesită acces internațional la Z.AI).",
   "local_agents.auth_zcode_zai_setup": "Z.AI Coding Plan (Terminal)",
   "local_agents.auth_zcode_zai_setup_hint": "Salvați o cheie API Z.AI Coding Plan în terminal folosind zcode-acp setup.",
+  "local_agents.auto_update": "Actualizează automat CLI-urile",
+  "local_agents.auto_update_hint": "Actualizează automat CLI-urile activate care acceptă actualizări în aplicație. Conversațiile active nu sunt întrerupte.",
   "local_agents.badge": "Local",
   "local_agents.beta_badge": "Beta",
   "local_agents.beta_tooltip": "Agenți se află momentan în faza beta. Funcționalitățile și compatibilitatea CLI sunt îmbunătățite continuu.",

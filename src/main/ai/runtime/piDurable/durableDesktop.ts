@@ -6,7 +6,11 @@ import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
-import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
+import {
+  declaredUpstreamBodyLimit,
+  outboundMediaBudgetFor,
+  upstreamBodyLimit
+} from '@main/ai/messages/outboundMediaBudget'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
@@ -224,9 +228,11 @@ export async function prepareDurableDesktop(
               // Fall back to parent provider body limit when child provider lookup is unavailable.
             }
           }
+          const hardBodyLimit = declaredUpstreamBodyLimit(childProvider)
           const bodyLimit = upstreamBodyLimit(childProvider)
           return {
             bodyLimit,
+            ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
             budget: outboundMediaBudgetFor(bodyLimit, { id: piModel.id, name: piModel.name }),
             supportsImage: piModel.input.includes('image')
           }

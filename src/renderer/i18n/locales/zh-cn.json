@@ -3247,6 +3247,8 @@
   "local_agents.auth_zcode_zai_browser_hint": "在浏览器中使用 Z.AI OAuth 登录（需可访问 Z.AI 国际版）。",
   "local_agents.auth_zcode_zai_setup": "Z.AI Coding Plan（终端）",
   "local_agents.auth_zcode_zai_setup_hint": "在终端通过 zcode-acp setup 保存 Z.AI Coding Plan API Key。",
+  "local_agents.auto_update": "自动更新 CLI",
+  "local_agents.auto_update_hint": "自动更新已启用且支持应用内升级的 CLI，不会中断进行中的对话。",
   "local_agents.badge": "本地",
   "local_agents.beta_badge": "Beta",
   "local_agents.beta_tooltip": "智能体目前处于 Beta 测试阶段，功能与各 CLI 兼容性正持续完善中。",
