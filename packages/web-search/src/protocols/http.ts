@@ -64,6 +64,16 @@ export async function requestText(
   })
   if (context.call.signal?.aborted) throw context.call.signal.reason
   if (response.status < 200 || response.status >= 300) {
+    if (context.call.providerId === 'serpapi') {
+      // The upstream may echo the authenticated URL in its body or headers.
+      throw new WebSearchError({
+        ...context.call,
+        kind: 'http',
+        code: 'http_error',
+        status: response.status,
+        message: `SerpApi request failed: HTTP ${response.status}`
+      })
+    }
     let decoded: z.infer<typeof errorSchema> | undefined
     try {
       const parsed = errorSchema.safeParse(JSON.parse(response.bodyText))
