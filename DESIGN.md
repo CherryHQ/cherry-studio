@@ -173,9 +173,8 @@ containers use larger ones, and `rounded-full` is limited to pills, avatars, and
 
 ### Closing tabs
 
-Tabs that can be closed individually must support middle-clicking the tab itself to close it, even when it is inactive.
-Middle-click uses the same close action as the tab's close button and shows the same confirmation when required
-for unsaved changes. Cancelling the confirmation leaves the tab open.
+Individually closable tabs must support middle-click to close, even when inactive.
+Use the standard close action, including any unsaved-changes confirmation.
 
 ### Utility icon states
 
