@@ -5,6 +5,7 @@ import {
   asString,
   type CanonicalToolCall,
   commonAcpToolFields,
+  acpResultRecord,
   extractAcpFirstString,
   isPlainRecord,
   nonEmptyString,
@@ -89,8 +90,21 @@ export function projectAmpToolCall(tool: AcpToolCallState, output?: unknown): Ca
         const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
         if (acpFallback) return acpFallback
       }
+      const range = acpResultRecord(tool.rawOutput)?.lineRange
+      const start =
+        tool.status === 'completed' &&
+        !args.replace_all &&
+        Array.isArray(range) &&
+        range.length === 2 &&
+        Number.isSafeInteger(range[0]) &&
+        range[0] > 0 &&
+        newString &&
+        range[1] === range[0] + newString.split(/\r?\n/).length - 1
+          ? range[0]
+          : undefined
       return {
         kind: 'edit',
+        ...(start && { newStartLine: start }),
         ...common,
         ...(filePath && { filePath }),
         ...(oldString !== undefined && { oldString }),

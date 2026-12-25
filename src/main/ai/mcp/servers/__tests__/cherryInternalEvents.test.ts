@@ -235,4 +235,97 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     expect(afterStopNames).not.toContain('terminal.exited')
     expect(afterStopNames).not.toContain('terminal.output_matched')
   })
+
+  it('decodes split UTF-8 sequences and isolates stdout/stderr buffers in terminal.output_matched', async () => {
+    BaseService.resetInstances()
+    MockApplicationUtils.setService('UtilityProcessManager', { register: vi.fn() })
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', {})
+
+    const terminalService = new TerminalService()
+    await terminalService._doInit()
+    cleanups.push(async () => {
+      await terminalService._doStop()
+      MockApplicationUtils.resetServices()
+    })
+
+    const { connection } = await connectInternalServer()
+    const stream = await connection.subscribeEvents({
+      name: 'terminal.output_matched',
+      arguments: { pattern: '^(?:错误:|ERROR:|WARN:)', resourceId: 'res-1' }
+    })
+    const iterator = stream[Symbol.asyncIterator]()
+
+    // 1. Multi-byte UTF-8 character split immediately after a newline across chunk boundaries.
+    const utf8Payload = Buffer.from('ok\n错误: 磁盘已满\n', 'utf8')
+    // Split inside the 3-byte sequence of '错' right after 'ok\n' (byte 3..5) and inside '满'.
+    const splitAfterNewline = 5
+    const splitMidLine = utf8Payload.length - 3
+    terminalService.processTerminalOutputForMatchers(
+      'res-1',
+      'conv-1',
+      utf8Payload.subarray(0, splitAfterNewline),
+      'stdout'
+    )
+    terminalService.processTerminalOutputForMatchers(
+      'res-1',
+      'conv-1',
+      utf8Payload.subarray(splitAfterNewline, splitMidLine),
+      'stdout'
+    )
+    terminalService.processTerminalOutputForMatchers('res-1', 'conv-1', utf8Payload.subarray(splitMidLine), 'stdout')
+
+    // 2. Interleaved stdout partial line must not corrupt a stderr line matching ^ERROR:.
+    terminalService.processTerminalOutputForMatchers('res-1', 'conv-1', Buffer.from('Downloading... '), 'stdout')
+    terminalService.processTerminalOutputForMatchers(
+      'res-1',
+      'conv-1',
+      Buffer.from('ERROR: connection refused\n'),
+      'stderr'
+    )
+    terminalService.processTerminalOutputForMatchers('res-1', 'conv-1', Buffer.from('done\n'), 'stdout')
+
+    // 3. Unterminated trailing lines on stdout and stderr preserve their original source on flush.
+    terminalService.processTerminalOutputForMatchers('res-1', 'conv-1', Buffer.from('WARN: trailing stdout'), 'stdout')
+    terminalService.processTerminalOutputForMatchers('res-1', 'conv-1', Buffer.from('ERROR: trailing stderr'), 'stderr')
+    terminalService.flushTerminalOutputMatchers('res-1', 'conv-1')
+
+    const events = [
+      (await iterator.next()).value.data,
+      (await iterator.next()).value.data,
+      (await iterator.next()).value.data,
+      (await iterator.next()).value.data
+    ]
+    expect(events).toEqual([
+      {
+        resourceId: 'res-1',
+        conversationId: 'conv-1',
+        pattern: '^(?:错误:|ERROR:|WARN:)',
+        line: '错误: 磁盘已满',
+        source: 'stdout'
+      },
+      {
+        resourceId: 'res-1',
+        conversationId: 'conv-1',
+        pattern: '^(?:错误:|ERROR:|WARN:)',
+        line: 'ERROR: connection refused',
+        source: 'stderr'
+      },
+      {
+        resourceId: 'res-1',
+        conversationId: 'conv-1',
+        pattern: '^(?:错误:|ERROR:|WARN:)',
+        line: 'WARN: trailing stdout',
+        source: 'stdout'
+      },
+      {
+        resourceId: 'res-1',
+        conversationId: 'conv-1',
+        pattern: '^(?:错误:|ERROR:|WARN:)',
+        line: 'ERROR: trailing stderr',
+        source: 'stderr'
+      }
+    ])
+
+    await stream.cancel()
+  })
 })

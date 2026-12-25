@@ -145,7 +145,9 @@ describe('mcp_resource_list', () => {
   })
 
   it('skips a server whose tools are disabled server-wide by the source policy', async () => {
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { enabled: false } } })]
+    })
     getConnectedServerCapabilities.mockReturnValue({ resources: {} })
 
     const result = (await callExecute(listEntry, {}, { assistant: makeAssistant() })) as { resources: unknown[] }
@@ -208,6 +210,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -230,6 +233,7 @@ describe('mcp_resource_read', () => {
     )) as { text: string }
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -305,6 +309,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's1',
       uri: 'x://a',
       signal: abortSignal,
@@ -498,17 +503,33 @@ describe('mcp_resource_read', () => {
     })
   })
 
+  it('does not read after the server switches to manual approval during discovery', async () => {
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    listResources.mockImplementationOnce(async () => {
+      listServers.mockReturnValue({
+        items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+      })
+      return [makeResource('s1', 'docs://file')]
+    })
+    await expect(
+      callExecute(readEntry, { serverId: 's1', uri: 'docs://file' }, { assistant: makeAssistant() })
+    ).resolves.toHaveProperty('error')
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
   it('prompts for approval when the addressed server is wildcard-gated, and not otherwise', async () => {
     listServers.mockReturnValue({ items: [makeServer('s1')] })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(false)
 
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+    })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(true)
   })
 
   it('does not let one gated server force approval for reads from another', async () => {
     listServers.mockReturnValue({
-      items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] }), makeServer('s2')]
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } }), makeServer('s2')]
     })
 
     expect(await callNeedsApproval({ serverId: 's2' }, { assistant: makeAssistant() })).toBe(false)

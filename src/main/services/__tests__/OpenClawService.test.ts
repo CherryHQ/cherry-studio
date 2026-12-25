@@ -10,6 +10,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { attachOpenClawGateway } from '@cherrystudio/agent-runtime-openclaw-acp'
 import { ENDPOINT_TYPE, type Model as DataModel, MODEL_CAPABILITY, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider as DataProvider } from '@shared/data/types/provider'
 
@@ -3567,6 +3568,338 @@ describe('OpenClawService gateway status state machine', () => {
       expect(tokenDuringValidation).toBe('')
       expect(written.gateway.auth.token).toBe(candidateToken)
       expect((service as any).gatewayAuthToken).toBe(candidateToken)
+    })
+
+    it('preserves an existing formal gateway auth token and sibling auth fields when in-memory token is empty', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { mode: 'token', token: 'persisted-gateway-token' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ mode: 'token', token: 'persisted-gateway-token' })
+      expect((service as any).gatewayAuthToken).toBe('persisted-gateway-token')
+    })
+
+    it('preserves the updated formal gateway auth token after writeConfigFiles clears the cached token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      await service.syncProviderConfig(legacyProvider, legacyModel)
+
+      await service.writeConfigFiles(async () => {
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: 'user-edited-token' } } }), 'utf-8')
+      })
+      expect((service as any).gatewayAuthToken).toBe('')
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token).toBe('user-edited-token')
+      expect((service as any).gatewayAuthToken).toBe('user-edited-token')
+    })
+
+    it('generates a fresh auth token when the formal config token is whitespace-only', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: '   ' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token.trim().length).toBeGreaterThan(10)
+      expect((service as any).gatewayAuthToken).toBe(written.gateway.auth.token)
+    })
+
+    it('preserves an implicit password-only gateway auth config without injecting or publishing a token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { password: 'gateway-password' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ password: 'gateway-password' })
+      expect('token' in written.gateway.auth).toBe(false)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
+    it('writes explicit token mode when both token and password exist without an explicit mode', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { token: 'persisted-token', password: 'gateway-password' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({
+        mode: 'token',
+        token: 'persisted-token',
+        password: 'gateway-password'
+      })
+      expect((service as any).gatewayAuthToken).toBe('persisted-token')
+    })
+
+    it.each([
+      { label: 'explicit password mode', auth: { mode: 'password', password: 'explicit-password' } },
+      { label: 'explicit none mode', auth: { mode: 'none' } },
+      {
+        label: 'implicit env SecretRef password',
+        auth: { password: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'implicit store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'env SecretRef token',
+        auth: { token: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_TOKEN' } }
+      },
+      {
+        label: 'store SecretRef token',
+        auth: { token: { source: 'store', provider: 'default', id: 'GATEWAY_TOKEN' } }
+      },
+      { label: 'braced env-template token', auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' } },
+      { label: 'custom braced env-template token', auth: { token: '${MY_TOKEN}' } },
+      { label: 'shorthand env-template token', auth: { token: '$MY_TOKEN' } },
+      { label: 'default-value env-template token', auth: { token: '${MY_TOKEN:-fallback}' } }
+    ])('preserves $label gateway auth without injecting a plaintext token', async ({ auth }) => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual(auth)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
+    it.each([
+      {
+        label: 'implicit password-only auth',
+        auth: { password: 'gateway-password' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'file SecretRef token',
+        auth: { token: { source: 'file', provider: 'default', id: '/gateway/token' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'env-template token',
+        auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'literal token auth',
+        auth: { token: 'persisted-gateway-token' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: 'persisted-gateway-token'
+      },
+      {
+        label: 'explicit none mode',
+        auth: { mode: 'none' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: undefined
+      }
+    ])(
+      'configures ACP bridge launch env from acquired lease for $label',
+      async ({ auth, expectedUrl, expectedToken }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+        await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: {
+            OPENCLAW_STATE_DIR: configDir,
+            OPENCLAW_CONFIG_PATH: configPath,
+            OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+          } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe(expectedUrl)
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(expectedToken)
+        await lease!.dispose()
+      }
+    )
+
+    it.each([
+      { raw: '$${TOKEN}', runtime: '${TOKEN}' },
+      { raw: 'prefix-$${TOKEN:-fallback}-end', runtime: 'prefix-${TOKEN:-fallback}-end' }
+    ])(
+      'preserves escaped env-template token $raw on disk while publishing unescaped runtime token',
+      async ({ raw, runtime }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: raw } } }), 'utf-8')
+        ;(service as any).gatewayAuthToken = ''
+
+        const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+        expect(result).toEqual({ success: true })
+        expect(written.gateway.auth.token).toBe(raw)
+        expect((service as any).gatewayAuthToken).toBe(runtime)
+        expect(service.getDashboardUrl()).toBe(
+          `http://127.0.0.1:${(service as any).gatewayPort}#token=${encodeURIComponent(runtime)}`
+        )
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: configPath } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(runtime)
+        await lease!.dispose()
+      }
+    )
+
+    it('resolves lease and Dashboard auth from a retained private gateway config when formal auth changes', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'new-password' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+      ;(service as any).gatewayAuthToken = ''
+
+      const launch = {
+        args: [] as string[],
+        env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: formalConfigPath } as Record<string, string>
+      }
+      const lease = await attachOpenClawGateway({}, launch, () => service.acquireGateway(new AbortController().signal))
+
+      expect(lease).toBeDefined()
+      expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+      expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe('oldtoken')
+      expect(launch.env.OPENCLAW_CONFIG_PATH).toBe(formalConfigPath)
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      await lease!.dispose()
+
+      // When the retained private gateway itself uses config-backed password auth, point ACP at that private file.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'formal-token' } } }),
+        'utf-8'
+      )
+      const passwordLaunch = {
+        args: [] as string[],
+        env: {
+          OPENCLAW_STATE_DIR: configDir,
+          OPENCLAW_CONFIG_PATH: formalConfigPath,
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+        } as Record<string, string>
+      }
+      const passwordLease = await attachOpenClawGateway({}, passwordLaunch, () =>
+        service.acquireGateway(new AbortController().signal)
+      )
+
+      expect(passwordLease).toBeDefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_URL).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_TOKEN).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_CONFIG_PATH).toBe(privateConfigPath)
+      await passwordLease!.dispose()
+    })
+
+    it('uses the retained private gateway auth for getDashboardUrl directly after formal sync caches a new token', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'newtoken' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+
+      await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // Direct Dashboard open (without acquireGateway) must still use the running private gateway's token.
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // If the retained private gateway uses password auth, do not append the synced formal token.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790')
     })
 
     it('redacts and limits external validation issues returned in the operation result', async () => {

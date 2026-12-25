@@ -739,8 +739,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
         async beforeTool(call, api, callContext) {
           const { planning, ...view } = await harness.commit(async (tx) => {
             const fold = await folds.advance(tx, api.conversationId)
-            const turn = fold.history[fold.turn]
-            const goalRound = turn?.kind === 'marker' && turn.marker.type === 'goal-round'
+            const goalRound = fold.currentGoalRound !== undefined
             return {
               planning: fold.plan?.active === true,
               goalRound,
@@ -755,6 +754,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               thread: threadId(api.conversationId),
               tool: call.name,
               args: call.arguments,
+              ...(call.parent && { parentToolCallId: call.parent.callId }),
               nested: !!call.parent,
               signal: callContext.abortSignal ?? new AbortController().signal
             },
@@ -792,6 +792,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 thread: threadId(api.conversationId),
                 tool: call.name,
                 args: call.arguments,
+                ...(call.parent && { parentToolCallId: call.parent.callId }),
                 nested: !!call.parent
               },
               { text, isError: isError ?? false, details }

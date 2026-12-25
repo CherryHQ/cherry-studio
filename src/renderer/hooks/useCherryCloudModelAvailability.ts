@@ -46,7 +46,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
 
   return useMemo(() => {
     const access = createCherryCloudModelAccess(fact)
-    const entitledModelIds = new Set(cloudAvailability?.entitledModelIds)
+    const gatewayAvailableIds = new Set(cloudAvailability?.gatewayAvailableModelIds)
     const freeModelIds = new Set(cloudAvailability?.freeModelIds)
     const settled = availabilityFreshness === 'fresh'
     const amdActivationRequiredModels = cloudAvailability?.amdActivationRequiredModels ?? []
@@ -74,8 +74,9 @@ export function useCherryCloudModelAvailability(enabled = true) {
       isModelDelisted: (model: Pick<Model, 'id' | 'providerId'>) =>
         settled && isManagedCherryCloudModel(model.providerId) && !!catalogModelIds && !catalogModelIds.has(model.id),
       isModelHidden: access.isHidden,
-      isModelEntitled: (model: Pick<Model, 'id' | 'providerId'>) =>
-        !isManagedCherryCloudModel(model.providerId) || (settled && entitledModelIds.has(model.id)),
+      /** Usable through the API gateway: an entitled Cloud model the server opens to the gateway, or any other model. */
+      isModelGatewayAvailable: (model: Pick<Model, 'id' | 'providerId'>) =>
+        !isManagedCherryCloudModel(model.providerId) || (settled && gatewayAvailableIds.has(model.id)),
       /** Unusable here per a settled snapshot: signed out, not entitled, or not enabled for this module. */
       isModelLocked: (model: Pick<Model, 'id' | 'providerId'>, includeAgentOnlyModels: boolean) =>
         settled && access.isHidden(model, includeAgentOnlyModels),
@@ -83,13 +84,14 @@ export function useCherryCloudModelAvailability(enabled = true) {
       isModelFree: (model: Pick<Model, 'id' | 'providerId'>) =>
         isManagedCherryAiProviderId(model.providerId) || freeModelIds.has(model.id),
       isModelUnavailable: access.isUnavailable,
-      getModelDescription: (model: Pick<Model, 'id' | 'providerId'>): string | undefined => {
+      getModelDescription: (model: Pick<Model, 'id' | 'providerId' | 'description'>): string | undefined => {
         if (!isManagedCherryCloudModel(model.providerId)) return undefined
         const isFree = freeModelIds.has(model.id)
         if (access.isUnavailable(model)) {
           return t(isFree ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')
         }
-        if (!isFree) return undefined
+        // Cloud's own text, such as Auto's description from its policy.
+        if (!isFree) return model.description || undefined
         return t(
           access.isHidden(model, false)
             ? 'models.detail.limited_time_free_agent_only'

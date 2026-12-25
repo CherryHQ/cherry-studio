@@ -120,7 +120,7 @@ export function PluginPageTabIcon({
 }) {
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const entry = useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry
       .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)

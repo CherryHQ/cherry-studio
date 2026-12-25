@@ -5,7 +5,7 @@ import {
   readNegotiatedAcpUsage,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
 import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
@@ -16,7 +16,6 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
-import { spawnLocalAgentStdio } from '../stdioProcess'
 import type { LocalRuntimeConnectInput } from '../types'
 import { resolveAcpLaunch } from './acpLaunch'
 import { AcpManagement, authenticateLocalAcp } from './AcpManagement'

@@ -31,7 +31,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { ManagedToolStatus, ManagedToolStatusState } from '@shared/types/managedTool'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { isNonChatModel } from '@shared/utils/model'
-import { isLoginBasedProvider } from '@shared/utils/provider'
+import { isLoginBasedProvider, resolveEndpointDialect } from '@shared/utils/provider'
 import { redactLiteral, redactSecretText } from '@shared/utils/redaction'
 
 import {
@@ -588,10 +588,14 @@ export class DeepSeekHarnessService extends BaseService {
     if (isLoginBasedProvider(provider)) {
       throw new Error('This provider must be used through the Unified Gateway')
     }
-    const { protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(provider, model)
+    const { endpoint, protocol, baseUrl } = resolveDeepSeekHarnessEndpoint(provider, model)
     const { route, credentialRef } = createDeepSeekHarnessDirectIdentity(provider.id, protocol)
     const apiKey = providerService.getApiKeys(provider.id, { enabled: true })[0]?.key
     if (!apiKey && !provider.authOptional) throw new Error(`Provider ${provider.id} has no enabled API key`)
+    const supportsDeveloperRole =
+      protocol === 'openai-completions' || protocol === 'openai-responses'
+        ? resolveEndpointDialect(provider, endpoint).developerRole
+        : undefined
 
     return {
       route,
@@ -602,7 +606,8 @@ export class DeepSeekHarnessService extends BaseService {
       baseUrl,
       model,
       modelId: model.apiModelId ?? modelId,
-      agentPreset: input.agentPreset
+      agentPreset: input.agentPreset,
+      ...(supportsDeveloperRole !== undefined && { supportsDeveloperRole })
     }
   }
 

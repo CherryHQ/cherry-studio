@@ -93,6 +93,7 @@
     "tests/helpers/**/*",
     "packages/web-search/src/**/*",
     "packages/protocol/src/domain/**/*",
+    "packages/plugin-cli/src/**/*",
     "packages/plugin-sdk/src/shared/**/*",
     "packages/plugin-sdk/src/api/**/*",
     "packages/plugin-sdk/src/server/**/*",

@@ -153,7 +153,7 @@ export function ContextUsageSummary({
                 />
               </span>
             </AccordionTrigger>
-            <AccordionContent className="pt-0 pb-1 ps-5.5 text-xs text-foreground">{content}</AccordionContent>
+            <AccordionContent className="pt-0 pb-1 text-xs text-foreground">{content}</AccordionContent>
           </AccordionItem>
         </Accordion>
       ) : (

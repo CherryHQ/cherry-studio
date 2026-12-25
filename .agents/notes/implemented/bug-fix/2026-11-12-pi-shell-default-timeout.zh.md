@@ -12,6 +12,8 @@ Pi shell 命令未指定超时时间时可能无限占用回合。脚本即使�
 
 桌面 Pi 和 Pi Durable 的 Bash 和 PowerShell 工具在调用未指定超时时间时使用 120 秒。超时校验、进程树终止、部分输出和错误报告仍由原生 SDK 负责。显式时限保持不变，包括有意执行长任务时指定的更长时限。工具 schema 和描述均说明默认值。
 
+[Pi Durable Bash 提案](../../proposed/feature/2026-12-22-pi-durable-bash-wait.md)拟在支持托管后台任务时，将默认时限仅用于前台等待。
+
 ## Alternatives considered
 
 - 另加看门狗会重复原生取消逻辑和进程所有权。

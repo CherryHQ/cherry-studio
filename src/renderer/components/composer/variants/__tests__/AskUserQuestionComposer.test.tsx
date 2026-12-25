@@ -4,10 +4,14 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import AskUserQuestionComposer, { type AskUserQuestionComposerRequest } from '../AskUserQuestionComposer'
+import AskUserQuestionComposer, {
+  type AskUserQuestionComposerRequest,
+  createAskUserQuestionComposerOverride
+} from '../AskUserQuestionComposer'
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
@@ -263,17 +267,95 @@ describe('AskUserQuestionComposer', () => {
     expect(screen.getByRole('button', { name: /Pino$/ })).toBeInTheDocument()
   })
 
-  it('limits numbered shortcuts to the focused, expanded decision', () => {
-    const onRespond = vi.fn()
-    render(<AskUserQuestionComposer request={makeRequest()} onRespond={onRespond} />)
-    const shortcut = { altKey: true, code: 'Digit1' }
-    fireEvent.keyDown(document.body, shortcut)
-    const field = screen.getByRole('textbox')
-    fireEvent.keyDown(field, { ...shortcut, isComposing: true })
+  it('advances the pending question with a numbered shortcut from the focused conversation tab', async () => {
+    const user = userEvent.setup()
+    const override = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const { unmount } = render(
+      <>
+        <button type="button">Question conversation</button>
+        {override.render({})}
+      </>
+    )
+    const tab = screen.getByRole('button', { name: 'Question conversation' })
+    await user.click(tab)
     expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
-    fireEvent.keyDown(field, shortcut)
-    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
-    expect(onRespond).not.toHaveBeenCalled()
+    await user.keyboard('{Alt>}[Digit2]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+    expect(tab).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(screen.getByRole('button', { name: /Pino/, pressed: true })).toBeVisible()
+
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+
+    const option = screen.getByRole('button', { name: /Winston/ })
+    option.focus()
+    fireEvent.keyDown(option, { altKey: true, code: 'Digit1', isComposing: true })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+
+    unmount()
+    expect(fireEvent.keyDown(document.body, { altKey: true, code: 'Digit1' })).toBe(true)
+  })
+
+  it('leaves textboxes and other decisions alone and consumes only matching numbers', () => {
+    const override = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    render(
+      <>
+        <div role="textbox" aria-label="Editor" />
+        <div data-composer-decision="">
+          <button type="button">Other decision</button>
+        </div>
+        {override.render({})}
+      </>
+    )
+    const shortcut = { altKey: true, code: 'Digit1' }
+    expect(fireEvent.keyDown(screen.getByText('Other decision'), shortcut)).toBe(true)
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Editor' }), shortcut)).toBe(true)
+    expect(fireEvent.keyDown(document.body, { ...shortcut, code: 'Digit9' })).toBe(true)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+  })
+
+  it('routes numbers to the focused delegated question without answering the main question', () => {
+    const main = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const delegated = vi.fn()
+    render(
+      <>
+        {main.render({})}
+        <AskUserQuestionComposer
+          request={makeRequest([{ ...questions[0], question: 'Delegated', options: [{ label: 'Local' }] }])}
+          onRespond={delegated}
+        />
+      </>
+    )
+    const local = screen.getByRole('button', { name: /Local/ })
+    local.focus()
+    fireEvent.keyDown(local, { altKey: true, code: 'Digit2' })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    fireEvent.keyDown(local, { altKey: true, code: 'Digit1' })
+    expect(delegated).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+  })
+
+  it('waits for an active and ready conversation before handling numbers', () => {
+    const main = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const view = (active: boolean, ready: boolean) => (
+      <TabRouteActiveContext value={active}>
+        <TabRouteReadyContext value={ready}>{main.render({})}</TabRouteReadyContext>
+      </TabRouteActiveContext>
+    )
+    const { rerender } = render(view(false, true))
+    const shortcut = { altKey: true, code: 'Digit1' }
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(view(true, false))
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(view(true, true))
+    fireEvent.keyDown(document.body, shortcut)
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
   })
 
   it('keeps Space and Enter toggling a multi-select option without submitting', async () => {

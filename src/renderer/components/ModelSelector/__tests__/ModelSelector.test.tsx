@@ -9,7 +9,7 @@ import type * as ModelTags from '@renderer/components/tags/Model'
 import { CommandRuntimeContext, type CommandHandler } from '@renderer/hooks/command'
 import { toast } from '@renderer/services/toast'
 import type * as ModelUtils from '@renderer/utils/model'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { SelectorShellBottomAction, SelectorShellProps } from '../../SelectorShell'
@@ -237,6 +237,8 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems,
     modelItems: [firstItem, secondItem],
     pinnedIds: [],
@@ -686,5 +688,29 @@ describe('ModelSelector', () => {
     expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
     expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
     expect(within(toggleButton).getByText('1')).toBeInTheDocument()
+  })
+
+  it('keeps external web-search rows limited to the pin action without a misleading settings button', () => {
+    const externalSearchItem = makeModelItem('openai::gpt-4o-mini')
+    externalSearchItem.model = {
+      ...externalSearchItem.model,
+      name: 'GPT-4o Mini',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [externalSearchItem],
+        modelItems: [externalSearchItem],
+        selectableModelsById: new Map([[externalSearchItem.modelId, externalSearchItem.model]])
+      })
+    )
+
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
+
+    const row = screen.getByRole('option', { name: /GPT-4o Mini/ }).closest<HTMLElement>('[data-model-selector-row]')!
+    expect(within(row).getByRole('button', { name: 'models.action.pin' })).toBeInTheDocument()
+    expect(
+      within(row).queryByRole('button', { name: 'models.detail.web_search_open_settings' })
+    ).not.toBeInTheDocument()
   })
 })

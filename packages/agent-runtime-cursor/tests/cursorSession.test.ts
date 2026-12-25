@@ -196,3 +196,12 @@ it('reports a native shell permission denial on the original tool call', async (
     result: { status: 'error', error: denied }
   })
 })
+
+it('closes the owned SDK agent once when consumers release concurrently', async () => {
+  const close = vi.fn()
+  vi.spyOn(Agent, 'create').mockResolvedValue({ close } as unknown as SDKAgent)
+  const { lease } = await openCursorSession({ cwd: '/workspace', model: 'composer', env, readShellEnv, headless: true })
+  expect(lease.placement).toBe('in-process')
+  await Promise.all([lease.release(), lease.release()])
+  expect(close).toHaveBeenCalledTimes(1)
+})

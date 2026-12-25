@@ -1,6 +1,7 @@
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, ne, sql } from 'drizzle-orm'
 
 import { application } from '@application'
+import { pluginTable } from '@data/db/schemas/plugin'
 import {
   type InsertPluginInstallationRow,
   type PluginInstallationRow,
@@ -8,65 +9,82 @@ import {
 } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx } from '@data/db/types'
 
-/**
- * Pure synchronous SQLite CRUD for `plugin_installation`.
- *
- * Owns no filesystem or network work — `PluginManagerService` coordinates
- * staging, atomic package publishing, and component projections around it.
- */
+type InstallationState = 'installed-enabled' | 'installed-disabled'
+export type InstalledPlugin = PluginInstallationRow & { source: string; installState: InstallationState }
+type PackageInput = InsertPluginInstallationRow & { source: string; installState?: InstallationState }
+
+// Package consumers still use installState. Only the parent plugin owns enablement.
 export class PluginInstallationService {
   private get db() {
     return application.get('DbService').getDb()
   }
 
-  getById(id: string): PluginInstallationRow | null {
+  private packages(tx: DbOrTx) {
+    return tx
+      .select({
+        ...getTableColumns(pluginInstallationTable),
+        source: pluginTable.source,
+        installState: sql<InstallationState>`case when ${pluginTable.enabled} then 'installed-enabled' else 'installed-disabled' end`
+      })
+      .from(pluginInstallationTable)
+      .innerJoin(pluginTable, eq(pluginTable.id, pluginInstallationTable.id))
+  }
+
+  getById(id: string): InstalledPlugin | null {
     return this.getByIdTx(this.db, id)
   }
 
-  getByIdTx(tx: DbOrTx, id: string): PluginInstallationRow | null {
-    const [row] = tx.select().from(pluginInstallationTable).where(eq(pluginInstallationTable.id, id)).limit(1).all()
-    return row ?? null
+  getByIdTx(tx: DbOrTx, id: string): InstalledPlugin | null {
+    return this.packages(tx).where(eq(pluginTable.id, id)).get() ?? null
   }
 
-  listAll(): PluginInstallationRow[] {
-    return this.db
-      .select()
-      .from(pluginInstallationTable)
-      .orderBy(asc(pluginInstallationTable.createdAt), asc(pluginInstallationTable.id))
-      .all()
+  listAll(): InstalledPlugin[] {
+    return this.packages(this.db).orderBy(asc(pluginInstallationTable.createdAt), asc(pluginInstallationTable.id)).all()
   }
 
-  upsertTx(tx: DbOrTx, row: InsertPluginInstallationRow): PluginInstallationRow {
-    const [saved] = tx
+  upsertTx(tx: DbOrTx, row: PackageInput): InstalledPlugin {
+    const { id, source, installState, ...metadata } = row
+    const enabled = installState !== 'installed-disabled'
+    if (source === 'builtin') throw new Error('Built-in plugins cannot be installed')
+    const parent = tx
+      .insert(pluginTable)
+      .values({ id, source, enabled })
+      .onConflictDoUpdate({
+        target: pluginTable.id,
+        set: { source, enabled },
+        setWhere: ne(pluginTable.source, 'builtin')
+      })
+      .returning({ id: pluginTable.id })
+      .get()
+    if (!parent) throw new Error('Reserved built-in plugin ID: ' + id)
+    const saved = tx
       .insert(pluginInstallationTable)
-      .values(row)
+      .values({ id, ...metadata })
       .onConflictDoUpdate({
         target: pluginInstallationTable.id,
         set: {
-          source: row.source,
           sourceUrl: row.sourceUrl ?? null,
           commitSha: row.commitSha ?? null,
           version: row.version ?? null,
-          digest: row.digest,
-          installState: row.installState ?? 'installed-enabled',
-          updatedAt: Date.now()
+          digest: row.digest
         }
       })
       .returning()
-      .all()
-    if (!saved) throw new Error(`Failed to upsert plugin_installation row: ${row.id}`)
-    return saved
+      .get()
+    return { ...saved, source, installState: installState ?? 'installed-enabled' }
   }
 
-  setInstallStateTx(tx: DbOrTx, id: string, installState: 'installed-enabled' | 'installed-disabled'): void {
-    tx.update(pluginInstallationTable)
-      .set({ installState, updatedAt: Date.now() })
-      .where(eq(pluginInstallationTable.id, id))
+  setInstallStateTx(tx: DbOrTx, id: string, installState: InstallationState): void {
+    tx.update(pluginTable)
+      .set({ enabled: installState === 'installed-enabled' })
+      .where(and(eq(pluginTable.id, id), ne(pluginTable.source, 'builtin')))
       .run()
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
-    tx.delete(pluginInstallationTable).where(eq(pluginInstallationTable.id, id)).run()
+    tx.delete(pluginTable)
+      .where(and(eq(pluginTable.id, id), ne(pluginTable.source, 'builtin')))
+      .run()
   }
 }
 

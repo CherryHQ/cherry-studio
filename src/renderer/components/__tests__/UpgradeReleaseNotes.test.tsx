@@ -252,4 +252,19 @@ describe('UpgradeReleaseNotes', () => {
     expect(footnotes[0]).toHaveTextContent('New explanation')
     expect(footnotes[1]).toHaveTextContent('Old explanation')
   })
+
+  it('renders bundled 2.2.9 release notes list items without entering an error state', async () => {
+    const release = releaseHistory.find(({ version }) => version === '2.2.9')
+    assert(release)
+    request.mockResolvedValue({
+      ...response,
+      toVersion: '2.2.9',
+      releases: [release]
+    })
+
+    const { container } = render(view(info('2.2.9')))
+    expect(await screen.findByText(/Nutstore now lists folders beyond the first page/)).toBeVisible()
+    expect(container.querySelectorAll('ul li').length).toBeGreaterThanOrEqual(9)
+    expect(container.querySelector('[data-cherry-position]')).toBeNull()
+  })
 })

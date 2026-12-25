@@ -43,6 +43,7 @@ const mockSearchSessions = vi.fn()
 const mockSearchSessionMessages = vi.fn()
 const mockAcceptSessionDelivery = vi.fn()
 const mockCreateSessionWithDelivery = vi.fn()
+const mockCancelDelegation = vi.fn()
 const mockListSessionDeliveries = vi.fn()
 const mockGetInteractionState = vi.fn()
 
@@ -114,6 +115,7 @@ vi.mock('@application', async () => {
     AgentSessionRuntimeService: {
       getInteractionState: mockGetInteractionState
     },
+    AgentDelegationService: { cancel: mockCancelDelegation },
     AgentSessionDeliveryService: {
       accept: mockAcceptSessionDelivery,
       acceptWithNewSession: mockCreateSessionWithDelivery
@@ -157,7 +159,11 @@ vi.mock('@main/services/MainWindowService', () => ({
   }
 }))
 
-const { registerAutonomyTools } = await import('../cherryAutonomyTools')
+const { registerAgentCollaboration } = await import('../agentCollaboration')
+const { registerAgentManagement } = await import('../agentManagement')
+const { registerMcpTasks } = await import('../cherryAutonomyTools')
+const { registerNotifications } = await import('../notifications')
+const { registerSchedules } = await import('../registerSchedules')
 const WORKSPACE_SOURCE = { type: 'system' as const }
 const WORKSPACE_PATH = '/tmp/cherry-test-workspace'
 const clients: Client[] = []
@@ -171,16 +177,21 @@ async function createServer(
   const trustedNotifyChannels = (Array.isArray(notifyChannelIds) ? notifyChannelIds : [notifyChannelIds]).flatMap(
     (id) => (id ? [{ id, type: 'telegram' as const }] : [])
   )
+  const ctx = {
+    agentId,
+    sessionId: 'session_test',
+    workspaceSource,
+    workspacePath,
+    trustedNotifyChannels,
+    allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
+  }
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
-      agentId,
-      sessionId: 'session_test',
-      workspaceSource,
-      workspacePath,
-      trustedNotifyChannels,
-      allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
-    })
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerAgentCollaboration(server, ctx)
+    registerAgentManagement(server, ctx)
+    registerSchedules(server, ctx)
+    if (ctx.trustedNotifyChannels.length > 0) registerNotifications(server, ctx)
+    registerMcpTasks(server, ctx)
     return server
   })
   clients.push(client)
@@ -281,41 +292,62 @@ describe('cherry-tools autonomy tools', () => {
         ]
       })
     })
-    it.each([
-      'agent_list',
-      'session_list',
-      'session_search',
-      'session_read',
-      'session_deliveries',
-      'session_create',
-      'session_send'
-    ])('denies %s from a headless turn before reading or mutating another Session', async (toolName) => {
+    it('lets a headless turn list Agents and inspect and cancel its own work', async () => {
       mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
-      const args =
-        toolName === 'session_search'
-          ? { query: 'secret' }
-          : toolName === 'session_create'
-            ? { message: 'delegate' }
-            : toolName === 'session_send'
-              ? { target_session_id: 'session_b', message: 'delegate' }
-              : toolName === 'session_read'
-                ? { session_id: 'topic-1' }
-                : {}
-
-      const result = await callTool(createServer(), args, toolName)
-
-      expect(result.isError).toBe(true)
-      expect(JSON.parse(result.content[0].text)).toMatchObject({
-        ok: false,
-        error: {
-          code: 'SESSION_TOOL_FORBIDDEN',
-          message: expect.stringContaining('reply policy "completion"')
-        }
-      })
-      expect(mockSearchSessionMessages).not.toHaveBeenCalled()
-      expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()
-      expect(mockCreateSessionWithDelivery).not.toHaveBeenCalled()
+      const server = await createServer()
+      const agents = await callTool(server, {}, 'agent_list')
+      expect(JSON.parse(agents.content[0].text)).toEqual({ agents: [] })
+      await callTool(server, { direction: 'outgoing' }, 'session_deliveries')
+      expect(mockListSessionDeliveries).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session_test', direction: 'outgoing' })
+      )
+      await callTool(server, { request_id: 'request-1' }, 'delegation_cancel')
+      expect(mockCancelDelegation).toHaveBeenCalledWith('session_test', 'request-1')
     })
+
+    it('keeps cancellation unavailable for read-only events and absent turns', async () => {
+      for (const currentTurn of ['headless', 'none']) {
+        mockGetInteractionState.mockReturnValue({
+          currentTurn,
+          userResponse: 'unavailable',
+          readonlyEventTurn: currentTurn === 'headless'
+        })
+        const result = await callTool(createServer(), { request_id: 'request-1' }, 'delegation_cancel')
+        expect(result.isError).toBe(true)
+      }
+      expect(mockCancelDelegation).not.toHaveBeenCalled()
+    })
+
+    it.each(['session_list', 'session_search', 'session_read', 'session_create', 'session_send'])(
+      'denies %s from a headless turn before reading or mutating another Session',
+      async (toolName) => {
+        mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        const args =
+          toolName === 'session_search'
+            ? { query: 'secret' }
+            : toolName === 'session_create'
+              ? { message: 'delegate' }
+              : toolName === 'session_send'
+                ? { target_session_id: 'session_b', message: 'delegate' }
+                : toolName === 'session_read'
+                  ? { session_id: 'topic-1' }
+                  : {}
+
+        const result = await callTool(createServer(), args, toolName)
+
+        expect(result.isError).toBe(true)
+        expect(JSON.parse(result.content[0].text)).toMatchObject({
+          ok: false,
+          error: {
+            code: 'SESSION_TOOL_FORBIDDEN',
+            message: expect.stringContaining('reply policy "completion"')
+          }
+        })
+        expect(mockSearchSessionMessages).not.toHaveBeenCalled()
+        expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()
+        expect(mockCreateSessionWithDelivery).not.toHaveBeenCalled()
+      }
+    )
 
     it('reads a conversation through the unified session_read facade', async () => {
       mockReadConversation.mockReturnValue({

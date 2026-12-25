@@ -2,23 +2,24 @@ import { Download, RefreshCw, SquareCheckBig, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { Button, HelpTooltip } from '@cherrystudio/ui'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY, type LocalModelCapability } from '@shared/data/presets/localModel'
+import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK } from '@shared/data/presets/localModel'
 
-type FileProcessingLocalModelCapability = Extract<LocalModelCapability, 'embedding' | 'ocr'>
+type FileProcessingModelTask = Extract<ModelTask, 'embedding' | 'ocr'>
 
 const SUBTITLE_KEY = {
   embedding: 'settings.dependencies.localModels.embedding.subtitle',
   ocr: 'settings.dependencies.localModels.ocr.subtitle'
-} as const satisfies Record<FileProcessingLocalModelCapability, string>
+} as const satisfies Record<FileProcessingModelTask, string>
 
 type LocalModelRequirementProps = {
-  capability: FileProcessingLocalModelCapability
+  task: FileProcessingModelTask
   /** The processor's own description, shown either way. */
   description: string
   /** Commits a pending processor selection once this panel observes a ready model. */
@@ -34,9 +35,9 @@ type LocalModelRequirementProps = {
  * settings page the user had no reason to visit. Mounted per processor rather
  * than per row so the status probe fires once, when the panel is open.
  */
-export function LocalModelRequirement({ capability, description, onReady }: LocalModelRequirementProps) {
+export function LocalModelRequirement({ task, description, onReady }: LocalModelRequirementProps) {
   const { t } = useTranslation()
-  const { status, percent, download, cancel } = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY[capability])
+  const { status, percent, download, cancel } = useLocalModel(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK[task])
   const onReadyRef = useRef(onReady)
 
   useEffect(() => {
@@ -74,7 +75,7 @@ export function LocalModelRequirement({ capability, description, onReady }: Loca
           </SettingRowTitle>
         ) : (
           <SettingRowTitle>
-            {t(SUBTITLE_KEY[capability])} <HelpTooltip content={description} />
+            {t(SUBTITLE_KEY[task])} <HelpTooltip content={description} />
           </SettingRowTitle>
         )}
         {downloading ? (

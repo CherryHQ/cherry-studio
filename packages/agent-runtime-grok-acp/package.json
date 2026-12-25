@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime-grok-acp",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.4",
   "description": "Grok ACP protocol extensions for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-grok-acp"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -15,9 +23,12 @@
       "default": "./dist/cli.mjs"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-grok-acp/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime-grok-acp/tsconfig.json"
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
@@ -27,6 +38,6 @@
   "devDependencies": {
     "@types/node": "^24.10.4",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc"
+    "typescript": "7.1.2"
   }
 }
