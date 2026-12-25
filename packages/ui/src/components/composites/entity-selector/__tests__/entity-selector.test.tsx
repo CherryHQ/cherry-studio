@@ -588,45 +588,4 @@ describe('EntitySelector', () => {
       expect(document.activeElement).toBe(panelButton)
     })
   })
-
-  describe('virtualization and pagination', () => {
-    it('renders only visible rows when virtualize is true, fires onReachEnd on scroll, and renders listFooter', async () => {
-      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(160)
-      const onReachEnd = vi.fn()
-      const onChange = vi.fn()
-      const many = Array.from({ length: 80 }, (_, index) => ({ id: `item-${index}`, label: `Item ${index}` }))
-
-      render(
-        <EntitySelector
-          trigger={<button type="button">Open</button>}
-          items={many}
-          mode="single"
-          value={null}
-          onChange={onChange}
-          virtualize
-          itemHeight={32}
-          overscan={2}
-          maxListHeight={160}
-          onReachEnd={onReachEnd}
-          listFooter={<div data-testid="list-footer">More</div>}
-          renderItem={(item, ctx) => <Row item={item} ctx={ctx} />}
-        />
-      )
-
-      openPopover()
-      expect(await screen.findByTestId('row-item-0')).toBeInTheDocument()
-      expect(screen.queryByTestId('row-item-79')).not.toBeInTheDocument()
-      expect(screen.getByTestId('list-footer')).toBeInTheDocument()
-      expect(onReachEnd).not.toHaveBeenCalled()
-
-      const listbox = screen.getByRole('listbox')
-      fireEvent.scroll(listbox, { target: { scrollTop: 80 * 32 } })
-      await waitFor(() => expect(onReachEnd).toHaveBeenCalled())
-      expect(await screen.findByTestId('row-item-79')).toBeInTheDocument()
-
-      fireEvent.click(screen.getByTestId('row-item-79'))
-      expect(onChange).toHaveBeenCalledWith('item-79')
-      vi.restoreAllMocks()
-    })
-  })
 })

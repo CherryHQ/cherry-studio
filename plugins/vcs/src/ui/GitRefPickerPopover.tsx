@@ -1,71 +1,91 @@
 import { Check, ChevronDown, GitBranch } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  EntitySelector,
-  MenuItem
-} from '@cherrystudio/ui'
+import { Button, MenuItem, Selector, useSelectorOption } from '@cherrystudio/ui'
 
 import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
 import type { PickerReadMode } from './useWorkspaceBranch'
 
-export interface GitRefPickerPopoverProps {
-  readonly parentPath: string
-  readonly activeRef?: string
-  readonly triggerText: string
-  readonly triggerTestId: string
-  readonly triggerClassName?: string
-  readonly side?: 'top' | 'bottom'
-  readonly disabled?: boolean
-  readonly loadInitialBranch?: boolean
-  readonly renderFooter?: (item: GitRefItem) => ReactNode
-  readonly renderRowHint?: (item: GitRefItem) => ReactNode
-  readonly compare?: boolean
-  readonly onSelect: (item: GitRefItem) => void
-  readonly onCurrentBranchChange?: (branch: string | null, mode?: PickerReadMode) => void
-}
-
-interface BranchOption extends BranchRow {
+export interface BranchOption extends BranchRow {
   readonly id: string
   readonly item: GitRefItem
 }
 
-export function GitRefPickerPopover(props: GitRefPickerPopoverProps) {
+export interface GitRefPickerState {
+  readonly open: boolean
+  readonly query: string
+  readonly options: readonly BranchOption[]
+  readonly selectedValue: string | null
+  readonly activeItem: GitRefItem | undefined
+  readonly error: unknown
+  readonly isInitialLoading: boolean
+  readonly isLoadingMore: boolean
+  readonly hasMore: boolean
+}
+
+export interface GitRefPickerActions {
+  readonly setOpen: (next: boolean) => void
+  readonly close: () => void
+  readonly setQuery: (query: string) => void
+  readonly selectItem: (item: GitRefItem) => void
+  readonly loadMore: () => void
+  readonly retry: () => void
+}
+
+export interface GitRefPickerMeta {
+  readonly parentPath: string
+  readonly activeRef?: string
+  readonly disabled?: boolean
+}
+
+export interface GitRefPickerContextValue {
+  readonly state: GitRefPickerState
+  readonly actions: GitRefPickerActions
+  readonly meta: GitRefPickerMeta
+}
+
+const GitRefPickerContext = createContext<GitRefPickerContextValue | null>(null)
+
+export function useGitRefPicker(): GitRefPickerContextValue {
+  const ctx = use(GitRefPickerContext)
+  if (!ctx) {
+    throw new Error('GitRefPicker subcomponents must be rendered inside <GitRefPicker.Root>')
+  }
+  return ctx
+}
+
+export interface GitRefPickerRootProps {
+  readonly parentPath: string
+  readonly activeRef?: string
+  readonly disabled?: boolean
+  readonly onSelect: (item: GitRefItem) => void
+  readonly onCurrentBranchChange?: (branch: string | null, mode?: PickerReadMode) => void
+  readonly children: ReactNode
+}
+
+export function GitRefPickerRoot(props: GitRefPickerRootProps) {
   const swrConfig = useMemo(() => ({ provider: () => new Map() }), [])
   return (
     <SWRConfig value={swrConfig}>
-      <GitRefPickerPopoverInner {...props} />
+      <GitRefPickerRootInner {...props} />
     </SWRConfig>
   )
 }
 
-function GitRefPickerPopoverInner({
+function GitRefPickerRootInner({
   parentPath,
   activeRef,
-  triggerText,
-  triggerTestId,
-  side,
-  triggerClassName = 'h-6.5 max-w-64 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground',
   disabled,
-  loadInitialBranch = true,
-  renderFooter,
-  renderRowHint,
-  compare,
   onSelect,
-  onCurrentBranchChange
-}: GitRefPickerPopoverProps) {
-  const { t } = usePluginTranslation()
+  onCurrentBranchChange,
+  children
+}: GitRefPickerRootProps) {
   const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(false)
   const [openSeq, setOpenSeq] = useState(0)
   const [query, setQuery] = useState('')
   const [pinnedRef, setPinnedRef] = useState(activeRef)
@@ -75,20 +95,6 @@ function GitRefPickerPopoverInner({
   const trimmedQuery = query.trim()
   const isDebouncing = trimmedQuery !== '' && trimmedQuery !== debouncedQuery
   const activeQuery = trimmedQuery === '' ? '' : debouncedQuery
-
-  useEffect(() => {
-    if (!loadInitialBranch) return
-    const controller = new AbortController()
-    rpc.worktree
-      .getCurrentBranch({ workspacePath: parentPath }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) onCurrentBranchChange?.(res.branch)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) onCurrentBranchChange?.(null)
-      })
-    return () => controller.abort()
-  }, [loadInitialBranch, onCurrentBranchChange, parentPath, rpc])
 
   useEffect(() => {
     if (!open) return
@@ -164,8 +170,7 @@ function GitRefPickerPopoverInner({
     return options.find((opt) => opt.item.isCurrent)?.id ?? null
   }, [activeRef, options])
 
-  const footerItem = useMemo(() => {
-    if (!renderFooter) return undefined
+  const activeItem = useMemo(() => {
     if (activeRef) {
       for (const opt of options) {
         if (opt.local?.ref === activeRef) return opt.local
@@ -175,19 +180,19 @@ function GitRefPickerPopoverInner({
       return undefined
     }
     return options.find((opt) => opt.item.isCurrent)?.item
-  }, [activeRef, options, renderFooter])
+  }, [activeRef, options])
 
   const hasMore = size * PAGE_SIZE < (data?.at(-1)?.totalCount ?? 0)
-  const handleReachEnd = useCallback(() => {
+  const loadMore = useCallback(() => {
     if (hasMore && !error && !isValidating && data?.length === size) {
       void setSize(size + 1)
     }
   }, [hasMore, error, isValidating, data, size, setSize])
 
-  const handleOpenChange = useCallback(
+  const setOpen = useCallback(
     (next: boolean) => {
       if (disabled && next) return
-      setOpen(next)
+      setOpenState(next)
       if (next) {
         // Keep the pinned row order stable while the popover is open.
         setPinnedRef(activeRef)
@@ -202,149 +207,241 @@ function GitRefPickerPopoverInner({
     [activeRef, disabled]
   )
 
+  const close = useCallback(() => setOpen(false), [setOpen])
+  const retry = useCallback(() => {
+    void mutate()
+  }, [mutate])
+
   const optionById = useMemo(() => new Map(options.map((opt) => [opt.id, opt.item])), [options])
 
-  const handleSelectId = useCallback(
-    (selectedId: string | string[]) => {
-      if (typeof selectedId !== 'string') return
+  const selectItem = useCallback(
+    (item: GitRefItem) => {
+      onSelect(item)
+      setOpen(false)
+    },
+    [onSelect, setOpen]
+  )
+
+  const handleSelectValue = useCallback(
+    (selectedId: string) => {
       const item = optionById.get(selectedId)
       if (item) onSelect(item)
     },
     [optionById, onSelect]
   )
 
-  const handleSelectRemote = useCallback(
-    (remote: GitRefItem) => {
-      onSelect(remote)
-      setOpen(false)
-      setQuery('')
-    },
-    [onSelect]
-  )
-
   const isInitialLoading = !error && options.length === 0 && (isDebouncing || isValidating)
-  const listFooter = error ? (
-    <Button variant="ghost" size="sm" className="w-full text-xs" onClick={() => void mutate()}>
-      {t('changes.refresh')}
-    </Button>
-  ) : options.length > 0 && isValidating ? (
-    <div role="status" className="px-3 py-2 text-center text-xs text-muted-foreground">
-      {t('common.loading')}
-    </div>
-  ) : null
+  const isLoadingMore = !error && options.length > 0 && isValidating
+
+  const contextValue = useMemo<GitRefPickerContextValue>(
+    () => ({
+      state: {
+        open,
+        query,
+        options,
+        selectedValue,
+        activeItem,
+        error,
+        isInitialLoading,
+        isLoadingMore,
+        hasMore
+      },
+      actions: {
+        setOpen,
+        close,
+        setQuery,
+        selectItem,
+        loadMore,
+        retry
+      },
+      meta: { parentPath, activeRef, disabled }
+    }),
+    [
+      open,
+      query,
+      options,
+      selectedValue,
+      activeItem,
+      error,
+      isInitialLoading,
+      isLoadingMore,
+      hasMore,
+      setOpen,
+      close,
+      selectItem,
+      loadMore,
+      retry,
+      parentPath,
+      activeRef,
+      disabled
+    ]
+  )
 
   return (
-    <EntitySelector<BranchOption>
-      open={open}
-      onOpenChange={handleOpenChange}
-      mode="single"
-      value={selectedValue}
-      onChange={handleSelectId}
-      items={options}
-      virtualize
+    <GitRefPickerContext value={contextValue}>
+      <Selector.Root open={open} onOpenChange={setOpen} value={selectedValue} onValueChange={handleSelectValue}>
+        {children}
+      </Selector.Root>
+    </GitRefPickerContext>
+  )
+}
+
+export interface GitRefPickerTriggerProps {
+  readonly text: string
+  readonly testId: string
+  readonly className?: string
+}
+
+export function GitRefPickerTrigger({
+  text,
+  testId,
+  className = 'h-6.5 max-w-64 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground'
+}: GitRefPickerTriggerProps) {
+  const { meta } = useGitRefPicker()
+  return (
+    <Selector.Trigger disabled={meta.disabled}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={meta.disabled}
+        data-testid={testId}
+        className={className}>
+        <GitBranch className="size-3.5 shrink-0" />
+        <span className="truncate">{text}</span>
+        <ChevronDown className="size-3 shrink-0" />
+      </Button>
+    </Selector.Trigger>
+  )
+}
+
+export interface GitRefPickerContentProps {
+  readonly side?: 'top' | 'bottom'
+  readonly children: ReactNode
+}
+
+export function GitRefPickerContent({ side, children }: GitRefPickerContentProps) {
+  const { t } = usePluginTranslation()
+  const { state, actions } = useGitRefPicker()
+  return (
+    <Selector.Content side={side} align="end" className="w-96 max-w-[calc(100vw-1rem)]">
+      <Selector.Search
+        value={state.query}
+        onChange={actions.setQuery}
+        placeholder={t('worktree.options.search_refs')}
+        ariaLabel={t('worktree.options.search_refs')}
+      />
+      {children}
+    </Selector.Content>
+  )
+}
+
+export interface GitRefPickerListProps {
+  readonly children?: (row: BranchOption) => ReactNode
+}
+
+export function GitRefPickerList({ children }: GitRefPickerListProps) {
+  const { t } = usePluginTranslation()
+  const { state, actions } = useGitRefPicker()
+
+  if (state.error) {
+    return (
+      <div className="p-1">
+        <Button variant="ghost" size="sm" className="w-full text-xs" onClick={actions.retry}>
+          {t('changes.refresh')}
+        </Button>
+      </div>
+    )
+  }
+
+  if (state.isInitialLoading) {
+    return (
+      <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
+        {t('common.loading')}
+      </div>
+    )
+  }
+
+  if (state.options.length === 0) {
+    return (
+      <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
+        {t('worktree.options.no_refs')}
+      </div>
+    )
+  }
+
+  return (
+    <Selector.VirtualList
+      items={state.options}
       itemHeight={32}
       overscan={8}
-      onReachEnd={handleReachEnd}
-      maxListHeight={288}
-      width="24rem"
-      className="max-w-[calc(100vw-1rem)]"
-      listClassName="p-1"
-      popoverContentProps={{ side, align: 'end' }}
-      search={{
-        value: query,
-        onChange: setQuery,
-        placeholder: t('worktree.options.search_refs'),
-        ariaLabel: t('worktree.options.search_refs')
-      }}
-      loading={isInitialLoading}
-      loadingState={
-        <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
-          {t('common.loading')}
-        </div>
-      }
-      emptyState={
-        error ? null : (
-          <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
-            {t('worktree.options.no_refs')}
+      maxHeight={288}
+      onReachEnd={actions.loadMore}
+      tail={
+        state.isLoadingMore ? (
+          <div role="status" className="px-3 py-2 text-center text-xs text-muted-foreground">
+            {t('common.loading')}
           </div>
-        )
-      }
-      listFooter={listFooter}
-      footer={footerItem ? renderFooter?.(footerItem) : null}
-      trigger={
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          data-testid={triggerTestId}
-          className={triggerClassName}>
-          <GitBranch className="size-3.5 shrink-0" />
-          <span className="truncate">{triggerText}</span>
-          <ChevronDown className="size-3 shrink-0" />
-        </Button>
-      }
-      renderItem={({ name, local, remotes, item }, ctx) => {
-        const tag = item.isCurrent
-          ? t('worktree.ref.current')
-          : item.isDefault
-            ? t('worktree.ref.default')
-            : item.isWorktree
-              ? t('worktree.ref.worktree')
-              : null
-        const rowHint = renderRowHint?.(item)
-        const alternatives = local ? (compare ? remotes : []) : remotes.slice(1)
-        const selectedRemote = alternatives.find((remote) => remote.ref === activeRef)
-
-        const suffix = (
-          <span className="flex items-center gap-1.5">
-            {rowHint}
-            {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
-            {!local && (
-              <span className="max-w-24 truncate text-[11px] text-muted-foreground">{item.name.split('/')[0]}</span>
-            )}
-          </span>
-        )
-
-        return (
-          <div className="flex h-8 w-full items-center gap-1">
-            <MenuItem
-              size="sm"
-              title={item.name}
-              active={ctx.isActive}
-              icon={<Check className={`size-3.5 shrink-0 ${ctx.isSelected ? 'text-primary' : 'invisible'}`} />}
-              label={name}
-              labelClassName={ctx.isSelected ? 'font-medium' : undefined}
-              suffix={suffix}
-              onClick={ctx.onSelect}
-              className="h-8 min-w-0 flex-1 rounded-md px-2 text-xs"
-            />
-            {alternatives.length > 0 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="mr-1 h-6 shrink-0 px-1 text-xs text-muted-foreground"
-                    onClick={(e) => e.stopPropagation()}>
-                    {selectedRemote && <Check className="size-3" />}
-                    <span className="max-w-28 truncate">{selectedRemote?.name ?? t('worktree.ref.remote')}</span>
-                    <ChevronDown className="size-3" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {alternatives.map((remote) => (
-                    <DropdownMenuItem key={remote.ref} onSelect={() => handleSelectRemote(remote)}>
-                      {remote.name}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </div>
-        )
-      }}
-    />
+        ) : null
+      }>
+      {(row, index) => (
+        <Selector.Option value={row.id} index={index}>
+          {children ? children(row) : <GitRefBranchRow row={row} />}
+        </Selector.Option>
+      )}
+    </Selector.VirtualList>
   )
+}
+
+export interface GitRefBranchRowProps {
+  readonly row: BranchOption
+  readonly hint?: ReactNode
+  readonly trailing?: ReactNode
+}
+
+export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
+  const { t } = usePluginTranslation()
+  const { isSelected, isActive, select } = useSelectorOption()
+  const { name, local, item } = row
+
+  const tag = item.isCurrent
+    ? t('worktree.ref.current')
+    : item.isDefault
+      ? t('worktree.ref.default')
+      : item.isWorktree
+        ? t('worktree.ref.worktree')
+        : null
+
+  const suffix = (
+    <span className="flex items-center gap-1.5">
+      {hint}
+      {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
+      {!local && <span className="max-w-24 truncate text-[11px] text-muted-foreground">{item.name.split('/')[0]}</span>}
+    </span>
+  )
+
+  return (
+    <div className="flex h-8 w-full items-center gap-1">
+      <MenuItem
+        size="sm"
+        title={item.name}
+        active={isActive}
+        icon={<Check className={`size-3.5 shrink-0 ${isSelected ? 'text-primary' : 'invisible'}`} />}
+        label={name}
+        labelClassName={isSelected ? 'font-medium' : undefined}
+        suffix={suffix}
+        onClick={select}
+        className="h-8 min-w-0 flex-1 rounded-md px-2 text-xs"
+      />
+      {trailing}
+    </div>
+  )
+}
+
+export const GitRefPicker = {
+  Root: GitRefPickerRoot,
+  Trigger: GitRefPickerTrigger,
+  Content: GitRefPickerContent,
+  List: GitRefPickerList,
+  BranchRow: GitRefBranchRow
 }

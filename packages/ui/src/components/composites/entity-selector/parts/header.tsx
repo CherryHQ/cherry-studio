@@ -1,4 +1,4 @@
-import { Filter, Search, X } from 'lucide-react'
+import { Filter, Search } from 'lucide-react'
 import type { RefObject } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -23,46 +23,34 @@ export function Header({ search, searchInputRef, showFilterButton, filterActive,
       onClick={onToggleFilter}
       aria-pressed={filterOpen}
       className={cn(
-        'flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent/60',
-        filterActive || filterOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+        'flex size-6 shrink-0 items-center justify-center rounded-full transition-colors',
+        filterActive || filterOpen ? 'text-foreground' : 'text-muted-foreground/60 hover:text-foreground'
       )}>
       <Filter className="size-3.5" />
     </button>
   ) : null
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
+    <div className="flex items-center gap-2 px-3 pt-3 pb-2">
       {search ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="flex h-8 flex-1 items-center gap-2 rounded-full bg-muted/40 px-3">
+          <Search className="size-4 shrink-0 text-muted-foreground/70" />
           <input
             ref={searchInputRef}
             type="text"
-            spellCheck={false}
             value={search.value}
             onChange={(e) => search.onChange(e.target.value)}
             placeholder={search.placeholder}
-            aria-label={search.ariaLabel ?? search.placeholder}
-            className="h-7 min-w-0 flex-1 bg-transparent text-xs leading-7 text-foreground outline-none placeholder:text-muted-foreground focus-visible:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
           />
-          {search.value ? (
-            <button
-              type="button"
-              aria-label="Clear"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                search.onChange('')
-                searchInputRef?.current?.focus()
-              }}
-              className="flex size-5.5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
-              <X className="size-3" aria-hidden="true" />
-            </button>
-          ) : null}
+          {filterButton}
         </div>
       ) : (
-        <div className="flex-1" />
+        <>
+          <div className="flex-1" />
+          {filterButton}
+        </>
       )}
-      {filterButton}
     </div>
   )
 }

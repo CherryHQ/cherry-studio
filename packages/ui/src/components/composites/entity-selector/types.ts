@@ -31,7 +31,6 @@ export type EntitySelectorSearch = {
   value: string
   onChange: (value: string) => void
   placeholder?: string
-  ariaLabel?: string
 }
 
 export type EntitySelectorPopoverContentProps = Omit<ComponentProps<typeof PopoverContent>, 'children' | 'asChild'>
@@ -105,23 +104,8 @@ type EntitySelectorBaseProps<T extends EntityItemBase> = {
   /** Sticky footer slot (any node). Hidden when omitted. */
   footer?: ReactNode
 
-  /** Optional node rendered inside the scrollable list below the items (e.g. load-more or retry). */
-  listFooter?: ReactNode
-
-  /** Optional className applied to the inner list content wrapper inside the scroll area. */
-  listClassName?: string
-
   /** Max scrollable list height in CSS units. Default: 320. */
   maxListHeight?: number | string
-
-  /** Virtualize flat `items` lists for large datasets. Ignored when `sections` is used. */
-  virtualize?: boolean
-  /** Estimated row height in px when `virtualize` is enabled. Default: 36. */
-  itemHeight?: number
-  /** Extra rows rendered outside the viewport when `virtualize` is enabled. Default: 8. */
-  overscan?: number
-  /** Invoked when the end of the list becomes visible (useful for infinite pagination). */
-  onReachEnd?: () => void
 
   /** Node shown when items is empty and loading is false. Omit to render nothing. */
   emptyState?: ReactNode

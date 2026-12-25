@@ -83,6 +83,57 @@ vi.mock('@cherrystudio/ui', () => ({
     return <div {...props}>{children}</div>
   },
   PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SelectorSearch: ({
+    ref,
+    inputRef,
+    value,
+    onChange,
+    placeholder,
+    clearLabel = 'Clear',
+    ariaControls,
+    activeDescendant,
+    dataTestId,
+    autoFocus,
+    spellCheck,
+    onKeyDown,
+    children,
+    ...rest
+  }: {
+    ref?: RefObject<HTMLDivElement | null> | ((el: HTMLDivElement | null) => void)
+    inputRef?: RefObject<HTMLInputElement | null> | ((el: HTMLInputElement | null) => void)
+    value: string
+    onChange: (value: string) => void
+    placeholder?: string
+    clearLabel?: string
+    ariaControls?: string
+    activeDescendant?: string
+    dataTestId?: string
+    autoFocus?: boolean
+    spellCheck?: boolean
+    onKeyDown?: InputHTMLAttributes<HTMLInputElement>['onKeyDown']
+    children?: ReactNode
+  }) => (
+    <div ref={ref} {...rest}>
+      <input
+        ref={inputRef}
+        value={value}
+        autoFocus={autoFocus}
+        spellCheck={spellCheck}
+        placeholder={placeholder}
+        aria-controls={ariaControls}
+        aria-activedescendant={activeDescendant}
+        data-testid={dataTestId}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      {value ? (
+        <button type="button" aria-label={clearLabel} onClick={() => onChange('')}>
+          x
+        </button>
+      ) : null}
+      {children}
+    </div>
+  ),
   Switch: () => <button type="button" role="switch" />,
   Tooltip: ({ children, content, delay }: { children: ReactNode; content: ReactNode; delay?: number }) => (
     <div data-testid="tooltip" data-content={String(content)} data-delay={delay}>

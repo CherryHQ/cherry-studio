@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BranchRow, GitRefItem } from '../../server/rpcContract'
-import { GitRefPickerPopover } from '../GitRefPickerPopover'
+import { GitRefPicker } from '../GitRefPickerPopover'
+import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
+import { makeVcsTargetScopeId } from '../vcsDiffScopeIds'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
 const worktree = {
@@ -15,11 +17,35 @@ const worktree = {
   getBaseDefaults: vi.fn(),
   setBaseDefault: vi.fn()
 }
-const rpc = { worktree }
+const changes = {
+  setTargetBranch: vi.fn()
+}
+const rpc = { worktree, changes }
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+  useWindow: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+  usePluginEvent: vi.fn(),
   usePluginRpcClient: () => rpc,
   usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
+
+function SimplePicker({
+  parentPath = '/repo',
+  activeRef,
+  onSelect = vi.fn()
+}: {
+  parentPath?: string
+  activeRef?: string
+  onSelect?: (item: GitRefItem) => void
+}) {
+  return (
+    <GitRefPicker.Root parentPath={parentPath} activeRef={activeRef} onSelect={onSelect}>
+      <GitRefPicker.Trigger text="Pick" testId="pick" />
+      <GitRefPicker.Content>
+        <GitRefPicker.List />
+      </GitRefPicker.Content>
+    </GitRefPicker.Root>
+  )
+}
 
 function row(name: string, upstream?: GitRefItem['upstream']): BranchRow {
   return {
@@ -53,6 +79,9 @@ describe('GitRefPickerPopover', () => {
     worktree.listRefs.mockReset()
     worktree.getBaseDefaults.mockReset().mockResolvedValue({ startFromRemote: false, remote: null })
     worktree.setBaseDefault.mockReset().mockResolvedValue({ ok: true })
+    changes.setTargetBranch.mockReset().mockImplementation(async ({ targetBranch }: { targetBranch: string }) => ({
+      branch: targetBranch
+    }))
   })
   afterEach(() => {
     cleanup()
@@ -62,7 +91,7 @@ describe('GitRefPickerPopover', () => {
 
   it('shows the preloaded first page without requesting it again', async () => {
     worktree.getCachedRefs.mockResolvedValueOnce({ items: [row('cached')], totalCount: 1, currentBranch: 'main' })
-    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={vi.fn()} />)
+    render(<SimplePicker />)
     await userEvent.click(screen.getByRole('button', { name: 'Pick' }))
     expect(await screen.findByTitle('cached')).toBeTruthy()
     expect(worktree.listRefs).not.toHaveBeenCalled()
@@ -77,7 +106,7 @@ describe('GitRefPickerPopover', () => {
       totalCount: query ? 1 : 7000
     }))
     const select = vi.fn()
-    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={select} />)
+    render(<SimplePicker onSelect={select} />)
     await user.click(screen.getByRole('button', { name: 'Pick' }))
     const first = await screen.findByTitle('topic-0')
     expect(screen.queryByTitle('topic-99')).toBeNull()
@@ -94,7 +123,7 @@ describe('GitRefPickerPopover', () => {
     expect(select).toHaveBeenCalledWith(row('beyond-limit').local)
   })
 
-  it('supports keyboard navigation and selection via EntitySelector', async () => {
+  it('supports keyboard navigation and selection via Selector compound component', async () => {
     const user = userEvent.setup()
     worktree.listRefs.mockResolvedValue({
       items: [row('main'), row('develop'), row('release')],
@@ -102,7 +131,7 @@ describe('GitRefPickerPopover', () => {
       currentBranch: 'main'
     })
     const select = vi.fn()
-    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={select} />)
+    render(<SimplePicker onSelect={select} />)
     await user.click(screen.getByRole('button', { name: 'Pick' }))
     await screen.findByTitle('develop')
     const searchInput = screen.getByRole('textbox')
@@ -111,7 +140,7 @@ describe('GitRefPickerPopover', () => {
     expect(select).toHaveBeenCalledWith(row('develop').local)
   })
 
-  it('keeps a remote comparison target distinct from its local namesake', async () => {
+  it('keeps a remote comparison target distinct from its local namesake in VcsDiffHeaderActions', async () => {
     const user = userEvent.setup()
     const branch = row('release')
     const remote: GitRefItem = {
@@ -125,24 +154,33 @@ describe('GitRefPickerPopover', () => {
       totalCount: 1,
       currentBranch: 'main'
     })
-    const select = vi.fn()
     render(
-      <GitRefPickerPopover
-        compare
-        activeRef={remote.ref}
-        parentPath="/repo"
-        triggerText="Pick"
-        triggerTestId="pick"
-        onSelect={select}
+      <VcsDiffHeaderActions
+        scope={{ sessionId: 's1', workspaceId: 'ws-1', workspacePath: '/repo', isStreaming: false }}
+        scopeDescriptor={{
+          id: makeVcsTargetScopeId(remote.ref),
+          kind: 'comparison',
+          group: 'workspace',
+          label: 'vs team/release'
+        }}
+        files={[]}
+        selectedFile={null}
+        refresh={vi.fn()}
       />
     )
-    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    await user.click(screen.getByTestId('vcs-diff-base-ref-picker'))
     expect((await screen.findByTitle('release')).closest('[role="option"]')?.getAttribute('aria-selected')).toBe(
       'false'
     )
-    await user.click(screen.getByRole('button', { name: 'team/release' }))
+    await user.click(within(screen.getByRole('listbox')).getByRole('button', { name: 'team/release' }))
     await user.click(await screen.findByRole('menuitem', { name: 'team/release' }))
-    expect(select).toHaveBeenCalledWith(remote)
+    await waitFor(() =>
+      expect(changes.setTargetBranch).toHaveBeenCalledWith({
+        workspacePath: '/repo',
+        sessionId: 's1',
+        targetBranch: remote.ref
+      })
+    )
   })
 
   it('clears stale search rows on a failed query and allows retry', async () => {
@@ -152,7 +190,7 @@ describe('GitRefPickerPopover', () => {
       .mockResolvedValueOnce(result)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ ...result, items: [row('beta')] })
-    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={vi.fn()} />)
+    render(<SimplePicker />)
     await user.click(screen.getByRole('button', { name: 'Pick' }))
     await screen.findByTitle('alpha')
     await user.type(screen.getByRole('textbox'), 'beta')

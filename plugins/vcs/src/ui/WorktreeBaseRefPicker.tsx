@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Switch } from '@cherrystudio/ui'
+import { Selector, Switch } from '@cherrystudio/ui'
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { GitRefPicker, useGitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
 
@@ -21,6 +21,49 @@ function remoteSourceForItem(item: GitRefItem): { remote: string; ref: string } 
     }
   }
   return undefined
+}
+
+function WorktreeUpstreamHint({ item }: { readonly item: GitRefItem }) {
+  if (item.kind !== 'local' || !item.upstream) return null
+  const upstreamBranch = formatRefDisplayName(item.upstream.ref)
+  const source = item.upstream.remote + '/' + upstreamBranch
+  const hint = upstreamBranch === item.name ? item.upstream.remote : source
+  return (
+    <span className="max-w-28 truncate text-[11px] text-muted-foreground" title={source}>
+      {hint}
+    </span>
+  )
+}
+
+function WorktreeRemoteFooter({
+  activeRef,
+  fetchRemote,
+  fetchRef,
+  onToggle
+}: {
+  readonly activeRef?: string
+  readonly fetchRemote?: string
+  readonly fetchRef?: string
+  readonly onToggle: (item: GitRefItem, wantRemote: boolean) => void
+}) {
+  const { t } = usePluginTranslation()
+  const { state } = useGitRefPicker()
+  const item = state.activeItem
+  if (!item) return null
+  const remoteSource = remoteSourceForItem(item)
+  if (!remoteSource) return null
+  const source = remoteSource.remote + '/' + formatRefDisplayName(remoteSource.ref)
+  const label = t('worktree.options.use_upstream', { ref: source })
+  const checked = activeRef === item.ref && remoteSource.remote === fetchRemote && remoteSource.ref === fetchRef
+
+  return (
+    <Selector.Footer>
+      <label title={label} className="flex h-10 cursor-pointer items-center justify-between gap-3 px-3 text-xs">
+        <span className="truncate">{label}</span>
+        <Switch size="xs" aria-label={label} checked={checked} onCheckedChange={(next) => onToggle(item, next)} />
+      </label>
+    </Selector.Footer>
+  )
 }
 
 /**
@@ -85,21 +128,14 @@ function WorkspaceBaseRefPicker({
   const valueObj = readValue(value)
   const selectedBaseRef = typeof valueObj?.baseRef === 'string' && valueObj.baseRef ? valueObj.baseRef : undefined
   const activeRef = selectedBaseRef ?? (currentBranch ? toQualifiedLocalRef(currentBranch) : undefined)
+  const fetchRemote = typeof valueObj?.fetchRemote === 'string' ? valueObj.fetchRemote : undefined
+  const fetchRef = typeof valueObj?.fetchRef === 'string' ? valueObj.fetchRef : undefined
   const remoteBase =
-    typeof valueObj?.fetchRemote === 'string' &&
-    typeof valueObj.fetchRef === 'string' &&
-    valueObj.fetchRef.startsWith('refs/heads/')
-      ? valueObj.fetchRemote + '/' + formatRefDisplayName(valueObj.fetchRef)
+    fetchRemote && fetchRef && fetchRef.startsWith('refs/heads/')
+      ? fetchRemote + '/' + formatRefDisplayName(fetchRef)
       : undefined
   const preferRemote =
     typeof valueObj?.preferRemote === 'boolean' ? valueObj.preferRemote : Boolean(remoteBase) || defaultPreferRemote
-
-  const usesUpstream = (item: GitRefItem) => {
-    const source = remoteSourceForItem(item)
-    return Boolean(
-      source && activeRef === item.ref && source.remote === valueObj?.fetchRemote && source.ref === valueObj.fetchRef
-    )
-  }
 
   const selectBase = (item: GitRefItem, wantRemote: boolean) => {
     const remoteSource = wantRemote ? remoteSourceForItem(item) : undefined
@@ -131,46 +167,26 @@ function WorkspaceBaseRefPicker({
     : t('worktree.options.select_base')
 
   return (
-    <GitRefPickerPopover
+    <GitRefPicker.Root
       parentPath={parentPath}
       activeRef={activeRef}
-      loadInitialBranch={false}
-      triggerText={triggerText}
-      triggerTestId="worktree-base-ref-trigger"
-      side="top"
       disabled={disabled}
       onCurrentBranchChange={setCurrentBranch}
-      onSelect={(item) => selectBase(item, preferRemote)}
-      renderRowHint={(item) => {
-        if (!preferRemote || item.kind !== 'local' || !item.upstream) return null
-        const upstreamBranch = formatRefDisplayName(item.upstream.ref)
-        const source = item.upstream.remote + '/' + upstreamBranch
-        const hint = upstreamBranch === item.name ? item.upstream.remote : source
-        return (
-          <span className="max-w-28 truncate text-[11px] text-muted-foreground" title={source}>
-            {hint}
-          </span>
-        )
-      }}
-      renderFooter={(item) => {
-        const remoteSource = remoteSourceForItem(item)
-        if (!remoteSource) return null
-        const source = remoteSource.remote + '/' + formatRefDisplayName(remoteSource.ref)
-        const label = t('worktree.options.use_upstream', { ref: source })
-        return (
-          <label
-            title={label}
-            className="flex h-10 shrink-0 cursor-pointer items-center justify-between gap-3 border-t border-border-subtle px-3 text-xs">
-            <span className="truncate">{label}</span>
-            <Switch
-              size="xs"
-              aria-label={label}
-              checked={usesUpstream(item)}
-              onCheckedChange={(checked) => selectBase(item, checked)}
-            />
-          </label>
-        )
-      }}
-    />
+      onSelect={(item) => selectBase(item, preferRemote)}>
+      <GitRefPicker.Trigger text={triggerText} testId="worktree-base-ref-trigger" />
+      <GitRefPicker.Content side="top">
+        <GitRefPicker.List>
+          {(row) => (
+            <GitRefPicker.BranchRow row={row} hint={preferRemote ? <WorktreeUpstreamHint item={row.item} /> : null} />
+          )}
+        </GitRefPicker.List>
+        <WorktreeRemoteFooter
+          activeRef={activeRef}
+          fetchRemote={fetchRemote}
+          fetchRef={fetchRef}
+          onToggle={selectBase}
+        />
+      </GitRefPicker.Content>
+    </GitRefPicker.Root>
   )
 }

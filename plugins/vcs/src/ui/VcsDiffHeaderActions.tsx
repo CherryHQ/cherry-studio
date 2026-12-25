@@ -1,14 +1,48 @@
+import { Check, ChevronDown } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePluginEvent, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../events'
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { type BranchOption, GitRefPicker, useGitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName } from './groupGitRefs'
 import { notifyVcsChangesUpdated } from './vcsChangesEvents'
 import { parseVcsTargetScopeId } from './vcsDiffScopeIds'
+
+function CompareRemoteMenu({ row, activeRef }: { readonly row: BranchOption; readonly activeRef?: string }) {
+  const { t } = usePluginTranslation()
+  const { actions } = useGitRefPicker()
+  const alternatives = row.local ? row.remotes : row.remotes.slice(1)
+  if (alternatives.length === 0) return null
+  const selectedRemote = alternatives.find((remote) => remote.ref === activeRef)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="mr-1 h-6 shrink-0 px-1 text-xs text-muted-foreground"
+          onClick={(e) => e.stopPropagation()}>
+          {selectedRemote && <Check className="size-3" />}
+          <span className="max-w-28 truncate">{selectedRemote?.name ?? t('worktree.ref.remote')}</span>
+          <ChevronDown className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {alternatives.map((remote) => (
+          <DropdownMenuItem key={remote.ref} onSelect={() => actions.selectItem(remote)}>
+            {remote.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -118,15 +152,20 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
   return (
     <div className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
       <span className="shrink-0 text-[11px]">{t('changes.compare_prefix')}</span>
-      <GitRefPickerPopover
-        compare
-        parentPath={workspacePath}
-        activeRef={activeRef}
-        triggerText={formatRefDisplayName(activeRef)}
-        triggerTestId="vcs-diff-base-ref-picker"
-        triggerClassName="h-7 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-        onSelect={handleSelectTargetRef}
-      />
+      <GitRefPicker.Root parentPath={workspacePath} activeRef={activeRef} onSelect={handleSelectTargetRef}>
+        <GitRefPicker.Trigger
+          text={formatRefDisplayName(activeRef)}
+          testId="vcs-diff-base-ref-picker"
+          className="h-7 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+        />
+        <GitRefPicker.Content>
+          <GitRefPicker.List>
+            {(row) => (
+              <GitRefPicker.BranchRow row={row} trailing={<CompareRemoteMenu row={row} activeRef={activeRef} />} />
+            )}
+          </GitRefPicker.List>
+        </GitRefPicker.Content>
+      </GitRefPicker.Root>
     </div>
   )
 }
