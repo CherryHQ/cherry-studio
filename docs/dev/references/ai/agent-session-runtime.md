@@ -261,9 +261,9 @@ project list after the write commits.
 fixed coordinator. Missing or mismatched bindings are reported for repair.
 An unbound paused or archived project cannot start a coordinator. Each
 coordinator has a separate history and uses the same built-in role instructions.
-The global and project coordinators share the model preference
-`feature.personal_assistant.model_id`. Creating a project leaves the
-coordinator model selection unchanged.
+The global and project coordinators share `feature.personal_assistant.model_id`
+and `feature.personal_assistant.reasoning_effort`. Creating a project preserves
+both selections.
 
 `GET /pa/works/:id/model` distinguishes the configured model from the model
 recorded for the work's reply, when available. For a directly assigned private
@@ -626,8 +626,13 @@ rechecks the branch, the original completion request, both participants and the
 current binding before claiming a receipt. A receipt opens a headless turn
 without a user response channel or implicit tool approval.
 
-A busy user submission records its options on the existing user row. A native
-Steer or explicit Follow-up keeps its original ID. An unknown receipt requires
+A busy submission records the selected model and effective effort on the existing
+user row. Queue dispatch and restart recovery recheck that selection. If
+the model or effort becomes unavailable, the input stays pending. Older
+rows without a model use the shared selection. Idle manual compaction uses
+the current selection even when the last turn used a different model.
+
+A native Steer or explicit Follow-up keeps its original ID. An unknown receipt requires
 reconciliation. A live rejection can return an input to the front of the queue
 only after Main releases its native binding.
 

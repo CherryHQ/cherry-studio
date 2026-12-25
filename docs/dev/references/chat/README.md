@@ -87,7 +87,14 @@ are preserved, and initialization never rewrites conversation order keys.
 
 ## Agent mode controls
 
-The Agent composer exposes Plan as an independent Quick Panel toggle on harnesses
+Personal Assistant uses the same `AgentComposer` editor, toolbar preferences
+and model controls as ordinary sessions. The coordinator supplies its own
+input history, project file selection and shared settings. It receives
+the draft before ordinary file conversion or queue admission. See
+[Personal Assistant commands](../ai/ipc-transport.md#personal-assistant)
+for submission, confirmation and command restrictions.
+
+The ordinary Agent composer exposes Plan as an independent Quick Panel toggle on harnesses
 that support it. Shift+Tab switches ordinary/Plan without changing the draft;
 open-panel and prompt-variable navigation take priority. Plan is absent from the
 composer's Permission Mode submenu. The toggle still saves the native Agent

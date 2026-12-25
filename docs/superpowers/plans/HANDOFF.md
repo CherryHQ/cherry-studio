@@ -4,7 +4,7 @@
 
 当前评审入口为 [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973)，集成分支为 `integration/pa-main`。先读[三项工程职责](2026-12-16-personal-assistant-technical-design.md#pa-engineering-principles)和[M3 执行边界](2026-12-16-personal-assistant-technical-design.md#pa-agent-owned-comparison)。文件入口和引用以[方案 C](2026-12-16-personal-assistant-technical-design.md#pa-composer-files)为准，其他范围与待验项见[合并前复核](2026-12-16-personal-assistant-technical-design.md#pa-premerge-review)。下文历次集成记录保留各自的验证基线。
 
-本轮[职责审计与 Composer 调研](2026-12-25-personal-assistant-engineering-review.md)列出三项已复现的非 M3 问题。Composer 本轮只调研。
+本轮[职责审计与 Composer 调研](2026-12-25-personal-assistant-engineering-review.md)列出三项已复现的非 M3 问题。输入框按[方案 B](2026-12-16-personal-assistant-technical-design.md#pa-agent-composer)推进，普通会话和 PA 共用 AgentComposer，保留各自的提交、配置与命令边界。
 
 ## 从哪里开始
 
@@ -117,8 +117,8 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 | 路径 | 现有实现 |
 | --- | --- |
 | 普通 Agent Session | [AgentChatMain](../../../src/renderer/pages/agents/AgentChatMain.tsx) → [AgentSessionMessages](../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) → [消息适配器](../../../src/renderer/pages/agents/messages/agentMessageListAdapter.tsx) 与 [MessageList](../../../src/renderer/components/chat/messages/MessageList.tsx) → [MessageGroup](../../../src/renderer/components/chat/messages/list/MessageGroup.tsx) → [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx)。输入经 [AgentComposerSlot](../../../src/renderer/pages/agents/AgentComposerSlot.tsx)。 |
-| PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 共用会话外壳和输入槽位。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
-| 已选方案 C | 共用 [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 和普通 Session 的输入控件。公开内容、工作续接、项目范围与总管发送由 PA 提供。 |
+| PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 通过 [PersonalAssistantComposer](../../../src/renderer/pages/personalAssistant/PersonalAssistantComposer.tsx) 直接使用 [AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
+| 消息行方案 C、输入框方案 B | 共用 [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 和普通 Session 的输入控件。公开内容、工作续接、项目范围与总管发送由 PA 提供。 |
 
 分组、历史模型、公开操作和三入口对照要求见[对话界面方案 C](2026-12-16-personal-assistant-technical-design.md#pa-worker-questions)。交接快照中的早期截图只能作为改造前基线。
 

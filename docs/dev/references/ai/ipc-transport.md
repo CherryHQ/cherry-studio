@@ -92,6 +92,17 @@ queues the full input, including attachments and any selected work reference.
 An idle coordinator can start it immediately. Both actions keep the draft until
 Main accepts the input.
 
+To refresh the command catalog or context usage, the composer supplies the
+coordinator scope on the session query. Main checks the window and matches
+the session ID to the active binding. The ordinary query still rejects
+managed sessions.
+
+Manual `/compact` uses `ai.personal_assistant.submit` with a matching
+`commandName` and text only. Main runs the native command on the bound
+session and returns a command result. A successful compaction creates no
+user message or missing-reply retry. Generated buttons cannot request
+compaction. Main rejects `/clear` and `/goal` even when typed directly.
+
 With an active project selected, the global composer offers project files
 through `@` and the quick panel. `ai.personal_assistant.workspace_file.select`
 accepts an optional suggestion with the project revision and a path.
