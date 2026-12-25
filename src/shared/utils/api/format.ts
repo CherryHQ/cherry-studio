@@ -13,6 +13,16 @@ const TRAILING_VERSION_REGEX = /\/v\d+(?:alpha|beta)?\/?$/i
  */
 const VERSION_REGEX = /\/v\d+(?:alpha|beta)?(?:\/|$)/i
 
+const FULL_IMAGE_REQUEST_SUFFIXES = ['/images/generations', '/images/edits'] as const
+
+/**
+ * Single-segment tails after a dotted version that denote a gateway base host,
+ * not a vendor full request path. `openai` is the OpenAI-compatible gateway
+ * marker; `custom`/`gateway`/`relay`/`proxy`/`api` are generic placeholders
+ * used for legacy `...#` base hosts (see #25653 review).
+ */
+const GENERIC_IMAGE_GATEWAY_TAILS = new Set(['openai', 'custom', 'gateway', 'relay', 'proxy', 'api'])
+
 /**
  * Formats an API key string.
  *
@@ -245,4 +255,99 @@ export function formatOllamaApiHost(host: string): string {
     ?.replace(/\/api$/, '')
     ?.replace(/\/chat$/, '')
   return formatApiHost(normalizedHost + '/api', false)
+}
+
+/**
+ * Whether an image endpoint baseUrl is a complete request URL that must be
+ * POSTed as-is instead of `baseURL + /images/generations|edits`.
+ *
+ * Full-URL cases (see #18572, iFlytek Spark TTI `.../v2.1/tti`):
+ * - already ends with `/images/generations` or `/images/edits` on the parsed
+ *   pathname (pasted full OpenAI path with an optional query — appending again
+ *   would double the suffix), or
+ * - a dotted-version vendor path with exactly one trailing segment
+ *   (`/v2.1/tti`), which `hasApiVersion` does not recognise and
+ *   `formatApiHost` would otherwise corrupt with a spurious `/v1`.
+ *
+ * Narrowing (review #25653): gateway bases such as `.../v2.1/openai/v1`
+ * (two segments after the dotted version), `.../v2.1/openai`/`.../v2.1/custom`
+ * (generic gateway tails), or a trailing plain version like `/v1` stay base
+ * hosts and keep the legacy `base + /images/...` SDK join. A trailing `#` is
+ * stripped before detection, so `.../v2.1/tti#` is also a full request URL.
+ * A bare `.../custom#` stays a base host and keeps the legacy behaviour.
+ */
+export function isFullImageRequestUrl(url?: string): boolean {
+  const trimmed = trim(url ?? '')
+  if (!trimmed) return false
+
+  const noSharp = withoutTrailingSharp(trimmed)
+  if (!noSharp) return false
+
+  let pathname: string
+  try {
+    pathname = new URL(noSharp).pathname
+  } catch {
+    const queryIndex = noSharp.search(/[?#]/)
+    pathname = queryIndex === -1 ? noSharp : noSharp.slice(0, queryIndex)
+  }
+  if (!pathname) return false
+
+  const normalizedPath = withoutTrailingSlash(pathname)
+  if (!normalizedPath) return false
+
+  const lowerPath = normalizedPath.toLowerCase()
+  if ((FULL_IMAGE_REQUEST_SUFFIXES as readonly string[]).some((suffix) => lowerPath.endsWith(suffix))) {
+    return true
+  }
+
+  // Dotted-version vendor path, e.g. `.../v2.1/tti` — full API path, not a base host.
+  // Require exactly one segment after the dotted version so gateway bases like
+  // `.../v2.1/openai/v1` (two segments) retain SDK path joining.
+  const dottedTail = normalizedPath.match(/\/v\d+\.\d+\/([^/]+)$/i)
+  if (dottedTail) {
+    const tail = dottedTail[1]
+    // A trailing plain version (`.../v2.1/v1`) is a gateway base, not a vendor path.
+    if (/^v\d+(?:alpha|beta)?$/i.test(tail)) return false
+    // Generic single-segment gateway placeholders (`.../v2.1/openai`,
+    // `.../v2.1/custom`) stay base hosts with legacy SDK joining; `.../v2.1/tti`
+    // is a vendor full path (see #18572, #25653 review).
+    if (GENERIC_IMAGE_GATEWAY_TAILS.has(tail.toLowerCase())) return false
+    return true
+  }
+
+  // A trailing `#` alone does not imply full-URL (preserves `.../custom#` base behaviour);
+  // only the suffix / dotted-version cases above opt in.
+  return false
+}
+
+/**
+ * Normalise a full image request URL: trim, strip a trailing `#` opt-in and
+ * any trailing slash on the path, preserving an optional query string.
+ * Returns `''` for empty input.
+ *
+ * `.../v2.1/tti?prefix=tenant/` keeps its query verbatim (the trailing slash
+ * lives inside the query value, not on the path).
+ */
+export function normalizeFullImageRequestUrl(url?: string): string {
+  const trimmed = trim(url ?? '')
+  if (!trimmed) return ''
+  const noSharp = withoutTrailingSharp(trimmed)
+  if (!noSharp) return ''
+
+  try {
+    const parsed = new URL(noSharp)
+    const pathname = parsed.pathname.length > 1 ? withoutTrailingSlash(parsed.pathname) : parsed.pathname
+    return `${parsed.origin}${pathname}${parsed.search}`
+  } catch {
+    const queryIndex = noSharp.search(/[?#]/)
+    if (queryIndex === -1) return withoutTrailingSlash(noSharp)
+    const base = noSharp.slice(0, queryIndex)
+    const rest = noSharp.slice(queryIndex)
+    if (rest.startsWith('?')) {
+      const hashIndex = rest.indexOf('#')
+      const search = hashIndex === -1 ? rest : rest.slice(0, hashIndex)
+      return `${withoutTrailingSlash(base)}${search}`
+    }
+    return withoutTrailingSlash(base)
+  }
 }

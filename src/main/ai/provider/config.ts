@@ -25,7 +25,9 @@ import {
   formatApiHost,
   formatOllamaApiHost,
   isBareVertexApiHost,
+  isFullImageRequestUrl,
   isWithTrailingSharp,
+  normalizeFullImageRequestUrl,
   withoutTrailingApiVersion,
   withoutTrailingSlash
 } from '@shared/utils/api'
@@ -42,7 +44,7 @@ import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
-import { customFetch } from '../utils/customFetch'
+import { customFetch, HTTP_TRACE_FINAL_URL_SLOT, type HttpTraceFinalUrlSlot } from '../utils/customFetch'
 import { withGzipRequestBody } from '../utils/gzipRequestBody'
 import {
   getBaseUrl,
@@ -116,6 +118,22 @@ export interface ResolvedProviderAiSdkConfig {
 /** Applies endpoint-/provider-specific formatting (API version, Ollama/Gemini paths). */
 function formatBaseURL(baseURL: string, provider: Provider, endpointType?: EndpointType): string {
   if (!baseURL) return ''
+
+  // Full image request URLs (e.g. iFlytek Spark TTI `.../v2.1/tti`, or a pasted
+  // `.../v1/images/generations?tenant=x`) must be POSTed as-is: no `/v1`
+  // appending here and no `/images/...` appending downstream
+  // (see buildOpenAICompatibleConfig). Only an explicitly configured image
+  // endpoint opts in — a blank image field falling back to the chat host
+  // (e.g. `.../v2.1/openai/v1`) stays a base host with SDK path joining.
+  if (
+    (endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) &&
+    isFullImageRequestUrl(baseURL)
+  ) {
+    const explicitBase = provider.endpointConfigs?.[endpointType]?.baseUrl?.trim()
+    if (explicitBase) {
+      return normalizeFullImageRequestUrl(baseURL)
+    }
+  }
 
   const appendApiVersion = !isWithTrailingSharp(baseURL)
 
@@ -1018,12 +1036,147 @@ function stripGroqReasoningHistory(body: Record<string, unknown>): Record<string
   return { ...body, messages }
 }
 
+/**
+ * Whether the SDK's outbound image request is an edit operation. Prefer the request encoding — the SDK posts multipart FormData iff files are present (`/images/edits`) and JSON otherwise (`/images/generations`) — because appending the operation path after a configured query (`…?tenant=x/images/edits`) hides it from the pathname; URL suffixes are only a fallback.
+ */
+function isImagesEditsRequest(input: unknown, init?: RequestInit): boolean {
+  if (typeof FormData !== 'undefined' && init?.body instanceof FormData) return true
+  const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined)
+  if (headers) {
+    try {
+      if (new Headers(headers).get('content-type')?.toLowerCase().includes('multipart/form-data')) return true
+    } catch {
+      // Fall through to the URL checks below.
+    }
+  }
+  const inputStr = input instanceof Request ? input.url : String(input)
+  let pathname: string
+  try {
+    pathname = new URL(inputStr).pathname
+  } catch {
+    const queryIndex = inputStr.search(/[?#]/)
+    pathname = queryIndex === -1 ? inputStr : inputStr.slice(0, queryIndex)
+  }
+  const lowerPath = pathname.toLowerCase()
+  // A generations pathname wins over a query value such as `?route=/images/edits`.
+  if (lowerPath.endsWith('/images/generations')) return false
+  if (lowerPath.endsWith('/images/edits')) return true
+  // The SDK appends the operation after any configured query, so it can be the raw suffix.
+  return inputStr.trim().toLowerCase().endsWith('/images/edits')
+}
+
+/** Append an image operation path before any query, e.g. `…/v1?tenant=x` + `/images/edits`. */
+function appendImageOperation(base: string, suffix: '/images/generations' | '/images/edits'): string {
+  try {
+    const parsed = new URL(base)
+    const pathname =
+      parsed.pathname.length > 1
+        ? withoutTrailingSlash(parsed.pathname)
+        : parsed.pathname === '/'
+          ? ''
+          : parsed.pathname
+    return `${parsed.origin}${pathname}${suffix}${parsed.search}`
+  } catch {
+    const queryIndex = base.search(/[?#]/)
+    if (queryIndex === -1) return `${withoutTrailingSlash(base)}${suffix}`
+    const rest = base.slice(queryIndex)
+    return `${withoutTrailingSlash(base.slice(0, queryIndex))}${suffix}${rest.startsWith('?') ? rest : ''}`
+  }
+}
+
+/**
+ * Outbound destination for one image endpoint of a full-URL provider: the
+ * configured full URL as-is, or — for a configured base host on the other
+ * operation — that base (formatted like its own endpoint config) plus the SDK
+ * operation suffix. A blank endpoint yields null so the caller falls back to
+ * the entry endpoint's destination (single vendor URL serving both operations).
+ */
+function resolveImageOperationDest(
+  raw: string | undefined,
+  provider: Provider,
+  endpointType: EndpointType,
+  suffix: '/images/generations' | '/images/edits'
+): string | null {
+  if (!raw?.trim()) return null
+  if (isFullImageRequestUrl(raw)) return normalizeFullImageRequestUrl(raw)
+  const formatted = formatBaseURL(raw, provider, endpointType)
+  return formatted ? appendImageOperation(formatted, suffix) : null
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
   const isDirectGroqChat =
     (ctx.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
       (ctx.endpointType === undefined && ctx.aiSdkProviderId === 'openai-compatible')) &&
     URL.parse(ctx.baseConfig.baseURL)?.origin === 'https://api.groq.com'
+
+  // Full image request URLs (see #18572) bypass the SDK's hardcoded
+  // `baseURL + /images/generations|edits` join: POST the OpenAI body directly
+  // to the user-entered full path (query preserved). Only an explicitly
+  // configured image endpoint opts in — a blank image field falling back to
+  // the chat host stays on SDK path joining when neither endpoint is full.
+  // Routing is installed when *either* image endpoint is a full URL, not
+  // only the entry endpoint: `resolveEffectiveEndpoint` picks the model's
+  // first endpoint type, so a base-host generation entry must not hide a
+  // full-URL edit counterpart (multipart edits would otherwise stay on the
+  // generation base host), and vice versa.
+  if (
+    ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION ||
+    ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+  ) {
+    const genRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
+    const editRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl
+    const genIsFull = Boolean(genRaw?.trim() && isFullImageRequestUrl(genRaw))
+    const editIsFull = Boolean(editRaw?.trim() && isFullImageRequestUrl(editRaw))
+    if (genIsFull || editIsFull) {
+      // Each operation goes to its own configured destination: a full URL
+      // as-is, or a configured base host with the SDK operation join on that
+      // host — never the entry endpoint when the operation has its own.
+      const genDest = resolveImageOperationDest(
+        genRaw,
+        ctx.actualProvider,
+        ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+        '/images/generations'
+      )
+      const editDest = resolveImageOperationDest(
+        editRaw,
+        ctx.actualProvider,
+        ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+        '/images/edits'
+      )
+      const entryRaw = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editRaw : genRaw
+      const entryDest = ctx.endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT ? editDest : genDest
+      const sdkBaseURL =
+        entryRaw?.trim() && isFullImageRequestUrl(entryRaw)
+          ? normalizeFullImageRequestUrl(entryRaw)
+          : ctx.baseConfig.baseURL
+      // A blank counterpart falls back to the entry destination (single
+      // vendor URL serving both operations), then to the other configured
+      // destination when the entry endpoint itself is blank.
+      const fallbackDest = entryDest ?? genDest ?? editDest ?? sdkBaseURL
+
+      return {
+        providerId: 'openai-compatible',
+        endpoint: ctx.endpoint,
+        providerSettings: {
+          ...ctx.baseConfig,
+          baseURL: sdkBaseURL,
+          ...commonOptions,
+          name: ctx.actualProvider.id,
+          includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
+          fetch: (input, init) => {
+            const isEditOp = isImagesEditsRequest(input, init)
+            const dest = isEditOp ? (editDest ?? fallbackDest) : (genDest ?? fallbackDest)
+            const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
+              HTTP_TRACE_FINAL_URL_SLOT
+            ]
+            if (urlSlot) urlSlot.url = dest
+            return customFetch(dest, init)
+          }
+        }
+      }
+    }
+  }
 
   return {
     providerId: 'openai-compatible',
