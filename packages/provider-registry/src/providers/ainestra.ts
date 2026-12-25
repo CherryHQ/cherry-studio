@@ -12,11 +12,15 @@ export default defineProvider({
       modelsApiUrls: { default: 'https://api.ainestracloud.com/v1/models' }
     },
     'openai-responses': {
-      adapterFamily: 'openai-compatible',
+      adapterFamily: 'open-responses',
       baseUrl: 'https://api.ainestracloud.com/v1'
     },
     'anthropic-messages': {
       adapterFamily: 'anthropic',
+      baseUrl: 'https://api.ainestracloud.com'
+    },
+    'google-generate-content': {
+      adapterFamily: 'google',
       baseUrl: 'https://api.ainestracloud.com'
     }
   },

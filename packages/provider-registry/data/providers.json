@@ -3117,6 +3117,10 @@
           "adapterFamily": "anthropic",
           "baseUrl": "https://api.ainestracloud.com"
         },
+        "google-generate-content": {
+          "adapterFamily": "google",
+          "baseUrl": "https://api.ainestracloud.com"
+        },
         "openai-chat-completions": {
           "adapterFamily": "openai-compatible",
           "baseUrl": "https://api.ainestracloud.com/v1",
@@ -3125,7 +3129,7 @@
           }
         },
         "openai-responses": {
-          "adapterFamily": "openai-compatible",
+          "adapterFamily": "open-responses",
           "baseUrl": "https://api.ainestracloud.com/v1"
         }
       },
@@ -3141,5 +3145,5 @@
       "name": "Ainestra Cloud"
     }
   ],
-  "version": "ac82cd8352e6a16b"
+  "version": "6795efe26d230a3f"
 }
