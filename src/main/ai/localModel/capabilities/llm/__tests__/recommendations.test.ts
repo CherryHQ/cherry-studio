@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 
+import { assessChatMemory } from '../memoryFit'
 import {
   type RecommendationHost,
   type OfficialProfile,
@@ -263,4 +264,74 @@ it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', 
   expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
   expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
   expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
+})
+
+it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple profile pick runnable on Metal', () => {
+  const appleProfiles = bundledLocalModels.officialProfiles.filter(
+    ({ match }) => match.platform === 'darwin' && match.arch === 'arm64'
+  )
+  expect(appleProfiles.length).toBeGreaterThan(1)
+
+  for (const profile of appleProfiles) {
+    const ramGB = profile.match.minRamGB ?? 8
+    const ramBytes = ramGB * GIB
+    const cpu = profile.match.cpuPattern ? 'Apple M5 Ultra' : 'Apple M5 Pro'
+    const host: RecommendationHost = { platform: 'darwin', arch: 'arm64', cpu, gpu: cpu, ramBytes, vramBytes: null }
+    expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe(profile.profileId)
+
+    const localFits = new Map(
+      bundledLocalModels.models.map((release) => {
+        const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
+        const { fit } = assessChatMemory(
+          undefined,
+          { totalBytes: ramBytes, cpu, backend: 'metal', engineVersion: 'test' },
+          weightBytes,
+          32768
+        )
+        return [release.id, fit] as const
+      })
+    )
+    const recs = recommendationsFor(host, bundledLocalModels, localFits)
+
+    for (const model of profile.models) {
+      const release = bundledLocalModels.models.find((r) => r.id === model.id)
+      expect(release).toBeDefined()
+      expect(release?.tunedFor == null || release.tunedFor === 'apple').toBe(true)
+      expect(recs.get(model.id)?.priority).toBe(model.priority)
+    }
+  }
+
+  const m5Pro48: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Pro',
+    gpu: 'Apple M5 Pro',
+    ramBytes: 48 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Pro48, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-silicon-48g')
+  const m5ProFits = new Map(
+    bundledLocalModels.models.map((release) => {
+      const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
+      const { fit } = assessChatMemory(
+        undefined,
+        { totalBytes: m5Pro48.ramBytes, cpu: m5Pro48.cpu, backend: 'metal', engineVersion: 'test' },
+        weightBytes,
+        32768
+      )
+      return [release.id, fit] as const
+    })
+  )
+  expect(recommendationsFor(m5Pro48, bundledLocalModels, m5ProFits).get('qwen4-35b-a3b-ud-iq4_xs')?.priority).toBe(1)
+
+  const m5Ultra256: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Ultra',
+    gpu: 'Apple M5 Ultra',
+    ramBytes: 256 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Ultra256, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-m5-ultra-256g')
+  expect(recommendationsFor(m5Ultra256, bundledLocalModels, fits).get('qwen4-35b-a3b-ud-q4_k_m')?.priority).toBe(1)
 })
