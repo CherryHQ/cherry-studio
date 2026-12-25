@@ -42,8 +42,16 @@ export async function deepseekContent(
       case 'THINK': {
         const content = asRecord.content
         if (typeof content !== 'string') break
+        // Number(null) / Number('') are 0: only a real number or a non-empty
+        // numeric string counts as elapsed; anything else omits thinkingMs
+        // instead of fabricating 0.
+        const rawElapsed = asRecord.elapsed_secs
         const elapsed =
-          typeof asRecord.elapsed_secs === 'number' ? asRecord.elapsed_secs : Number(asRecord.elapsed_secs)
+          typeof rawElapsed === 'number'
+            ? rawElapsed
+            : typeof rawElapsed === 'string' && rawElapsed.trim() !== ''
+              ? Number(rawElapsed)
+              : Number.NaN
         parts.push(
           withCherryMeta(
             { type: 'reasoning', text: content, state: 'done' },
@@ -91,7 +99,8 @@ export async function deepseekContent(
       case 'FILE': {
         const attachments = Array.isArray(asRecord.files) ? (asRecord.files as Array<Record<string, unknown>>) : []
         for (const raw of attachments) {
-          const attachmentId = typeof raw.id === 'string' || typeof raw.id === 'number' ? String(raw.id) : ''
+          const attachmentId =
+            typeof raw.id === 'string' || (typeof raw.id === 'number' && Number.isFinite(raw.id)) ? String(raw.id) : ''
           const attachmentName =
             typeof raw.file_name === 'string'
               ? raw.file_name

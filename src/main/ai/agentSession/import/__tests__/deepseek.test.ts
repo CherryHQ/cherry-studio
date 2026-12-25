@@ -139,7 +139,15 @@ describe('DeepSeek v3 message trees', () => {
             {
               type: 'FILE',
               files: [{ id: 'f', file_name: { bad: 1 }, file_size: 1, export_path: null, is_image: false }]
-            }
+            },
+            // Object-valued site_name must not stringify to "[object Object]".
+            {
+              type: 'TOOL_SEARCH',
+              queries: ['q'],
+              results: [{ url: 'https://example.com', site_name: { bad: 1 } }],
+              status: 'FINISHED'
+            },
+            { type: 'TOOL_OPEN', url: 'https://example.com', site_name: ['bad'], status: 'FINISHED' }
           ]
         }
       ]
@@ -160,11 +168,59 @@ describe('DeepSeek v3 message trees', () => {
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' }),
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
-      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' })
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_OPEN' })
     ])
     // No malformed fragment keeps an executable/visible type or stringified content.
     expect(parsed.messages[0].fragments.every((part) => part.type === 'UNKNOWN')).toBe(true)
     expect(JSON.stringify(parsed.messages[0].fragments)).not.toContain('[object Object]')
+  })
+  it('degrades non-string message status to INCOMPLETE instead of stringifying it', () => {
+    for (const status of [{ code: 1 }, ['bad'], 123, true]) {
+      const parsed = parseDeepseekConversation({
+        ...conversation(),
+        current_message_id: '1',
+        messages: [{ ...message(1, null, 'ASSISTANT', 'hi'), status: status as unknown as string }]
+      })
+      expect(parsed.messages[0].status).toBe('INCOMPLETE')
+      expect(JSON.stringify(parsed.messages[0])).not.toContain('[OBJECT OBJECT]')
+    }
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [{ ...message(1, null, 'ASSISTANT', 'hi'), status: 'finished' }]
+    })
+    expect(parsed.messages[0].status).toBe('FINISHED')
+  })
+  it('does not fabricate THINK elapsed time from null or empty values', () => {
+    const parsed = parseDeepseekConversation({
+      ...conversation(),
+      current_message_id: '1',
+      messages: [
+        {
+          ...message(1, null, 'ASSISTANT', 'hi'),
+          fragments: [
+            { type: 'THINK', content: 'a', elapsed_secs: null },
+            { type: 'THINK', content: 'b', elapsed_secs: '' },
+            { type: 'THINK', content: 'c', elapsed_secs: '  ' },
+            { type: 'THINK', content: 'd', elapsed_secs: true },
+            { type: 'THINK', content: 'e', elapsed_secs: [] },
+            { type: 'THINK', content: 'f', elapsed_secs: '1.5' },
+            { type: 'THINK', content: 'g', elapsed_secs: 0 }
+          ]
+        }
+      ]
+    })
+    expect(parsed.messages[0].fragments).toEqual([
+      { type: 'THINK', content: 'a', elapsed_secs: null },
+      { type: 'THINK', content: 'b', elapsed_secs: null },
+      { type: 'THINK', content: 'c', elapsed_secs: null },
+      { type: 'THINK', content: 'd', elapsed_secs: null },
+      { type: 'THINK', content: 'e', elapsed_secs: null },
+      { type: 'THINK', content: 'f', elapsed_secs: 1.5 },
+      { type: 'THINK', content: 'g', elapsed_secs: 0 }
+    ])
   })
   it('keeps missing array fields as valid empty fragments when status is reported', () => {
     const parsed = parseDeepseekConversation({

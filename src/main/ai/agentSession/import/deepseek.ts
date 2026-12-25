@@ -63,7 +63,9 @@ const searchResult = z
     site_name: z
       .preprocess((value) => {
         if (value === null || value === undefined) return null
-        return typeof value === 'string' ? value : String(value)
+        if (typeof value === 'string') return value
+        if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+        return value
       }, z.string().nullable())
       .optional()
       .transform((value) => value ?? null),
@@ -155,8 +157,14 @@ const knownFragment = z.union([
         .preprocess((value) => {
           if (value === null || value === undefined) return value
           if (typeof value === 'number') return value
-          const parsed = Number(value)
-          return Number.isFinite(parsed) ? parsed : value
+          // Only a non-empty numeric string converts; ''/whitespace (and any
+          // other type) fail validation and fall through .catch(null) instead
+          // of Number('') === 0 fabricating an elapsed time.
+          if (typeof value === 'string' && value.trim() !== '') {
+            const parsed = Number(value)
+            return Number.isFinite(parsed) ? parsed : value
+          }
+          return value
         }, z.number().nonnegative().nullish())
         .catch(null)
     })
@@ -226,7 +234,9 @@ const role = z.preprocess(
 
 const messageStatus = z.preprocess((value) => {
   if (value === null || value === undefined) return 'INCOMPLETE'
-  return typeof value === 'string' ? value.toUpperCase() : String(value).toUpperCase()
+  // Non-strings pass through so z.string() fails and .catch('INCOMPLETE')
+  // fires, instead of String({}) fabricating an "[OBJECT OBJECT]" status.
+  return typeof value === 'string' ? value.toUpperCase() : value
 }, z.string().catch('INCOMPLETE'))
 
 const message = z
