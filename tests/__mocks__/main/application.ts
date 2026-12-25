@@ -140,7 +140,11 @@ export const defaultServiceInstances = {
       targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
     )
   },
-  LocalAgentInstallService: { isUninstalling: vi.fn(() => false), onLocalAgentEnabled: vi.fn() },
+  LocalAgentInstallService: {
+    isUninstalling: vi.fn(() => false),
+    acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })),
+    onLocalAgentEnabled: vi.fn()
+  },
   LocalAgentWebUiService: { isRunning: vi.fn(() => false), stop: vi.fn(async () => {}) },
   OpenClawService: {
     isRunning: vi.fn(() => false),

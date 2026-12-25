@@ -6,8 +6,9 @@ import path from 'node:path'
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { hermesCli } from '@cherrystudio/agent-runtime-hermes-acp/cli'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { getHermesHome } from '@main/services/localRuntime'
@@ -109,10 +110,12 @@ export class HermesDashboardService extends BaseService {
           return { success: true, url: this.url }
         }
 
+        let launchLease: Disposable | undefined
         try {
           // Reaping a leftover child belongs inside the try so a failing stop is
           // mapped to a failure Result, not thrown out of start().
           if (this.child) await this.stopOwnedProcessLocked()
+          launchLease = application.get('LocalAgentInstallService').acquirePresetLaunchLease(hermesCli.id)
           this.updateStatus('starting')
           const runtime = await this.resolveRuntime()
           if (startupAbortController.signal.aborted) {
@@ -145,6 +148,8 @@ export class HermesDashboardService extends BaseService {
             reason: getStartFailureReason(error, message),
             message
           }
+        } finally {
+          launchLease?.dispose()
         }
       })
     } finally {

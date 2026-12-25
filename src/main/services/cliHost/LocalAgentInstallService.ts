@@ -205,6 +205,8 @@ export class LocalAgentInstallService extends BaseService {
   private readonly inFlightAutoUpgrades = new Set<string>()
   private readonly backgroundTasks = new Set<Promise<void>>()
   private readonly executableRevisions = new Map<string, number>()
+  private readonly launchLeases = new Map<string, number>()
+  private readonly launchLeaseWaiters = new Set<() => void>()
   private readonly autoUpdateFlight = new SingleFlight<void>()
   private abort = new AbortController()
   private hasReachedAllReady = false
@@ -252,9 +254,13 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private trackBackgroundTask(promise: Promise<void>): void {
-    const tracked = promise.finally(() => {
-      this.backgroundTasks.delete(tracked)
-    })
+    const tracked = promise
+      .catch((error) => {
+        logger.warn('Background local agent task failed', { error })
+      })
+      .finally(() => {
+        this.backgroundTasks.delete(tracked)
+      })
     this.backgroundTasks.add(tracked)
   }
 
@@ -310,8 +316,18 @@ export class LocalAgentInstallService extends BaseService {
       return pending.version === targetVersion && pending.systemOnly === systemOnly
         ? pending.promise
         : Promise.resolve({ ok: false, reason: 'failed' })
-    this.bumpExecutableRevision(target.executable)
-    const operation = this.performInstall(target, targetVersion, systemOnly).finally(() => {
+    const executables = this.installTargetExecutables(target)
+    const run = this.hasActiveLaunchLease(executables)
+      ? this.waitForLaunchLeases(executables, this.abort.signal).then((ready) => {
+          if (!ready) return { ok: false as const, reason: 'stopping' as const }
+          this.bumpExecutableRevision(target.executable)
+          return this.performInstall(target, targetVersion, systemOnly)
+        })
+      : (() => {
+          this.bumpExecutableRevision(target.executable)
+          return this.performInstall(target, targetVersion, systemOnly)
+        })()
+    const operation = run.finally(() => {
       this.operations.delete(target.executable)
       this.bumpExecutableRevision(target.executable)
       this.publishInstallingState()
@@ -471,6 +487,86 @@ export class LocalAgentInstallService extends BaseService {
     }
   }
 
+  private installTargetExecutables(target: InstallTarget): string[] {
+    return [
+      ...new Set(
+        [target.executable, target.terminalCli?.executable, target.cli?.executable].filter(
+          (executable): executable is string => !!executable
+        )
+      )
+    ]
+  }
+
+  private presetExecutables(presetId: string): string[] {
+    const preset = LOCAL_CLI_AGENT_PRESETS.find((entry) => entry.id === presetId)
+    if (preset) {
+      return [
+        ...new Set(
+          [preset.executable, preset.terminalCli?.executable].filter((executable): executable is string => !!executable)
+        )
+      ]
+    }
+    const cli = presetId.startsWith('cli:') ? CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[presetId.slice(4)] : undefined
+    return cli ? [cli.executable] : []
+  }
+
+  private hasActiveLaunchLease(executables: readonly string[]): boolean {
+    return executables.some((executable) => (this.launchLeases.get(executable) ?? 0) > 0)
+  }
+
+  private notifyLaunchLeaseWaiters(): void {
+    for (const check of [...this.launchLeaseWaiters]) check()
+  }
+
+  private waitForLaunchLeases(executables: readonly string[], signal?: AbortSignal): Promise<boolean> {
+    const ready = () => !this.hasActiveLaunchLease(executables)
+    if (ready()) return Promise.resolve(!signal?.aborted)
+    return new Promise<boolean>((resolve) => {
+      const finish = (result: boolean) => {
+        this.launchLeaseWaiters.delete(check)
+        signal?.removeEventListener('abort', onAbort)
+        resolve(result)
+      }
+      const onAbort = () => finish(false)
+      const check = () => {
+        if (ready()) finish(true)
+      }
+      this.launchLeaseWaiters.add(check)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted) onAbort()
+    })
+  }
+
+  /**
+   * Shared launch lease: blocks install/update/uninstall while a launch resolves its executable,
+   * and waits for active mutations to release before mutating.
+   */
+  acquirePresetLaunchLease(presetId: string): Disposable {
+    const executables = this.presetExecutables(presetId)
+    if (executables.some((executable) => this.removals.has(executable))) {
+      throw new Error('Local agent is being uninstalled')
+    }
+    if (executables.some((executable) => this.operations.has(executable))) {
+      throw new Error('Local agent is being updated')
+    }
+    for (const executable of executables) {
+      this.launchLeases.set(executable, (this.launchLeases.get(executable) ?? 0) + 1)
+    }
+    let disposed = false
+    return {
+      dispose: () => {
+        if (disposed) return
+        disposed = true
+        for (const executable of executables) {
+          const count = this.launchLeases.get(executable) ?? 0
+          if (count <= 1) this.launchLeases.delete(executable)
+          else this.launchLeases.set(executable, count - 1)
+        }
+        this.notifyLaunchLeaseWaiters()
+      }
+    }
+  }
+
   isUninstalling(presetId: string): boolean {
     const preset = LOCAL_CLI_AGENT_PRESETS.find((entry) => entry.id === presetId)
     return (
@@ -541,8 +637,18 @@ export class LocalAgentInstallService extends BaseService {
     expectedComponents?: LocalAgentUninstallComponent[]
   ): Promise<LocalAgentUninstallResult> {
     if (this.operations.size || this.removals.size) return Promise.resolve({ ok: false, reason: 'busy' })
-    this.bumpExecutableRevision(target.executable)
-    const operation = this.performUninstall(target, expectedPath, expectedComponents).finally(() => {
+    const executables = this.installTargetExecutables(target)
+    const run = this.hasActiveLaunchLease(executables)
+      ? this.waitForLaunchLeases(executables, this.abort.signal).then((ready) => {
+          if (!ready) return { ok: false as const, reason: 'busy' as const }
+          this.bumpExecutableRevision(target.executable)
+          return this.performUninstall(target, expectedPath, expectedComponents)
+        })
+      : (() => {
+          this.bumpExecutableRevision(target.executable)
+          return this.performUninstall(target, expectedPath, expectedComponents)
+        })()
+    const operation = run.finally(() => {
       this.removals.delete(target.executable)
       this.bumpExecutableRevision(target.executable)
     })

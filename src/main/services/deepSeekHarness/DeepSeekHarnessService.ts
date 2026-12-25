@@ -5,10 +5,11 @@ import path from 'node:path'
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { dshCli } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { getGatewayModelCatalog } from '@main/features/apiGateway/utils/models'
 import { t } from '@main/i18n'
@@ -380,7 +381,9 @@ export class DeepSeekHarnessService extends BaseService {
         let receipt: DeepSeekHarnessConfigReceipt | undefined
         let runtime: DeepSeekHarnessRuntime | undefined
         let gateway: GatewayLaunch | undefined
+        let launchLease: Disposable | undefined
         try {
+          launchLease = application.get('LocalAgentInstallService').acquirePresetLaunchLease(dshCli.id)
           this.url = undefined
           this.setStatus('starting')
           runtime = await this.resolveRuntime()
@@ -432,6 +435,8 @@ export class DeepSeekHarnessService extends BaseService {
           await gateway?.dispose()
           const message = error instanceof Error ? error.message : 'Failed to start DeepSeek Harness'
           return { success: false, message: sanitizeDiagnostic(message) }
+        } finally {
+          launchLease?.dispose()
         }
       })
     } finally {

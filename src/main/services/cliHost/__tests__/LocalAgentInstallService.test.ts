@@ -1912,6 +1912,61 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await service._doStop()
   })
 
+  it('contains background auto-upgrade failures instead of leaking unhandled rejections', async () => {
+    await setupUpgradeableKilo()
+    await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
+    const service = new LocalAgentInstallService()
+    const listAgents = vi.spyOn(agentService, 'listAgents').mockImplementation(() => {
+      throw new Error('agent lookup failed')
+    })
+    try {
+      service.onLocalAgentEnabled('kilo')
+      await vi.waitFor(() => expect(service['backgroundTasks'].size).toBe(0))
+    } finally {
+      listAgents.mockRestore()
+    }
+    await service._doStop()
+  })
+
+  it('waits for active launch leases before installing and blocks new launches while waiting', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    const service = new LocalAgentInstallService()
+    const lease = service.acquirePresetLaunchLease('kilo')
+    let settled = false
+    const installing = service.install('kilo', '7.8.1')
+    void installing.then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    expect(() => service.acquirePresetLaunchLease('kilo')).toThrow('Local agent is being updated')
+
+    lease.dispose()
+    await expect(installing).resolves.toMatchObject({ ok: true })
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+  })
+
+  it('waits for active launch leases before uninstalling and blocks new launches while waiting', async () => {
+    const service = new LocalAgentInstallService()
+    state.existing = path.join(state.root, 'managed-kilo')
+    await writeFile(state.existing, 'managed')
+    const lease = service.acquirePresetLaunchLease('kilo')
+    let settled = false
+    const uninstalling = service.uninstall('kilo', state.existing)
+    void uninstalling.then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(fs.existsSync(state.existing)).toBe(true)
+    expect(() => service.acquirePresetLaunchLease('kilo')).toThrow('Local agent is being uninstalled')
+
+    lease.dispose()
+    await expect(uninstalling).resolves.toEqual({ ok: true })
+    expect(fs.existsSync(state.existing)).toBe(false)
+  })
+
   it('prevents an infinite auto-upgrade loop when an upgrade exits 0 without advancing the installed version', async () => {
     await setupUpgradeableKilo('7.7.0', '7.8.1', { advanceVersion: false })
     await application.get('PreferenceService').set('feature.code_cli.auto_update', true)
