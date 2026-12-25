@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-resource-edit-pages.md
-2026-11-12-resource-edit-pages.md: c8a77f69749e70650de0fcd6cecc7202c4d4b7f2
-2026-11-12-resource-edit-pages.zh.md: 57a21505e97be3e285dc296c8c5f1dcd2eaf7762

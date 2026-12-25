@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-30-sortable-on-dnd-kit-react.md
-2026-10-30-sortable-on-dnd-kit-react.md: 458b441c74b154941487024d17cfe7422b71abc5
-2026-10-30-sortable-on-dnd-kit-react.zh.md: b5532f59a882eb722c960c556bd3c5ed5cfbd295
+2026-10-30-sortable-on-dnd-kit-react.md: ff1f158811f7b037b0105c51e05ad928e388f964
+2026-10-30-sortable-on-dnd-kit-react.zh.md: f941fd0d77a24906475fbaf31333e5bbcf06b651

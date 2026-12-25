@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/simplification/2026-11-12-native-agent-compaction.md
+2026-11-12-native-agent-compaction.md: 77998ca2a10c2f7dafbaaa61dd3730cf871ffde1
+2026-11-12-native-agent-compaction.zh.md: fce3f393c07b0f5bd36c83271ea72e4b65604205

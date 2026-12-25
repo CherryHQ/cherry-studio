@@ -12,6 +12,13 @@ sources:
 
 Cherry Studio 的测试规范与测试脚手架：明确什么测试值得编写，以及如何从渲染进程 UI 到 SQLite 数据层逐层验证应用行为。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **SQLite 测试脚手架（`tests/helpers/db`、`setupTestDatabase`、`replayMigration`、`insertAgentSessionMessages`）**：提供隔离的文件型 SQLite 数据库，经由 `MockMainDbServiceUtils.setDb()` 接入 `application.get('DbService').getDb()`，自动执行生产迁移、`PRAGMA foreign_keys = ON`、FTS5 触发器与按测试隔离的表截断。
+- **统一 Mock 与 AI 线协议脚手架（`tests/__mocks__/`、`tests/main.setup.ts`、`tests/helpers/ai/`）**：拥有 `mockApplicationFactory()`、`@test-mocks/main/DbService`、`@test-helpers/mocks/nodeFsMock` 以及用于真实本地 HTTP 线协议测试的 `setupAiPipeline`，并在全局保持 `node:fs`/`node:os`/`node:path` 为真实模块。
+- **前端与 E2E 测试规范（`docs/dev/references/testing/frontend-testing.md`）**：`src/renderer/`、`packages/ui/` 与 `tests/e2e/` 在分层选择、无障碍查询、Mock 边界与评审门控方面的唯一事实来源。
+- **契约价值与故障证据策略（本 README）**：统一约束全部测试项目的反行为钉死规范与三项故障证据要求。
+
 ## 不变量
 
 - `INV-TESTING-01` — 基于 SQLite 的主进程测试必须使用 `setupTestDatabase()`，配合生产迁移、`PRAGMA foreign_keys = ON`、FTS5 虚拟表以及按测试隔离的表截断机制，而非手写建表语句。（执行保障：`tests/helpers/db/__tests__/testDatabase.test.ts`）
@@ -23,6 +30,13 @@ Cherry Studio 的测试规范与测试脚手架：明确什么测试值得编写
 | [前端测试指南](./frontend-testing.md) | 渲染进程、`packages/ui` 与 E2E 测试的规范性要求 — 分层选择、Mock 边界与评审门控 |
 | [数据库测试指南](./database-testing.md) | 面向 SQLite 主进程代码的 `setupTestDatabase` 脚手架、迁移实践与反模式 |
 | [远端智能体测试规范](../ai/remote-agent-testing.md) | 经由真实桌面端执行与持久化链路的本地 WebSocket 客户端验收测试 |
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **行为钉死测试与夹具自测**：拒绝冻结可变产品默认项、复制实现输出、锁死提示词或日志文案、检查私有结构，或未运行生产代码仅对本地 mock 自证的测试。
+- **覆写 `@application` 注入 `DbService` 或手写 `CREATE TABLE` SQL**：绝不在测试内局部 mock `@application` 或手写建表语句；统一使用配合生产迁移的 `setupTestDatabase()`。
+- **嵌套调用 `setupTestDatabase()`、在数据库脚手架内使用 `.concurrent` 或仅回退 `__drizzle_migrations`**：每个测试文件仅在外层调用一次 `setupTestDatabase()`，迁移测试使用 `beforeMigration` / `replayMigration`，涉及删表的测试放入独立文件。
+- **重新添加全局 `vi.mock('node:fs', importOriginal)` 绕过代码**：`tests/main.setup.ts` 已保持 `node:fs` 真实可用；确需桩化文件系统调用时，仅局部使用 `vi.spyOn` 或 `@test-helpers/mocks/nodeFsMock` 中的 `createNodeFsMock`。
 
 ## 禁止编写行为钉死测试
 

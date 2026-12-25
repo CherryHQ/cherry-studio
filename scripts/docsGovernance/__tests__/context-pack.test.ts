@@ -4,7 +4,7 @@ import * as path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { buildContextPack, renderContextPack } from '../context-pack'
+import { buildContextPack, estimateTokens, renderContextPack, renderContextPackJson } from '../context-pack'
 
 const tempDirs: string[] = []
 
@@ -262,5 +262,82 @@ description: Glossary
     const aiTerms = aiPack.glossary.map((g) => g.term)
     expect(aiTerms).not.toContain('Domain Invariant (INV-*)')
     expect(aiTerms).toContain('Context')
+  })
+
+  it('enforces --max-tokens strictly on both Markdown (including long headers) and --json output', () => {
+    const manyTargets = Array.from({ length: 20 }, (_, i) => `src/main/ai/very-long-module-name-${i}.ts`)
+    const files: Record<string, string> = {
+      'docs/dev/sources-index.json': JSON.stringify({
+        version: 1,
+        documents: [{ path: 'docs/dev/references/ai/README.md', sources: ['src/main/ai'] }]
+      }),
+      'docs/dev/references/ai/README.md': `---
+description: AI domain
+sources:
+  - src/main/ai
+---
+
+# AI
+
+## Invariants
+- \`INV-AI-01\` — Critical invariant that must be budgeted in both Markdown and JSON outputs.
+`
+    }
+    for (const rel of manyTargets) {
+      files[rel] =
+        `/**\n * @quirk q-${rel}: Long quirk text for budgeting\n * @why Reason\n * @revisit Never\n */\nexport const v = 1\n`
+    }
+    const root = makeFixtureRepo(files)
+    const pack = buildContextPack({ paths: manyTargets, maxTokens: 100 }, root)
+
+    const md = renderContextPack(pack)
+    expect(md.tokens).toBeLessThanOrEqual(100)
+    expect(estimateTokens(md.markdown)).toBeLessThanOrEqual(100)
+
+    const json = renderContextPackJson(pack)
+    expect(json.tokens).toBeLessThanOrEqual(100)
+    expect(estimateTokens(json.json)).toBeLessThanOrEqual(100)
+    const parsed = JSON.parse(json.json) as { estimatedTokens: number; maxTokens: number }
+    expect(parsed.maxTokens).toBe(100)
+    expect(parsed.estimatedTokens).toBeLessThanOrEqual(100)
+  })
+
+  it('resolves conflicting @logger aliases per owning tsconfig (main vs renderer)', () => {
+    const root = makeFixtureRepo({
+      'tsconfig.node.json': JSON.stringify({
+        compilerOptions: {
+          paths: { '@logger': ['./src/main/core/logger/LoggerService'] }
+        }
+      }),
+      'tsconfig.web.json': JSON.stringify({
+        compilerOptions: {
+          paths: { '@logger': ['./src/renderer/services/LoggerService'] }
+        }
+      }),
+      'src/main/core/logger/LoggerService.ts': 'export const mainLogger = true\n',
+      'src/renderer/services/LoggerService.ts': 'export const rendererLogger = true\n',
+      'src/main/ai/worker.ts': "import { mainLogger } from '@logger'\nexport const a = mainLogger\n",
+      'src/renderer/pages/App.tsx': "import { rendererLogger } from '@logger'\nexport const b = rendererLogger\n"
+    })
+
+    const mainPack = buildContextPack({ paths: ['src/main/ai/worker.ts'] }, root)
+    expect(mainPack.oneHopImports).toEqual(['src/main/core/logger/LoggerService.ts'])
+
+    const rendererPack = buildContextPack({ paths: ['src/renderer/pages/App.tsx'] }, root)
+    expect(rendererPack.oneHopImports).toEqual(['src/renderer/services/LoggerService.ts'])
+  })
+
+  it('surfaces malformed @quirk blocks in warnings instead of dropping them silently', () => {
+    const root = makeFixtureRepo({
+      'src/main/ai/badQuirk.ts': `/**
+ * @quirk missing-why-and-revisit
+ */
+export const bad = 1
+`
+    })
+
+    const pack = buildContextPack({ paths: ['src/main/ai/badQuirk.ts'] }, root)
+    expect(pack.targetQuirks).toEqual([])
+    expect(pack.warnings.some((w) => w.includes('malformed @quirk') && w.includes('badQuirk.ts:1'))).toBe(true)
   })
 })

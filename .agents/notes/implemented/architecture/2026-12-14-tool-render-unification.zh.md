@@ -20,7 +20,7 @@ Status: implemented
    - `AgentToolDisclosure` 默认设 `unmountOnClose = false`，把 `lazy` 关掉，使所有折叠工具行在隐藏容器内照常挂载 `CodeViewer`、`AgentFileDiffView`、`TerminalOutput`、`ToolAudioBlock` Blob、`Preview` IPC 请求与未虚拟化的海量 `ClickableFilePath`，同时在 `toolRendererRegistry` 渲染期同步执行解析和格式化。
    - `useOptionalMessageListTopicId()` 订阅完整 `MessageListDataContext`；`isAgentToolFlowActive` 与 `sourceIds` 在切右侧栏 Tab 或新增 part 时令 `MessageListActionsContext` 失效；`useToolApproval` 让每个历史 `MessageMcpTool` 持续订阅 `useMcpServers()`；assistant 消息订阅完整 `disclosures` map；`AgentSessionMessages` 每次渲染都为乐观输入新建 `{}` 默认值。
 
-本 Note 补充[工具结果存储、投影和详情边界](2026-11-09-tool-result-projection-boundaries.md)（保留 `ai.tool.get_result`、`AcceptedToolResults` 与 `MessageProjectionService` 失效机制），延伸[增量持久化、时间线投影与消息列表订阅边界](../../proposed/architecture/2026-11-09-message-list-subscriptions.md)中的渲染器订阅隔离边界，并推进[规范化工具展示、统一 CLI 运行时描述与领域命名边界](2026-12-07-agent-tool-presentation-and-cli-runtime-consolidation.md)的 Track 1b，彻底退场渲染层 v1.x `NormalToolResponse`/`McpToolResponse` 包装并直接消费 `CanonicalToolCall`。
+本 Note 补充[工具结果存储、投影和详情边界](2026-11-09-tool-result-projection-boundaries.md)（保留 `ai.tool.get_result`、`AcceptedToolResults` 与 `MessageProjectionService` 失效机制），延伸[增量持久化、时间线投影与消息列表订阅边界](../../proposed/architecture/2026-11-09-message-list-subscriptions.md)中的渲染器订阅隔离边界，并推进[规范化工具展示、统一 CLI 运行时描述与领域命名边界](../../proposed/architecture/2026-12-07-agent-tool-presentation-and-cli-runtime-consolidation.md)的 Track 1b，彻底退场渲染层 v1.x `NormalToolResponse`/`McpToolResponse` 包装并直接消费 `CanonicalToolCall`。
 
 ## Decision
 

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-chat-profile-pane.md
-2026-11-12-chat-profile-pane.md: f6fd808490b711c11953b23f755bdd86910e2f1f
-2026-11-12-chat-profile-pane.zh.md: 90d0c09c0ad91168b19dc804cceacf03ba2ed5f4

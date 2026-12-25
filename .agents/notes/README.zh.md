@@ -188,26 +188,24 @@ Status: rejected — <one-line decisive reason>
 
 不要把 note 改写成不同决策，也不要让 Git history 成为唯一残留理由。
 
-## Archived note（延后）
+## Archived note
 
-Cherry Studio 当前没有 `archived/` 生命周期、目录或合法状态。Note 不会因为时间久、PR 已合并、代码已移动或文字已过时而自动归档。仍归属当前决策的 implemented note 保持 active，并就地更新。
+Cherry Studio 在 `.agents/notes/archived/<class>/` 下维护只读封存的 `archived/` 生命周期，由 `.agents/notes/archived/manifest.json` 记录每个归档文件的 SHA-256、`archivedAt`、`disposition` 与 `successor`，并通过根目录 `.rgignore` 从默认代码检索中屏蔽。
 
-只有在以下仓库级条件全部成立时，才引入 archive：
+只有 `implemented` 或 `rejected` note 有资格归档，且必须满足：
 
-1. 完全被取代或归属领域已删除的 note 累积到可测量地削弱 active tree 搜索。
-2. 已为 agent 定义优先搜索 active、再回退搜索历史的行为。
-3. Archive 索引或等价的 owner 映射能保持 successor 可发现。
-4. Pairing、格式、supersession 和入链门禁理解新生命周期。
-5. 该变更作为仓库 process 决策获得批准，而不是根据 note 年龄自行推断。
+- 已被完全取代，或单点怪癖已下沉为源码 `/** @quirk ... */` 与回归测试（`B1`），或领域不变量已升格为 `docs/dev/references/<domain>/README.md` 中的 `INV-<DOMAIN>-NN`（`B2`），或事故已升格至 `docs/dev/postmortem/`（`B3`），或属于无持久架构权衡的机械/UI 修补（`B4`）；
+- 所有独有理由、替代方案、后果与验证事实均已由活跃 successor 吸收；
+- 活跃文档中的入链链接已更新为活跃 owner 或归档路径；并且
+- 人类已确认归档处置。
 
-该生命周期实现后，只有 implemented 或 rejected note 才有资格，并且必须同时满足：
+`proposed` note 永远不能直接进入 `archived/`。归档已沉淀的 note 时运行：
 
-- note 已被完全取代，或其归属系统已整体删除；
-- 当前 owner 已吸收每个独有理由、替代方案、后果和验证事实；
-- successor 和入链链接指向 active owner；并且
-- 人类明确确认 supersession 与 archive 移动。
+```bash
+pnpm agent-notes:archive --note <implemented|rejected path> --disposition <B1|B2|B3|B4|superseded> --successor "<active doc / INV-* / @quirk / test>"
+```
 
-Proposed note 永远不进入 archived。被明确否决的 proposal 在其理由有持久价值时转为 rejected；没有持久价值的未合并探索直接关闭，不增加仓库记录。Archive 支持实现前，完全被取代的 note 仍保持 active 并互相链接；删除旧 note 仍需要明确人类批准。
+该 CLI 会将英文 note 及已有 `.zh.md` 译文一并移入 `.agents/notes/archived/<class>/`，删除活跃的 `.i18n.yaml` 配对 sidecar，并在 `.agents/notes/archived/manifest.json` 中为所有归档文件写入 SHA-256 封存记录。归档文件保持只读并豁免后续翻译/格式/链接维护；`pnpm docs:check-archived` 负责校验每个封存哈希与磁盘一致。
 
 ## 生命周期转换
 
@@ -215,19 +213,22 @@ Proposed note 永远不进入 archived。被明确否决的 proposal 在其理�
 
 `proposed → rejected` 保留被考虑的内容，增加明确 verdict 与证据，并停止所有 implementation layer。未来带新证据的 proposal 应链接 rejected 记录，而不是擦除它。
 
+`implemented|rejected → archived` 通过 `pnpm agent-notes:archive` 封存已沉淀或已取代的 note，保留所有已有 `.zh.md` 译文，并在 `.agents/notes/archived/manifest.json` 中写入匹配的 SHA-256 记录。
+
 Implemented note 持续同步路径、名称、默认值、所有权、失败和验证。实现与 note 不一致时，应判断代码错误还是事实实现发生变化；不要为了满足过时 prose 而保留更差的实现。
 
-发布生命周期移动前，运行 `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`。检查器要求英文、中文和 sidecar 完整移动，只允许 `proposed → implemented|rejected`，在 implemented 转换中逐一映射Spec 中的全部 AC，并要求明确的 rejection reason。它只校验声明的转换；绝不自行决定 proposal 已被拒绝或 stack 已完成。
+发布生命周期移动前，运行 `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`。检查器允许 `proposed → implemented|rejected`（要求英文、中文和 sidecar 完整移动、implemented 转换逐一映射 Spec 中的全部 AC、rejected 转换提供明确否决理由）以及 `implemented|rejected → archived`（要求保留移动前存在的所有语言文件并在 `archived/manifest.json` 中记录匹配的 SHA-256）。它只校验声明的转换；绝不自行决定 proposal 已被拒绝或 stack 已完成。
 
 ## Pairing 与门禁
 
-每条 note 和本 README 都遵循[双语 pairing 契约](../../docs/dev/i18n/README.md)。Agent instruction 文件保持仅英文。
+每条活跃 note（`proposed/`、`implemented/`、`rejected/`）和本 README 都遵循[双语 pairing 契约](../../docs/dev/i18n/README.md)。`.agents/notes/archived/` 下的封存文件豁免后续配对更新。Agent instruction 文件保持仅英文。
 
 运行：
 
 - `pnpm docs:check-notes` 检查格式与生命周期结构。
+- `pnpm docs:check-archived` 检查归档 manifest 的 SHA-256 封存完整性。
 - 生命周期移动时运行 `pnpm agent-notes:check-transition --base <verified-spec-ref>`。
 - 编辑 pair 时运行 `pnpm docs:check-pairing <pair>`。
 - 发布文档变更前运行 `pnpm docs:check`。
 
-[已实现的文档治理决策](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md)归属此工作流。
+[已实现的文档治理决策](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md)与[Agent 上下文工程架构决策](implemented/architecture/2026-12-25-agent-context-engineering-architecture.md)共同归属此工作流。

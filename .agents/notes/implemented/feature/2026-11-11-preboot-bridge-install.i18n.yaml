@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-11-preboot-bridge-install.md
-2026-11-11-preboot-bridge-install.md: 63d03d76921d6ddb0e8507cd346c4514f8064982
-2026-11-11-preboot-bridge-install.zh.md: 08807909589ca91dd20aec93a19fabb76787ca50

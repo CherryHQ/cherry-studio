@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-resource-auto-create.md
-2026-11-12-resource-auto-create.md: 5fb98b709186a89b04e5369b22b16b9adc524c06
-2026-11-12-resource-auto-create.zh.md: 08c6f6d2e82ef2baeea60f32978c0ad8f7a7e2d3

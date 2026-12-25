@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-08-agent-history-operation-boundaries.md
+2026-11-08-agent-history-operation-boundaries.md: 0a228288bd07e4e8346dfc2a1c605477ee2a1e4f
+2026-11-08-agent-history-operation-boundaries.zh.md: 79a607f7f46e21085015ba3ce96e9c41cb662987

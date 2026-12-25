@@ -25,14 +25,28 @@ export function listDomainReadmes(repoRoot: string): string[] {
 
 export function computeRatchetedBudgets(repoRoot: string, current?: DocBudgetsConfig): DocBudgetsConfig {
   const maxWords = current?.defaults.domainReadmeMaxWords ?? DEFAULT_DOMAIN_README_MAX_WORDS
+  const existingBaselines = current?.baselines ?? {}
   const baselines: Record<string, number> = {}
+  const violations: string[] = []
+
   for (const rel of listDomainReadmes(repoRoot)) {
     const words = countMarkdownProseWords(fs.readFileSync(path.join(repoRoot, rel), 'utf8'))
     if (words > maxWords) {
-      const prev = current?.baselines[rel]
-      baselines[rel] = prev !== undefined ? Math.min(prev, words) : words
+      const prev = existingBaselines[rel]
+      if (prev === undefined) {
+        violations.push(`${rel}: ${words} words exceeds limit (${maxWords}); --ratchet cannot add new baselines`)
+      } else if (words > prev) {
+        violations.push(`${rel}: ${words} words exceeds existing baseline (${prev}); --ratchet only lowers baselines`)
+      } else {
+        baselines[rel] = Math.min(prev, words)
+      }
     }
   }
+
+  if (violations.length > 0) {
+    throw new Error(`Refusing to ratchet upward:\n${violations.map((v) => `  ${v}`).join('\n')}`)
+  }
+
   return {
     version: 1,
     defaults: { domainReadmeMaxWords: maxWords },

@@ -14,12 +14,26 @@ sources:
 
 这是面向小应用作者的契约，描述你可以调用什么、宿主强制执行什么以及哪些行为不会生效，而非宿主内部实现细节。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **运行时与沙箱隔离（`src/main/features/miniApp/runtime/MiniAppRuntimeService.ts`、`protocol.ts`、`network.ts`、`navigation.ts`、`webviewHost.ts`）**：`Phase.WhenReady` 生命周期服务，负责按应用隔离的 `<webview>` 分区、`cherry-miniapp://<appId>/` 协议处理器、默认拒绝的网络与导航过滤、`withAppQuiesced` 静默协调以及权威的 `webContentsId -> appId` 调用方映射表。
+- **能力桥与 preload 防腐层（`src/preload/miniAppBridge.ts`、`src/main/features/miniApp/runtime/bridge.ts`、`src/main/features/miniApp/capabilities/`）**：经由 `MINI_APP_BRIDGE_CHANNEL` / `MINI_APP_STREAM_CHANNEL` 暴露唯一的 `window.cherry` 全局对象，并执行 `MINI_APP_METHODS` 路由、隐藏面板配额、速率限制与 `CallLease` 代际校验。
+- **清单、授权与安装流程（`src/shared/types/miniAppManifest.ts`、`src/main/features/miniApp/grants.ts`、`src/main/features/miniApp/install/`）**：拥有 `MiniAppManifestSchema`、`MINI_APP_METHODS`、解压前 zip 校验、安装/升级/回滚授权差异计算以及安装记录与授权的事务提交。
+- **活动日志与冻结错误契约（`src/main/features/miniApp/activityLog.ts`、`src/shared/ipc/schemas/miniAppBridge.ts`）**：记录用户可见的能力调用元数据，并与 `cherry.d.ts` 保持冻结的 `CherryErrorName` 一致。
+
 ## 不变量
 
 - `INV-MINI-APP-01` — 小应用运行在不透明源 `<webview>` 中，其网络策略仅允许应用自身的 `cherry-miniapp://<appId>/` 源（及来宾 DevTools 前端），拦截所有直接外部主机访问，并取消所有浏览器下载。（执行保障：`src/main/features/miniApp/runtime/__tests__/network.test.ts`、`src/main/features/miniApp/runtime/__tests__/protocol.test.ts`）
 - `INV-MINI-APP-02` — `cherry.d.ts`、`MINI_APP_METHODS` 与来宾 preload 桥暴露完全一致的路由方法集合与冻结的 `CherryErrorName` 错误名集合，不允许发生漂移。（执行保障：`src/main/features/miniApp/runtime/__tests__/apiSurface.test.ts`、`src/preload/__tests__/miniAppBridge.test.ts`）
 - `INV-MINI-APP-03` — 每个受门控的 `window.cherry.*` 能力都要求匹配的 manifest 声明与有效用户授权；权限差异计算会在应用更新前暴露新增的必需能力与新增网络主机。（执行保障：`src/main/features/miniApp/__tests__/grants.test.ts`、`src/main/features/miniApp/runtime/__tests__/bridge.test.ts`）
 - `INV-MINI-APP-04` — 权限变更、更新与卸载均在 `withAppQuiesced` 下执行：先将应用标记为静默中，拒绝新的能力调用与重新挂载，驱逐或销毁活跃来宾实例，并在清理阶段始终清除静默标记。（执行保障：`src/main/features/miniApp/runtime/__tests__/MiniAppRuntimeService.quiesce.test.ts`）
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **在来宾页面使用浏览器存储、直连网络或 Node/Electron 全局对象**：`localStorage`、`sessionStorage`、`indexedDB`、Cookie、直接外部 `fetch`/`WebSocket`/`XMLHttpRequest`、`<iframe>`、`<webview>`、`window.open` 以及 Node 全局对象均被阻断或不存在；请使用 `cherry.storage`、`cherry.file` 与 `cherry.network.fetch`。
+- **依赖 Page Visibility 或卸载事件保存状态**：`beforeunload`、`pagehide`、`unload`、`document.visibilityState` 与 `navigator.language` 均无法反映宿主销毁或保活池状态；应在每次变更时立即落盘，并订阅 `app.visibilityChange` 与 `app.localeChange`。
+- **信任来宾传入的 `appId` 或绕过 `withAppQuiesced`**：主进程桥处理器必须始终通过 `webContentsId -> appId` 鉴别调用方，且更新、清理数据或卸载前必须先静默活跃来宾实例。
+- **在分发链接中使用重定向或在 `.miniapp` 包内包含符号链接或顶层 `__cherry` 目录**：分发清单与包 URL 一律拒绝 HTTP 重定向；包含符号链接、越界路径或顶层 `__cherry` 目录的压缩包会在安装时被拒收。
 
 ## 文档
 

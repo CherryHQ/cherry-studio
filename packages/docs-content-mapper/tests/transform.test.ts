@@ -17,7 +17,7 @@ import {
 const REPO = '/virtual/repo'
 
 describe('transformMarkdown', () => {
-  it('projects broken frontmatter sources as virtual imports without using TransformResult.diagnostics (INV-CTX-02)', () => {
+  it('reports broken frontmatter sources via non-short-circuiting MissingPath directive (INV-CTX-02)', () => {
     const md = `---
 description: Sample doc
 sources:
@@ -37,10 +37,16 @@ sources:
 
     expect(result.diagnostics).toBeUndefined()
     expect(result.text).toContain('declare const __src_path_0: "src/main/existing.ts"')
-    expect(result.text).toContain('import type {} from "../../../../src/main/missing.ts"')
+    expect(
+      result.supplemental?.some(
+        (s) =>
+          s.diagnosticDirectives?.unusedExpectDirectiveDiagnostics[0]?.code === CherryDocsCode.MissingPath &&
+          s.diagnosticDirectives.unusedExpectDirectiveDiagnostics[0].messageText.includes('src/main/missing.ts')
+      )
+    ).toBe(true)
   })
 
-  it('governs docs/dev/glossary.zh.md and projects broken links as virtual imports', () => {
+  it('governs docs/dev/glossary.zh.md and reports broken relative links via MissingPath directive', () => {
     const md = `---
 description: 词汇表
 ---
@@ -60,7 +66,15 @@ description: 词汇表
     })
 
     expect(result.text).toContain('import type {} from "./glossary.md"')
-    expect(result.text).toContain('import type {} from "./references/missing/README.md"')
+    expect(
+      result.supplemental?.some(
+        (s) =>
+          s.diagnosticDirectives?.unusedExpectDirectiveDiagnostics[0]?.code === CherryDocsCode.MissingPath &&
+          s.diagnosticDirectives.unusedExpectDirectiveDiagnostics[0].messageText.includes(
+            './references/missing/README.md'
+          )
+      )
+    ).toBe(true)
   })
 
   it('projects @ref path#Symbol with Verbatim symbol mapping and Atom path mapping', () => {
@@ -175,13 +189,13 @@ void bad
 
   it('enforces domain README word budget via supplemental directive without masking primary bindings', () => {
     const prose = Array.from({ length: 20 }, (_, i) => `word${i}`).join(' ')
-    const md = `# Domain\n\n${prose}\n\nSee \`@ref src/missing.ts#Ghost\`.\n`
+    const md = `# Domain\n\n${prose}\n\nSee \`@ref src/existing.ts#Ghost\`.\n`
     const result = transformMarkdown({
       repoRoot: REPO,
       fileName: path.join(REPO, 'docs/dev/references/demo/README.md'),
       content: md,
       budgets: { version: 1, defaults: { domainReadmeMaxWords: 10 }, baselines: {} },
-      fileExists: () => false,
+      fileExists: () => true,
       isDirectory: () => false
     })
 

@@ -10,7 +10,7 @@ Cherry needs extensible UI positions, packaged pages, Agent capabilities and pro
 
 This is a design proposal, not a description of shipped plugin support. The product direction is fixed: Pi Durable is the only built-in Agent runtime; Pi and Claude Code execute through Local Agent CLI integration; third-party backend plugins execute inside `@cherrystudio/sandbox` (`packages/sandbox`), while third-party UI views execute inside isolated Electron guest views. Plugins may supply external CLI adapters, protocol parsing and previews. Migration of existing implementations has not been performed by this document.
 
-The [runtime contract](../../implemented/architecture/2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
+The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
 
 ## Proposal
 
@@ -65,7 +65,7 @@ Choose an entry point by identifying who defines the behavior and who initiates 
 
 For example, a GitHub page asks Agent to create a session. During workspace preparation the host calls the provisioner registered by Git. The page can also mount a host conversation. These paths need a business API, an extension point and a component respectively. Tying all three to a mounted chat would force a custom page to render chat before sending a request.
 
-Use four changes to check ownership. Verify each extension against the [client contract and its consumers](../../implemented/architecture/2026-12-17-agent-plugin-client.md).
+Use four changes to check ownership. Verify each extension against the [client contract and its consumers](2026-12-17-agent-plugin-client.md).
 
 | Change | Edit | Keep stable |
 |---|---|---|
@@ -93,7 +93,7 @@ plugins/github/src/{server,ui}/
 
 The host and SDK share values through type imports from `protocol`. Agent owns session navigation and deletion requests. Files owns directory selection. Both runtimes run the same client in `plugin-sdk/src/api`. The host maps protocol values to local calls or IPC. React components, bindings and visual extension points belong in `ui/`. Client contracts must never import components, private host services or Electron IPC.
 
-Another implementation registers against an existing extension point. Another page composes existing capabilities. Grow the SDK when the host offers new reusable behavior. See [client and boundary acceptance](../../implemented/architecture/2026-12-17-agent-plugin-client.md) and [Git and GitHub collaboration](../../implemented/feature/2026-12-03-git-github-plugins.md).
+Another implementation registers against an existing extension point. Another page composes existing capabilities. Grow the SDK when the host offers new reusable behavior. See [client and boundary acceptance](2026-12-17-agent-plugin-client.md) and [Git and GitHub collaboration](../feature/2026-12-03-git-github-plugins.md).
 
 | Module responsibility | Owns | Must not own |
 |---|---|---|
@@ -120,7 +120,7 @@ Use the existing repository categories. Cross-process application schemas belong
 Plugin persistence separates strictly into three tiers so third-party plugins never execute DDL against Cherry's core SQLite migration chain and core business tables never acquire plugin-specific columns:
 
 - **Tier 1 (Host-owned provider-agnostic satellite tables)**: first-class durable host records (such as workspace environment records) own schemas in `src/main/data/db/schemas/` with **inward-only** foreign keys (`REFERENCES agent_session(id) ON DELETE CASCADE`) and a `providerId` discriminator. Core tables (`agent_session`, `agent_workspace`) never point outward to satellite tables.
-- **Tier 2 (Host-managed generic plugin tables — see [plugin persistence Spec](../../implemented/architecture/2026-12-03-plugin-persistence.md))**: `plugin_kv(plugin_id, key, value_json, revision, updated_at)`, `plugin_entity_state(plugin_id, entity_type, entity_id, namespace, key, value_json, revision, updated_at)` (indexed by `(entity_type, entity_id)` and `(plugin_id, entity_type, namespace, entity_id)`), and `plugin_secret(plugin_id, key, secret_value, updated_at)` allow any first-party or third-party plugin to persist global state, attach metadata to core `EntityType` records (`session`, `workspace`, `agent`, `topic`, `assistant`, `knowledge`, `model`), run atomic `ctx.storage.batch` / declarative hook write-intents without exposing `tx` across `await`, and store isolated secrets without schema changes. Owning domain services invoke `pluginStorageService.purgeForEntity(ies)Tx` inside their permanent-delete transaction, and plugin uninstallation purges all rows by `plugin_id` atomically.
+- **Tier 2 (Host-managed generic plugin tables — see [plugin persistence Spec](2026-12-03-plugin-persistence.md))**: `plugin_kv(plugin_id, key, value_json, revision, updated_at)`, `plugin_entity_state(plugin_id, entity_type, entity_id, namespace, key, value_json, revision, updated_at)` (indexed by `(entity_type, entity_id)` and `(plugin_id, entity_type, namespace, entity_id)`), and `plugin_secret(plugin_id, key, secret_value, updated_at)` allow any first-party or third-party plugin to persist global state, attach metadata to core `EntityType` records (`session`, `workspace`, `agent`, `topic`, `assistant`, `knowledge`, `model`), run atomic `ctx.storage.batch` / declarative hook write-intents without exposing `tx` across `await`, and store isolated secrets without schema changes. Owning domain services invoke `pluginStorageService.purgeForEntity(ies)Tx` inside their permanent-delete transaction, and plugin uninstallation purges all rows by `plugin_id` atomically.
 - **Tier 3 (Non-SQLite / isolated storage)**: disposable or GC-bound auxiliary state (such as PR checks/timelines, per-turn Git tree OID snapshots, and UI file-reviewed checkboxes) lives in `Cache` (memory or persist tier, never SQLite tables); heavy plugins needing private relational indexes use isolated files under `{userData}/plugins/data/<pluginId>/`. Credentials follow Cherry's unified Main-process SQLite `authConfig` storage convention (redacted from renderer/logs) so future unified encryption upgrades apply in one place.
 
 On the renderer side, adopt a **hybrid package-kernel plus feature-slice split** aligned with [Renderer Architecture](../../../../docs/dev/references/architecture/renderer.md):
@@ -310,7 +310,7 @@ Durable work records the definition revision and relevant plugin digests. Recove
 
 ### 8. Provider contracts
 
-The host defines distinct operations for models, memory, OCR, search and agents. Installation, configuration and diagnostics can be shared. Avoid an untyped `execute(kind, payload)`. [Domain plugins](../../implemented/feature/2026-12-03-git-github-plugins.md) define VCS and code hosting collaboration without extending the host provider enum per plugin.
+The host defines distinct operations for models, memory, OCR, search and agents. Installation, configuration and diagnostics can be shared. Avoid an untyped `execute(kind, payload)`. [Domain plugins](../feature/2026-12-03-git-github-plugins.md) define VCS and code hosting collaboration without extending the host provider enum per plugin.
 
 Keep provider definitions separate from user connections and per-request choices. Declarative catalogs can reuse existing protocols without executable code. Authentication supports an explicit `auth` extension point (inspired by OpenCode and VS Code `AuthenticationProvider`) alongside host-owned credential references and brokered credential injection; plugins requiring raw credentials must request that capability explicitly. Plugin replacement must not overwrite user connection configuration.
 
@@ -336,7 +336,7 @@ The host supplies clients. Every third-party call still requires authorization. 
 | `@cherrystudio/plugin-sdk/server` | Bucket 0, Bucket 1 `Worker`, Bucket 2..k sandbox | `defineServerPlugin`, `ServerPluginContext`, `CallContext`, typed Hook Token factories (`define*Hook`), oRPC router registration, host capability clients |
 | `@cherrystudio/plugin-sdk/server/session` | Same as `/server` | Session lifecycle Hook Tokens (`sessionBeforeCreateHook`, `sessionCreatedHook`) |
 | `@cherrystudio/plugin-sdk/server/provider` | Same as `/server` | `llm`, `memory`, `ocr`, `web-search`, `local-agent` SPIs, `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | Activation-scoped clients and types independent of React bindings | Agent, Workspace and Files commands in the [client design](../../implemented/architecture/2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | Activation-scoped clients and types independent of React bindings | Agent, Workspace and Files commands in the [client design](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | Same as `/server` | `AgentToolDefinition`, domain Hook Tokens (`agentTurnBeforeHook`, `agentTurnAfterHook`, `agentContextProviderHook`, policy hooks), `PolicyHookDecision`, slash commands |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | Same as `/server` | Official ACP protocol adapter helper |
 | `@cherrystudio/plugin-sdk/server/usage` | Same as `/server` | `UsageSourceDefinition` for account quota and billing windows |

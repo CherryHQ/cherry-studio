@@ -81,22 +81,27 @@ export function archiveAgentNote(repoRoot: string, options: ArchiveAgentNoteOpti
   const srcSidecarAbs = path.join(repoRoot, srcSidecarRel)
 
   const manifestAbs = path.join(repoRoot, ARCHIVE_MANIFEST_REL)
+  const hadManifestBefore = fs.existsSync(manifestAbs)
+  const originalManifestRaw = hadManifestBefore ? fs.readFileSync(manifestAbs, 'utf8') : null
   let manifest: ArchiveManifest = { version: 1, entries: [] }
-  if (fs.existsSync(manifestAbs)) {
-    const parsed = parseArchiveManifest(fs.readFileSync(manifestAbs, 'utf8'))
+  if (originalManifestRaw !== null) {
+    const parsed = parseArchiveManifest(originalManifestRaw)
     if (parsed.errors.length > 0 || !parsed.manifest) {
       throw new Error(`Existing ${ARCHIVE_MANIFEST_REL} is invalid:\n${parsed.errors.join('\n')}`)
     }
     manifest = parsed.manifest
   }
 
-  const dstDir = path.join(repoRoot, '.agents/notes/archived', category)
-  fs.mkdirSync(dstDir, { recursive: true })
+  // Preflight all source reads, digests, and destination collisions before mutating the filesystem
+  const plan: Array<{
+    fromRel: string
+    fromAbs: string
+    toRel: string
+    toAbs: string
+    sha256: string
+  }> = []
 
-  const moved: Array<{ from: string; to: string; sha256: string }> = []
-  const newEntries: ArchiveManifestEntry[] = []
-
-  const moveOne = (fromRel: string, fileName: string): void => {
+  const stageFile = (fromRel: string, fileName: string): void => {
     const fromAbs = path.join(repoRoot, fromRel)
     const toRel = `.agents/notes/archived/${category}/${fileName}`
     const toAbs = path.join(repoRoot, toRel)
@@ -104,28 +109,30 @@ export function archiveAgentNote(repoRoot: string, options: ArchiveAgentNoteOpti
       throw new Error(`Archive destination already exists: ${toRel}`)
     }
     const bytes = fs.readFileSync(fromAbs)
-    const digest = sha256Hex(bytes)
-    fs.renameSync(fromAbs, toAbs)
-    moved.push({ from: fromRel, to: toRel, sha256: digest })
-    newEntries.push({
-      path: toRel,
-      sha256: digest,
-      archivedAt,
-      disposition: options.disposition,
-      successor
+    plan.push({
+      fromRel,
+      fromAbs,
+      toRel,
+      toAbs,
+      sha256: sha256Hex(bytes)
     })
   }
 
-  moveOne(noteRel, `${slug}.md`)
+  stageFile(noteRel, `${slug}.md`)
   if (fs.existsSync(srcZhAbs)) {
-    moveOne(srcZhRel, `${slug}.zh.md`)
+    stageFile(srcZhRel, `${slug}.zh.md`)
   }
 
-  let removedSidecar: string | undefined
-  if (fs.existsSync(srcSidecarAbs)) {
-    fs.unlinkSync(srcSidecarAbs)
-    removedSidecar = srcSidecarRel
-  }
+  const hadSidecar = fs.existsSync(srcSidecarAbs)
+  const originalSidecarBytes = hadSidecar ? fs.readFileSync(srcSidecarAbs) : null
+
+  const newEntries: ArchiveManifestEntry[] = plan.map((item) => ({
+    path: item.toRel,
+    sha256: item.sha256,
+    archivedAt,
+    disposition: options.disposition,
+    successor
+  }))
 
   const byPath = new Map<string, ArchiveManifestEntry>()
   for (const entry of manifest.entries) byPath.set(entry.path, entry)
@@ -135,8 +142,49 @@ export function archiveAgentNote(repoRoot: string, options: ArchiveAgentNoteOpti
     version: 1,
     entries: [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path))
   }
+  const updatedManifestText = `${JSON.stringify(updated, null, 2)}\n`
+
+  const dstDir = path.join(repoRoot, '.agents/notes/archived', category)
+  fs.mkdirSync(dstDir, { recursive: true })
   fs.mkdirSync(path.dirname(manifestAbs), { recursive: true })
-  fs.writeFileSync(manifestAbs, `${JSON.stringify(updated, null, 2)}\n`)
+
+  const moved: Array<{ from: string; to: string; sha256: string }> = []
+  let removedSidecar: string | undefined
+  let manifestWritten = false
+
+  try {
+    for (const item of plan) {
+      fs.renameSync(item.fromAbs, item.toAbs)
+      moved.push({ from: item.fromRel, to: item.toRel, sha256: item.sha256 })
+    }
+    if (hadSidecar) {
+      fs.unlinkSync(srcSidecarAbs)
+      removedSidecar = srcSidecarRel
+    }
+    fs.writeFileSync(manifestAbs, updatedManifestText)
+    manifestWritten = true
+  } catch (error) {
+    // Best-effort rollback so failed archive operations never strand partial state
+    if (manifestWritten) {
+      if (hadManifestBefore && originalManifestRaw !== null) {
+        fs.writeFileSync(manifestAbs, originalManifestRaw)
+      } else if (fs.existsSync(manifestAbs)) {
+        fs.unlinkSync(manifestAbs)
+      }
+    }
+    if (removedSidecar && originalSidecarBytes !== null && !fs.existsSync(srcSidecarAbs)) {
+      fs.writeFileSync(srcSidecarAbs, originalSidecarBytes)
+    }
+    for (let i = moved.length - 1; i >= 0; i -= 1) {
+      const m = moved[i]
+      const toAbs = path.join(repoRoot, m.to)
+      const fromAbs = path.join(repoRoot, m.from)
+      if (fs.existsSync(toAbs) && !fs.existsSync(fromAbs)) {
+        fs.renameSync(toAbs, fromAbs)
+      }
+    }
+    throw error
+  }
 
   return { moved, removedSidecar }
 }

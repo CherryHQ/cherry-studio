@@ -11,7 +11,7 @@ sources:
 WindowManager splits per-window configuration into three orthogonal layers:
 
 - **`windowOptions`** — Electron `BrowserWindow` constructor parameters (including `platformOverrides` for static per-OS differences).
-- **`behavior`** — cross-platform declarative WM behavior that Electron's constructor cannot express (blur-auto-hide, `setAlwaysOnTop` level, `setVisibleOnAllWorkspaces` options, Dock visibility). See [README → Configuration Layers](./README.md#configuration-layers-windowoptions--behavior--quirks).
+- **`behavior`** — cross-platform declarative WM behavior that Electron's constructor cannot express (blur-auto-hide, `setAlwaysOnTop` level, `setVisibleOnAllWorkspaces` options, Dock visibility). See [Configuration and Policies → Configuration Layers](./configuration-and-policies.md#configuration-layers-windowoptions--behavior--quirks).
 - **`quirks`** — OS-specific hacks / workarounds applied via method-slot monkey-patches around `hide()` / `show()` / `close()`.
 
 Naming rule: any field effective on only one platform carries a `mac` / `win` / `linux` prefix, irrespective of layer (e.g. `behavior.macShowInDock`, `quirks.macRestoreFocusOnHide`).
@@ -90,7 +90,7 @@ Runtime setters for the behavior layer live on `wm.behavior` (a `BehaviorControl
 | `wm.behavior.setMacShowInDockByType(type, value)` | Override `behavior.macShowInDock` for an entire window type (not a single instance). Use for app-level tray-mode transitions: `(Main, false)` then `hide()` pulls the Dock icon down; `(Main, true)` then `show()` brings it back. Keyed by type so it can be set BEFORE the first instance exists (tray-on-launch). Multi-window safe: with `Main + SubWindow` both contributing, a `wm.behavior.setMacShowInDockByType(Main, false)` alone does NOT hide the Dock while any SubWindow is alive. |
 | `wm.behavior.hideMacDockWhileShown(id)` | Hide the Dock icon while one window is shown, overriding `macShowInDock`: released when that window hides, is destroyed, or returns to its pool. The app runs as an accessory process meanwhile, which lets system-opened windows such as the IME candidate panel join another app's full-screen Space. The Dock returns after the last hold ends, and only if a contributing window still wants it. |
 
-`setVisibleOnAllWorkspaces` intentionally has **no** WM-level setter — consumers call it directly on the `BrowserWindow` when needed. See [README → When to Provide a Runtime Setter](./README.md#when-to-provide-a-runtime-setter).
+`setVisibleOnAllWorkspaces` intentionally has **no** WM-level setter — consumers call it directly on the `BrowserWindow` when needed. See [Configuration and Policies → When to Provide a Runtime Setter](./configuration-and-policies.md#when-to-provide-a-runtime-setter).
 
 ## Platform Overrides
 

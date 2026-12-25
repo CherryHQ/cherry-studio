@@ -144,5 +144,7 @@ export const CherryDocsCode = {
   MalformedInvariant: 9003,
   MalformedTypeEquiv: 9004,
   WordBudgetExceeded: 9005,
-  InvalidOptionsOrBudgets: 9006
+  InvalidOptionsOrBudgets: 9006,
+  MissingPath: 9007,
+  UnmappableCodeFence: 9008
 } as const

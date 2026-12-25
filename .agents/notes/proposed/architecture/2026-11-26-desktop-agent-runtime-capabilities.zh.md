@@ -32,7 +32,7 @@ Runtime 声明模式选项在当前会话、下一轮或重连后生效。Main �
 
 Main 的本机连接检查、模型查询与会话打开共用一张表，派发到 ACP、Cursor、Codex 或 Claude 适配器。适配器实现这三项操作。保存的预设配置通过预设 ID 标识 runtime，从预设声明取得协议。自定义命令使用 ACP。CLI 发现与安装使用桌面 Code CLI 服务。MCP 租约由桌面的 MCP bridge 持有。
 
-[本地 Agent 的启动级模型绑定](../../implemented/architecture/2026-11-27-local-agent-launch-model-binding.md) 负责一次启动如何获得 Cherry 模型及其凭据。每次启动获得限定于其会话和模型的凭据。只使用公共密钥的请求保留 provider 用量，归属会话为空。
+[本地 Agent 的启动级模型绑定](2026-11-27-local-agent-launch-model-binding.md) 负责一次启动如何获得 Cherry 模型及其凭据。每次启动获得限定于其会话和模型的凭据。只使用公共密钥的请求保留 provider 用量，归属会话为空。
 
 ACP 适配器可以声明在启动时应用 Cherry 模型。Agent Services 把选中的 Cherry 模型保存在 Agent 中。Main 解析端点和模型地址，并向所属 runtime 提供限定范围的凭据。清除选项后恢复原生选模。多个会话共用进程的托管服务可以使用共用的 provider 配置。只有原生请求携带对应会话凭据时，用量才归该会话。
 
@@ -60,7 +60,7 @@ Pi Durable、内建 Pi、Claude 和 Codex 的既有原生能力走同一组桌�
 | `agent_provider_binding` | 每个本机 Agent 一行，以 Agent ID 为主键，provider 外键带索引。保存启用状态、浏览器策略和模型选择。多个 Agent 可共用 provider 并独立选模。 |
 | `agent_runtime_backend` | 本机 backend 通过唯一且限制删除的外键关联 provider。[会话上下文](../../../../src/main/data/db/schemas/agentSessionContext.ts) 保存 backend 引用、原生线程 ID 和恢复需要的本机启动模型选择。 |
 
-模型选择用可辨识联合表示，分为 `native-default`、携带原生目录 ID 的 `native` 和携带 Cherry 模型引用的 `cherry`。写入时校验，启动时通过[模型绑定](../../implemented/architecture/2026-11-27-local-agent-launch-model-binding.md)应用。会话内切换模型使用原生会话控制。修改模型选择和 provider 只写 Cherry 自己的数据。
+模型选择用可辨识联合表示，分为 `native-default`、携带原生目录 ID 的 `native` 和携带 Cherry 模型引用的 `cherry`。写入时校验，启动时通过[模型绑定](2026-11-27-local-agent-launch-model-binding.md)应用。会话内切换模型使用原生会话控制。修改模型选择和 provider 只写 Cherry 自己的数据。
 
 Agent 服务在同一事务中保存 Agent 和绑定，提交后发布类型化变更。启用只检查连通性，无需创建原生会话。[本机驱动](../../../../src/main/ai/runtime/LocalRuntimeDriver.ts) 从已有上下文的 backend 查找接入，再选择适配器。新连接在启动前读取 Agent 绑定，在首条输入时以事务[绑定上下文](../../../../src/main/ai/agentSession/localContext.ts)。生效的账号、启动配置、模型或浏览器策略变化后，下一条输入使用新的连接。禁用的 Agent 无法接收输入。已保存的上下文通过原 provider 的当前凭据恢复。适配器确认线程无法恢复时，打开新的原生线程。下一条输入将它绑定到同一个 Cherry 会话，并附上所选分支的已有消息作为参考历史。
 

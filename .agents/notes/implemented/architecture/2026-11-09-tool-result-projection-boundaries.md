@@ -16,7 +16,7 @@ At the inspected baseline `c9426d07704407106e23f03ee6aca9e3938df8ef`:
 - `useToolResult` keys its immutable cache by output revision, but `ai.tool.get_result` omits that revision from its request. The handler can therefore read a replacement value for a request associated with an older cache key.
 - Completed-state immutability is not an established producer contract. Pi preserves preliminary results, and existing projection and hook regressions explicitly support replacement output under the same message and tool call.
 
-This note specializes the payload and consumer boundaries of the [runtime contract](2026-10-17-agent-runtime-contract.md). It preserves native execution, archive ownership, and ordered projection delivery. [PR #23873](https://github.com/CherryHQ/cherry-studio/pull/23873) is the first storage implementation layer above this Spec in the same stack. The implementation above that storage layer establishes the boundaries below. Final acceptance remains limited by the evidence under Verification.
+This note specializes the payload and consumer boundaries of the [runtime contract](../../proposed/architecture/2026-10-17-agent-runtime-contract.md). It preserves native execution, archive ownership, and ordered projection delivery. [PR #23873](https://github.com/CherryHQ/cherry-studio/pull/23873) is the first storage implementation layer above this Spec in the same stack. The implementation above that storage layer establishes the boundaries below. Final acceptance remains limited by the evidence under Verification.
 
 ## Decision
 

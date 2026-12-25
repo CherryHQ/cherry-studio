@@ -23,12 +23,26 @@ sources:
 
 组件局部键盘行为（文本编辑、列表导航、关闭临时浮层）保持局部处理；当多个触发入口或可配置快捷键需要调用同一行为时，该动作才应纳入命令系统。调用方 API 与新增命令步骤见[命令系统 — 使用指南](./command-usage.md)。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **共享定义与解析**（`src/shared/types/command.ts`、`src/shared/utils/command/`）：纯共享代码（不依赖 Electron 或 React），拥有 `COMMAND_DEFINITIONS`、`KEYBINDING_RULES` 与 `ContextKeyService`；持久化默认值归属生成的 `shortcut.<commandId>` 用户偏好（`scripts/data-classify/data/target-key-definitions.json`）。
+- **主进程运行时**（`CommandService`、`ShortcutService`、`AppMenuService`、`nativePopupMenu.ts`）：拥有主进程处理器执行、`enablement` 校验、窗口局部与系统全局快捷键、macOS `app.menu` 以及原生弹出菜单模型校验。
+- **渲染进程运行时**（`@renderer/components/command`、`@renderer/hooks/command`、`src/renderer/services/command/`）：拥有按窗口维护的 `CommandFocusScope` 派发、`MenuRegistryService` 以及由 `UiPluginRegistry` 发布的插件贡献索引；`packages/ui` 暴露 `KeyboardLayerProvider` 且不依赖渲染进程命令服务。
+- **界面归属边界**：业务界面保留自身状态，并通过 `useCommandHandler` 或 `CommandService` 注册处理器；组件局部编辑与列表导航不进入命令注册表。
+
 ## 不变量
 
 - `INV-COMMAND-01` — 每个带快捷键的内置命令都必须维护与之匹配的 `shortcut.<commandId>` 用户偏好 Schema 默认值，并与 `COMMAND_DEFINITIONS` 保持一致。（执行保障：`src/shared/utils/command/__tests__/keybindings.test.ts`、`src/shared/utils/command/__tests__/definitions.i18n.test.ts`）
 - `INV-COMMAND-02` — 渲染进程键盘派发仅通过事件路径上最近的活跃 `CommandFocusScope` 路由；声明拥有某命令但无已启用处理器的作用域会阻断向祖先回退，且对话框与菜单会隔离键盘层，除非根处理器通过 `allowInKeyboardLayer: true` 显式加入。（执行保障：`src/renderer/components/command/__tests__/CommandFocusScope.test.tsx`、`src/renderer/components/command/__tests__/CommandFocusLayers.test.tsx`）
 - `INV-COMMAND-03` — 插件的命令、菜单与快捷键贡献在校验后作为单个窗口索引原子发布；仅允许在派发前执行替换超时回退，防止已启动的处理器重复触发副作用。（执行保障：`src/renderer/services/command/__tests__/contributions.test.ts`）
 - `INV-COMMAND-04` — 主进程命令执行在调用处理器前强制检查 `enablement` 上下文谓词，并在渲染前校验渲染进程提交的原生弹出菜单模型。（执行保障：`src/main/services/__tests__/CommandService.test.ts`、`src/main/services/__tests__/nativePopupMenu.test.ts`）
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **禁止手改 `preferenceSchemas.ts`**：须在 `scripts/data-classify/data/target-key-definitions.json` 中声明 `shortcut.<commandId>`，并通过 `pnpm data:generate` 重新生成。
+- **禁止深层内部导入或手工格式化快捷键**：统一从 `@renderer/components/command` 与 `@renderer/hooks/command` 桶文件导入；使用 `CommandTooltip`、`CommandHint` 或 `useResolvedCommand`，不要在业务组件中直接读取快捷键用户偏好。
+- **禁止将业务状态迁入命令运行时或通过扫描 DOM 推断焦点**：状态留在归属界面；隐藏但保持挂载的作用域必须传入 `active={false}`，不要全局扫描对话框/菜单 DOM 或祖先样式。
+- **禁止默认保留的 `MenuLocation` 已接入界面**：扩展 `builtinMenus` 前必须核查实际调用点，且插件替换处理器启动后绝不再回退执行内置实现。
 
 ## 核心模型
 

@@ -1,5 +1,6 @@
 /** Extract and validate source-colocated `/** @quirk ... @why ... @revisit ... *\/` JSDoc blocks via TS 7.1 AST. */
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 
 import { type Node, SyntaxKind } from '@typescript/native/ast'
 import { getLeadingCommentRanges, getTrailingCommentRanges } from '@typescript/native/ast/scanner'
@@ -179,5 +180,56 @@ export function scanQuirksInFile(repoRelativePath: string, absolutePath: string,
     return scanQuirksInSource(repoRelativePath, content, sharedApi)
   } catch {
     return scanQuirksFallback(repoRelativePath, content)
+  }
+}
+
+const QUIRK_SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u
+const QUIRK_SKIP_DIRS = new Set(['node_modules', 'dist', 'out', '.git', 'build', 'coverage', '__tests__', 'tests'])
+
+function walkSourceFiles(dir: string, out: string[]): void {
+  if (!fs.existsSync(dir)) return
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (QUIRK_SKIP_DIRS.has(entry.name)) continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      walkSourceFiles(full, out)
+    } else if (entry.isFile() && QUIRK_SOURCE_EXT.test(entry.name)) {
+      out.push(full)
+    }
+  }
+}
+
+/** Validates all `/** @quirk ... *\/` JSDoc blocks across `src/` and `packages/`. */
+export function checkQuirksInRepo(repoRoot: string): QuirkValidationError[] {
+  const candidates: string[] = []
+  for (const rootDir of ['src', 'packages']) {
+    walkSourceFiles(path.join(repoRoot, rootDir), candidates)
+  }
+  const errors: QuirkValidationError[] = []
+  using api = new API()
+  for (const abs of candidates) {
+    const content = fs.readFileSync(abs, 'utf8')
+    if (!content.includes('@quirk')) continue
+    const rel = path.relative(repoRoot, abs).replaceAll('\\', '/')
+    let result: QuirkScanResult
+    try {
+      result = scanQuirksInSource(rel, content, api)
+    } catch {
+      result = scanQuirksFallback(rel, content)
+    }
+    errors.push(...result.errors)
+  }
+  return errors
+}
+
+if (require.main === module) {
+  const root = path.resolve(__dirname, '../..')
+  const errors = checkQuirksInRepo(root)
+  if (errors.length > 0) {
+    console.error(`Found ${errors.length} malformed @quirk block(s):`)
+    for (const err of errors) console.error(`  ${err.file}:${err.startLine} — ${err.message}`)
+    process.exitCode = 1
+  } else {
+    console.log('Quirk annotations OK.')
   }
 }

@@ -16,7 +16,7 @@ GitHub 目前通过[后端启动入口](../../../../src/main/services/plugins/re
 
 Git 保持内置。GitHub 作为首个可选安装的原生插件。迁移后全新安装的客户端不含 GitHub 执行代码。GitHub 承载源码评审、构建、Schema、发现、撤销与问题反馈。npm 分发带版本的安装包。安装和执行在本地完成，无需网站或预先登录 `gh`。
 
-本提案将[模块边界](2026-12-02-plugin-module-boundaries.md)中的原生执行方式扩展到明确批准的第一方包，为该来源扩展[插件所有权](../../implemented/architecture/2026-12-16-plugin-ownership-and-lifecycle.md)契约，调整 [Git 与 GitHub](../../implemented/feature/2026-12-03-git-github-plugins.md) 的分发与评审绑定，并把[智能体客户端](../../implemented/architecture/2026-12-17-agent-plugin-client.md)的输入组装移到 Harness 边界。普通导入的 UI 仍为声明式。第三方代码遵循[沙盒提案](2026-12-12-sandbox-plugin-process.md)。以下新增名称、版本和 URL 均为拟议值。
+本提案将[模块边界](2026-12-02-plugin-module-boundaries.md)中的原生执行方式扩展到明确批准的第一方包，为该来源扩展[插件所有权](2026-12-16-plugin-ownership-and-lifecycle.md)契约，调整 [Git 与 GitHub](../feature/2026-12-03-git-github-plugins.md) 的分发与评审绑定，并把[智能体客户端](2026-12-17-agent-plugin-client.md)的输入组装移到 Harness 边界。普通导入的 UI 仍为声明式。第三方代码遵循[沙盒提案](2026-12-12-sandbox-plugin-process.md)。以下新增名称、版本和 URL 均为拟议值。
 
 | 身份 | 定义与查找 |
 | --- | --- |
@@ -26,7 +26,7 @@ Git 保持内置。GitHub 作为首个可选安装的原生插件。迁移后全
 
 ### 所有权和持久化
 
-每行指定该事实的唯一写入者。读取方通过所有者请求变更。沿用[插件持久化](../../implemented/architecture/2026-12-03-plugin-persistence.md)和[包投影](../../implemented/architecture/2026-12-12-skill-mcp-plugin-migration.md)。
+每行指定该事实的唯一写入者。读取方通过所有者请求变更。沿用[插件持久化](2026-12-03-plugin-persistence.md)和[包投影](../../implemented/architecture/2026-12-12-skill-mcp-plugin-migration.md)。
 
 | 事实 | 写入者 | 读取方与生命周期 |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ Calls
 资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。当前后端通过 `agentContextProviderHook` 收集工作区上下文，而 [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
 
 1. 用户提交时捕获 PR、选区和修订。宿主将结构化快照绑定到插件、代次、会话和输入 ID。禁止按正文或当前焦点重新匹配。动态工作区数据独立收集，限制预算并支持取消。按来源去重、限制大小并标明不可信内容。
-2. [Harness 适配器](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。
+2. [Harness 适配器](2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。
 3. 跳转差异等临时操作限定到原窗口和视图。页面已关闭则返回不可用。工具摘要随真实调用保存。通过 GitHub 服务按 `reviewId` 和预期修订保存草稿。提交后通知，重开时重新读取。拒绝并发覆盖，发布前复核账号、PR 与头提交 OID。界面私有元数据不进入模型输入。
 
 [Pi Durable 装配](../../../../src/main/ai/runtime/piDurable/durableDesktop.ts)归智能体适配器。提供可选的 `server/agent/pi-durable` 工厂，先开放有限的上下文分区和观察者。按运行时、智能体、会话、工作区、权限、子级范围及扩展修订选择。安装时限定命名空间，连接复用纳入扩展指纹。逐个输入按真实提交与记录映射读取，覆盖工具调用后的续轮。子智能体只继承明确允许的贡献。禁止暴露原始 Harness、同步事务或绕过审批的能力。未完成工作固定兼容修订或暂停。在验证分叉、重试、旧版本退出和恢复语义之前，暂缓开放任意转换、包装器、持久文档与原生任务注册。
@@ -186,9 +186,9 @@ PR page -> plugin RPC --------> GitHub domain service <------ hosted review serv
 | 能力 | 执行与降级 |
 | --- | --- |
 | Tools、Resources、Prompts | 逐连接协商。通过[智能体桥](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)让每个操作只有一个模型可见入口，支持读取 PR、限定范围的差异资源和按需模板。分别核验用户、模型和 App 调用范围。能力缺失不得自动扩权。 |
-| [Apps](../../implemented/feature/2026-11-24-desktop-mcp-apps.md) | 隔离 HTML 绑定已记录调用、对话、服务身份与声明资源。限制 App 专用操作及网络来源。重开只读取 UI，不重复写入。停用后保留普通摘要。原生页面与 App 编辑同一份草稿。 |
-| [Tasks](../../implemented/feature/2026-12-16-mcp-tasks-agent-native.md) | 长扫描跟踪任务句柄，短暂等待或转入后台，处理输入、到期、取消与唤醒。只保存句柄无法恢复内存服务端任务。仅重新连接可验证的执行。首版返回 `reviewId`，用只读 `open_review` 打开 App。异步直接展示 App 需持久保存调用来源。 |
-| [Events](../../implemented/feature/2026-12-16-mcp-events-agent-native.md) | 只发布选定事实，定义筛选与载荷 Schema、账号范围和稳定事件 ID。通过流或轮询提供一次性、限时及常驻订阅。去重、记录检查点、限流并将载荷视为不可信。桌面投递无需 webhook。身份变化时暂停。 |
+| [Apps](../feature/2026-11-24-desktop-mcp-apps.md) | 隔离 HTML 绑定已记录调用、对话、服务身份与声明资源。限制 App 专用操作及网络来源。重开只读取 UI，不重复写入。停用后保留普通摘要。原生页面与 App 编辑同一份草稿。 |
+| [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) | 长扫描跟踪任务句柄，短暂等待或转入后台，处理输入、到期、取消与唤醒。只保存句柄无法恢复内存服务端任务。仅重新连接可验证的执行。首版返回 `reviewId`，用只读 `open_review` 打开 App。异步直接展示 App 需持久保存调用来源。 |
+| [Events](../feature/2026-12-16-mcp-events-agent-native.md) | 只发布选定事实，定义筛选与载荷 Schema、账号范围和稳定事件 ID。通过流或轮询提供一次性、限时及常驻订阅。去重、记录检查点、限流并将载荷视为不可信。桌面投递无需 webhook。身份变化时暂停。 |
 
 MCP 任务跟踪已提交的操作，事件报告随后可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业调度或跟踪工作。通过标识关联，避免重复调度同一操作。插件停用关闭 App 交互并停止新投递。区分远端继续、已确认取消和结果未知。不能因断连而重发写入。
 
@@ -201,7 +201,7 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 1. 用户明确开启后，只允许自动归档通过此插件创建的专用评审会话。将绑定和处理进度移出 `pr_agent_sessions` 缓存。按账号、仓库、PR、合并身份、会话和绑定修订识别操作。通知前持久化待处理意图。旧缓存只辅助展示。创建中断时核对宿主来源。证据缺失或冲突则交由用户处理。
 2. 确定性清理无需调用模型。若匹配订阅要求在原会话完成总结，订阅所有者须先登记待投递工作，与智能体领域协调受理，再等待相关工作结束。发出事件无法证明已投递。没有可靠检查点时保持待处理，禁止超时抢先归档。常驻触发器另开的会话有独立生命周期。
 3. 拟议的受限 `api.agent.sessions.archive` 命令与新工作受理共用协调机制。在会话锁内复核授权、来源、用途与绑定未变、关联任务、子级工作、终端、审批、待投递及 MCP 唤醒。忙时保留工作并在核对后重试。单个轮次结束不足以证明空闲。禁止调用永久删除的 `requestDeletion` 对话框。归档提交时一起记录完成标识，避免崩溃或手动恢复后重复归档。重新绑定需重新确认。
-4. 可恢复归档期间保留[环境引用](../../implemented/architecture/2026-12-03-plugin-derived-workspaces.md)。仅在永久清理且引用归零后，自动清理才可请求 Git 非强制释放无人占用的受管目录。存在未提交文件、未推送提交、子模块风险、锁、状态未知或 Git 不可用时保留。此流程绝不删除远端分支。清理干净工作树仍可能丢失被忽略文件。即时释放须另行定义只读历史和明确重选执行目录的恢复行为。
+4. 可恢复归档期间保留[环境引用](2026-12-03-plugin-derived-workspaces.md)。仅在永久清理且引用归零后，自动清理才可请求 Git 非强制释放无人占用的受管目录。存在未提交文件、未推送提交、子模块风险、锁、状态未知或 Git 不可用时保留。此流程绝不删除远端分支。清理干净工作树仍可能丢失被忽略文件。即时释放须另行定义只读历史和明确重选执行目录的恢复行为。
 
 ### 迁移、约束与演进
 

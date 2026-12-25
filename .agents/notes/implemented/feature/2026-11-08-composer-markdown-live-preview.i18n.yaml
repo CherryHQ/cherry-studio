@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-08-composer-markdown-live-preview.md
-2026-11-08-composer-markdown-live-preview.md: b2a389dd43c57e46ad57914edb9f2b088eeb5456
-2026-11-08-composer-markdown-live-preview.zh.md: d5ac2b18bd39bce4f7b35f9157210095d3bd2efd

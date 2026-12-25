@@ -10,7 +10,7 @@ Status: proposed
 
 `ChatMarkdownRuntime` 向 `AppMarkdown` 提供聊天渲染器。流式 Markdown 在执行 Markdown 插件前先拆分源码，因此只在单个解析片段内分组，无法可靠地合并连续的顶层围栏代码块。流式分片与 Markdown 分组必须保持一致。
 
-这是与[代码块阅读和编辑](../../implemented/architecture/2026-10-26-message-code-block-surfaces.md)并列的新组合决策，不替代该记录中的编辑器、高亮或状态所有权。
+这是与[代码块阅读和编辑](../architecture/2026-10-26-message-code-block-surfaces.md)并列的新组合决策，不替代该记录中的编辑器、高亮或状态所有权。
 
 ## 提案
 

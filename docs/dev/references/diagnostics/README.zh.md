@@ -12,11 +12,24 @@ sources:
 
 核心工具位于 [`src/main/core/diagnostics.ts`](../../../../src/main/core/diagnostics.ts)；各探针就近编写在被测代码旁，并检查同一个 `DIAGNOSTICS_ENABLED` 标志。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **诊断核心（`src/main/core/diagnostics.ts`）**：拥有 `DIAGNOSTICS_ENABLED`（`!!process.env.CS_DIAGNOSTICS`）、集中式 `SLOW_THRESHOLD_MS`（`dbQuery`、`ipcHandler`、`dataApiRequest`）、`CpuProfiler`、`EventLoopLagSampler` 与 `formatPhaseProfile`。
+- **就近探针**：各归属子系统（`BaseService`、`LifecycleManager`、`DbService`、`IpcApiService`、`WindowManager`、`ApiServer`、`LoggerService`）在各自边界内维护受 `DIAGNOSTICS_ENABLED` 守卫的探针，并将 `[Diagnostics/...]` 日志写入 `application.getPath('app.logs')`（`app.<date>.log` 与 `boot-whenReady.cpuprofile`）。
+- **零开销防腐边界**：诊断严格由主进程环境变量按需开启；关闭路径零采样、零慢事件开销，且探针绝不改变生产控制流或在生产响应中暴露仅限开发环境的耗时字段。
+
 ## 不变量
 
 - `INV-DIAGNOSTICS-01` — 主进程性能插桩严格按需受 `DIAGNOSTICS_ENABLED`（`CS_DIAGNOSTICS`）门控；未设置时正常运行零诊断开销，且不产生任何采样器或慢事件输出。（执行保障：`src/main/core/diagnostics.ts#DIAGNOSTICS_ENABLED`、`src/main/data/api/core/__tests__/ApiServer.test.ts`）
 - `INV-DIAGNOSTICS-02` — 所有慢事件阈值集中定义在 `SLOW_THRESHOLD_MS`（`dbQuery`、`ipcHandler`、`dataApiRequest`）中，且 DataApi 诊断模式仅记录单调请求耗时，不会在生产模式暴露仅限开发环境的处理器耗时字段。（执行保障：`src/main/core/diagnostics.ts#SLOW_THRESHOLD_MS`、`src/main/data/api/core/__tests__/ApiServer.test.ts`）
 - `INV-DIAGNOSTICS-03` — `CpuProfiler` 以 1000µs 间隔采样并始终在 `finally` 块中断开 V8 Inspector 会话，而 `EventLoopLagSampler` 会对定时器调用 `unref`，确保诊断插桩绝不会阻止进程退出。（执行保障：`src/main/core/diagnostics.ts#CpuProfiler`、`src/main/core/diagnostics.ts#EventLoopLagSampler`）
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **禁止无守卫探针或硬编码慢事件阈值**：每个探针必须用 `if (DIAGNOSTICS_ENABLED)` 守卫，新增慢事件阈值统一写入 `SLOW_THRESHOLD_MS`，不要散落内联毫秒常量。
+- **禁止将 `CpuProfiler` 采样间隔调低到 1000µs 以下**：100µs 会过度采样约 10 倍并引入约 135ms 的 inspector 开销，扭曲 `whenReady` 启动归因。
+- **禁止依据并行层的 `_doInit` 挂钟耗时归因 CPU 开销**：`Promise.allSettled` 层会把兄弟服务的同步耗时混入等待跨度，真实 CPU 归因应查看 `boot-whenReady.cpuprofile` 的 self-time。
+- **禁止误以为裸 `ipcMain` 处理器或 drizzle `logger` 自带慢事件计时**：裸 `ipcMain.handle/on` 不会被 `[Diagnostics/ipc]` 覆盖，且慢查询探针必须包装 `better-sqlite3`（`prepare`/`exec`），因为 drizzle 的 `logger` 不携带耗时。
 
 ## 启用方式
 
@@ -60,7 +73,7 @@ CS_DIAGNOSTICS=1 "./Cherry Studio-<version>-<arch>.AppImage"
 | 慢旧版 IPC 处理器 | `[Diagnostics/ipc]` | `BaseService.ipcHandle` | 通过旧版 BaseService 辅助方法注册且耗时超过 50ms 的处理器。裸 `ipcMain.handle/on` 注册不在此覆盖范围内。 |
 | 窗口创建 | `[Diagnostics/window]` | `WindowManager.createWindow` | 按窗口记录同步构造开销，以及从同一起点到 `ready-to-show` 的绘制延迟。 |
 | 慢 DataApi 请求 | `[Diagnostics/dataapi]` | `ApiServer.handleRequest` | 超过 50ms 的任意 DataApi 请求：耗时与 `method path`。耗时通过单调时钟（`performance.now()`）测量且仅在启用时计算。 |
-| 详细日志 | — | `LoggerService`（主进程 + 渲染进程） | 该标志使日志行为与开发模式完全一致：文件日志级别降至 `silly`、开启控制台输出，且 `CSLOGGER_*` 过滤器在打包构建中生效。见[日志过滤环境变量](../logging/README.md#filtering-logs-with-environment-variables)。 |
+| 详细日志 | — | `LoggerService`（主进程 + 渲染进程） | 该标志使日志行为与开发模式完全一致：文件日志级别降至 `silly`、开启控制台输出，且 `CSLOGGER_*` 过滤器在打包构建中生效。见[日志过滤环境变量](../logging/usage-and-error-reporting.md#filtering-logs-with-environment-variables)。 |
 
 所有 `slow-*` 阈值统一定义在一处 — `src/main/core/diagnostics.ts` 中的 `SLOW_THRESHOLD_MS`。
 

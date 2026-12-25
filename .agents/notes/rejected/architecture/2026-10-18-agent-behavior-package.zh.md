@@ -4,7 +4,7 @@ Status: rejected — 独立的 packages/agent-behavior 已在 #29029（d6164b0a4
 
 [English](2026-10-18-agent-behavior-package.md) | 中文
 
-[原生压缩提案](../../implemented/simplification/2026-11-12-native-agent-compaction.md)获批准后将部分取代本文中关于摘要生成和必须接受摘要的决定。
+[原生压缩提案](../../proposed/simplification/2026-11-12-native-agent-compaction.md)获批准后将部分取代本文中关于摘要生成和必须接受摘要的决定。
 
 ## Problem
 
@@ -28,7 +28,7 @@ Cherry host -> adapters (coding-agent, Durable, fake) -> agent-behavior -> agent
 inside agent-behavior: orchestration -> core, orchestration -> ports; core imports neither
 ```
 
-- 依赖只有一个方向。本包不导入任何适配器、Pi 或宿主代码，适配器之间也互不依赖（[harness 边界](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md) AC1）。
+- 依赖只有一个方向。本包不导入任何适配器、Pi 或宿主代码，适配器之间也互不依赖（[harness 边界](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md) AC1）。
 - 每个适配器在自己的包里同时实现公共的 `AgentRuntime` 访问和我们的 harness 端口。它翻译原生事实、执行决策给出的操作，从不重写规则。
 - 与 `@cherrystudio/agent-runtime` 的关系是单向的。我们只导入类型：不透明 ID、`JsonValue` 和 `ContentPart`。`MessageItem` 和 `ToolCallItem` 是带 completeness、不带用量的观察协议，所以历史模型由我们定义。我们导出 `delegationStatus()`、`subagentViews()` 和 `turnOrigin()`；适配器投影子会话运行的 `Delegation` 状态、宿主展示的后台子会话和一个 turn 的来源时调用它们，而不是从原生状态自行推导。子会话的一次运行对应一个 `DelegationId`。
 - 模型侧的子智能体操作使用本包的工具。托管子会话的公共 `input.submit` 接到 `entries.messageSubagent`，与工具共用输入接纳、同一子会话续接和结果投递规则，不直接启动原生子会话回合。宿主输入关联仍是适配器元数据，包括由结果作业投递该输入的情况。如果[子智能体控制](../../proposed/architecture/2026-10-18-agent-runtime-subagent-control.md)提议的 `spawn` 和 `cancel` 控制落地，由适配器接到我们的入口上，语义仍由本包定义。
@@ -138,6 +138,6 @@ inside agent-behavior: orchestration -> core, orchestration -> ports; core impor
 
 ## Related notes
 
-- [goal 文档](../../implemented/feature/2026-10-11-agent-runtime-goal.md)和[后台子智能体文档](../../implemented/feature/2026-10-14-agent-runtime-background-subagent.md)在 PR-3 系列更新它们之前，继续负责 Pi 专用行为。本文推翻了其中两项决定：把运行中的前台子智能体转到后台，以及后台用量在送达时计一次。
-- [Harness 边界](../../implemented/architecture/2026-10-17-agent-harness-boundaries.md)、[Runtime 契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md)和[子智能体控制](../../proposed/architecture/2026-10-18-agent-runtime-subagent-control.md)负责本包所依托的公共访问层。
+- [goal 文档](../../proposed/feature/2026-10-11-agent-runtime-goal.md)和[后台子智能体文档](../../proposed/feature/2026-10-14-agent-runtime-background-subagent.md)在 PR-3 系列更新它们之前，继续负责 Pi 专用行为。本文推翻了其中两项决定：把运行中的前台子智能体转到后台，以及后台用量在送达时计一次。
+- [Harness 边界](../../proposed/architecture/2026-10-17-agent-harness-boundaries.md)、[Runtime 契约](../../proposed/architecture/2026-10-17-agent-runtime-contract.md)和[子智能体控制](../../proposed/architecture/2026-10-18-agent-runtime-subagent-control.md)负责本包所依托的公共访问层。
 - 现有的规则契约现位于 [Pi Durable behavior](../../../../packages/agent-runtime-pi-durable/src/behavior/README.md)；独立的 `packages/agent-behavior/` 包已于提交 `d6164b0a41ab`（#29029）中退役。

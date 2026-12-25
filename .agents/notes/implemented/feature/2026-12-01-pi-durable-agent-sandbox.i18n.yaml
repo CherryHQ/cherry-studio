@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-01-pi-durable-agent-sandbox.md
-2026-12-01-pi-durable-agent-sandbox.md: 5dab0af2fa781eb80fc1b08d1ee3d1a658fe481e
-2026-12-01-pi-durable-agent-sandbox.zh.md: da28d2c6bc6187940134d9db852854e756e36848

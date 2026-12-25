@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-04-remote-relay.md
-2026-11-04-remote-relay.md: 732a9b2d1e508fd051b96bd7ffd06be6e8d1df8b
-2026-11-04-remote-relay.zh.md: 714f5b1a4fe5b2128220a9930d3dfc4e61e5aea5

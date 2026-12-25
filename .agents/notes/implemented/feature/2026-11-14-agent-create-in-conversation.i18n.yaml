@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-14-agent-create-in-conversation.md
-2026-11-14-agent-create-in-conversation.md: 197e2ea20ce501de187ce8b1c0d3bafa97364980
-2026-11-14-agent-create-in-conversation.zh.md: 78a71a17054d6915378294866300f4d0e89b8f00

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-08-agent-channel-binding-entry-points.md
-2026-11-08-agent-channel-binding-entry-points.md: 809bbd689f2a328084d05b1f26bf19c4def69f69
-2026-11-08-agent-channel-binding-entry-points.zh.md: 34b6a8b689390a454a800cd081ac7cc8b7a95ada
+2026-11-08-agent-channel-binding-entry-points.md: 7d451bca2b34d1313ea3b265ad2264ca84e0ed8f
+2026-11-08-agent-channel-binding-entry-points.zh.md: dcf44fcbb763cc439d4508635cc392ab7ee53ee1

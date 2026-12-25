@@ -12,11 +12,24 @@ Opt-in performance instrumentation for the main process, gated by the `CS_DIAGNO
 
 The facility lives in [`src/main/core/diagnostics.ts`](../../../../src/main/core/diagnostics.ts); individual probes live next to the code they measure and check the same `DIAGNOSTICS_ENABLED` flag.
 
+## Ownership & ACL
+
+- **Diagnostics core (`src/main/core/diagnostics.ts`)**: Owns `DIAGNOSTICS_ENABLED` (`!!process.env.CS_DIAGNOSTICS`), centralized `SLOW_THRESHOLD_MS` (`dbQuery`, `ipcHandler`, `dataApiRequest`), `CpuProfiler`, `EventLoopLagSampler`, and `formatPhaseProfile`.
+- **Co-located probes**: Subsystem owners (`BaseService`, `LifecycleManager`, `DbService`, `IpcApiService`, `WindowManager`, `ApiServer`, `LoggerService`) host their own `DIAGNOSTICS_ENABLED`-gated probes and emit `[Diagnostics/...]` entries under `application.getPath('app.logs')` (`app.<date>.log` and `boot-whenReady.cpuprofile`).
+- **Zero-overhead ACL**: Diagnostics is strictly opt-in from the main-process environment; disabled runs execute zero sampling or slow-event work, and probes never alter production behavior or expose dev-only handler timings in production responses.
+
 ## Invariants
 
 - `INV-DIAGNOSTICS-01` — Main-process performance instrumentation is strictly opt-in behind `DIAGNOSTICS_ENABLED` (`CS_DIAGNOSTICS`); when unset, normal runs incur zero diagnostic overhead and emit no profiler or slow-event output. (Enforced by: `src/main/core/diagnostics.ts#DIAGNOSTICS_ENABLED`, `src/main/data/api/core/__tests__/ApiServer.test.ts`)
 - `INV-DIAGNOSTICS-02` — All slow-event thresholds are centralized in `SLOW_THRESHOLD_MS` (`dbQuery`, `ipcHandler`, `dataApiRequest`), and DataApi diagnostics record only monotonic request duration without leaking dev-only handler timings in production. (Enforced by: `src/main/core/diagnostics.ts#SLOW_THRESHOLD_MS`, `src/main/data/api/core/__tests__/ApiServer.test.ts`)
 - `INV-DIAGNOSTICS-03` — `CpuProfiler` samples at 1000µs and always disconnects its V8 inspector session in a `finally` block, while `EventLoopLagSampler` unrefs its timer so instrumentation never keeps the process alive. (Enforced by: `src/main/core/diagnostics.ts#CpuProfiler`, `src/main/core/diagnostics.ts#EventLoopLagSampler`)
+
+## Deprecated & Anti-patterns
+
+- **No unguarded probes or inline slow thresholds**: Gate every probe with `if (DIAGNOSTICS_ENABLED)` and add new slow-event limits to `SLOW_THRESHOLD_MS` instead of hardcoding milliseconds.
+- **No lowering `CpuProfiler` sampling below 1000µs**: 100µs oversamples ~10x and adds ~135ms of inspector overhead that skews `whenReady` startup attribution.
+- **No attributing parallel-layer CPU cost from `_doInit` wall-clock numbers**: `Promise.allSettled` layers mix sibling synchronous work into awaited spans; use `boot-whenReady.cpuprofile` self-time instead.
+- **No assuming bare `ipcMain` handlers or drizzle's `logger` provide slow-event timings**: Bare `ipcMain.handle/on` bypasses `[Diagnostics/ipc]`, and slow-query instrumentation wraps `better-sqlite3` (`prepare`/`exec`) because drizzle's `logger` has no timing.
 
 ## Enable
 
@@ -60,7 +73,7 @@ Both dev and packaged runs write to the **app logs directory** exposed as `appli
 | Slow legacy IPC handlers | `[Diagnostics/ipc]` | `BaseService.ipcHandle` | Any handler registered through the legacy BaseService helper that exceeds 50ms. Bare `ipcMain.handle/on` registrations are not covered. |
 | Window creation | `[Diagnostics/window]` | `WindowManager.createWindow` | Per window: synchronous construction cost, then `ready-to-show` paint latency from the same start. |
 | Slow DataApi requests | `[Diagnostics/dataapi]` | `ApiServer.handleRequest` | Any DataApi request >50ms: duration + `method path`. Duration is measured monotonically (`performance.now()`) and only computed when enabled. |
-| Verbose logging | — | `LoggerService` (main + renderer) | The flag makes the logger behave exactly as in dev: file level drops to `silly`, console output turns on, and the `CSLOGGER_*` filters become active in the packaged build. See [Logging](../logging/README.md#filtering-logs-with-environment-variables). |
+| Verbose logging | — | `LoggerService` (main + renderer) | The flag makes the logger behave exactly as in dev: file level drops to `silly`, console output turns on, and the `CSLOGGER_*` filters become active in the packaged build. See [Logging](../logging/usage-and-error-reporting.md#filtering-logs-with-environment-variables). |
 
 The `slow-*` thresholds are defined in one place — `SLOW_THRESHOLD_MS` in `src/main/core/diagnostics.ts`.
 

@@ -72,4 +72,29 @@ describe('archiveAgentNote', () => {
       })
     ).toThrow(/successor path does not exist/u)
   })
+
+  it('preflights destination collisions before mutating any source files or sidecars', () => {
+    const root = makeFixtureRepo({
+      '.agents/notes/archived/manifest.json': JSON.stringify({ version: 1, entries: [] }),
+      '.agents/notes/archived/bug-fix/2026-10-01-sample.zh.md': '# Existing archived ZH\n',
+      '.agents/notes/implemented/bug-fix/2026-10-01-sample.md': '# Sample\n',
+      '.agents/notes/implemented/bug-fix/2026-10-01-sample.zh.md': '# 示例\n',
+      '.agents/notes/implemented/bug-fix/2026-10-01-sample.i18n.yaml': 'pair: 1\n',
+      'src/main/sample.ts': 'export const ok = true\n'
+    })
+
+    expect(() =>
+      archiveAgentNote(root, {
+        notePath: '.agents/notes/implemented/bug-fix/2026-10-01-sample.md',
+        disposition: 'B1',
+        successor: 'src/main/sample.ts:1'
+      })
+    ).toThrow(/Archive destination already exists: \.agents\/notes\/archived\/bug-fix\/2026-10-01-sample\.zh\.md/u)
+
+    // English source and sidecar MUST still be untouched on disk!
+    expect(fs.existsSync(path.join(root, '.agents/notes/implemented/bug-fix/2026-10-01-sample.md'))).toBe(true)
+    expect(fs.existsSync(path.join(root, '.agents/notes/implemented/bug-fix/2026-10-01-sample.zh.md'))).toBe(true)
+    expect(fs.existsSync(path.join(root, '.agents/notes/implemented/bug-fix/2026-10-01-sample.i18n.yaml'))).toBe(true)
+    expect(fs.existsSync(path.join(root, '.agents/notes/archived/bug-fix/2026-10-01-sample.md'))).toBe(false)
+  })
 })

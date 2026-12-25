@@ -51,7 +51,7 @@ export const review = defineUiPlugin({
 })
 ```
 
-Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. In a scoped React page, `usePluginApi()`, `useAgent()` and `useWorkspace()` from `./ui` read the same activation. They return `null` outside a registered plugin scope. See [Agent integration](../../.agents/notes/implemented/architecture/2026-12-17-agent-plugin-client.md) for page context and chat components.
+Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. In a scoped React page, `usePluginApi()`, `useAgent()` and `useWorkspace()` from `./ui` read the same activation. They return `null` outside a registered plugin scope. See [Agent integration](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for page context and chat components.
 
 Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns belong to the session. Cancel them explicitly with `api.agent.turns.cancel(sessionId)` while active. Navigation and deletion confirmation require an attached application window. External manifests and isolated workers receive no direct client. Importing `./api` grants no authority.
 

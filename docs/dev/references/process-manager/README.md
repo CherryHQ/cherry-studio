@@ -19,6 +19,13 @@ English | [中文](README.zh.md)
 
 Readiness probes, configuration rollback, diagnostics, and discovery of externally started processes stay in each business service.
 
+## Ownership & ACL
+
+- **`ProcessManager` (`src/main/services/process/ProcessManager.ts`)**: Business lifecycle service owning handle registration (`register`), pre-prepared environment launch (`spawn`), lookup (`get`), unregistration (`unregister`), and app-stop cleanup (`onStop`) for Cherry-launched external child processes.
+- **`ProcessRegistry` (`src/main/utils/ProcessRegistry.ts`)**: Electron-free ownership registry enforcing unique IDs, identity-checked release (preventing retired handles from removing replacements), and admission closure on shutdown.
+- **`ChildProcessHandle` (`src/main/services/process/ChildProcessHandle.ts`)**: Owns per-child state transitions (`Idle` → `Starting` → `Running` → `Stopping` → `Stopped`/`Crashed`), concurrent `start()`/`stop()` coalescing, per-handle callbacks, and single-deadline `killTimeoutMs` process-tree termination.
+- **Owning business services (`CodeBuddyWebUiService`, `LocalAgentWebUiService`, `OpenClawService`, `OvmsManager`, `HermesDashboardService`, `DeepSeekHarnessService`)**: Declare `@DependsOn(['ProcessManager'])` and own readiness probes, credential redaction, config rollback, and external-process discovery.
+
 ## Invariants
 
 - `INV-PROCESS-MANAGER-01` — `ProcessManager` enforces unique registration IDs, rejects new registrations and starts once shutdown begins, and never lets a retired handle remove a replacement registered under the same ID. (Enforced by: `src/main/services/process/__tests__/ProcessManager.test.ts`)
@@ -206,6 +213,13 @@ Keep protocol readiness, output parsing, retries, and external-process fallback 
 ## Utility Processes
 
 [Utility Process Manager](../utility-process/README.md) owns Electron utility processes (typed requests and ready handshake); external child processes use `ProcessManager`.
+
+## Deprecated & Anti-patterns
+
+- **Tracking Electron utility processes or SDK-owned children in `ProcessManager`**: Use [Utility Process Manager](../utility-process/README.md) for Electron utility processes, and leave MCP SDK stdio transports or Claude Agent SDK processes to their owning subsystems.
+- **Leaving failed-readiness handles registered or adding a global process event hub**: Always `stop()` and `unregister()` after spawn or readiness failure so retries do not hit duplicate-ID errors; keep callbacks scoped per handle so consumers can redact secrets.
+- **Re-merging shell variables on `ProcessManager.spawn()`**: Never overlay user shell env onto caller-prepared environments passed to `spawn()`, which would restore stripped credentials or proxy settings.
+- **Blocking stop on inherited stdio or using `skipOnStop` without another owner**: `stop()` settles on `exit` (with `close` fallback) within one `killTimeoutMs` deadline; never wait on descendant-held pipes or set `skipOnStop` without a reliable shutdown owner.
 
 ## Checklist
 

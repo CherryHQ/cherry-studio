@@ -17,7 +17,7 @@ Status: implemented
 - 现有侧边栏移除一次“手机遥控电脑”。run-on-change 填充器 `phone-remote-shortcut-removal`（`PhoneRemoteShortcutRemovalSeeder`，手动版本 `1`）注册在 `PreferenceSeeder` 之后，从已存储的 `ui.sidebar_shortcut` 中过滤掉所有 `core.app` 的 `phone_remote` 项。只有确实移除了内容时才写入，其他项及其顺序保持不变。填充日志阻止它再次运行，因此用户之后重新固定的入口会保留。
 - 定时任务和知识库只对新安装生效。现有侧边栏保留这两个入口。
 
-本决策部分取代 [手机遥控电脑独立应用](2026-12-14-phone-remote-app.md) 和 [定时任务页面](2026-10-31-scheduled-tasks-page.md) 中关于默认固定和升级的决策。这些笔记的其他决策不变。
+本决策部分取代 [手机遥控电脑独立应用](2026-12-14-phone-remote-app.md) 和 [定时任务页面](../../proposed/feature/2026-10-31-scheduled-tasks-page.md) 中关于默认固定和升级的决策。这些笔记的其他决策不变。
 
 ## Alternatives considered
 

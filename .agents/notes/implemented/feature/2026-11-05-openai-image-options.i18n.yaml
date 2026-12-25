@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-05-openai-image-options.md
-2026-11-05-openai-image-options.md: d0fc63fbf8925c65cdedc1bcb6bd9a58c7b05f24
-2026-11-05-openai-image-options.zh.md: 00aeacb2d926c5390819334f06d3dbde8531dbed

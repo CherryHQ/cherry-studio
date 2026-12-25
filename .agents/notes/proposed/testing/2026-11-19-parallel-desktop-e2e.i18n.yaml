@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/testing/2026-11-19-parallel-desktop-e2e.md
+2026-11-19-parallel-desktop-e2e.md: a54d13e80626e6b46af0c380f3e1ba1c88b5f884
+2026-11-19-parallel-desktop-e2e.zh.md: d83ceb665a20f6bf70921cdd9e5ff78b5c99535e

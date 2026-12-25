@@ -23,12 +23,26 @@ The command system coordinates application actions needing a stable identity acr
 
 Component-local keyboard behavior (text editing, list navigation, closing a transient surface) stays local; an action belongs here when multiple trigger surfaces or configurable shortcuts invoke the same behavior. See [Command System — Usage](./command-usage.md) for consumer APIs and steps for adding a command.
 
+## Ownership & ACL
+
+- **Shared definitions & resolution** (`src/shared/types/command.ts`, `src/shared/utils/command/`): Pure shared code (no Electron or React) owning `COMMAND_DEFINITIONS`, `KEYBINDING_RULES`, and `ContextKeyService`; persisted defaults live in generated `shortcut.<commandId>` Preferences (`scripts/data-classify/data/target-key-definitions.json`).
+- **Main-process runtime** (`CommandService`, `ShortcutService`, `AppMenuService`, `nativePopupMenu.ts`): Owns main handler execution, `enablement` checks, window-local and OS-global shortcuts, macOS `app.menu`, and native popup model validation.
+- **Renderer runtime** (`@renderer/components/command`, `@renderer/hooks/command`, `src/renderer/services/command/`): Owns per-window `CommandFocusScope` dispatch, `MenuRegistryService`, and `UiPluginRegistry`-published plugin contribution indices; `packages/ui` exposes `KeyboardLayerProvider` without depending on renderer command services.
+- **Surface ownership**: Business surfaces keep their own state and register handlers via `useCommandHandler` or `CommandService`; component-local editing and navigation remain outside the command registry.
+
 ## Invariants
 
 - `INV-COMMAND-01` — Every built-in command with a keybinding keeps a matching `shortcut.<commandId>` Preference schema default aligned with `COMMAND_DEFINITIONS`. (Enforced by: `src/shared/utils/command/__tests__/keybindings.test.ts`, `src/shared/utils/command/__tests__/definitions.i18n.test.ts`)
 - `INV-COMMAND-02` — Renderer keyboard dispatch routes exclusively through the event path's nearest active `CommandFocusScope`; a scope claiming a command without an enabled handler blocks ancestor fallback, and dialogs/menus isolate keyboard layers unless a root handler opts in with `allowInKeyboardLayer: true`. (Enforced by: `src/renderer/components/command/__tests__/CommandFocusScope.test.tsx`, `src/renderer/components/command/__tests__/CommandFocusLayers.test.tsx`)
 - `INV-COMMAND-03` — Plugin command, menu, and shortcut contributions are validated and published atomically as one window index; replacement timeout fallback is permitted only before dispatch so an already-started handler never duplicates side effects. (Enforced by: `src/renderer/services/command/__tests__/contributions.test.ts`)
 - `INV-COMMAND-04` — Main-process command execution enforces `enablement` context predicates before running handlers and validates renderer-supplied native popup models before rendering. (Enforced by: `src/main/services/__tests__/CommandService.test.ts`, `src/main/services/__tests__/nativePopupMenu.test.ts`)
+
+## Deprecated & Anti-patterns
+
+- **No hand-editing `preferenceSchemas.ts`**: Declare `shortcut.<commandId>` in `scripts/data-classify/data/target-key-definitions.json` and regenerate via `pnpm data:generate`.
+- **No deep internal imports or manual shortcut formatting**: Import from `@renderer/components/command` and `@renderer/hooks/command` barrels; use `CommandTooltip`, `CommandHint`, or `useResolvedCommand` instead of reading shortcut Preferences directly.
+- **No moving business state into command runtime or DOM-scanning focus**: Keep state on the owning surface and pass `active={false}` for hidden mounted scopes instead of scanning dialog/menu DOM or ancestor styles.
+- **No assuming reserved `MenuLocation`s are wired**: Verify live call sites before extending `builtinMenus`, and never invoke built-in fallbacks after a plugin replacement handler starts.
 
 ## Core model
 

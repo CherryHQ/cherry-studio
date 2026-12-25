@@ -3,8 +3,9 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { ensureMapperBuilt } from '../../../scripts/docsGovernance/check-docs-types.mjs'
 import { nativeTypeScriptCli } from '../../../scripts/typescript-native.mjs'
 
 const REPO_ROOT = path.resolve(__dirname, '../../..')
@@ -66,8 +67,8 @@ function createFixtureProject(files: Record<string, string>, budgets?: Record<st
 
 function runTsc(projectDir: string): { status: number | null; output: string } {
   const result = spawnSync(
-    nativeTypeScriptCli,
-    ['--noEmit', '--runExternalCode', '-p', path.join(projectDir, 'tsconfig.docs.json')],
+    process.execPath,
+    [nativeTypeScriptCli, '--noEmit', '--runExternalCode', '-p', path.join(projectDir, 'tsconfig.docs.json')],
     {
       cwd: projectDir,
       encoding: 'utf8',
@@ -76,6 +77,13 @@ function runTsc(projectDir: string): { status: number | null; output: string } {
   )
   return { status: result.status, output: `${result.stdout}${result.stderr}` }
 }
+
+beforeAll(() => {
+  const status = ensureMapperBuilt('pipe')
+  if (status !== 0) {
+    throw new Error(`Failed to build @cherrystudio/docs-content-mapper before integration tests (exit ${status})`)
+  }
+}, 60000)
 
 afterEach(() => {
   while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true })
@@ -150,10 +158,82 @@ Broken link: [missing](./does-not-exist.md).
 
     const res = runTsc(dir)
     expect(res.status).not.toBe(0)
-    expect(res.output).toContain('TS2307')
+    expect(res.output).toContain('cherry-docs9007')
     expect(res.output).toContain('TS2305')
+    expect(res.output).toContain('deleted.ts')
     expect(res.output).toContain('RenamedSymbol')
     expect(res.output).toContain('does-not-exist.md')
+  })
+
+  it('rejects same-stem wrong-extension typos in sources, links, @ref, and INV-* Enforced by without bundler fallback', () => {
+    const dir = createFixtureProject({
+      'src/domain/types.ts': 'export interface SessionState { id: string }\n',
+      'docs/dev/references/session/README.md': `---
+description: Session domain
+sources:
+  - src/domain/types.js
+---
+
+# Session
+
+Wrong-ext ref: \`@ref src/domain/types.js#SessionState\`.
+Wrong-ext link: [types](../../../../src/domain/types.js).
+
+## Invariants
+
+- \`INV-SESSION-02\` — Enforced path must match exact filename. (Enforced by: \`src/domain/types.js#SessionState\`)
+`
+    })
+
+    const res = runTsc(dir)
+    expect(res.status).not.toBe(0)
+    const missingMatches = res.output.match(/cherry-docs9007/gu) ?? []
+    expect(missingMatches.length, res.output).toBeGreaterThanOrEqual(4)
+    expect(res.output).toContain('src/domain/types.js')
+  })
+
+  it('compiles multiline ts check, ts bad, and ts type-equiv fences nested inside blockquotes and indented lists', () => {
+    const dir = createFixtureProject({
+      'src/domain/types.ts': 'export interface SessionState { id: string; active: boolean }\n',
+      'docs/dev/guidelines/nested.md': `---
+description: Nested fence checks
+---
+
+# Nested Fences
+
+> Nested invalid check inside blockquote:
+>
+> \`\`\`ts check
+> const brokenNested: number = 'not-a-number'
+> void brokenNested
+> \`\`\`
+
+- Nested stale negative example inside list item:
+
+  \`\`\`ts bad
+  const validLine1: number = 1
+  const validLine2: number = validLine1 + 2
+  void validLine2
+  \`\`\`
+
+- Nested drifted type-equiv inside list item:
+
+  \`\`\`ts type-equiv from="src/domain/types.ts#SessionState"
+  type DriftedNested = {
+    id: string
+  }
+  \`\`\`
+`
+    })
+
+    const res = runTsc(dir)
+    expect(res.status).not.toBe(0)
+    // Invalid nested `ts check` produces TS2322 at the exact blockquote line/column
+    expect(res.output).toContain('docs/dev/guidelines/nested.md(10,9): error TS2322')
+    // Stale nested `ts bad` produces cherry-docs9001 at the exact indented list line/column
+    expect(res.output).toContain('docs/dev/guidelines/nested.md(17,3): error cherry-docs9001')
+    // Drifted nested `ts type-equiv` produces TS2322 on the fence header
+    expect(res.output).toContain('docs/dev/guidelines/nested.md(24,3): error TS2322')
   })
 
   it('reports TS2717 mapped directly to conflicting Markdown lines on duplicate INV-* IDs (AC3)', () => {

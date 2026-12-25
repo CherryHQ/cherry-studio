@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/testing/2026-11-29-native-platform-test-selection.md
-2026-11-29-native-platform-test-selection.md: 31e3c79e2784e364fd2e21475bf28f89eb165cbd
-2026-11-29-native-platform-test-selection.zh.md: 433ab1b2d26c9fed912780a4c7d6f86150832d65

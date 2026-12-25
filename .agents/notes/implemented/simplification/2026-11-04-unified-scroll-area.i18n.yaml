@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/simplification/2026-11-04-unified-scroll-area.md
-2026-11-04-unified-scroll-area.md: a974903b127e82305e2563934c44f527a5a093ec
-2026-11-04-unified-scroll-area.zh.md: 462b7fd778eb899331bb38ff30d1a73dc3ca414b

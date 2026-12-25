@@ -164,7 +164,20 @@ function inferSingleTopLevelTypeName(snippet: string): string | null {
   return matches.length === 1 ? matches[0] : null
 }
 
-function findCodeFenceBodyOffset(originalContent: string, node: Code, bodyOffset: number): number | null {
+interface MappedCodeLine {
+  text: string
+  origStart: number
+  origLen: number
+}
+
+interface MappedCodeFence {
+  headerEnd: number
+  lines: MappedCodeLine[]
+  bodyOrigStart: number
+  bodyOrigEnd: number
+}
+
+function mapCodeFenceLines(originalContent: string, node: Code, bodyOffset: number): MappedCodeFence | null {
   const rawStart = node.position?.start.offset
   const rawEnd = node.position?.end.offset
   if (rawStart === undefined || rawEnd === undefined) return null
@@ -173,12 +186,89 @@ function findCodeFenceBodyOffset(originalContent: string, node: Code, bodyOffset
   const slice = originalContent.slice(absStart, absEnd)
   const firstNewline = slice.indexOf('\n')
   if (firstNewline < 0) return null
-  const bodyStart = absStart + firstNewline + 1
-  if (originalContent.slice(bodyStart, bodyStart + node.value.length) === node.value) {
-    return bodyStart
+
+  const headerEnd = absStart + firstNewline
+  const rawBodyStart = headerEnd + 1
+
+  // Split raw body lines while preserving exact UTF-16 offsets in originalContent
+  const rawLines: Array<{ text: string; start: number; end: number }> = []
+  let cursor = rawBodyStart
+  while (cursor <= absEnd) {
+    const nlIdx = originalContent.indexOf('\n', cursor)
+    const lineEnd = nlIdx >= 0 && nlIdx < absEnd ? nlIdx : absEnd
+    const rawLine = originalContent.slice(cursor, lineEnd).replace(/\r$/u, '')
+    rawLines.push({ text: rawLine, start: cursor, end: cursor + rawLine.length })
+    if (nlIdx < 0 || nlIdx >= absEnd) break
+    cursor = nlIdx + 1
   }
-  const fallback = slice.indexOf(node.value, firstNewline + 1)
-  return fallback >= 0 ? absStart + fallback : null
+
+  // Strip closing fence line if present (e.g. ``` or > ``` or   ```)
+  if (rawLines.length > 0 && /^\s*(?:>\s*)*(?:`{3,}|~{3,})\s*$/u.test(rawLines[rawLines.length - 1].text)) {
+    rawLines.pop()
+  }
+
+  const codeLines = node.value === '' ? [] : node.value.split('\n')
+  if (rawLines.length < codeLines.length) return null
+
+  const mapped: MappedCodeLine[] = []
+  let bodyOrigStart = -1
+  let bodyOrigEnd = -1
+
+  for (let i = 0; i < codeLines.length; i += 1) {
+    const codeLine = codeLines[i]
+    const raw = rawLines[i]
+    if (codeLine.length === 0) {
+      mapped.push({ text: '', origStart: raw.end, origLen: 0 })
+      if (bodyOrigStart < 0) bodyOrigStart = raw.start
+      bodyOrigEnd = Math.max(bodyOrigEnd, raw.end)
+      continue
+    }
+
+    // Match codeLine directly at the end of the raw line (handles blockquote `> ` and list indentation prefixes)
+    let matchIdx = -1
+    if (raw.text.endsWith(codeLine)) {
+      matchIdx = raw.text.length - codeLine.length
+    } else {
+      const prefixStripped = /^[\t >]*/u.exec(raw.text)?.[0].length ?? 0
+      const idxAfterPrefix = raw.text.indexOf(codeLine, prefixStripped)
+      if (idxAfterPrefix >= 0) {
+        matchIdx = idxAfterPrefix
+      } else {
+        const anyIdx = raw.text.indexOf(codeLine)
+        if (anyIdx >= 0) matchIdx = anyIdx
+      }
+    }
+    if (matchIdx < 0) return null
+
+    const origStart = raw.start + matchIdx
+    const origLen = codeLine.length
+    mapped.push({ text: codeLine, origStart, origLen })
+    if (bodyOrigStart < 0) bodyOrigStart = origStart
+    bodyOrigEnd = Math.max(bodyOrigEnd, origStart + origLen)
+  }
+
+  if (bodyOrigStart < 0) {
+    bodyOrigStart = rawBodyStart
+    bodyOrigEnd = Math.min(absEnd, rawBodyStart + 1)
+  }
+
+  return { headerEnd, lines: mapped, bodyOrigStart, bodyOrigEnd }
+}
+
+function appendMappedCodeLines(builder: VirtualBuilder, lines: MappedCodeLine[]): number {
+  let virtualLen = 0
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (line.origLen > 0) {
+      builder.appendMapped(line.text, line.origStart, line.origLen, SpanMapKind.Verbatim)
+      virtualLen += line.text.length
+    }
+    if (i < lines.length - 1) {
+      builder.append('\n')
+      virtualLen += 1
+    }
+  }
+  return virtualLen
 }
 
 export function transformMarkdown(ctx: TransformContext): TransformResult {
@@ -245,10 +335,19 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
         const id = importCounter++
         builder.append(`declare const __src_path_${id}: ${JSON.stringify(entry)}\nvoid __src_path_${id}\n`)
       } else {
-        // Project broken or invalid source paths as a virtual import so TS 7.1.2 emits TS2307
-        // without using TransformResult.diagnostics (preserving INV-CTX-02).
-        const missingSpec = isUnsafe ? entry : toRelativeModuleSpecifier(docDir, absTarget)
-        emitModuleImport(missingSpec, loc.start, loc.length)
+        // Emit an explicit non-short-circuiting missing-path diagnostic instead of a virtual import,
+        // so bundler extension fallback (e.g. `.js` -> `.ts`) can never mask a missing literal path.
+        supplemental.push(
+          makeDirectiveDiagnosticSupplemental(
+            loc.start,
+            loc.length,
+            CherryDocsCode.MissingPath,
+            isUnsafe
+              ? `Frontmatter source path must be repo-relative without '..': ${JSON.stringify(entry)}`
+              : `Frontmatter source path does not exist: ${JSON.stringify(entry)}`,
+            ctx.content.length
+          )
+        )
       }
     }
   }
@@ -283,13 +382,28 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
     }
 
     const [, targetPath, symbolName, memberName] = match
-    const absTarget = path.resolve(repoRoot, targetPath)
+    const normalizedTarget = normalizeSlashes(targetPath)
+    const isUnsafeTarget = path.isAbsolute(normalizedTarget) || normalizedTarget.split('/').includes('..')
+    const absTarget = path.resolve(repoRoot, normalizedTarget)
     const spec = toRelativeModuleSpecifier(docDir, absTarget)
 
     const pathOffsetInNode = rawNode.indexOf(targetPath)
     const symOffsetInNode = rawNode.indexOf(symbolName, Math.max(0, pathOffsetInNode + targetPath.length))
     const pathStart = pathOffsetInNode >= 0 ? absNodeStart + pathOffsetInNode : absNodeStart
     const symStart = symOffsetInNode >= 0 ? absNodeStart + symOffsetInNode : absNodeStart
+
+    if (isUnsafeTarget || !exists(absTarget)) {
+      supplemental.push(
+        makeDirectiveDiagnosticSupplemental(
+          pathStart,
+          targetPath.length,
+          CherryDocsCode.MissingPath,
+          `@ref target path does not exist: ${JSON.stringify(targetPath)}`,
+          ctx.content.length
+        )
+      )
+      return
+    }
 
     let memberInfo: { name: string; origStart: number; origLen: number } | undefined
     if (memberName) {
@@ -325,17 +439,26 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
     const origStart = urlIdx >= 0 ? absNodeStart + urlIdx : absNodeStart
     const origLen = urlIdx >= 0 ? trimmed.length : absNodeLen
 
+    if (!exists(absTarget)) {
+      // Missing literal target: emit non-short-circuiting MissingPath diagnostic so bundler
+      // extension fallback (e.g. `.js` -> `.ts`) never hides broken relative links or images.
+      supplemental.push(
+        makeDirectiveDiagnosticSupplemental(
+          origStart,
+          origLen,
+          CherryDocsCode.MissingPath,
+          `Relative link target does not exist: ${JSON.stringify(targetOnly)}`,
+          ctx.content.length
+        )
+      )
+      return
+    }
     if (targetOnly.endsWith('.md') && isGovernedMarkdownRelPath(targetRepoRel)) {
       emitModuleImport(toRelativeModuleSpecifier(docDir, absTarget), origStart, origLen)
       return
     }
-    if (exists(absTarget)) {
-      const id = importCounter++
-      builder.append(`declare const __link_ok_${id}: ${JSON.stringify(targetOnly)}\nvoid __link_ok_${id}\n`)
-    } else {
-      // Broken link to any missing target: emit virtual import so TS 7.1.2 emits TS2307
-      emitModuleImport(targetOnly.startsWith('.') ? targetOnly : `./${targetOnly}`, origStart, origLen)
-    }
+    const id = importCounter++
+    builder.append(`declare const __link_ok_${id}: ${JSON.stringify(targetOnly)}\nvoid __link_ok_${id}\n`)
   }
 
   visit(tree, 'link', (node: Link) => {
@@ -445,7 +568,17 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
               const refOrigStart = refPosInLine >= 0 ? absStart + refPosInLine : absStart
               const absTarget = path.resolve(repoRoot, refPath)
 
-              if (refSym && TS_OR_JS_MODULE_EXT.test(absTarget)) {
+              if (!exists(absTarget)) {
+                supplemental.push(
+                  makeDirectiveDiagnosticSupplemental(
+                    refOrigStart,
+                    refPath.length,
+                    CherryDocsCode.MissingPath,
+                    `Invariant ${invId} enforcement path does not exist: ${JSON.stringify(refPath)}`,
+                    ctx.content.length
+                  )
+                )
+              } else if (refSym && TS_OR_JS_MODULE_EXT.test(absTarget)) {
                 const spec = toRelativeModuleSpecifier(docDir, absTarget)
                 const symOrigStart = refOrigStart + refPath.length + 1
                 emitModuleImport(spec, refOrigStart, refPath.length, {
@@ -453,11 +586,9 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
                   origStart: symOrigStart,
                   origLen: refSym.length
                 })
-              } else if (exists(absTarget)) {
+              } else {
                 const id = importCounter++
                 builder.append(`declare const __inv_ref_${id}: ${JSON.stringify(refPath)}\nvoid __inv_ref_${id}\n`)
-              } else {
-                emitModuleImport(toRelativeModuleSpecifier(docDir, absTarget), refOrigStart, refPath.length)
               }
             }
           }
@@ -489,12 +620,23 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
 
     const fenceStart = bodyOffset + (node.position?.start.offset ?? 0)
     const fenceEnd = bodyOffset + (node.position?.end.offset ?? 0)
-    const bodyStart = findCodeFenceBodyOffset(ctx.content, node, bodyOffset)
-    if (bodyStart === null) return
+    const mappedFence = mapCodeFenceLines(ctx.content, node, bodyOffset)
+    if (!mappedFence) {
+      supplemental.push(
+        makeDirectiveDiagnosticSupplemental(
+          fenceStart,
+          Math.max(1, fenceEnd - fenceStart),
+          CherryDocsCode.UnmappableCodeFence,
+          `Unable to map executable \`ts ${mode}\` code fence back to Markdown source lines.`,
+          ctx.content.length
+        )
+      )
+      return
+    }
 
     if (mode === 'check') {
       const sub = new VirtualBuilder(ctx.content)
-      sub.appendMapped(node.value, bodyStart, node.value.length, SpanMapKind.Verbatim)
+      appendMappedCodeLines(sub, mappedFence.lines)
       sub.append('\nexport {}\n')
       const built = sub.build()
       supplemental.push({ text: built.text, extension: '.ts', mappings: built.mappings })
@@ -503,9 +645,10 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
 
     if (mode === 'bad') {
       const sub = new VirtualBuilder(ctx.content)
-      sub.appendMapped(node.value, bodyStart, node.value.length, SpanMapKind.Verbatim)
+      const virtualBodyLen = appendMappedCodeLines(sub, mappedFence.lines)
       sub.append('\nexport {}\n')
       const built = sub.build()
+      const origSpanLen = Math.max(1, mappedFence.bodyOrigEnd - mappedFence.bodyOrigStart)
       supplemental.push({
         text: built.text,
         extension: '.ts',
@@ -518,7 +661,16 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
                 'Negative example (`ts bad`) produced no TypeScript diagnostic; the anti-pattern no longer fails type checking.'
             }
           ],
-          directives: [[bodyStart, node.value.length, 0, node.value.length, DiagnosticDirectivePolicy.Expect, 0]]
+          directives: [
+            [
+              mappedFence.bodyOrigStart,
+              origSpanLen,
+              0,
+              Math.max(1, virtualBodyLen),
+              DiagnosticDirectivePolicy.Expect,
+              0
+            ]
+          ]
         }
       })
       return
@@ -556,9 +708,21 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
 
     const absTarget = path.resolve(repoRoot, fromPath)
     const relSpec = toRelativeModuleSpecifier(docDir, absTarget)
-    const fenceHeaderSlice = ctx.content.slice(fenceStart, bodyStart)
+    const fenceHeaderSlice = ctx.content.slice(fenceStart, mappedFence.headerEnd)
     const fromPosInHeader = fenceHeaderSlice.indexOf(fromPath)
     const symPosInHeader = fenceHeaderSlice.indexOf(fromSymbol, Math.max(0, fromPosInHeader + fromPath.length))
+    if (!exists(absTarget)) {
+      supplemental.push(
+        makeDirectiveDiagnosticSupplemental(
+          fromPosInHeader >= 0 ? fenceStart + fromPosInHeader : fenceStart,
+          fromPath.length,
+          CherryDocsCode.MissingPath,
+          `\`ts type-equiv\` source path does not exist: ${JSON.stringify(fromPath)}`,
+          ctx.content.length
+        )
+      )
+      return
+    }
 
     const sub = new VirtualBuilder(ctx.content)
     sub.append('import type { ')
@@ -578,8 +742,8 @@ export function transformMarkdown(ctx: TransformContext): TransformResult {
     sub.append(
       '\ntype __AssertExact<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false\n'
     )
-    const fenceHeaderLen = Math.max(1, bodyStart - fenceStart - 1)
-    sub.appendMapped(node.value, bodyStart, node.value.length, SpanMapKind.Verbatim)
+    const fenceHeaderLen = Math.max(1, mappedFence.headerEnd - fenceStart)
+    appendMappedCodeLines(sub, mappedFence.lines)
     sub.append('\nconst ')
     sub.appendMapped(
       `__assertEquiv: __AssertExact<${localTypeName}, __Actual> = true`,

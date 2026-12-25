@@ -29,17 +29,31 @@ function needsMapperBuild() {
   return newestMtimeMs(MAPPER_SRC_DIR) > statSync(MAPPER_DIST_CLI).mtimeMs
 }
 
-export function runDocsTypecheck(configPath = join(ROOT, 'tsconfig.docs.json'), cwd = ROOT) {
-  if (needsMapperBuild()) {
-    const build = spawnSync('pnpm', ['--filter', '@cherrystudio/docs-content-mapper', 'build'], {
-      cwd: ROOT,
-      stdio: 'inherit'
-    })
-    if (build.error) throw build.error
-    if (build.status !== 0) return build.status ?? 1
+function runPnpm(args, options) {
+  const executable = process.env.npm_execpath
+  if (executable) {
+    const isScript = /\.[cm]?js$/u.test(executable)
+    return spawnSync(isScript ? process.execPath : executable, isScript ? [executable, ...args] : args, options)
   }
+  const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+  return spawnSync(command, args, options)
+}
 
-  const result = spawnSync(nativeTypeScriptCli, ['--noEmit', '--runExternalCode', '-p', configPath], {
+export function ensureMapperBuilt(stdio = 'inherit') {
+  if (!needsMapperBuild()) return 0
+  const build = runPnpm(['--filter', '@cherrystudio/docs-content-mapper', 'build'], {
+    cwd: ROOT,
+    stdio
+  })
+  if (build.error) throw build.error
+  return build.status ?? 1
+}
+
+export function runDocsTypecheck(configPath = join(ROOT, 'tsconfig.docs.json'), cwd = ROOT) {
+  const buildStatus = ensureMapperBuilt('inherit')
+  if (buildStatus !== 0) return buildStatus
+
+  const result = spawnSync(process.execPath, [nativeTypeScriptCli, '--noEmit', '--runExternalCode', '-p', configPath], {
     cwd,
     stdio: 'inherit'
   })

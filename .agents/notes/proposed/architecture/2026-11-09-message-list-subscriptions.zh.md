@@ -8,7 +8,7 @@ Status: proposed
 
 在 Cherry `ab83909a7c637c81c6d59221f76d1aad919d2add`，Home 和 Agent 将完整实时助手合并到列表输入。本地 steer 分段在 acknowledgment／原生交接时改变临时 ID，克隆消息／part 包装，并把已结束投影 ID 保留为实时成员。这会扩大更新、重挂载内容，也可能使已完成内容继续被搜索排除。Main 回复持久化 listener 在成功／暂停／错误时保存，而非每个 part 完成时保存。
 
-本文部分接续[原生 steer](https://github.com/CherryHQ/cherry-studio/blob/ab83909a7c637c81c6d59221f76d1aad919d2add/.agents/notes/proposed/bug-fix/2026-11-09-agent-native-steer.md)的 renderer 设计。原生优先级、准入、循环归属及其 AC1–AC11 仍归该文。[流重放交接](../../archived/bug-fix/2026-10-22-stream-replay-handoff.md)、[滚动区域收敛](../../implemented/simplification/2026-11-04-unified-scroll-area.md)及[代码块场景](../../implemented/architecture/2026-10-26-message-code-block-surfaces.md)保留各自所有者。本方案尚未实现，不声称已获 Spec-head Approval 或测得性能收益。
+本文部分接续[原生 steer](https://github.com/CherryHQ/cherry-studio/blob/ab83909a7c637c81c6d59221f76d1aad919d2add/.agents/notes/proposed/bug-fix/2026-11-09-agent-native-steer.md)的 renderer 设计。原生优先级、准入、循环归属及其 AC1–AC11 仍归该文。[流重放交接](../../archived/bug-fix/2026-10-22-stream-replay-handoff.md)、[滚动区域收敛](../simplification/2026-11-04-unified-scroll-area.md)及[代码块场景](2026-10-26-message-code-block-surfaces.md)保留各自所有者。本方案尚未实现，不声称已获 Spec-head Approval 或测得性能收益。
 
 [Agent Run 与 Timeline 规范](2026-11-19-agent-session-timeline-and-context-transfer.md)负责 Agent 执行、条目放置、来源身份、工具结果寻址和两种恢复游标。本文负责 Renderer 按键订阅和 Home 身份。Agent 实时路径采用按键条目。
 

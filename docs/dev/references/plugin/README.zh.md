@@ -16,6 +16,13 @@ sources:
 
 给 [VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。即使应用和插件都用到了同一个库，也不一定要共享实例。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **插件 SDK 契约（`packages/plugin-sdk`）**：拥有封闭的宿主子路径导出与 React 插件作用域（`packages/plugin-sdk/src/ui/scope.ts`），确保 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入保持隔离。
+- **内置插件注册（`src/main/services/plugins/registerBuiltinPlugins.ts`、`src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）**：通过静态导入将内置工作区插件（`plugins/vcs`、`plugins/github`）接入主进程与渲染进程，并由 `electron.vite.config.ts` 在构建期解析工作区模块。
+- **外部插件包与技能管理器（`src/main/features/plugins/PluginManagerService.ts`）**：负责 `plugin.json` 发现、预览与授权绑定（发起者、访问摘要、提交哈希与 TTL）、包路径越界校验、官方插件激活以及 MCP/技能投影（`src/main/features/plugins/projection/`）。
+- **宿主共享 UI 上下文（`packages/ui/src/components/primitives/portal-container.tsx`）**：通过必需的 `peerDependencies` 提供共享 React Portal 与 UI 上下文，而非由各插件各自打包副本。
+
 ## 选择依赖字段
 
 | 字段 | 适用场景 | 示例 |
@@ -39,3 +46,10 @@ sources:
 - `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` 仅暴露封闭的宿主自有子路径导出，保持 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入隔离，并使其直接依赖与 `pnpm-lock.yaml` 保持一致。（执行保障：`packages/plugin-sdk/tests/boundary/dependencies.test.ts`）
 - `INV-PLUGIN-02` — 内置插件（`plugins/vcs`、`plugins/github`）强制执行独立的服务端与 UI TypeScript 边界：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
 - `INV-PLUGIN-03` — `PluginManagerService` 将官方插件安装授权绑定到单个发起者、访问摘要与提交哈希，拒绝过期或已撤销的预览，并拒绝覆盖磁盘上冲突的归档字节。（执行保障：`src/main/features/plugins/__tests__/PluginManagerService.test.ts`）
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **各自打包宿主 peer 的独立副本**：绝不可将 `react`、`@cherrystudio/plugin-sdk` 或 `@cherrystudio/ui` 移出必需的 `peerDependencies`（也不可因服务端入口无 UI 而设为可选）；独立副本会割裂 `usePluginRpcClient` 作用域与宿主 Portal 上下文。
+- **依赖未声明的宿主依赖或宿主路径别名**：插件直接导入的每个库都必须声明在自身 `package.json` 中，且禁止使用宿主路径别名、服务端 DOM 全局对象或 UI 端 Node 全局对象。
+- **指望 `PluginManagerService` 为 UI 插件解析任意 npm 导入**：外部 UI 扩展通过 `plugin.json` 声明；独立分发的插件必须自行打包内部依赖并显式解析宿主共享模块。
+- **绕过预览授权绑定或覆盖冲突归档**：官方插件安装必须校验发起者、摘要与提交锁定，并拒绝覆盖磁盘上不匹配的归档字节。

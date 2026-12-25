@@ -79,4 +79,4 @@ The [remote Task API](../../../../packages/remote-protocol/README.md#task-querie
 
 New installations do not pin the `core.app` shortcut. Pinning it from the Launchpad inserts it after Chat when present. Upgrades leave existing `ui.sidebar_shortcut` lists unchanged, including a task shortcut added by an earlier version. [Sidebar default core entries](../../../../.agents/notes/implemented/feature/2026-12-22-sidebar-default-core-entries.md) owns this default.
 
-The [Spec](../../../../.agents/notes/implemented/feature/2026-10-31-scheduled-tasks-page.md) owns the rationale and acceptance criteria.
+The [Spec](../../../../.agents/notes/proposed/feature/2026-10-31-scheduled-tasks-page.md) owns the rationale and acceptance criteria.

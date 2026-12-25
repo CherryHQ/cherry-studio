@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-13-computer-use-app-approval.md
-2026-11-13-computer-use-app-approval.md: e5b268c892a8a2c72ad34938dd813b8f5dcd709b
-2026-11-13-computer-use-app-approval.zh.md: 751c0c2fc817c61c6e42a24c93aed8c388badf40

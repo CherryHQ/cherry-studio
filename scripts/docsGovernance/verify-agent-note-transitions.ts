@@ -196,19 +196,32 @@ export const collectAgentNoteTransitionReport = (
     }
 
     if (to.lifecycle === 'archived') {
-      if (beforePaths.has(to.path)) errors.push(`${to.path}: base already contains ${to.path}`)
-      if (!afterPaths.has(to.path)) errors.push(`${to.path}: head is missing ${to.path}`)
+      const zhFromPath = from.path.replace(/\.md$/u, '.zh.md')
+      const zhToPath = to.path.replace(/\.md$/u, '.zh.md')
+      const requiredArchivedPaths = [to.path]
+      if (beforePaths.has(zhFromPath)) {
+        requiredArchivedPaths.push(zhToPath)
+      }
+
+      for (const archivedTarget of requiredArchivedPaths) {
+        if (beforePaths.has(archivedTarget)) errors.push(`${archivedTarget}: base already contains ${archivedTarget}`)
+        if (!afterPaths.has(archivedTarget)) errors.push(`${archivedTarget}: head is missing ${archivedTarget}`)
+      }
+
       const manifestResult = getHeadArchiveManifest()
       if (manifestResult.errors.length) {
         errors.push(...manifestResult.errors.map((e) => `${identity}: ${e}`))
       } else {
-        const entry = manifestResult.manifest?.entries.find((item) => item.path === to.path)
-        if (!entry) {
-          errors.push(`${identity}: archived note ${to.path} is missing from ${ARCHIVE_MANIFEST_REL}`)
-        } else {
-          const actualSha = sha256Hex(gitBuffer(root, ['show', `${scope.resolved.headSha}:${to.path}`]))
-          if (actualSha !== entry.sha256) {
-            errors.push(`${identity}: archived note ${to.path} SHA-256 does not match ${ARCHIVE_MANIFEST_REL}`)
+        for (const archivedTarget of requiredArchivedPaths) {
+          if (!afterPaths.has(archivedTarget)) continue
+          const entry = manifestResult.manifest?.entries.find((item) => item.path === archivedTarget)
+          if (!entry) {
+            errors.push(`${identity}: archived note ${archivedTarget} is missing from ${ARCHIVE_MANIFEST_REL}`)
+          } else {
+            const actualSha = sha256Hex(gitBuffer(root, ['show', `${scope.resolved.headSha}:${archivedTarget}`]))
+            if (actualSha !== entry.sha256) {
+              errors.push(`${identity}: archived note ${archivedTarget} SHA-256 does not match ${ARCHIVE_MANIFEST_REL}`)
+            }
           }
         }
       }

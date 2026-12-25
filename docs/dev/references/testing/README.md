@@ -12,6 +12,13 @@ English | [中文](README.zh.md)
 
 Testing policy and harnesses for Cherry Studio: what makes a test worth writing and how to exercise each layer of the app, from renderer UI down to the SQLite data layer.
 
+## Ownership & ACL
+
+- **SQLite test harness (`tests/helpers/db`, `setupTestDatabase`, `replayMigration`, `insertAgentSessionMessages`)**: Owns isolated file-backed SQLite databases wired into `application.get('DbService').getDb()` via `MockMainDbServiceUtils.setDb()`, running production migrations, `PRAGMA foreign_keys = ON`, FTS5 triggers, and per-test truncation.
+- **Unified mocks & AI wire harness (`tests/__mocks__/`, `tests/main.setup.ts`, `tests/helpers/ai/`)**: Owns `mockApplicationFactory()`, `@test-mocks/main/DbService`, `@test-helpers/mocks/nodeFsMock`, and `setupAiPipeline` for real local HTTP wire tests while keeping `node:fs`/`node:os`/`node:path` real globally.
+- **Frontend & E2E testing rules (`docs/dev/references/testing/frontend-testing.md`)**: Single source of truth for `src/renderer/`, `packages/ui/`, and `tests/e2e/` test layer selection, accessible queries, mock boundaries, and review gates.
+- **Contract-value & fault-evidence policy (this README)**: Governs anti-pinning rules and the three-part fault-evidence requirement across all test projects.
+
 ## Invariants
 
 - `INV-TESTING-01` — SQLite-backed main-process tests use `setupTestDatabase()` with production migrations, `PRAGMA foreign_keys = ON`, FTS5 virtual tables, and clean per-test table truncation rather than hand-rolled schemas. (Enforced by: `tests/helpers/db/__tests__/testDatabase.test.ts`)
@@ -23,6 +30,13 @@ Testing policy and harnesses for Cherry Studio: what makes a test worth writing 
 | [Frontend Testing Guidelines](./frontend-testing.md) | Normative rules for renderer, packages/ui, and E2E tests — layer choice, mocking, and review gates |
 | [Database Testing Guide](./database-testing.md) | The setupTestDatabase harness for SQLite-backed main-process code, with migration recipes and anti-patterns |
 | [Remote Agent Testing Specification](../ai/remote-agent-testing.md) | Target local WebSocket client acceptance through the real Desktop execution and persistence chain |
+
+## Deprecated & Anti-patterns
+
+- **Behavior-pinning tests & fixture self-testing**: Reject tests that freeze changeable product defaults, copy implementation output, lock prose or log wording, inspect private structure, or assert against local mocks without exercising production code.
+- **Overriding `@application` for `DbService` or hand-writing `CREATE TABLE` SQL**: Never add local `@application` overrides or hand-rolled schemas; use `setupTestDatabase()` with production migrations.
+- **Nesting `setupTestDatabase()`, using `.concurrent` with the DB harness, or rewinding only `__drizzle_migrations`**: Keep one outer `setupTestDatabase()` per file, use `beforeMigration` / `replayMigration` for migration tests, and isolate table-dropping tests in dedicated files.
+- **Re-adding global `vi.mock('node:fs', importOriginal)` workarounds**: `tests/main.setup.ts` already keeps `node:fs` real; use `vi.spyOn` or `createNodeFsMock` from `@test-helpers/mocks/nodeFsMock` only when a test genuinely stubs filesystem calls.
 
 ## Do not write behavior-pinning tests
 

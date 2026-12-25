@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-01-windows-selection-system-screenshot.md
-2026-11-01-windows-selection-system-screenshot.md: 3735e63aab7a51299e16c7383bcfb97af112f4fb
-2026-11-01-windows-selection-system-screenshot.zh.md: ea61ca83005cda9253bec157654e14f3f071467c

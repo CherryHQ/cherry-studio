@@ -79,4 +79,4 @@ sources:
 
 新安装不固定 `core.app` 快捷方式。从启动台固定时，存在对话入口则插入其后。升级不改变现有 `ui.sidebar_shortcut` 列表，包括早期版本补入的定时任务入口。[侧边栏默认核心入口](../../../../.agents/notes/implemented/feature/2026-12-22-sidebar-default-core-entries.md) 负责这项默认设置。
 
-[Spec](../../../../.agents/notes/implemented/feature/2026-10-31-scheduled-tasks-page.md) 维护设计理由和验收标准。
+[Spec](../../../../.agents/notes/proposed/feature/2026-10-31-scheduled-tasks-page.md) 维护设计理由和验收标准。

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-11-14-release-tool-downloads.md
-2026-11-14-release-tool-downloads.md: e8e35bbf326a92baa32bafa1475bdb2719a4b13f
-2026-11-14-release-tool-downloads.zh.md: b21fb227453533394bbf4a2c425e8b247837ad26

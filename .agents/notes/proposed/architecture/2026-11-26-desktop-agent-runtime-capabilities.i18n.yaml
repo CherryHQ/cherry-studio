@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-11-26-desktop-agent-runtime-capabilities.md
-2026-11-26-desktop-agent-runtime-capabilities.md: 14e74f6572f417ebb6a08f1c304602a928c696f2
-2026-11-26-desktop-agent-runtime-capabilities.zh.md: c0b0bf3a906d38032d057f1d86f6912c6d3972ed
+2026-11-26-desktop-agent-runtime-capabilities.md: ac4b9ddba72dcb9234e4f0f40c40e7869b0f9ea6
+2026-11-26-desktop-agent-runtime-capabilities.zh.md: b916d2b82c82e0e84de407d4fc4e288051f6edcb

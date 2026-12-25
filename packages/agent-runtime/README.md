@@ -116,7 +116,7 @@ Explicit snapshot and reconciliation reads materialize the accepted source when 
 
 Pi Durable has a separate adapter in [`@cherrystudio/agent-runtime-pi-durable`](../agent-runtime-pi-durable/README.md), wired into the desktop.
 [`@cherrystudio/agent-runtime-claude-code`](../agent-runtime-claude-code/README.md) provides Claude's
-package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/implemented/architecture/2026-10-17-agent-runtime-contract.md).
+package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md).
 
 ## Resource leases
 

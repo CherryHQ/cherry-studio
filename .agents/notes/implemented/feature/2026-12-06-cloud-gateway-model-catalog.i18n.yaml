@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-06-cloud-gateway-model-catalog.md
-2026-12-06-cloud-gateway-model-catalog.md: 32a6c3540ef9ec54e33dab215b07c4672a5adf78
-2026-12-06-cloud-gateway-model-catalog.zh.md: 69f10104b56330009dcc58f317a226decc009c03

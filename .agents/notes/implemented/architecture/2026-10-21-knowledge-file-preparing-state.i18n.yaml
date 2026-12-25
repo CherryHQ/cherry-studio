@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-21-knowledge-file-preparing-state.md
-2026-10-21-knowledge-file-preparing-state.md: 56a56a2eba165be6734f7202497bf3b15297ca19
-2026-10-21-knowledge-file-preparing-state.zh.md: 2d9a6a40cb91e812e136085e209d18633838ccdc

@@ -290,8 +290,9 @@ describe('Agent Note lifecycle transitions', () => {
     )
   })
 
-  it('validates implemented-to-archived transitions against archived/manifest.json and rejects proposed-to-archived', () => {
+  it('validates implemented-to-archived transitions preserving existing Chinese counterparts and rejects proposed-to-archived', () => {
     const archivedPath = '.agents/notes/archived/process/2026-10-01-decision.md'
+    const archivedZhPath = '.agents/notes/archived/process/2026-10-01-decision.zh.md'
     expect(checkAgentNoteTransition(proposedPath, proposed, archivedPath, implemented).errors).toContain(
       'unsupported lifecycle transition: proposed → archived'
     )
@@ -307,7 +308,7 @@ describe('Agent Note lifecycle transitions', () => {
     git(root, 'commit', '--quiet', '-m', 'implemented')
     const base = git(root, 'rev-parse', 'HEAD')
 
-    // Move implemented triplet to archived + seal in manifest.json
+    // First verify archiving English alone while dropping the existing Chinese counterpart FAILS
     fs.unlinkSync(path.join(root, implementedPath))
     fs.unlinkSync(path.join(root, implementedPath.replace(/\.md$/u, '.zh.md')))
     fs.unlinkSync(path.join(root, implementedPath.replace(/\.md$/u, '.i18n.yaml')))
@@ -329,7 +330,37 @@ describe('Agent Note lifecycle transitions', () => {
       })
     )
     git(root, 'add', '.')
-    git(root, 'commit', '--quiet', '-m', 'archive implemented note')
+    git(root, 'commit', '--quiet', '-m', 'drop zh during archive')
+    expect(collectAgentNoteTransitionReport({ base }, root).errors).toEqual(
+      expect.arrayContaining([`${archivedZhPath}: head is missing ${archivedZhPath}`])
+    )
+
+    // Now archive and seal BOTH English and Chinese counterparts -> passes cleanly
+    fs.writeFileSync(path.join(root, archivedZhPath), implemented)
+    fs.writeFileSync(
+      path.join(root, ARCHIVE_MANIFEST_REL),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            path: archivedPath,
+            sha256: sha256Hex(implemented),
+            archivedAt: '2026-12-25',
+            disposition: 'superseded',
+            successor: 'docs/dev/references/ai/README.md'
+          },
+          {
+            path: archivedZhPath,
+            sha256: sha256Hex(implemented),
+            archivedAt: '2026-12-25',
+            disposition: 'superseded',
+            successor: 'docs/dev/references/ai/README.md'
+          }
+        ]
+      })
+    )
+    git(root, 'add', '.')
+    git(root, 'commit', '--quiet', '-m', 'archive both en and zh')
 
     const report = collectAgentNoteTransitionReport({ base }, root)
     expect(report.errors).toEqual([])

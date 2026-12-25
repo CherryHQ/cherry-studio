@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-29-notification-center-redesign.md
-2026-10-29-notification-center-redesign.md: 7773f7242f8e006985a0a1bff692a7298ac12623
-2026-10-29-notification-center-redesign.zh.md: f31b107e47afffe0b69cf2fbf5badfc8f9ca8da6

@@ -10,7 +10,7 @@ Cherry 需要可扩展的 UI 位置、打包页面、智能体能力和提供商
 
 本文是设计提案，不是已交付插件能力的说明。产品方向已经确定：Pi Durable 是唯一内置智能体运行时；Pi 和 Claude Code 通过 Local Agent CLI 接入；第三方后端插件在 `@cherrystudio/sandbox`（`packages/sandbox`）内执行，第三方 UI 视图在隔离的 Electron guest 视图内执行。插件可以提供外部 CLI 适配、协议解析和预览。本文没有完成现有实现的迁移。
 
-[运行时契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md) 继续拥有原生身份、输入接纳、观察与生命周期。本文增加插件组合、双宿主隔离以及目标内置/CLI 划分，不替换这些行为契约。[MiniApp 创作提案](../feature/2026-11-13-cherry-miniapp-skill.md) 继续拥有其创作流程。统一过程必须保留现有 MiniApp 身份、数据和授权。
+[运行时契约](2026-10-17-agent-runtime-contract.md) 继续拥有原生身份、输入接纳、观察与生命周期。本文增加插件组合、双宿主隔离以及目标内置/CLI 划分，不替换这些行为契约。[MiniApp 创作提案](../feature/2026-11-13-cherry-miniapp-skill.md) 继续拥有其创作流程。统一过程必须保留现有 MiniApp 身份、数据和授权。
 
 ## Proposal
 
@@ -65,7 +65,7 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 
 例如，GitHub 页面调用 Agent 创建会话时，宿主处理请求。宿主准备工作区时，会反过来调用 Git 注册的环境供应器。页面还可以挂载宿主会话组件。三条路径分别需要业务 API、扩展点和组件。把它们都塞进一个页面上下文，会迫使自绘页面先挂载聊天界面。
 
-用以下四种变更检查边界。每次扩展都应通过[客户端契约和消费方验证](../../implemented/architecture/2026-12-17-agent-plugin-client.md)。
+用以下四种变更检查边界。每次扩展都应通过[客户端契约和消费方验证](2026-12-17-agent-plugin-client.md)。
 
 | 变更 | 需要修改 | 应当保持稳定 |
 |---|---|---|
@@ -93,7 +93,7 @@ plugins/github/src/{server,ui}/
 
 宿主和 SDK 通过类型导入共享 `protocol` 中的值结构。会话导航和删除请求归 Agent，目录选择归 Files。两端共用 `plugin-sdk/src/api` 中的客户端。宿主适配器将协议值转换为本地调用或 IPC 请求。React 组件、绑定和可视扩展点放在 `ui/`。客户端契约不能导入组件、宿主私有服务或 Electron IPC。
 
-新增同类插件只需注册实现，新增消费页面只需组合现有能力。只有宿主提供了可独立复用的新行为，才扩充 SDK。详见[客户端和边界验收](../../implemented/architecture/2026-12-17-agent-plugin-client.md)与 [Git 和 GitHub 协作](../../implemented/feature/2026-12-03-git-github-plugins.md)。
+新增同类插件只需注册实现，新增消费页面只需组合现有能力。只有宿主提供了可独立复用的新行为，才扩充 SDK。详见[客户端和边界验收](2026-12-17-agent-plugin-client.md)与 [Git 和 GitHub 协作](../feature/2026-12-03-git-github-plugins.md)。
 
 | 模块职责 | 拥有什么 | 不应拥有什么 |
 |---|---|---|
@@ -120,7 +120,7 @@ plugins/github/src/{server,ui}/
 插件持久化严格划分为三层，确保第三方插件绝不向 Cherry 核心 SQLite 迁移链执行 DDL，核心业务表也绝不混入插件专属字段：
 
 - **第 1 层（宿主自持的 Provider 无关领域卫星表）**：不可丢失的一等宿主业务记录（如工作区环境记录）在 `src/main/data/db/schemas/` 中维护表结构，仅建立**单向内指**外键（`REFERENCES agent_session(id) ON DELETE CASCADE`）并携带 `providerId` 区分提供商。核心表（`agent_session`、`agent_workspace`）绝不反向引用卫星表。
-- **第 2 层（宿主托管的通用插件存储表——详见 [插件持久化 Spec](../../implemented/architecture/2026-12-03-plugin-persistence.md)）**：通过 `plugin_kv(plugin_id, key, value_json, revision, updated_at)`、`plugin_entity_state(plugin_id, entity_type, entity_id, namespace, key, value_json, revision, updated_at)`（建 `(entity_type, entity_id)` 与 `(plugin_id, entity_type, namespace, entity_id)` 索引）及 `plugin_secret(plugin_id, key, secret_value, updated_at)`，允许任意第一方或第三方插件保存全局状态、向规范 `EntityType` 实体（`session`、`workspace`、`agent`、`topic`、`assistant`、`knowledge`、`model`）挂载元数据、通过 `ctx.storage.batch` 与声明式钩子写意图在不跨 `await` 暴露 `tx` 的前提下实现同事务原子提交，并隔离存储凭据而无需改表。核心领域服务在永久删除事务中调用 `pluginStorageService.purgeForEntity(ies)Tx` 原子级联清理，插件卸载时按 `plugin_id` 原子清空。
+- **第 2 层（宿主托管的通用插件存储表——详见 [插件持久化 Spec](2026-12-03-plugin-persistence.md)）**：通过 `plugin_kv(plugin_id, key, value_json, revision, updated_at)`、`plugin_entity_state(plugin_id, entity_type, entity_id, namespace, key, value_json, revision, updated_at)`（建 `(entity_type, entity_id)` 与 `(plugin_id, entity_type, namespace, entity_id)` 索引）及 `plugin_secret(plugin_id, key, secret_value, updated_at)`，允许任意第一方或第三方插件保存全局状态、向规范 `EntityType` 实体（`session`、`workspace`、`agent`、`topic`、`assistant`、`knowledge`、`model`）挂载元数据、通过 `ctx.storage.batch` 与声明式钩子写意图在不跨 `await` 暴露 `tx` 的前提下实现同事务原子提交，并隔离存储凭据而无需改表。核心领域服务在永久删除事务中调用 `pluginStorageService.purgeForEntity(ies)Tx` 原子级联清理，插件卸载时按 `plugin_id` 原子清空。
 - **第 3 层（非 SQLite 或物理隔离存储）**：可丢失或受 GC 生命周期约束的辅助状态（如 PR 检查/时间线、按回合 Git tree OID 快照与 UI 文件已审勾选）统一放进 `Cache`（内存或持久缓存，不建 SQLite 表）；确需本地关系索引的重型插件只能使用 `{userData}/plugins/data/<pluginId>/` 下的独立私有存储。凭据沿用 Cherry 统一的主进程 SQLite `authConfig` 存储约定（对渲染层与日志脱敏），便于后续统一引入服务端/库级加密。
 
 在 renderer 侧采用与 [Renderer 架构](../../../../docs/dev/references/architecture/renderer.md) 一致的**薄契约分包加业务垂直切片混合拆分**：
@@ -310,7 +310,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 
 ### 8. Provider 契约
 
-宿主维护模型、记忆、OCR、搜索和智能体等提供商各自的调用语义。安装、配置和诊断可以共享。避免通用无类型的 `execute(kind, payload)`。VCS 和代码托管的协作由[领域插件](../../implemented/feature/2026-12-03-git-github-plugins.md)定义，不向宿主的提供商枚举逐项追加插件类型。
+宿主维护模型、记忆、OCR、搜索和智能体等提供商各自的调用语义。安装、配置和诊断可以共享。避免通用无类型的 `execute(kind, payload)`。VCS 和代码托管的协作由[领域插件](../feature/2026-12-03-git-github-plugins.md)定义，不向宿主的提供商枚举逐项追加插件类型。
 
 提供商定义与用户连接、单次请求选择分开。声明式目录可以复用已有协议，不需要可执行代码。认证支持显式 `auth` 扩展点（借鉴 OpenCode 与 VS Code `AuthenticationProvider`），同时尽可能使用宿主拥有的凭据引用与代理凭据注入；需要原始凭据的插件必须显式申请该能力。替换插件不能覆盖用户连接配置。
 
@@ -336,7 +336,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 | `@cherrystudio/plugin-sdk/server` | Bucket 0、Bucket 1 `Worker`、Bucket 2..k 沙盒 | `defineServerPlugin`、`ServerPluginContext`、`CallContext`、强类型 Hook Token 工厂（`define*Hook`）、oRPC 路由注册与宿主能力客户端 |
 | `@cherrystudio/plugin-sdk/server/session` | 同 `/server` | 会话生命周期 Hook Token（`sessionBeforeCreateHook`、`sessionCreatedHook`） |
 | `@cherrystudio/plugin-sdk/server/provider` | 同 `/server` | `llm`、`memory`、`ocr`、`web-search`、`local-agent` SPI 与 `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | 按激活实例绑定的客户端和类型，无 React 依赖 | Agent、工作区和文件命令，详见[客户端设计](../../implemented/architecture/2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | 按激活实例绑定的客户端和类型，无 React 依赖 | Agent、工作区和文件命令，详见[客户端设计](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | 同 `/server` | `AgentToolDefinition`、领域 Hook Token（`agentTurnBeforeHook`、`agentTurnAfterHook`、`agentContextProviderHook`、策略钩子）、`PolicyHookDecision`、斜杠命令 |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | 同 `/server` | 官方 ACP 协议适配辅助层 |
 | `@cherrystudio/plugin-sdk/server/usage` | 同 `/server` | 账号配额与计费窗口 `UsageSourceDefinition` |

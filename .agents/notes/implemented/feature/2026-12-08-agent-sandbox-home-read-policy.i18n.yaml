@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-08-agent-sandbox-home-read-policy.md
-2026-12-08-agent-sandbox-home-read-policy.md: 83160faa833831fa48823af5b5622e4f7746048c
-2026-12-08-agent-sandbox-home-read-policy.zh.md: f2194201e8f5045b8bbc35ed14751cf52382e60c

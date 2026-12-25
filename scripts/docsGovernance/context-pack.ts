@@ -83,37 +83,52 @@ interface AliasRule {
   targets: string[]
 }
 
-function loadPathAliases(repoRoot: string): AliasRule[] {
-  const rules: AliasRule[] = []
-  const seen = new Set<string>()
-  for (const cfg of ['tsconfig.node.json', 'tsconfig.web.json', 'tsconfig.json']) {
-    const abs = path.join(repoRoot, cfg)
-    if (!fs.existsSync(abs)) continue
-    try {
-      const parsed = JSON.parse(fs.readFileSync(abs, 'utf8')) as {
-        compilerOptions?: { paths?: Record<string, string[]> }
-      }
-      const pathsObj = parsed.compilerOptions?.paths ?? {}
-      for (const [pattern, targets] of Object.entries(pathsObj)) {
-        const key = `${pattern}=>${targets.join(',')}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        const star = pattern.indexOf('*')
-        if (star >= 0) {
-          rules.push({
-            prefix: pattern.slice(0, star),
-            suffix: pattern.slice(star + 1),
-            targets
-          })
-        } else {
-          rules.push({ prefix: pattern, suffix: '', targets })
-        }
-      }
-    } catch {
-      // Ignore malformed optional tsconfig files.
+interface ProjectAliasTable {
+  node: AliasRule[]
+  web: AliasRule[]
+  fallback: AliasRule[]
+}
+
+function readAliasesFromTsconfig(repoRoot: string, configName: string): AliasRule[] {
+  const abs = path.join(repoRoot, configName)
+  if (!fs.existsSync(abs)) return []
+  try {
+    const parsed = JSON.parse(fs.readFileSync(abs, 'utf8')) as {
+      compilerOptions?: { paths?: Record<string, string[]> }
     }
+    const pathsObj = parsed.compilerOptions?.paths ?? {}
+    const rules: AliasRule[] = []
+    for (const [pattern, targets] of Object.entries(pathsObj)) {
+      const star = pattern.indexOf('*')
+      if (star >= 0) {
+        rules.push({
+          prefix: pattern.slice(0, star),
+          suffix: pattern.slice(star + 1),
+          targets
+        })
+      } else {
+        rules.push({ prefix: pattern, suffix: '', targets })
+      }
+    }
+    return rules
+  } catch {
+    return []
   }
-  return rules
+}
+
+function loadProjectAliases(repoRoot: string): ProjectAliasTable {
+  return {
+    node: readAliasesFromTsconfig(repoRoot, 'tsconfig.node.json'),
+    web: readAliasesFromTsconfig(repoRoot, 'tsconfig.web.json'),
+    fallback: readAliasesFromTsconfig(repoRoot, 'tsconfig.json')
+  }
+}
+
+function aliasesForFile(relFile: string, table: ProjectAliasTable): AliasRule[] {
+  const normalized = normalize(relFile)
+  const isRendererOrPreload = normalized.startsWith('src/renderer/') || normalized.startsWith('src/preload/')
+  const primary = isRendererOrPreload ? table.web : table.node
+  return primary.length > 0 ? [...primary, ...table.fallback] : [...table.node, ...table.web, ...table.fallback]
 }
 
 function resolveCandidateFile(absBase: string): string | null {
@@ -395,12 +410,17 @@ function domainFromDocPath(docPath: string): string | null {
 function scanQuirksSafely(relPath: string, absPath: string, warnings: string[], sharedApi?: API): QuirkBlock[] {
   if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return []
   const content = fs.readFileSync(absPath, 'utf8')
+  let result: ReturnType<typeof scanQuirksInSource>
   try {
-    return scanQuirksInSource(relPath, content, sharedApi).quirks
+    result = scanQuirksInSource(relPath, content, sharedApi)
   } catch {
     warnings.push(`degraded @quirk scan (regex fallback) for ${relPath}`)
-    return scanQuirksFallback(relPath, content).quirks
+    result = scanQuirksFallback(relPath, content)
   }
+  for (const err of result.errors) {
+    warnings.push(`malformed @quirk at ${err.file}:${err.startLine}: ${err.message}`)
+  }
+  return result.quirks
 }
 
 export function buildContextPack(
@@ -411,7 +431,7 @@ export function buildContextPack(
   const warnings: string[] = []
   const targets = (options.paths ?? []).map(normalize).filter(Boolean)
   const oneHopSet = new Set<string>()
-  const aliases = loadPathAliases(repoRoot)
+  const aliasTable = loadProjectAliases(repoRoot)
 
   using sharedApi = targets.length > 0 ? new API() : undefined
   if (targets.length > 0 && sharedApi) {
@@ -428,8 +448,9 @@ export function buildContextPack(
         warnings.push(`degraded import resolution for ${rel}; falling back to sources-index prefix match`)
         continue
       }
+      const fileAliases = aliasesForFile(rel, aliasTable)
       for (const spec of specifiers) {
-        const resolved = resolveImportSpecifier(repoRoot, abs, spec, aliases)
+        const resolved = resolveImportSpecifier(repoRoot, abs, spec, fileAliases)
         if (resolved && !targets.includes(resolved) && !resolved.startsWith('node_modules/')) {
           oneHopSet.add(resolved)
         }
@@ -584,6 +605,54 @@ export function buildContextPack(
   return pack
 }
 
+function truncateToTokenBudget(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text
+  const suffix = '…'
+  const chars = [...text]
+  let lo = 0
+  let hi = chars.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    const candidate = `${chars.slice(0, mid).join('')}${suffix}`
+    if (estimateTokens(candidate) <= maxTokens) lo = mid
+    else hi = mid - 1
+  }
+  return lo > 0 ? `${chars.slice(0, lo).join('')}${suffix}` : ''
+}
+
+function buildBudgetedHeader(pack: ContextPack, maxTokens: number, omitted: string[]): string {
+  const baseHeader = `# Context Pack\n\n`
+  const lines: string[] = []
+  const targetsLine = `- Targets: ${pack.targets.length ? pack.targets.map((t) => `\`${t}\``).join(', ') : '(domain query)'}`
+  const domainsLine = `- Domains: ${pack.domains.length ? pack.domains.map((d) => `\`${d}\``).join(', ') : '(none matched)'}`
+  const warningsLine = pack.warnings.length > 0 ? `- Warnings: ${pack.warnings.join('; ')}` : null
+
+  let current = baseHeader
+  for (const [label, line] of [
+    ['targets', targetsLine],
+    ['domains', domainsLine],
+    ...(warningsLine ? [['warnings', warningsLine] as const] : [])
+  ]) {
+    const next = `${current}${line}\n`
+    if (estimateTokens(next) <= maxTokens) {
+      current = next
+      lines.push(line)
+    } else {
+      const remaining = maxTokens - estimateTokens(current) - 1
+      if (remaining > 6) {
+        const clipped = truncateToTokenBudget(line, remaining)
+        if (clipped) {
+          current += `${clipped}\n`
+          omitted.push(`${label} (truncated)`)
+          continue
+        }
+      }
+      omitted.push(label)
+    }
+  }
+  return current
+}
+
 /**
  * Renders the context pack within `pack.maxTokens` following INV-CTX-10 strict priority:
  * 1. Owning domain INV-* & tombstones & ownership
@@ -594,16 +663,8 @@ export function buildContextPack(
  */
 export function renderContextPack(pack: ContextPack): { markdown: string; tokens: number; omitted: string[] } {
   const maxTokens = pack.maxTokens
-  const headerLines = [
-    `# Context Pack`,
-    '',
-    `- Targets: ${pack.targets.length ? pack.targets.map((t) => `\`${t}\``).join(', ') : '(domain query)'}`,
-    `- Domains: ${pack.domains.length ? pack.domains.map((d) => `\`${d}\``).join(', ') : '(none matched)'}`
-  ]
-  if (pack.warnings.length > 0) {
-    headerLines.push(`- Warnings: ${pack.warnings.join('; ')}`)
-  }
-  const header = `${headerLines.join('\n')}\n`
+  const omitted: string[] = []
+  let output = buildBudgetedHeader(pack, maxTokens, omitted)
 
   interface SectionBlock {
     label: string
@@ -705,9 +766,6 @@ export function renderContextPack(pack: ContextPack): { markdown: string; tokens
   }
 
   // Reserve a small footer allowance if anything is omitted
-  let output = header
-  const omitted: string[] = []
-
   for (const block of blocks) {
     const candidate = output + block.text
     const reserveForFooter = omitted.length > 0 ? 40 : 25
@@ -744,7 +802,187 @@ export function renderContextPack(pack: ContextPack): { markdown: string; tokens
     }
   }
 
+  if (estimateTokens(output) > maxTokens) {
+    output = `${truncateToTokenBudget(output, maxTokens)}\n`
+  }
+
   return { markdown: output, tokens: estimateTokens(output), omitted }
+}
+
+/**
+ * Serializes a ContextPack as JSON guaranteed to fit within `pack.maxTokens`,
+ * dropping lower-priority sections first in INV-CTX-10 order.
+ */
+export function renderContextPackJson(pack: ContextPack): {
+  json: string
+  pack: ContextPack
+  tokens: number
+} {
+  const maxTokens = pack.maxTokens
+  const out: ContextPack = {
+    targets: [...pack.targets],
+    domains: [...pack.domains],
+    oneHopImports: [...pack.oneHopImports],
+    domainContracts: pack.domainContracts.map((c) => ({
+      ...c,
+      ownership: [...c.ownership],
+      invariants: [...c.invariants],
+      tombstones: [...c.tombstones]
+    })),
+    targetQuirks: pack.targetQuirks.map((q) => ({ ...q })),
+    importedQuirks: pack.importedQuirks.map((q) => ({ ...q })),
+    glossary: pack.glossary.map((g) => ({ ...g })),
+    guidelines: pack.guidelines.map((g) => ({ ...g })),
+    relatedDocs: [...pack.relatedDocs],
+    warnings: [...pack.warnings],
+    omitted: [],
+    estimatedTokens: 0,
+    maxTokens
+  }
+
+  const measure = (): { text: string; tokens: number } => {
+    const text = `${JSON.stringify(out, null, 2)}\n`
+    return { text, tokens: estimateTokens(text) }
+  }
+
+  const recordOmitted = (label: string): void => {
+    if (!out.omitted.includes(label)) out.omitted.push(label)
+  }
+
+  // Drop sections from lowest priority to highest (reverse INV-CTX-10 order)
+  const dropSteps: Array<() => boolean> = [
+    () => {
+      if (out.oneHopImports.length === 0) return false
+      recordOmitted(`${out.oneHopImports.length} 1-hop import(s)`)
+      out.oneHopImports = []
+      return true
+    },
+    () => {
+      if (out.relatedDocs.length === 0) return false
+      recordOmitted(`${out.relatedDocs.length} reference doc(s)`)
+      out.relatedDocs = []
+      return true
+    },
+    () => {
+      const idx = out.domainContracts.findIndex((c) => c.primary === false)
+      if (idx < 0) return false
+      const [removed] = out.domainContracts.splice(idx, 1)
+      recordOmitted(removed.readmePath)
+      return true
+    },
+    () => {
+      if (out.guidelines.length === 0) return false
+      recordOmitted('docs/dev/guidelines/')
+      out.guidelines = []
+      return true
+    },
+    () => {
+      if (out.glossary.length === 0) return false
+      recordOmitted('docs/dev/glossary.md')
+      out.glossary = []
+      return true
+    },
+    () => {
+      if (out.importedQuirks.length === 0) return false
+      const removed = out.importedQuirks.pop()!
+      recordOmitted(`${removed.file}:${removed.startLine} (@quirk)`)
+      return true
+    },
+    () => {
+      if (out.targetQuirks.length === 0) return false
+      const removed = out.targetQuirks.pop()!
+      recordOmitted(`${removed.file}:${removed.startLine} (@quirk)`)
+      return true
+    },
+    () => {
+      // Trim primary domain contracts gradually: ownership -> tombstones -> invariants -> contract
+      for (let i = out.domainContracts.length - 1; i >= 0; i -= 1) {
+        const c = out.domainContracts[i]
+        if (c.ownership.length > 0) {
+          c.ownership.pop()
+          recordOmitted(`${c.readmePath} (partial)`)
+          return true
+        }
+        if (c.tombstones.length > 0) {
+          c.tombstones.pop()
+          recordOmitted(`${c.readmePath} (partial)`)
+          return true
+        }
+        if (c.invariants.length > 0) {
+          c.invariants.pop()
+          recordOmitted(`${c.readmePath} (partial)`)
+          return true
+        }
+        out.domainContracts.splice(i, 1)
+        recordOmitted(c.readmePath)
+        return true
+      }
+      return false
+    },
+    () => {
+      if (out.warnings.length === 0) return false
+      out.warnings.pop()
+      recordOmitted('warnings')
+      return true
+    },
+    () => {
+      if (out.targets.length <= 1) return false
+      out.targets.pop()
+      recordOmitted('targets')
+      return true
+    },
+    () => {
+      if (out.domains.length <= 1) return false
+      out.domains.pop()
+      recordOmitted('domains')
+      return true
+    },
+    () => {
+      if (out.omitted.length <= 1) return false
+      const count = out.omitted.length
+      out.omitted = [`${count} items omitted (budget ${maxTokens})`]
+      return true
+    },
+    () => {
+      if (out.targets.length === 0 && out.domains.length === 0 && out.omitted.length === 0) return false
+      out.targets = []
+      out.domains = []
+      out.omitted = []
+      return true
+    }
+  ]
+
+  while (measure().tokens > maxTokens) {
+    let progressed = false
+    for (const step of dropSteps) {
+      if (step()) {
+        progressed = true
+        break
+      }
+    }
+    if (!progressed) break
+  }
+
+  // Use compact JSON if pretty-printed still slightly exceeds a very tight budget (e.g. 100 tokens)
+  let json = `${JSON.stringify(out, null, 2)}\n`
+  let tokens = estimateTokens(json)
+  if (tokens > maxTokens) {
+    json = `${JSON.stringify(out)}\n`
+    tokens = estimateTokens(json)
+  }
+  out.estimatedTokens = tokens
+  // Re-serialize once with final estimatedTokens; fall back to compact if digit width crossed the line
+  json = `${JSON.stringify(out, null, 2)}\n`
+  tokens = estimateTokens(json)
+  if (tokens > maxTokens) {
+    json = `${JSON.stringify(out)}\n`
+    tokens = estimateTokens(json)
+    out.estimatedTokens = tokens
+    json = `${JSON.stringify(out)}\n`
+    tokens = estimateTokens(json)
+  }
+
+  return { json, pack: out, tokens }
 }
 
 const main = (): void => {
@@ -775,7 +1013,8 @@ const main = (): void => {
 
     const pack = buildContextPack({ paths: positionals, domain: values.domain, maxTokens })
     if (values.json) {
-      process.stdout.write(`${JSON.stringify(pack, null, 2)}\n`)
+      const renderedJson = renderContextPackJson(pack)
+      process.stdout.write(renderedJson.json)
     } else {
       const rendered = renderContextPack(pack)
       process.stdout.write(rendered.markdown)

@@ -19,6 +19,13 @@ sources:
 
 就绪探测、配置回滚、诊断信息以及外部已启动进程的发现逻辑仍保留在各业务服务内部。
 
+## 所有权与防腐层（Ownership & ACL）
+
+- **`ProcessManager`（`src/main/services/process/ProcessManager.ts`）**：业务生命周期服务，负责 Cherry 直接拉起的外部子进程的句柄注册（`register`）、预构建环境启动（`spawn`）、查询（`get`）、注销（`unregister`）与应用停机清扫（`onStop`）。
+- **`ProcessRegistry`（`src/main/utils/ProcessRegistry.ts`）**：无 Electron 依赖的归属注册表，强制 ID 唯一、按实例身份核验释放（防止已退役句柄移除替代句柄）并在停机时关闭准入。
+- **`ChildProcessHandle`（`src/main/services/process/ChildProcessHandle.ts`）**：管理单个子进程的状态迁移（`Idle` → `Starting` → `Running` → `Stopping` → `Stopped`/`Crashed`）、并发 `start()`/`stop()` 合流、单句柄回调以及受单一 `killTimeoutMs` 截止时间约束的进程树终止。
+- **归属业务服务（`CodeBuddyWebUiService`、`LocalAgentWebUiService`、`OpenClawService`、`OvmsManager`、`HermesDashboardService`、`DeepSeekHarnessService`）**：声明 `@DependsOn(['ProcessManager'])`，并各自负责就绪探测、凭据脱敏、配置回滚与外部进程发现。
+
 ## 不变量
 
 - `INV-PROCESS-MANAGER-01` — `ProcessManager` 强制注册 ID 唯一，进入停机阶段后拒绝新注册与新启动，且绝不允许已退役的句柄移除以同一 ID 重新注册的替代句柄。（执行保障：`src/main/services/process/__tests__/ProcessManager.test.ts`）
@@ -206,6 +213,13 @@ export class ExampleService extends BaseService {
 ## 独立工具进程
 
 [Utility Process Manager](../utility-process/README.md) 负责 Electron 独立工具进程（含类型化请求与就绪握手）；外部子进程使用 `ProcessManager`。
+
+## 已废弃与反模式（Deprecated & Anti-patterns）
+
+- **在 `ProcessManager` 中纳管 Electron 独立工具进程或 SDK 自管子进程**：Electron 独立工具进程请使用 [Utility Process Manager](../utility-process/README.md)，MCP SDK stdio 传输与 Claude Agent SDK 进程归其各自子系统管理。
+- **将就绪失败的句柄留在注册表中或引入全局进程事件总线**：启动或就绪失败后必须执行 `stop()` 与 `unregister()`，避免重试触发重复 ID 拒绝；回调必须按句柄隔离，便于归属方脱敏密钥。
+- **对 `ProcessManager.spawn()` 重新合并 Shell 环境变量**：绝不可将用户 Shell 变量再次叠加到调用方传入 `spawn()` 的完整环境上，否则会还原被刻意移除的凭据或代理配置。
+- **等待继承 stdio 关闭或无替代管理者时使用 `skipOnStop`**：`stop()` 在单一 `killTimeoutMs` 预算内随 `exit`（以 `close` 兜底）落定；禁止阻塞等待后代占用的管道，也禁止在无可靠停机归属方时设置 `skipOnStop`。
 
 ## 检查清单
 

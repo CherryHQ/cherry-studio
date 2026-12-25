@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-14-session-browser-tabs.md
-2026-11-14-session-browser-tabs.md: d0c74df15ede6942819aa00a55b3c4cb1f7ecb02
-2026-11-14-session-browser-tabs.zh.md: 5cd54195a1ecebffb3dbc5a948360725647b2537
