@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-在生产环境诊断（`v2.2.6`）以及合入 [#27016](https://github.com/CherryHQ/cherry-studio/pull/27016)（[agent-image-history-budget](../bug-fix/2026-12-08-agent-image-history-budget.md)）后的 `main` 分支上，读取截图、文档、音频、视频或二进制资源的长耗时智能体会话仍会撞上稳定性与请求体积墙。还存在四个具体缺口，并与 [agent-image-byte-paths](../../proposed/architecture/2026-11-16-agent-image-byte-paths.md) 互补（该 Spec 的 P1 观察帧共享仍为 proposed，P3 重复校验缓存已落地在 `src/main/ai/messages/fileProcessor.ts`）：
+在生产环境诊断（`v2.2.6`）以及合入 [#27016](https://github.com/CherryHQ/cherry-studio/pull/27016)（[agent-image-history-budget](../../archived/bug-fix/2026-12-08-agent-image-history-budget.md)）后的 `main` 分支上，读取截图、文档、音频、视频或二进制资源的长耗时智能体会话仍会撞上稳定性与请求体积墙。还存在四个具体缺口，并与 [agent-image-byte-paths](../../proposed/architecture/2026-11-16-agent-image-byte-paths.md) 互补（该 Spec 的 P1 观察帧共享仍为 proposed，P3 重复校验缓存已落地在 `src/main/ai/messages/fileProcessor.ts`）：
 
 1. **用户附件与智能体工具媒体的持久化路径割裂。** 用户上传走 `FileManager`（`file_entry` + `contentHash` + `agent_session_message_file_ref`），消息中仅保存轻量引用；相比之下，智能体工具结果里的图片、音频、视频与嵌入式 MCP `resource.blob` 载荷仍以内联 base64 写入 `agent_session_message` / `agent_session_tool_output` / `message`，导致 SQLite 行体积达数 MB、诊断包膨胀以及重复的 IPC/水合拷贝。`src/shared/data/types/file.ts` 中的 `agentSessionMessageRoles` 缺少 `'tool_output'`。
 2. **出站压缩与裁剪阈值过高，每轮仍全量重传数 MB 历史图片。** 原 `src/main/features/apiGateway/utils/imageHistoryBudget.ts` 仅重编码超过 `bodyLimit / 8`（32 MiB 上游下为 4 MiB）的单张图片，且总量超过 `5/8`（20 MiB 裁至 12 MiB）才裁剪。在 50–86 步、含 10 张 200–550 KiB `read` 图片（合计约 2.82 MiB base64）的真实任务中两个阈值都不触发，每轮都在重复上传原始 PNG，拖慢视觉 prefill 并引发 31–100s 超时（HTTP 500 与 nginx 502）。
@@ -18,7 +18,7 @@ Status: implemented
 
 ## Decision
 
-方案已按五层架构（`L0`–`L4`）交付，在出站阈值、图片张数上限与运行态归属上部分取代 [agent-image-history-budget](../bug-fix/2026-12-08-agent-image-history-budget.md)（保留其当前轮坐标不变量、步长取整前缀缓存稳定性与 `PI_TOOL_IMAGE_RESIZE` 入口约束），并与 [agent-image-byte-paths](../../proposed/architecture/2026-11-16-agent-image-byte-paths.md) 互补。核心压缩与预算逻辑留在纯模块 `src/main/ai/messages/outboundMediaBudget.ts`，`pi-durable` 通过原生扩展（`beforeRequest` + `afterTools` + 不可变 `ContextEdit`）消费，Chat（`AiService`）在发包前直接调用，`apiGateway`（`imageHistoryBudget.ts`）保持为服务外部 CLI（`claude-code`、`codex`、`acp`）的轻量无状态兜底。
+方案已按五层架构（`L0`–`L4`）交付，在出站阈值、图片张数上限与运行态归属上部分取代 [agent-image-history-budget](../../archived/bug-fix/2026-12-08-agent-image-history-budget.md)（保留其当前轮坐标不变量、步长取整前缀缓存稳定性与 `PI_TOOL_IMAGE_RESIZE` 入口约束），并与 [agent-image-byte-paths](../../proposed/architecture/2026-11-16-agent-image-byte-paths.md) 互补。核心压缩与预算逻辑留在纯模块 `src/main/ai/messages/outboundMediaBudget.ts`，`pi-durable` 通过原生扩展（`beforeRequest` + `afterTools` + 不可变 `ContextEdit`）消费，Chat（`AiService`）在发包前直接调用，`apiGateway`（`imageHistoryBudget.ts`）保持为服务外部 CLI（`claude-code`、`codex`、`acp`）的轻量无状态兜底。
 
 ### L0 — 传输层可靠性（`net::ERR_HTTP2_*` 恢复）
 
