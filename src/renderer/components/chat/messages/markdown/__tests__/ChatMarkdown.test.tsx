@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
-  useOptionalMarkdownActions: () => mocks.actions
+  useOptionalMarkdownActions: () => mocks.actions,
+  useOptionalMessageFileActions: () => mocks.actions
 }))
 vi.mock('react-i18next', () => {
   const t = (key: string) => key
@@ -132,12 +133,15 @@ describe('ChatMarkdown adapter', () => {
           }}
         />
       )
-      expect(container.querySelector('a[href="file:///tmp/notes.md"]')).not.toBeNull()
+      expect(screen.getByRole('link', { name: 'Local' })).toBeInTheDocument()
       expect(container.querySelector('a[href*="attacker.example"]')).toBeNull()
       expect(container.querySelector('a[href="file:///"]')).toBeNull()
       expect(container.querySelector('a[href^="javascript:"]')).toBeNull()
+      expect(screen.queryByRole('link', { name: 'Remote' })).toBeNull()
+      expect(screen.queryByRole('link', { name: 'BareFile' })).toBeNull()
+      expect(screen.queryByRole('link', { name: 'Unsafe' })).toBeNull()
 
-      await user.click(screen.getByText('Local'))
+      await user.click(screen.getByRole('link', { name: 'Local' }))
       expect(openPath).toHaveBeenCalledTimes(1)
       expect(openPath).toHaveBeenCalledWith('/tmp/notes.md')
 
@@ -169,4 +173,40 @@ describe('ChatMarkdown adapter', () => {
       expect(container.querySelector('img[alt="escape"]')).toBeNull()
     }
   )
+
+  it('renders Markdown file links with full-path tooltip, copy action, and without nested file links', async () => {
+    const user = userEvent.setup()
+    const openArtifactFile = vi.fn()
+    mocks.actions = {
+      openArtifactFile,
+      resolvePath: (path: string) => `/workspace/${path}`
+    }
+
+    render(
+      <ChatMarkdown
+        block={{
+          id: 'file-links',
+          content:
+            'Edit [`ChatComposerSlot.tsx`](src/renderer/ChatComposerSlot.tsx), [`src/main.ts`](src/main.ts), and [Compare `src/a.ts` with `src/b.ts`](src/a.ts).',
+          status: 'success'
+        }}
+      />
+    )
+
+    const links = await screen.findAllByRole('link')
+    expect(links).toHaveLength(3)
+    expect(links[0]).toHaveAccessibleName('ChatComposerSlot.tsx')
+    expect(links[1]).toHaveAccessibleName('src/main.ts')
+    expect(links[2]).toHaveAccessibleName('Compare src/a.ts with src/b.ts')
+
+    await user.hover(links[0])
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('/workspace/src/renderer/ChatComposerSlot.tsx')
+
+    await user.pointer({ keys: '[MouseRight]', target: links[0] })
+    await user.click(await screen.findByRole('menuitem', { name: 'agent.preview_pane.copy_path' }))
+    expect(await navigator.clipboard.readText()).toBe('/workspace/src/renderer/ChatComposerSlot.tsx')
+
+    await user.click(links[1])
+    expect(openArtifactFile).toHaveBeenCalledExactlyOnceWith('src/main.ts')
+  })
 })

@@ -3,10 +3,17 @@ import type { Element } from 'hast'
 import React, { useMemo } from 'react'
 
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
+import {
+  FilePathAction,
+  FilePathIcon,
+  FilePathTrigger
+} from '@renderer/components/chat/messages/tools/shared/FilePathAction'
 import { MarkdownLinkRenderer } from '@renderer/components/markdown'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { Citation } from '@renderer/types/message'
+import { parseFileLinkTarget } from '@renderer/utils/filePath'
 import { findCitationInChildren } from '@renderer/utils/markdownLight'
+import { getNodeText } from '@renderer/utils/reactNodeText'
 import { cn } from '@renderer/utils/style'
 import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
@@ -28,6 +35,45 @@ function hasSameUrl(href: string | undefined, citationUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+function hasImageChild(node: Element | undefined): boolean {
+  if (!node?.children) return false
+  return node.children.some((child) => {
+    if (child.type !== 'element') return false
+    return child.tagName === 'img' || hasImageChild(child)
+  })
+}
+
+function extractInlineText(node: Element): string | null {
+  let text = ''
+  for (const child of node.children) {
+    if (child.type === 'text') {
+      text += child.value
+    } else if (child.type === 'element' && child.tagName === 'span') {
+      const nested = extractInlineText(child)
+      if (nested === null) return null
+      text += nested
+    } else {
+      return null
+    }
+  }
+  return text
+}
+
+function resolveFileLinkLabel(
+  node: Element | undefined,
+  children: React.ReactNode,
+  fallbackPath: string
+): React.ReactNode {
+  if (node?.children.length === 1) {
+    const onlyChild = node.children[0]
+    if (onlyChild.type === 'element' && onlyChild.tagName === 'code') {
+      const codeText = extractInlineText(onlyChild)?.trim()
+      if (codeText) return codeText
+    }
+  }
+  return getNodeText(children).trim() ? children : fallbackPath
 }
 
 const Link: React.FC<LinkProps> = (props) => {
@@ -87,6 +133,19 @@ const Link: React.FC<LinkProps> = (props) => {
           onClick={handleWebsiteClick}
         />
       </CitationTooltip>
+    )
+  }
+
+  const fileTarget = props.openFilePath ? parseFileLinkTarget(props.href) : null
+  if (fileTarget && props.openFilePath && !hasImageChild(props.node)) {
+    const label = resolveFileLinkLabel(props.node, props.children, fileTarget.path)
+    return (
+      <FilePathAction path={fileTarget.path} location={fileTarget.location} onOpen={props.openFilePath}>
+        <FilePathTrigger className={props.className}>
+          <FilePathIcon />
+          {label}
+        </FilePathTrigger>
+      </FilePathAction>
     )
   }
 

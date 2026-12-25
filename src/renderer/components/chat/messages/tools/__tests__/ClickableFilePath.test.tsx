@@ -429,6 +429,20 @@ describe('ClickableFilePath', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
+  it('renders custom children without appending a duplicate location suffix while keeping location navigation', async () => {
+    const user = userEvent.setup()
+    renderWithProvider(
+      <ClickableFilePath path="/tmp/report.ts" location={{ line: 12, endLine: 18 }}>
+        Custom Label
+      </ClickableFilePath>,
+      { openArtifactFile: mockOpenArtifactFile }
+    )
+
+    const link = screen.getByRole('link', { name: 'Custom Label' })
+    await user.click(link)
+    expect(mockOpenArtifactFile).toHaveBeenCalledExactlyOnceWith('/tmp/report.ts', { line: 12, endLine: 18 })
+  })
+
   it('should disable all file actions when interactive is false', () => {
     renderWithProvider(<ClickableFilePath path="/tmp/test.ts" interactive={false} />, {
       openArtifactFile: mockOpenArtifactFile
