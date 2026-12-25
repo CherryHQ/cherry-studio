@@ -3,6 +3,7 @@ import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
 import { applyMessageProjectionUpdate, type TopicProjectionState } from '@shared/ai/messageProjection'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -268,6 +269,21 @@ describe('message tool-output projection', () => {
     ) as unknown as { output: { skeleton?: unknown } }
 
     expect(projected.output.skeleton).toBeUndefined()
+  })
+
+  it('keeps a well-formed citation snippet when the boundary splits a surrogate pair', () => {
+    const content = `${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}😀${'x'.repeat(DEFER_TOOL_OUTPUT_BYTES)}`
+    const output = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], content }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { skeleton?: { content: Array<{ content: string }> } }
+    }
+
+    const snippet = projected.output.skeleton?.content[0]?.content
+    expect(snippet).toBe(`${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}…`)
+    expect(snippet?.isWellFormed()).toBe(true)
   })
 
   it('trims derived citation entities from the tail to fit the transport budget', () => {
