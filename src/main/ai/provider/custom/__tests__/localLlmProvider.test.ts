@@ -279,6 +279,36 @@ describe('local-llm language model', () => {
     expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls' } })
   })
 
+  it('retains reasoning only for the current tool loop while thinking is enabled', async () => {
+    generate.mockResolvedValue(RESULT)
+    const step = (id: string): LanguageModelV3CallOptions['prompt'] => [
+      { role: 'user', content: [{ type: 'text', text: 'Read the stock and export the total.' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: id },
+          { type: 'tool-call', toolCallId: id, toolName: 'read', input: { path: 'stock.txt' } }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: id, toolName: 'read', output: { type: 'text', value: '16' } }]
+      }
+    ]
+    const prompt = [...step('previous'), ...step('current')]
+    await readStream(callOptions({ prompt, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } } }))
+    await readStream(callOptions({ prompt, providerOptions: { 'local-llm': { reasoningEffort: 'none' } } }))
+
+    const [thinking, direct] = generate.mock.calls.map(([, input]) => input.messages)
+    expect(thinking[1]).not.toHaveProperty('reasoning')
+    expect(thinking.at(-1)).toMatchObject({
+      text: '',
+      reasoning: 'current',
+      toolCalls: [{ name: 'read', result: '16' }]
+    })
+    expect(direct.at(-1)).not.toHaveProperty('reasoning')
+  })
+
   it('pairs each tool result with the call that requested it', async () => {
     generate.mockResolvedValue(RESULT)
 

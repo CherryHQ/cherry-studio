@@ -1763,7 +1763,8 @@ describe('AgentSessionRuntimeService', () => {
       { local: false, reason: undefined, expected: undefined }
     ])(
       'limits an explicit refusal to the current local reply (local: $local, reason: $reason)',
-      ({ local, reason, expected }) => {
+      async ({ local, reason, expected }) => {
+        await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
         const service = new AgentSessionRuntimeService()
         const input = {
           ...baseTurnInput,
@@ -1771,6 +1772,8 @@ describe('AgentSessionRuntimeService', () => {
           modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
         }
         service.beginTurn(input)
+        const predictPrompt = vi.fn(async () => 'run tests')
+        getEntry(service).connection = { close: vi.fn(), send: vi.fn(), events: [], predictPrompt }
         toolApprovalRegistry.register({
           approvalId: 'decline-write',
           sessionId: input.sessionId,
@@ -1782,9 +1785,20 @@ describe('AgentSessionRuntimeService', () => {
         expect(service.respondToolApproval('decline-write', { approved: false, reason })).toEqual({ ok: true })
         expect(service.getInteractionState(input.sessionId).localToolRefusal).toBe(expected)
         service.markTurnTerminal(input.sessionId, 'success')
+        const prediction = (replyId: string) =>
+          service.predictPrompt({
+            sessionId: input.sessionId,
+            replyId,
+            modelId: input.modelId,
+            requestId: crypto.randomUUID()
+          })
+        expect(await prediction(input.assistantMessageId)).toEqual({ supported: true, text: local ? '' : 'run tests' })
+        expect(predictPrompt).toHaveBeenCalledTimes(local ? 0 : 1)
         service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
         expect(service.getInteractionState(input.sessionId).localToolRefusal).toBeUndefined()
         service.markTurnTerminal(input.sessionId, 'success')
+        expect(await prediction('next-reply')).toEqual({ supported: true, text: 'run tests' })
+        await service.closeSession(input.sessionId)
       }
     )
 

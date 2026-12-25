@@ -104,7 +104,15 @@ describe('multimodalServer', () => {
     const run = generateMultimodal(
       {
         ...REQUEST,
-        messages: [{ role: 'assistant', text: '', toolCalls: [{ name: 'read', params: {}, result: '18 - 5' }] }],
+        messages: [
+          { role: 'user', text: 'Check the stock.' },
+          {
+            role: 'assistant',
+            text: '',
+            reasoning: 'check inventory',
+            toolCalls: [{ name: 'read', params: {}, result: '18 - 5' }]
+          }
+        ],
         thinking: true,
         maxOutputTokens: 128
       },
@@ -115,6 +123,8 @@ describe('multimodalServer', () => {
     child.stderr.write('server is listening on http://127.0.0.1:22381\n')
     const result = await run
     expect(requests.map((r) => r.chat_template_kwargs)).toEqual([{ enable_thinking: true }, { enable_thinking: false }])
+    expect(requests[0]).toHaveProperty('messages.1.reasoning_content', 'check inventory')
+    expect(requests[1]).not.toHaveProperty('messages.1.reasoning_content')
     expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108 })
     expect(emit.mock.calls.map(([event]) => event).filter((event) => event.type !== 'context_info')).toEqual([
       { type: 'reasoning', delta: 'private draft' },

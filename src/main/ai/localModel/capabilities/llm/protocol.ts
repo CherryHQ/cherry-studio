@@ -25,7 +25,7 @@ export type LlmUserPart = { type: 'text'; text: string } | { type: 'file'; media
 export type LlmChatMessage =
   | { role: 'system'; text: string }
   | { role: 'user'; text: string; parts?: LlmUserPart[] }
-  | { role: 'assistant'; text: string; toolCalls?: Array<LlmToolCall & { result: unknown }> }
+  | { role: 'assistant'; text: string; reasoning?: string; toolCalls?: Array<LlmToolCall & { result: unknown }> }
 
 export interface LlmGenerateInput {
   messages: LlmChatMessage[]

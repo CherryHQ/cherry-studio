@@ -1011,6 +1011,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = getAgentSessionRuntimeCurrentTurn(entry.runtimeState)
     if (
       !turn ||
+      turn.localToolRefusal ||
       !connection?.predictPrompt ||
       !supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) ||
       entry.prediction?.replyId === turn.runId

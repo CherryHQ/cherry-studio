@@ -252,7 +252,7 @@ async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSign
   return resident
 }
 
-function chatMessages(history: LlmChatMessage[]) {
+function chatMessages(history: LlmChatMessage[], thinking: boolean) {
   const messages: Record<string, unknown>[] = []
   for (const message of history) {
     if (message.role === 'user' && message.parts) {
@@ -270,7 +270,12 @@ function chatMessages(history: LlmChatMessage[]) {
         type: 'function',
         function: { name: call.name, arguments: JSON.stringify(call.params ?? {}) }
       }))
-      messages.push({ role: 'assistant', content: message.text, tool_calls: calls })
+      messages.push({
+        role: 'assistant',
+        content: message.text,
+        ...(thinking && message.reasoning && { reasoning_content: message.reasoning }),
+        tool_calls: calls
+      })
       message.toolCalls.forEach((call, i) =>
         messages.push({
           role: 'tool',
@@ -334,7 +339,7 @@ async function complete(
 ): Promise<LlmGenerateResult> {
   const sampling = { ...input.runtime.sampling, ...input.sampling }
   const prompt = {
-    messages: chatMessages(input.messages),
+    messages: chatMessages(input.messages, input.thinking),
     tools: input.tools?.map((tool) => ({ type: 'function', function: tool })),
     chat_template_kwargs: { enable_thinking: input.thinking }
   }

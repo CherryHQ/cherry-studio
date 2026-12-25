@@ -122,10 +122,11 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
       return { result: { finishReason: 'stop', usage: { inputTokens: 0, outputTokens: 0 } }, warnings }
     }
     const textOnly = options.toolChoice?.type === 'none' || !!refusal
+    const thinking = !this.utilityTask && isThinkingRequested(options)
     const input: LlmGenerateInput = {
-      messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
+      messages: toLlmMessages(options.prompt, thinking && !textOnly, resolveLocalLlmModel(this.modelId)),
       tools: textOnly ? undefined : toLlmTools(options.tools, warnings),
-      thinking: !this.utilityTask && isThinkingRequested(options),
+      thinking,
       ...(this.utilityTask && { utilityTask: true }),
       maxOutputTokens: options.maxOutputTokens,
       sampling: definedOnly({
@@ -204,11 +205,17 @@ function toFilePart(data: string | Uint8Array | URL, mediaType: string, model?: 
   return { type: 'file', mediaType, base64 }
 }
 
-function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt'], model?: LocalLlmModel): LlmChatMessage[] {
+function toLlmMessages(
+  prompt: LanguageModelV3CallOptions['prompt'],
+  replayToolReasoning: boolean,
+  model?: LocalLlmModel
+): LlmChatMessage[] {
   const messages: LlmChatMessage[] = []
+  // Qwen continues a tool loop with the reasoning from calls since the last user message.
+  const lastUser = replayToolReasoning ? prompt.findLastIndex((message) => message.role === 'user') : -1
   // Tool results arrive in a later message; they attach to the call that requested them.
   const calls = new Map<string, LlmToolCall & { result: unknown }>()
-  for (const message of prompt) {
+  for (const [index, message] of prompt.entries()) {
     if (message.role === 'system') {
       messages.push({ role: 'system', text: message.content })
     } else if (message.role === 'tool') {
@@ -225,23 +232,29 @@ function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt'], model?: Loc
       messages.push({ role: 'user', text: '', parts })
     } else {
       const texts: string[] = []
+      const reasoning: string[] = []
       const toolCalls: Array<LlmToolCall & { result: unknown }> = []
       for (const part of message.content) {
         if (part.type === 'text') texts.push(part.text)
-        else if (part.type === 'tool-call' && message.role === 'assistant') {
+        else if (part.type === 'reasoning') {
+          if (lastUser >= 0 && index > lastUser) reasoning.push(part.text)
+        } else if (part.type === 'tool-call' && message.role === 'assistant') {
           const call = { name: part.toolName, params: part.input, result: null }
           calls.set(part.toolCallId, call)
           toolCalls.push(call)
-        }
-        // Earlier reasoning is not replayed; the chat template drops it from history too.
-        else if (part.type !== 'reasoning')
-          throw new UnsupportedFunctionalityError({ functionality: `${part.type} parts` })
+        } else throw new UnsupportedFunctionalityError({ functionality: `${part.type} parts` })
       }
-      messages.push(
-        message.role === 'assistant'
-          ? { role: 'assistant', text: texts.join('\n'), ...(toolCalls.length > 0 && { toolCalls }) }
-          : { role: 'user', text: texts.join('\n') }
-      )
+      const text = texts.join('\n')
+      if (toolCalls.length) {
+        messages.push({
+          role: 'assistant',
+          text,
+          toolCalls,
+          ...(reasoning.length > 0 && { reasoning: reasoning.join('\n') })
+        })
+      } else {
+        messages.push({ role: message.role, text })
+      }
     }
   }
   return messages
