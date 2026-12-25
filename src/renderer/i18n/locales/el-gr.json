@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "Για προχωρημένους",
   "settings.dependencies.localModels.machine.average": "Μέσος όρος",
   "settings.dependencies.localModels.machine.backend": "Μηχανές συνομιλίας",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} πυρήνες",
   "settings.dependencies.localModels.machine.cpu": "Επεξεργαστής",
   "settings.dependencies.localModels.machine.critical": "Κρίσιμη",
   "settings.dependencies.localModels.machine.disk": "Ελεύθερος χώρος δίσκου",

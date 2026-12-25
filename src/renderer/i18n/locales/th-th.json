@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "ขั้นสูง",
   "settings.dependencies.localModels.machine.average": "เฉลี่ย",
   "settings.dependencies.localModels.machine.backend": "แบ็กเอนด์แชต",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} คอร์",
   "settings.dependencies.localModels.machine.cpu": "โปรเซสเซอร์",
   "settings.dependencies.localModels.machine.critical": "วิกฤต",
   "settings.dependencies.localModels.machine.disk": "พื้นที่ดิสก์ว่าง",

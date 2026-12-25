@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "Gelişmiş",
   "settings.dependencies.localModels.machine.average": "Ortalama",
   "settings.dependencies.localModels.machine.backend": "Sohbet arka uçları",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} çekirdek",
   "settings.dependencies.localModels.machine.cpu": "İşlemci",
   "settings.dependencies.localModels.machine.critical": "Kritik",
   "settings.dependencies.localModels.machine.disk": "Boş disk alanı",

@@ -711,9 +711,11 @@ export function Monitor({
   const cpuValues = history.map((h) => h.cpu).filter((n) => n !== undefined)
   const gpuValues = history.map((h) => h.gpu).filter((n) => n !== undefined)
   const thermal = data?.thermal
-  const degrees = (value: number) => Math.round(value) + ' °C'
+  const hasSensorTemp = data?.cpuTemp !== undefined || data?.gpuTemp !== undefined
+  const degrees = (value: number) =>
+    t('settings.dependencies.localModels.machine.celsius', { value: Math.round(value) })
   const thermalText =
-    thermal && thermal !== 'unknown'
+    !hasSensorTemp && thermal && thermal !== 'unknown'
       ? t(
           (
             {
@@ -866,7 +868,13 @@ export function Monitor({
           <div className="min-w-0">
             <h3 className="font-semibold text-base">{name}</h3>
             <div className="text-muted-foreground text-xs">
-              {platforms[host.platform] ?? host.platform} · {host.arch}
+              {[
+                platforms[host.platform] ?? host.platform,
+                host.arch,
+                data?.cores && t('settings.dependencies.localModels.machine.cores', { count: data.cores })
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </div>
           </div>
           {thermalText && (
@@ -891,9 +899,7 @@ export function Monitor({
         <div ref={root} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(30%,15rem)),1fr))] gap-3">
           <HardwareCard
             title="CPU"
-            hint={[data?.cores && '× ' + data.cores, data?.cpuTemp !== undefined && degrees(data.cpuTemp)]
-              .filter(Boolean)
-              .join('  ')}
+            hint={data?.cpuTemp !== undefined ? degrees(data.cpuTemp) : undefined}
             icon={Cpu}
             tone="text-chart-1"
             value={pct(data?.cpu)}

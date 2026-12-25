@@ -5890,6 +5890,8 @@
   "settings.dependencies.localModels.machine.advanced": "Дополнительно",
   "settings.dependencies.localModels.machine.average": "Среднее",
   "settings.dependencies.localModels.machine.backend": "Движки чата",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} ядер",
   "settings.dependencies.localModels.machine.cpu": "Процессор",
   "settings.dependencies.localModels.machine.critical": "Критическая",
   "settings.dependencies.localModels.machine.disk": "Свободно на диске",

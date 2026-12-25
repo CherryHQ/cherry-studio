@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "Avanzado",
   "settings.dependencies.localModels.machine.average": "Media",
   "settings.dependencies.localModels.machine.backend": "Motores de chat",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} núcleos",
   "settings.dependencies.localModels.machine.cpu": "Procesador",
   "settings.dependencies.localModels.machine.critical": "Crítica",
   "settings.dependencies.localModels.machine.disk": "Espacio libre en disco",

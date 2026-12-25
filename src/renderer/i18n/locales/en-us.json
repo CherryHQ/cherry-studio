@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "Advanced",
   "settings.dependencies.localModels.machine.average": "Average",
   "settings.dependencies.localModels.machine.backend": "Chat backends",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} cores",
   "settings.dependencies.localModels.machine.cpu": "Processor",
   "settings.dependencies.localModels.machine.critical": "Critical",
   "settings.dependencies.localModels.machine.disk": "Free disk space",

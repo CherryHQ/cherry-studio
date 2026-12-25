@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "고급",
   "settings.dependencies.localModels.machine.average": "평균",
   "settings.dependencies.localModels.machine.backend": "채팅 백엔드",
+  "settings.dependencies.localModels.machine.celsius": "{{value}}°C",
+  "settings.dependencies.localModels.machine.cores": "{{count}}코어",
   "settings.dependencies.localModels.machine.cpu": "프로세서",
   "settings.dependencies.localModels.machine.critical": "위험",
   "settings.dependencies.localModels.machine.disk": "사용 가능한 디스크",

@@ -5797,6 +5797,8 @@
   "settings.dependencies.localModels.machine.advanced": "Pokročilé",
   "settings.dependencies.localModels.machine.average": "Průměr",
   "settings.dependencies.localModels.machine.backend": "Backendy chatu",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} jader",
   "settings.dependencies.localModels.machine.cpu": "Procesor",
   "settings.dependencies.localModels.machine.critical": "Kritická",
   "settings.dependencies.localModels.machine.disk": "Volné místo na disku",

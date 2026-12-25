@@ -1455,14 +1455,21 @@ describe('LocalModelsSection', () => {
     expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('30%')
   })
 
-  it('places temperature readings on the corresponding processor cards', async () => {
+  it('places temperature readings on the corresponding processor cards and hides coarse thermal state', async () => {
     mockRoutes((route) =>
-      route === 'local_model.get_monitor' ? { availableBytes: 1024, cpuTemp: 63, gpuTemp: 52, recent: [] } : undefined
+      route === 'local_model.get_monitor'
+        ? { availableBytes: 1024, cores: 10, thermal: 'fair', cpuTemp: 63, gpuTemp: 52, recent: [] }
+        : undefined
     )
     renderSection()
     await openMonitor(userEvent.setup())
-    expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('63 °C')
-    expect(screen.getByRole('region', { name: 'GPU' })).toHaveTextContent('52 °C')
+    expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent(
+      'settings.dependencies.localModels.machine.celsius'
+    )
+    expect(screen.getByRole('region', { name: 'GPU' })).toHaveTextContent(
+      'settings.dependencies.localModels.machine.celsius'
+    )
+    expect(screen.queryByText(/settings\.dependencies\.localModels\.machine\.fair/)).not.toBeInTheDocument()
   })
 
   it('only samples memory while visible, without reloading the model list or overlapping requests', async () => {

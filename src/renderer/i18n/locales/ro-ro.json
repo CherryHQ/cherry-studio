@@ -5797,6 +5797,8 @@
   "settings.dependencies.localModels.machine.advanced": "Avansat",
   "settings.dependencies.localModels.machine.average": "Medie",
   "settings.dependencies.localModels.machine.backend": "Motoare de chat",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} nuclee",
   "settings.dependencies.localModels.machine.cpu": "Procesor",
   "settings.dependencies.localModels.machine.critical": "Critică",
   "settings.dependencies.localModels.machine.disk": "Spațiu liber pe disc",

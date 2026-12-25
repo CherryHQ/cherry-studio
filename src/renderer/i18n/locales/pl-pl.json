@@ -5890,6 +5890,8 @@
   "settings.dependencies.localModels.machine.advanced": "Zaawansowane",
   "settings.dependencies.localModels.machine.average": "Średnia",
   "settings.dependencies.localModels.machine.backend": "Silniki czatu",
+  "settings.dependencies.localModels.machine.celsius": "{{value}} °C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} rdzeni",
   "settings.dependencies.localModels.machine.cpu": "Procesor",
   "settings.dependencies.localModels.machine.critical": "Krytyczna",
   "settings.dependencies.localModels.machine.disk": "Wolne miejsce na dysku",

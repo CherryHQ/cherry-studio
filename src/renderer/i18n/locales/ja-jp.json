@@ -5792,6 +5792,8 @@
   "settings.dependencies.localModels.machine.advanced": "詳細設定",
   "settings.dependencies.localModels.machine.average": "平均",
   "settings.dependencies.localModels.machine.backend": "チャットのバックエンド",
+  "settings.dependencies.localModels.machine.celsius": "{{value}}°C",
+  "settings.dependencies.localModels.machine.cores": "{{count}} コア",
   "settings.dependencies.localModels.machine.cpu": "プロセッサ",
   "settings.dependencies.localModels.machine.critical": "危険",
   "settings.dependencies.localModels.machine.disk": "空きディスク容量",
