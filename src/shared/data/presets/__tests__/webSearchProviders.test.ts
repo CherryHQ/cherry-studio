@@ -59,6 +59,16 @@ describe('web search provider schemas', () => {
     ])
   })
 
+  it('offers Scrape.do for keyword search and URL fetch with a required key', () => {
+    const scrapedo = PRESETS_WEB_SEARCH_PROVIDERS.find((preset) => preset.id === 'scrapedo')
+
+    expect(scrapedo?.name).toBe('Scrape.do')
+    expect(scrapedo?.capabilities).toEqual([
+      { feature: 'searchKeywords', requiresApiHost: true, requiresApiKey: true, apiHost: 'https://api.scrape.do' },
+      { feature: 'fetchUrls', requiresApiHost: true, requiresApiKey: true, apiHost: 'https://api.scrape.do' }
+    ])
+  })
+
   it('defaults Crawl4AI to the hosted Cloud host while keeping anonymous self-hosted fetching available', () => {
     const crawl4ai = PRESETS_WEB_SEARCH_PROVIDERS.find((preset) => preset.id === 'crawl4ai')
 

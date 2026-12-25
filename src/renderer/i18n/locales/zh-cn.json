@@ -7513,6 +7513,7 @@
   "settings.tool.websearch.provider_description.jina": "Jina Reader 搜索与阅读接口，用于检索并提取网页正文。",
   "settings.tool.websearch.provider_description.parallel": "面向 AI 智能体的网页搜索 API，返回按相关性排序的链接与高密度摘录。",
   "settings.tool.websearch.provider_description.querit": "Querit 搜索与内容接口，用于关键词检索与网页正文提取。",
+  "settings.tool.websearch.provider_description.scrapedo": "Scrape.do 搜索与网页抓取 API，返回 Google 搜索结果和 Markdown 页面内容。",
   "settings.tool.websearch.provider_description.searchapi": "SearchApi 实时搜索 API，以结构化 JSON 返回 Google 搜索结果。",
   "settings.tool.websearch.provider_description.searxng": "可自托管的免费互联网元搜索引擎，聚合多个搜索源。",
   "settings.tool.websearch.provider_description.serpkite": "SerpKite 搜索 API，以结构化 JSON 返回 Google 搜索结果，适用于 AI 智能体。",

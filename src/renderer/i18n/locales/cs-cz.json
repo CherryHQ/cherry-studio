@@ -7519,6 +7519,7 @@
   "settings.tool.websearch.provider_description.jina": "Vyhledávací a čtecí API Jina Reader pro získávání čistého obsahu z webu.",
   "settings.tool.websearch.provider_description.parallel": "Webové vyhledávací API pro AI agenty, které vrací seřazené odkazy a úryvky s vysokou hustotou informací.",
   "settings.tool.websearch.provider_description.querit": "Vyhledávací a obsahové API Querit pro AI aplikace, které získávají webové výsledky a obsah stránek.",
+  "settings.tool.websearch.provider_description.scrapedo": "Vyhledávací a načítací API Scrape.do, která vrací výsledky Google a obsah stránek ve formátu Markdown.",
   "settings.tool.websearch.provider_description.searchapi": "Vyhledávací API SearchApi pro výsledky v reálném čase, které vrací výsledky Google jako strukturovaný JSON.",
   "settings.tool.websearch.provider_description.searxng": "Bezplatný metavyhledávač, který lze provozovat na vlastním serveru a který shromažďuje výsledky z mnoha zdrojů.",
   "settings.tool.websearch.provider_description.serpkite": "Vyhledávací API SerpKite, které pro AI agenty vrací výsledky Google jako strukturovaný JSON.",

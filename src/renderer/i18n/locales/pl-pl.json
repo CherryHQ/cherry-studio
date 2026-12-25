@@ -7621,6 +7621,7 @@
   "settings.tool.websearch.provider_description.jina": "Interfejsy API wyszukiwania i czytania Jina Reader do pobierania czystej zawartości stron internetowych.",
   "settings.tool.websearch.provider_description.parallel": "Interfejs API wyszukiwania w sieci dla agentów AI, zwracający uszeregowane linki i zwięzłe fragmenty.",
   "settings.tool.websearch.provider_description.querit": "Interfejsy API wyszukiwania i zawartości Querit dla aplikacji AI, pobierające wyniki wyszukiwania i zawartość stron.",
+  "settings.tool.websearch.provider_description.scrapedo": "Interfejsy API Scrape.do do wyszukiwania i pobierania stron, zwracające wyniki Google oraz zawartość stron w formacie Markdown.",
   "settings.tool.websearch.provider_description.searchapi": "Interfejs API wyszukiwania w czasie rzeczywistym SearchApi, zwracający wyniki Google w postaci ustrukturyzowanego JSON.",
   "settings.tool.websearch.provider_description.searxng": "Bezpłatna, możliwa do samodzielnego hostowania metametawyszukiwarka internetowa korzystająca z wielu źródeł.",
   "settings.tool.websearch.provider_description.serpkite": "Interfejs API wyszukiwania SerpKite zwracający wyniki Google jako ustrukturyzowany JSON dla agentów AI.",

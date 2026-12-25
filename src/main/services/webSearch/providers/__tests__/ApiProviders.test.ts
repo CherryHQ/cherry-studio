@@ -54,6 +54,7 @@ import { FirecrawlProvider } from '../api/FirecrawlProvider'
 import { JinaProvider } from '../api/JinaProvider'
 import { ParallelProvider } from '../api/ParallelProvider'
 import { QueritProvider } from '../api/QueritProvider'
+import { ScrapeDoProvider } from '../api/ScrapeDoProvider'
 import { SearxngProvider } from '../api/SearxngProvider'
 import { SerpKiteProvider } from '../api/SerpKiteProvider'
 import { SerplyProvider } from '../api/SerplyProvider'
@@ -756,6 +757,62 @@ describe('main web search API providers', () => {
     await expect(provider.searchKeywords('Cherry Studio', runtimeConfig)).rejects.toThrow(
       /deepseek request failed: HTTP 402 Not Enough Credits/
     )
+  })
+
+  it('routes Scrape.do searches and page fetches to their own endpoints', async () => {
+    const provider = createProviderDriver(
+      ScrapeDoProvider,
+      createProvider({
+        id: 'scrapedo',
+        name: 'Scrape.do',
+        apiKeys: ['scrapedo-key'],
+        capabilities: [
+          { feature: 'searchKeywords', apiHost: 'https://api.scrape.do' },
+          { feature: 'fetchUrls', apiHost: 'https://api.scrape.do' }
+        ]
+      })
+    )
+
+    fetchMock.mockResolvedValueOnce(
+      createJsonResponse({ results: [{ title: 'Title', url: 'https://result.example/', content: 'Snippet' }] })
+    )
+    const searchResult = await provider.searchKeywords('latest web research', runtimeConfig)
+    expect(fetchMock.mock.lastCall?.[0]).toBe(
+      'https://api.scrape.do/plugin/google/search/light?token=scrapedo-key&q=latest+web+research'
+    )
+    expect(searchResult).toMatchObject({
+      providerId: 'scrapedo',
+      capability: 'searchKeywords',
+      results: [{ title: 'Title', url: 'https://result.example/', content: 'Snippet' }]
+    })
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('- Title: Page\n\nBody', { headers: { 'content-type': 'text/markdown' } })
+    )
+    const fetchResult = await provider.fetchUrls('https://example.com/article', runtimeConfig)
+    expect(fetchMock.mock.lastCall?.[0]).toBe(
+      'https://api.scrape.do/?token=scrapedo-key&url=https%3A%2F%2Fexample.com%2Farticle&output=markdown'
+    )
+    expect(fetchResult).toMatchObject({
+      providerId: 'scrapedo',
+      capability: 'fetchUrls',
+      results: [{ title: 'Page', url: 'https://example.com/article', content: 'Body' }]
+    })
+  })
+
+  it('keeps the Scrape.do key out of network errors that quote the request URL', async () => {
+    fetchMock.mockImplementationOnce(async (url: string) => {
+      throw new Error(`net::ERR_FAILED loading ${url}`)
+    })
+    const provider = createProviderDriver(
+      ScrapeDoProvider,
+      createProvider({ id: 'scrapedo', apiKeys: ['scrapedo-key'], apiHost: 'https://api.scrape.do' })
+    )
+
+    const error = await provider.searchKeywords('hello', runtimeConfig).catch((caught: unknown) => caught as Error)
+    expect(fetchMock.mock.lastCall?.[0]).toContain('scrapedo-key')
+    expect(error).toMatchObject({ kind: 'network' })
+    expect(`${String(error)} ${(error as Error).stack} ${JSON.stringify(error)}`).not.toContain('scrapedo-key')
   })
 
   it('matches the Desearch web search request and normalizes fixture results', async () => {

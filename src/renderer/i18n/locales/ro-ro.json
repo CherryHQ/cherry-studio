@@ -7519,6 +7519,7 @@
   "settings.tool.websearch.provider_description.jina": "API-urile de căutare și citire Jina Reader pentru recuperarea conținutului web curat.",
   "settings.tool.websearch.provider_description.parallel": "API de căutare web pentru agenți AI, care returnează linkuri clasificate și extrase dense în informații.",
   "settings.tool.websearch.provider_description.querit": "Serviciu de căutare pentru aplicații AI cu rezultate de recuperare web.",
+  "settings.tool.websearch.provider_description.scrapedo": "API-urile Scrape.do de căutare și preluare a paginilor, cu rezultate Google și conținutul paginilor în Markdown.",
   "settings.tool.websearch.provider_description.searchapi": "API de căutare în timp real SearchApi care returnează rezultatele Google ca JSON structurat.",
   "settings.tool.websearch.provider_description.searxng": "Motor de metacăutare gratuit pe internet, auto-găzduibil, care caută în multe surse.",
   "settings.tool.websearch.provider_description.serpkite": "API de căutare SerpKite care returnează rezultatele Google ca JSON structurat pentru agenți AI.",

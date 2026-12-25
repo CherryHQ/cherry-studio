@@ -93,6 +93,12 @@ const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchPro
     officialWebsite: 'https://querit.ai',
     apiKeyWebsite: 'https://www.querit.ai/en/dashboard/api-keys'
   },
+  scrapedo: {
+    descriptionKey: 'settings.tool.websearch.provider_description.scrapedo',
+    iconRef: providerIconRef('scrapedo'),
+    officialWebsite: 'https://scrape.do',
+    apiKeyWebsite: 'https://dashboard.scrape.do'
+  },
   searchapi: {
     descriptionKey: 'settings.tool.websearch.provider_description.searchapi',
     officialWebsite: 'https://www.searchapi.io',

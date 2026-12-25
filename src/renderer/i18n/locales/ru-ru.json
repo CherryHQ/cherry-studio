@@ -7621,6 +7621,7 @@
   "settings.tool.websearch.provider_description.jina": "API Jina Reader для поиска и чтения для получения чистого веб-контента.",
   "settings.tool.websearch.provider_description.parallel": "API веб-поиска для ИИ-агентов, возвращающий ранжированные ссылки и насыщенные информацией выдержки.",
   "settings.tool.websearch.provider_description.querit": "Поисковый сервис для приложений ИИ с результатами веб-поиска.",
+  "settings.tool.websearch.provider_description.scrapedo": "API поиска и загрузки страниц Scrape.do: результаты Google и содержимое страниц в Markdown.",
   "settings.tool.websearch.provider_description.searchapi": "Поисковый API SearchApi в реальном времени, возвращающий результаты Google в виде структурированного JSON.",
   "settings.tool.websearch.provider_description.searxng": "Самостоятельно размещаемый бесплатный интернет-метапоисковик по множеству источников.",
   "settings.tool.websearch.provider_description.serpkite": "Поисковый API SerpKite, возвращающий результаты Google в виде структурированного JSON для ИИ-агентов.",
