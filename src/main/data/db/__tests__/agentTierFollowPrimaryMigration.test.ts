@@ -13,7 +13,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 
 /**
- * Regression guard for the historical tier-default normalization (migration 0067).
+ * Regression guard for the historical tier-default normalization (`agent_tier_follow_primary` migration).
  *
  * Agents created before tiers were editable received `plan_model`/`small_model` copied
  * from the primary model. Now that a non-empty tier is an explicit pin surviving primary
@@ -25,7 +25,7 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
  */
 function readBackfillStatements(): string[] {
   const dir = resolveMigrationsPath()
-  // Match by slug, not number: rebases renumber this migration (0063 → 0066 → 0067),
+  // Match by slug, not number: rebases can renumber this migration,
   // and a numeric prefix can collide with an unrelated upstream migration.
   const file = readdirSync(dir).find((name) => /^\d{4}_agent_tier_follow_primary\.sql$/.test(name))
   if (!file) throw new Error('agent tier normalization migration not found')
@@ -35,7 +35,7 @@ function readBackfillStatements(): string[] {
     .filter((chunk) => chunk.length > 0)
 }
 
-describe('agent tier follow-primary normalization (migration 0067)', () => {
+describe('agent tier follow-primary normalization', () => {
   const dbh = setupTestDatabase()
 
   const PRIMARY = 'provider-a::model-a'
