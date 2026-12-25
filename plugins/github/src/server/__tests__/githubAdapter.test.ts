@@ -3634,6 +3634,11 @@ describe('PR review regressions — adapter & inbox contracts', () => {
         },
         clear: () => {
           store.clear()
+        },
+        deletePrefix: (prefix: string) => {
+          for (const key of [...store.keys()]) {
+            if (key.startsWith(prefix)) store.delete(key)
+          }
         }
       }
     }

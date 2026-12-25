@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unli
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
+import { createPluginCache, type PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import {
   type CloneProgressUpdate,
   createCloneProgressStream,
@@ -2267,6 +2267,11 @@ function createInMemoryCacheHandle(): PluginCacheHandle {
     },
     clear(): void {
       store.clear()
+    },
+    deletePrefix(prefix: string): void {
+      for (const key of [...store.keys()]) {
+        if (key.startsWith(prefix)) store.delete(key)
+      }
     }
   }
 }
@@ -2586,6 +2591,11 @@ export function createGhCliGitHubAdapter(
   let cacheInvalidationSeq = 0
   let activeEpoch: string | null = null
   let globalFlightSeq = 0
+  const pluginCache = createPluginCache({
+    memoryCache,
+    persistCache: opts.persistCache,
+    allocateSeq: () => ++globalFlightSeq
+  })
   interface WorkspaceFlightToken {
     readonly seq: number
     invalidated: boolean
@@ -2678,7 +2688,7 @@ export function createGhCliGitHubAdapter(
   const invalidateCachesBefore = (beforeSeq: number): void => {
     cacheInvalidationSeq += 1
     const currentEpoch = getCacheEpoch()
-    memoryCache.clear()
+    pluginCache.invalidateBefore(beforeSeq)
     activeEpoch = currentEpoch
     memoryCache.set(CACHE_EPOCH_KEY, currentEpoch)
     cleanupWorkspaceFlights(beforeSeq)
@@ -2936,7 +2946,10 @@ export function createGhCliGitHubAdapter(
     readonly endCursor: string | null
   }
 
-  const repoListCache = createManagedCacheNamespace<CachedRepoListEntry>('repoList', 10)
+  const repoListCache = pluginCache.namespace<CachedRepoListEntry>('repoList', {
+    maxEntries: 10,
+    persistKeyPrefix: PERSIST_REPO_LIST_KEY_PREFIX
+  })
   const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
 
   const isValidPersistedRepoItem = (item: unknown): item is Omit<AccountRepoItem, 'isCloned'> => {
@@ -2979,41 +2992,8 @@ export function createGhCliGitHubAdapter(
     return candidate.items.every((item) => isValidPersistedRepoItem(item))
   }
 
-  const readPersistedRepoList = (
-    persistKey: string,
-    expectedHost: string,
-    expectedReposRoot: string
-  ): CachedRepoListEntry | undefined => {
-    try {
-      const raw = opts.persistCache?.get<unknown>(persistKey)
-      return isValidPersistedRepoListSnapshot(raw, expectedHost, expectedReposRoot) ? raw : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  const writePersistedRepoList = (persistKey: string, entry: CachedRepoListEntry): void => {
-    try {
-      opts.persistCache?.set(persistKey, entry, { ttlMs: REPO_LIST_PERSIST_TTL_MS })
-    } catch {
-      // Persisted cache writes are best-effort; memory cache still holds fresh results.
-    }
-  }
-
-  const deletePersistedRepoList = (persistKey: string): void => {
-    try {
-      opts.persistCache?.delete(persistKey)
-    } catch {
-      // Ignore persist cache deletion failures.
-    }
-  }
-
   const clearPersistedRepoLists = (): void => {
-    try {
-      opts.persistCache?.clear()
-    } catch {
-      // Ignore persist cache clear failures.
-    }
+    repoListCache.clearPersist()
   }
 
   const resolveReposTargetRoot = (): string => {
@@ -6020,25 +6000,8 @@ export function createGhCliGitHubAdapter(
         }
       }
 
-      if (!cursor && !input.force) {
-        const memoryHit = repoListCache.getEntry(cacheKey)
-        if (memoryHit) {
-          return formatRepoListResponse(memoryHit, false)
-        }
-        const persistedHit = readPersistedRepoList(persistKey, targetHost, reposRoot)
-        if (persistedHit) {
-          if (!lastAuthIdentityByHost.has(targetHost) && persistedHit.viewerLogin) {
-            hydrateAuthIdentity(targetHost, persistedHit.viewerLogin)
-          }
-          return formatRepoListResponse(persistedHit, true)
-        }
-      }
-
-      const cached = await repoListCache.read(
+      const cacheResult = await repoListCache.read(
         cacheKey,
-        REPO_LIST_MEMORY_TTL_MS,
-        input.force,
-        signal,
         async (loadSignal) => {
           try {
             const ghArgs = ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`]
@@ -6110,31 +6073,37 @@ export function createGhCliGitHubAdapter(
           }
         },
         {
+          ttlMs: REPO_LIST_MEMORY_TTL_MS,
+          ...(cursor ? {} : { persistTtlMs: REPO_LIST_PERSIST_TTL_MS }),
+          persistKey,
+          force: input.force,
+          signal,
+          shouldUsePersisted: (entry) => isValidPersistedRepoListSnapshot(entry, targetHost, reposRoot),
           onCommit: (entry, flight) => {
-            if (entry.viewerLogin && !flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)) {
-              return
-            }
-            if (!cursor) {
-              writePersistedRepoList(persistKey, entry)
-            }
+            if (!entry.viewerLogin) return
+            syncAuthIdentityForSeq(targetHost, entry.viewerLogin, true, flight.seq, () => flight.invalidate())
           },
           onError: (err, flight) => {
             const code = err instanceof PluginError ? err.code : undefined
             if (code === 'GH_UNAUTHENTICATED') {
-              if (!flight.syncAuthIdentity(targetHost, null, false)) return
-              deletePersistedRepoList(persistKey)
-              repoListCache.delete(cacheKey, flight.seq)
+              const accepted = syncAuthIdentityForSeq(targetHost, null, false, flight.seq, () => flight.invalidate())
+              if (!accepted) return
+              repoListCache.delete(cacheKey, { beforeSeq: flight.seq, persist: true, persistKey })
             } else if (code === 'GH_NOT_INSTALLED') {
               const latestIdentity = lastAuthIdentityByHost.get(targetHost)
               if (latestIdentity && latestIdentity.seq > flight.seq) return
-              deletePersistedRepoList(persistKey)
-              repoListCache.delete(cacheKey, flight.seq)
+              repoListCache.delete(cacheKey, { beforeSeq: flight.seq, persist: true, persistKey })
             }
           }
         }
       )
 
-      return formatRepoListResponse(cached, false)
+      if (cacheResult.source === 'persist' && cacheResult.value.viewerLogin) {
+        if (!lastAuthIdentityByHost.has(targetHost)) {
+          hydrateAuthIdentity(targetHost, cacheResult.value.viewerLogin)
+        }
+      }
+      return formatRepoListResponse(cacheResult.value, cacheResult.source === 'persist')
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {
