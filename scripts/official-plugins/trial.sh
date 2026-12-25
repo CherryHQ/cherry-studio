@@ -44,7 +44,9 @@ ln -s "$PWD/migrations" "$resources/migrations"
 ln -s "$PWD/packages/provider-registry/data" "$resources/provider-registry"
 ln -s "$PWD/out/pi-acp" "$resources/pi-acp"
 cp -R out/utility-process "$app/out/"
-node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts --outDir "$app/out" > "$run/host.log"
+# The desktop build hooks rebuild native addons in shared checkout directories.
+/usr/bin/lockf -k .context/official-plugins/host.lock \
+  node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts --outDir "$app/out" > "$run/host.log"
 echo '{"name":"CherryPluginTrial","version":"2.3.0","main":"launch.cjs"}' > "$app/package.json"
 cat > "$app/launch.cjs" <<'JS'
 const {app} = require('electron')
