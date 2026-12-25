@@ -87,7 +87,9 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
+  const { Alert } = await import('@cherrystudio/ui/components/primitives/alert')
   return {
+    Alert,
     ScrollArea: MockCherrystudioUI.ScrollArea,
     Button: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
       <button type="button" {...props}>
@@ -169,7 +171,7 @@ describe('RecallTestPanel', () => {
       'base-2': ['其他知识库查询']
     }
     mockPerformanceNow.mockReturnValue(100)
-    mockIpcRequest.mockResolvedValue(realSearchResults)
+    mockIpcRequest.mockReset().mockResolvedValue(realSearchResults)
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {
@@ -661,16 +663,22 @@ describe('RecallTestPanel', () => {
     })
   })
 
-  it('logs runtime IPC failures without throwing', async () => {
-    const error = new Error('search failed')
-    mockIpcRequest.mockRejectedValue(error)
+  it('shows recall failures in the panel and clears them after a successful retry or base switch', async () => {
+    const error = new Error('QA embedding fixture rejected credentials')
+    mockIpcRequest
+      .mockResolvedValueOnce(realSearchResults)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('net::ERR_EMPTY_RESPONSE'))
 
-    render(<RecallTestPanel baseId="base-1" />)
+    const user = userEvent.setup()
+    const { rerender } = render(<RecallTestPanel baseId="base-1" />)
+    const search = screen.getByRole('button', { name: '检索' })
 
-    fireEvent.change(screen.getByPlaceholderText('输入测试 Query...'), {
-      target: { value: '  RAG 检索增强生成原理  ' }
-    })
-    fireEvent.click(screen.getByRole('button', { name: '检索' }))
+    await user.type(screen.getByPlaceholderText('输入测试 Query...'), '  RAG 检索增强生成原理  ')
+    await user.click(search)
+    expect(await screen.findByText('real result from file name')).toBeInTheDocument()
+    await user.click(search)
 
     await waitFor(() => {
       expect(mockLogger.error).toHaveBeenCalledWith('Knowledge recall search IPC failed', error, {
@@ -678,11 +686,25 @@ describe('RecallTestPanel', () => {
         query: 'RAG 检索增强生成原理'
       })
     })
-    expect(screen.getByText('0 个结果')).toBeInTheDocument()
-    expect(screen.getByText('最高: 0.00')).toBeInTheDocument()
-    expect(toast.error).toHaveBeenCalledWith('召回测试检索失败: search failed')
+    expect(toast.error).toHaveBeenCalledWith('召回测试检索失败: QA embedding fixture rejected credentials')
+    expect(await screen.findByRole('alert')).toHaveTextContent('召回测试检索失败')
+    expect(screen.queryByText('0 个结果')).not.toBeInTheDocument()
+    expect(screen.queryByText('最高: 0.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('real result from file name')).not.toBeInTheDocument()
     expect(screen.queryByText('RAG 技术指南.pdf')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '复制片段' })).not.toBeInTheDocument()
+    expect(search).toBeEnabled()
+
+    await user.click(search)
+    expect(await screen.findByText('0 个结果')).toBeInTheDocument()
+    expect(screen.getByText('最高: 0.00')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.click(search)
+    expect(await screen.findByRole('alert')).toHaveTextContent('召回测试检索失败')
+    rerender(<RecallTestPanel baseId="base-2" />)
+    expect(screen.getByText('输入查询语句开始检索测试')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders ranking-only recall results without percentage scores', async () => {

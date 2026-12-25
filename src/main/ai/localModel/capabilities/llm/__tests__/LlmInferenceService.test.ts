@@ -160,6 +160,7 @@ it('returns SDK content directly without streaming when no listener is supplied'
   clientRequestMock.mockResolvedValueOnce(response)
   await expect(service.generate(MODEL_A, { prompt: [] }, {})).resolves.toEqual(response)
   expect(clientRequestMock.mock.calls[0][1].stream).toBe(false)
+  expect(service.recent.at(-1)).toMatchObject({ id: MODEL_A, timeFirstTokenMs: null, inputTokens: 3, outputTokens: 2 })
 })
 
 it('disables idle release for zero and restores the next model timeout on load', async () => {
@@ -288,7 +289,41 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
     await expect(generate()).rejects.toThrow(/budget/i)
   })
 
+  it('keeps only 30 successful request metrics and measures the first non-empty reasoning delta', async () => {
+    const now = vi.spyOn(performance, 'now')
+    let clock = 0
+    now.mockImplementation(() => clock)
+    try {
+      for (let i = 0; i < 31; i++) {
+        clientRequestMock.mockImplementationOnce(
+          async (_method: string, _input: unknown, options: { onEvent: (event: unknown) => void }) => {
+            options.onEvent({ type: 'session_info', session: { engine: 'llama-server', effectiveContextSize: 16384 } })
+            options.onEvent({ type: 'text-delta', id: '0', delta: '' })
+            clock += 15
+            options.onEvent({ type: 'reasoning-delta', id: '0', delta: 'private' })
+            clock += 20
+            options.onEvent({ type: 'text-delta', id: '0', delta: 'answer' })
+            return generationOutput(true, vi.fn()).finish('stop', i, 2)
+          }
+        )
+        await service.generate(MODEL_A, { prompt: [] }, { onEvent: vi.fn() })
+      }
+      expect(service.recent).toHaveLength(30)
+      expect(service.recent[0]).toEqual({
+        id: MODEL_A,
+        contextSize: 16384,
+        inputTokens: 1,
+        outputTokens: 2,
+        timeFirstTokenMs: 15,
+        timeCompletionMs: 35
+      })
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('publishes capped context size on allocation even if the first prompt fails, and does not leak session_info to callers', async () => {
+    const before = [...service.recent]
     const forwarded: unknown[] = []
     clientRequestMock.mockImplementationOnce(
       async (_method: string, _input: unknown, options: { onEvent?: (event: unknown) => void }) => {
@@ -306,6 +341,7 @@ describe('LlmInferenceService effectiveContextSize tracking', () => {
       )
     ).rejects.toThrow('prompt overflow')
 
+    expect(service.recent).toEqual(before)
     expect(forwarded).toEqual([{ type: 'text-delta', id: '0', delta: 'hi' }])
     expect(service.getEffectiveContextSize(MODEL_A, CONFIGURED_CTX)).toBe(16_384)
   })

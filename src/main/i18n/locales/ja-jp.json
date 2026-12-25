@@ -153,6 +153,7 @@
   "chat.cherry_cloud.auto_model_name": "デフォルト",
   "chat.cherryai.sign_in_required": "このモデルを使うには CherryAI にサインインしてください",
   "chat.conversation.new": "新しいチャット",
+  "code.cli_config.dotenv_value_incompatible": "別の CLI が異なる内容として読み取る可能性があるため、この値は保存できません。別の値を使用してください。",
   "code.cli_config.invalid_model_list": "{{tool}} の設定では {{field}} をリストにする必要があります。CLI 設定ファイルを確認してください。",
   "code.cli_config.missing_credentials": "{{tool}} の API キーまたは API エンドポイントがありません。",
   "code.cli_config.model_conflict": "{{tool}} には同じ ID のカスタムモデルが存在します。先に CLI 設定を編集してください。",

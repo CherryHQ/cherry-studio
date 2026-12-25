@@ -1,9 +1,10 @@
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { APICallError } from 'ai'
 import React from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import type * as labelModule from '@renderer/i18n/label'
@@ -13,6 +14,7 @@ import type { SerializedError } from '@renderer/types/error'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import type { Provider } from '@shared/data/types/provider'
 import { createLocalError } from '@shared/utils/localError'
 
 import {
@@ -82,15 +84,21 @@ vi.mock('react-i18next', () => ({
   }: {
     i18nKey: string
     values?: Record<string, string>
-    components?: Record<string, React.ReactElement>
-  }) => (
-    <>
-      {i18nKey}
-      {components?.provider &&
-        // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
-        React.cloneElement(components.provider, undefined, values?.provider)}
-    </>
-  ),
+    components?: Record<string, React.ReactElement<{ children?: React.ReactNode }>>
+  }) => {
+    const provider = components?.provider
+    // Mirrors react-i18next: a component that carries its own children keeps them, otherwise the
+    // <provider> content is the interpolated value. Markup parsing is covered by the real-<Trans> suite.
+    const label = provider?.props.children ?? values?.provider
+    return (
+      <>
+        {i18nKey}
+        {provider &&
+          // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Trans tag interpolation
+          React.cloneElement(provider, undefined, label)}
+      </>
+    )
+  },
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       let translation = mocks.translations.get(key) ?? key
@@ -1900,6 +1908,99 @@ required service tier.`
     render(<ErrorBlock partId="part-1" error={error} message={message} />)
     expect(screen.getByText(providerId)).toBeVisible()
     expect(screen.queryByRole('button', { name: providerId })).not.toBeInTheDocument()
+  })
+
+  // BUG-29078: a custom backup provider was labelled with its internal id instead of its settings name.
+  describe('custom provider display name', () => {
+    afterEach(() => {
+      mockUseQuery.mockReset()
+    })
+
+    it('labels the incomplete-stream link with the backup provider name from settings', async () => {
+      const navigateToRoute = vi.fn()
+      mocks.actions = { navigateToRoute, navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-1763624760000'
+      MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+        id: providerId,
+        name: 'MCV Backup QA'
+      } as unknown as Provider)
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      const link = screen.getByRole('button', { name: 'MCV Backup QA' })
+      expect(link).toBeVisible()
+      expect(screen.queryByText(providerId)).not.toBeInTheDocument()
+      await userEvent.setup().click(link)
+      expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: providerId } })
+    })
+
+    it('falls back to the provider ID when settings have no name for it', () => {
+      mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-unknown'
+      MockUseDataApiUtils.mockQueryResult('/providers/:providerId', { data: undefined })
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByRole('button', { name: providerId })).toBeVisible()
+    })
+
+    it('falls back to the provider ID after the provider is deleted in settings', () => {
+      mocks.actions = { navigateToRoute: vi.fn(), navigateErrorTarget: vi.fn() }
+      mocks.i18nKeys.add('error.missing_finish_reason')
+      mocks.translations = new Map(Object.entries(enUS))
+      const providerId = 'mcv-backup-deleted'
+      // Deleting the provider revalidates its entity read into a 404 while SWR keeps the
+      // previously loaded row, so both the stale data and the error are present.
+      MockUseDataApiUtils.mockQueryResult('/providers/:providerId', {
+        data: { id: providerId, name: 'MCV Backup QA' } as unknown as Provider,
+        error: DataApiErrorFactory.notFound('Provider', providerId)
+      })
+
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{
+            name: 'MissingFinishReasonError',
+            message: 'Incomplete',
+            stack: null,
+            i18nKey: 'missing_finish_reason',
+            providerId
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByRole('button', { name: providerId })).toBeVisible()
+      expect(screen.queryByText('MCV Backup QA')).not.toBeInTheDocument()
+    })
   })
 
   it('opens the full primary provider ID when the diagnostic context is truncated', async () => {
