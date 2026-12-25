@@ -1099,7 +1099,7 @@ describe('AgentComposer', () => {
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
   })
 
-  it('switches the session model from the notice after the latest reply failed at its provider', async () => {
+  it('switches the session model from the notice offered for a failed reply', async () => {
     render(
       <AgentComposer
         agentId="agent-1"
@@ -1108,15 +1108,7 @@ describe('AgentComposer', () => {
         stop={mocks.stop}
         canChangeModel
         isStreaming={false}
-        messages={[
-          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: {} },
-          {
-            id: 'a1',
-            role: 'assistant',
-            parts: [{ type: 'data-error', data: { message: 'Invalid API key', statusCode: 401 } }],
-            metadata: { modelId: 'anthropic::claude-sonnet-4-5', status: 'error' }
-          }
-        ]}
+        suggestSubscriptionModel
       />
     )
     render(<>{mocks.surfaceProps?.queueContent}</>)
@@ -1128,6 +1120,22 @@ describe('AgentComposer', () => {
       { id: 'session-1', model: 'anthropic::claude-opus-4' },
       { showSuccessToast: false }
     )
+  })
+
+  it('hides the subscription notice while the session cannot change models', () => {
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeModel={false}
+        isStreaming={false}
+        suggestSubscriptionModel
+      />
+    )
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   describe('Work image input', () => {
@@ -7938,7 +7946,7 @@ describe('AgentComposer', () => {
             sendMessage={mocks.sendMessage}
             stop={mocks.stop}
             isStreaming={false}
-            messages={[completedReply]}
+            promptSuggestionMessages={[completedReply]}
             resolvedAgent={{
               ...createControlledAgent(),
               id: 'agent-codex',
@@ -7983,7 +7991,7 @@ describe('AgentComposer', () => {
             sendMessage={mocks.sendMessage}
             stop={mocks.stop}
             isStreaming={false}
-            messages={[completedReply]}
+            promptSuggestionMessages={[completedReply]}
             resolvedAgent={{
               ...createControlledAgent(),
               id: 'agent-grok',
