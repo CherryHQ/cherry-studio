@@ -97,7 +97,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 32768,
-      "engine": "node-llama-cpp",
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -123,6 +123,7 @@
           ]
         }
       ],
+      "fit": "runnable",
       "format": "gguf",
       "functionCall": true,
       "group": "LiquidAI",
@@ -150,8 +151,8 @@
         "topP": 1
       },
       "summary": {
-        "en-US": "Small weights for simple local tools on a CPU-only laptop.",
-        "zh-CN": "体积小，适合在纯CPU笔记本上试用。"
+        "en-US": "Lightweight model for short chats. Choose a larger model for multi-step tool use.",
+        "zh-CN": "适合简短对话。需要多步工具调用时，建议选择更大的模型。"
       },
       "vendor": "Liquid AI"
     },
@@ -242,7 +243,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 131072,
-      "engine": "node-llama-cpp",
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -721,7 +722,7 @@
       "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
       "summary": {
         "en-US": "Higher-precision Unsloth Dynamic 4B quant balancing accuracy and speed.",
-        "zh-CN": "4B 高精度 Unsloth Dynamic 量化版，兼顾画质与响应速度。"
+        "zh-CN": "4B 高精度 Unsloth Dynamic 量化版，兼顾回答准确性与响应速度。"
       },
       "thinkingToggle": true,
       "vendor": "Qwen"
@@ -1432,7 +1433,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 262144,
-      "engine": "node-llama-cpp",
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
@@ -1863,6 +1864,11 @@
           "id": "minicpm5-15b-a2.5b-q4_k_m",
           "modelId": "minicpm5-15b-a2-5b",
           "priority": 3
+        },
+        {
+          "fit": "not_recommended",
+          "id": "gemma-4-12b-it-q4_k_m",
+          "modelId": "gemma-4-12b-it"
         }
       ],
       "profileId": "amd-880m-32g"
@@ -1892,6 +1898,13 @@
           "id": "qwen3.5-4b-ud-q4_k_xl",
           "modelId": "qwen3-5-4b",
           "priority": 2
+        },
+        {
+          "contextSize": 32768,
+          "fit": "recommended",
+          "id": "qwen3.5-9b-q4_0",
+          "modelId": "qwen3-5-9b",
+          "priority": 3
         }
       ],
       "profileId": "amd-890m-64g"
@@ -1948,6 +1961,20 @@
           "id": "gemma-4-12b-it-q4_k_m",
           "modelId": "gemma-4-12b-it",
           "priority": 2
+        },
+        {
+          "contextSize": 32768,
+          "fit": "recommended",
+          "id": "qwen3.5-9b-q4_k_m",
+          "modelId": "qwen3-5-9b",
+          "priority": 3
+        },
+        {
+          "contextSize": 32768,
+          "fit": "recommended",
+          "id": "qwen3.5-4b-ud-q4_k_xl",
+          "modelId": "qwen3-5-4b",
+          "priority": 4
         }
       ],
       "profileId": "nvidia-rtx5080-16g"
@@ -2295,5 +2322,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "b56416f8b3aa28b3"
+  "version": "430c5a9d69a58824"
 }
