@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md
-2026-12-09-local-project-coordinator.md: e3d56c85654582087c3f54be5165a4e6bd762c31
-2026-12-09-local-project-coordinator.zh.md: d7d0d4d4d42442a01173aa87e92151611a9f097d
+2026-12-09-local-project-coordinator.md: 6e554b3b8cac41afbe4df63c3ae76ecc5c230393
+2026-12-09-local-project-coordinator.zh.md: 9dddd19cfdd649b1fbe5e1e844ddefe60ed1c72d

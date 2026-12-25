@@ -10,6 +10,10 @@
 
 **Spec:** [个人助理与按需项目协调](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md) · [English](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md) · [总路线图](2026-12-17-personal-assistant-roadmap.md)
 
+## 当前验收口径
+
+以[PA 工程原则](2026-12-16-personal-assistant-technical-design.md#pa-engineering-principles)与[M3 边界](2026-12-16-personal-assistant-technical-design.md#pa-agent-owned-comparison)为准。下文是原分阶段计划。计划修订、授权、首次只读、真实回执和防重约束仍然有效。逐文件读取证明、工程维护比较起点及强制指定工具的步骤已撤销。由执行者在现有会话和工具中选取比较依据。
+
 ## 方案 B 的验收补充
 
 以[总管 cron 契约](2026-12-16-personal-assistant-technical-design.md#定时计划运行和提醒)为准。验证全局总管通过同一工具管理并查询计划、项目总管仅查询、工作挂载的结果回到报告总管、普通会话继续使用原生 cron。核验同一会话接单前后工具声明及已提交前缀不变。另测跨项目、多输入、Fork、重启防重和条件监控，保持执行侧的观察与投递能力。
@@ -50,7 +54,7 @@
 **Interfaces**
 
 - `AgentJobsService.savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData`。`PlanInput` 采用评审稿的 `owner`（global/project/work 对应的范围引用）、`execution`（remind/work/coordinate）、`target?`（已有目标引用）、`awareness`（lookup/next_turn/wake）、`delivery`（always/conditional/silent）、`condition?`（整理后的用户通知条件）、`instruction, attachments?, timezone, trigger, observeOnCreate?`。创建请求只负责新建和幂等重放。编辑通过 `applyPaPlanChange` 提交 `id, expectedRevision, patch`，支持指令、时间、时区、交付方式及条件。复用 `Trigger`。引用由 Main 验证。
-- `PlanCardData` 含 `id, revision, owner, workspaceId?, execution, target?, sources, timezone, trigger, awareness, delivery, instruction, nextRun, firstObservedAt?, state, blocker?`，目标与来源只含获准显示的引用与名称。
+- `PlanCardData` 含 `id, revision, owner, workspaceId?, execution, target?, sources, timezone, trigger, awareness, delivery, instruction, nextRun, initialCheckFinishedAt?, state, blocker?`，目标与来源只含获准显示的引用与名称。
 
 - [ ] **1.1** 三种归属分别建计划。两份工作向同一 PA 汇报，再试重复占用执行目标、失效绑定、同键改目标和越权项目。
 
@@ -90,7 +94,7 @@ expect(manualId).not.toBe(run.id)
 ```
 
 - [ ] **2.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleRuns.test.ts`，证明现有回调入队失败仍可能在 finally 推进游标，事后审计也无法回滚 Job。
-- [ ] **2.3** 扩展已有运行记录，增加可空的受管修订、显式操作键、工作与观察引用。初始化按 manual 登记并保留 initialize 标识。为受管自然时点建 `(taskId, revision, scheduledAt)` 唯一索引，显式请求按任务与操作键唯一。保证唯一索引分别限定自然与显式执行，旧任务不能被新约束误伤。以 `pnpm db:migrations:generate` 追加迁移，验证旧任务无冲突。
+- [ ] **2.3** 扩展已有运行记录，增加可空的受管修订、显式操作键、工作和交付引用。初始化按 manual 登记并保留 initialize 标识。为受管自然时点建 `(taskId, revision, scheduledAt)` 唯一索引，显式请求按任务与操作键唯一。保证唯一索引分别限定自然与显式执行，旧任务不能被新约束误伤。以 `pnpm db:migrations:generate` 追加迁移，验证旧任务无冲突。
 - [ ] **2.4** 用可选的 `JobHandler.tryRegisterFire(schedule: JobScheduleSnapshot, now: number): boolean` 接管受管时点，普通返回 false。计时器在普通 try/finally 前分流，目标领取前仅补查该目标。`now` 只作到期判断，不能覆盖持久游标给出的原定时点。事务内先查重，重读版本、授权、启用状态和旧游标，用 `enqueueTx` 返回的作业 ID 同步写 `agent_task_run`，绕开普通的尽力审计，重入按同一 ID 取原记录，按原定时点条件推进游标。任一失败全部回滚。显式执行不推进游标。提交后才允许分发。
 - [ ] **2.5** 复跑 2.2 和 `pnpm test:main src/main/core/job/__tests__/JobManager.schedule.test.ts src/main/core/job/__tests__/JobManager.integration.test.ts`，断言普通回调不变，重复登记只返回一条运行。
 - [ ] **2.6** 提交 `git commit -S --signoff -m "feat(pa-schedules): register scheduled runs atomically"`。
@@ -130,21 +134,20 @@ expect(runsWhileBusy.map(r => r.status)).toEqual(['queued', 'queued'])
 
 **Interfaces**
 
-- `previousObservation(runId: string): { runId: string, observedAt: number, resultRef: string } | null` 仅返回同范围、同来源且仍获准的成功观察候选，可比性由同一执行智能体判断。
+- 绑定来源按需用 `schedule_read_source` 读取。正常运行通过 `schedule_request_delivery` 请求通知或说明未变化、无法判断。用户要求静默时不提供通知工具。只读初始化仅开放获准材料的读取，不要求指定观察记录。
 
-- [ ] **4.1** 创建变化监控、当前值判断、纯提醒。首次读 A，独立模拟首次失败后周五才成功、压缩后读取失败、迟到初始化及撤权。
+- [ ] **4.1** 由总管选择是否首次检查。分别验证首次只读、初始化失败、已有 Git 依据但无历史运行、未发生变化、读取失败、暂停与撤权。
 
 ```ts
 expect(initializations).toEqual([monitor.id])
 expect([writes, reports, outbound, cursorAdvances]).toEqual([0, 0, 0, 0])
-expect(failed.firstObservedAt).toBeUndefined()
-expect(afterLate.firstObservedAt).toBe(friday.observedAt)
-expect(previousObservation(afterRevocation.id)).toBeNull()
+expect(failed.initialCheckFinishedAt).toBeUndefined()
+expect(completed.initialCheckFinishedAt).toBe(initialRun.finishedAt)
 ```
 
 - [ ] **4.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleObservation.test.ts`，普通立即运行会执行完整任务，无法满足只读约束。
-- [ ] **4.3** 创建依赖变化的监控时，由总管设置 `observeOnCreate: true`，保存计划的同一事务调用任务 2 登记初始化，不调用普通的“立即运行”，不生成正式产物。限制工具发现、实际调用、继承扩展与本地运行能力，为 PA 初始化单独收紧 `readonlyEventTurn`，不得改变普通 `readonly_notify` 的现有通知行为，只开放获准读取和内部结果记录。无法隔离写入与外发时阻塞。正式回合从原工作历史按运行引用取证，用户上传用已保存内容，工作区来源现读。缺起点仍可完成独立工作，首次成功仅建立起点。
-- [ ] **4.4** 复跑 4.2，验证 Tool Search、Code Mode、MCP 均不能绕过隔离。读取失败保留此前成功记录，未建立起点时明确显示缺口。
+- [ ] **4.3** 总管按需请求首次只读检查。不能外发、写业务文件或推进正式游标。后续执行者自行决定取证和比较方法。
+- [ ] **4.4** 复核只读限制、来源失效、授权变化和首次执行失败。普通运行无需专属观察证明，验证无旧观察记录的合法通知。
 - [ ] **4.5** 提交 `git commit -S --signoff -m "feat(pa-schedules): initialize change monitoring read only"`。
 
 ### Task 5 — 按执行结果结算和交付
@@ -172,7 +175,7 @@ expect(afterThirdFailure.paused).toBe(true)
 
 - [ ] **5.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleDelivery.test.ts`，先证明默认报告转发或 Job 完成通知早于实际结算。
 - [ ] **5.3** 受管执行绕开普通 `deliverReport`、`notifyTaskError`、默认 Job 通知和直发渠道。普通 `summary/report` 及解析失败回退保持原行为。由实际执行者依据已保存的计划指令和通知条件判断，不加规则解析、统一结果格式或复判模型。静默时隐藏通知工具，条件任务只可请求绑定出口。未请求、无法检查、明确无变化分别呈现。
-- [ ] **5.4** 受管 `onSettled` 只刷新交接状态。实际终态重验修订、授权、原调用审批及出口，原子提交观察、结果和合法待发引用。并发终局只取一个，暂停时保留待发结果。本地发布复用 M1 的授权与防重写入。自动报告与 PA 发布只保留一个实际发送出口，禁用本次运行的普通渠道中继。缺审批只提示一次并等待。已知失败重试同一报告，未知查证，不再执行。按实际连续三次失败复用 `writeCircuitBreakerPaused`，成功空结果重置，取消、暂停和移交不计。
+- [ ] **5.4** 受管 `onSettled` 只刷新交接状态。实际终态重验修订、授权、原调用审批及出口，原子提交实际执行结果和合法待发引用。并发终局只取一个，暂停时保留待发结果。本地发布复用 M1 的授权与防重写入。自动报告与 PA 发布只保留一个实际发送出口，禁用本次运行的普通渠道中继。缺审批只提示一次并等待。已知失败重试同一报告，未知查证，不再执行。按实际连续三次失败复用 `writeCircuitBreakerPaused`，成功空结果重置，取消、暂停和移交不计。
 - [ ] **5.5** 复跑 5.2 和 `pnpm test:main src/main/ai/agents/__tests__/runAgentTask.test.ts src/main/ai/agents/__tests__/agentTaskJobHandler.test.ts`，普通任务仍按原路径通知，连续三次实际失败才暂停，私密标记不外泄。
 - [ ] **5.6** 提交 `git commit -S --signoff -m "feat(pa-schedules): settle delivery from actual execution"`。
 
@@ -212,7 +215,7 @@ expect(afterRemoval.sessionIds).toEqual(beforeRemoval.sessionIds)
 
 - [ ] **6.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleRecovery.test.ts`，证明普通恢复可能立即触发过去的 once，或将已移交 Job 当作工作完成。
 - [ ] **6.3** 暂停前保留旧游标，暂停期间阻止新领取与启动，含全局进入项目的工作。对因项目暂停而错过的时点保留原因，用户已禁用的计划不得自动入队。到期登记、领取和启动均重验当前授权，重复结算不重复发布。`detectAndDispatchOverdue` 跳过受管触发。`armSchedule` 按当前行调用一次受管恢复，按旧游标记录 missed，不补跑。恢复只接续仍有效的已受理工作，过期规划不可再派工。
-- [ ] **6.4** `reconcileWithJobsTx` 不以 Job 终态或遗失推断受管执行。固定会话通过受管目标和结果引用定位，不写入待清理的 `runSessionId`。主线的 7 日运行会话与 180 日审计清理保护未结引用、有效观察和防重凭据。移除时从活动集合移出、停用触发并解除绑定，保留原会话与获准历史，避免 `deleteTaskWithSessions` 与级联删除。受管任务输入只有引用，普通处理器拒绝将其降级执行。普通桌面资料库可用，仍按来源、权限和绑定校验。仅按可核实的自然运行或漏跑记录判断已耗尽的一次性计划。单有 lastRun 且 nextRun 为空时不能推断已完成，不自动重放。
+- [ ] **6.4** `reconcileWithJobsTx` 不以 Job 终态或遗失推断受管执行。固定会话通过受管目标和结果引用定位，不写入待清理的 `runSessionId`。主线的 7 日运行会话与 180 日审计清理保护未结引用、工作结果和防重凭据。移除时从活动集合移出、停用触发并解除绑定，保留原会话与获准历史，避免 `deleteTaskWithSessions` 与级联删除。受管任务输入只有引用，普通处理器拒绝将其降级执行。普通桌面资料库可用，仍按来源、权限和绑定校验。仅按可核实的自然运行或漏跑记录判断已耗尽的一次性计划。单有 lastRun 且 nextRun 为空时不能推断已完成，不自动重放。
 - [ ] **6.5** 用已有普通任务、会话和待执行作业的旧库验证向前升级。模拟旧调度器只推进触发时间，验证新版不误报完成或自动补发，并覆盖手动执行、初始化、时区编辑和真正的时点变更。复跑 6.2 和 `pnpm test:main src/main/core/job/__tests__/JobManager.pause.test.ts`，验证跨清理期原文件可开、未知外发未重试，普通暂停恢复不变。
 - [ ] **6.6** 提交 `git commit -S --signoff -m "fix(pa-schedules): recover accepted work without replaying missed runs"`。
 

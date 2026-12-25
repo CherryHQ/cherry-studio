@@ -92,10 +92,14 @@ queues the full input, including attachments and any selected work reference.
 An idle coordinator can start it immediately. Both actions keep the draft until
 Main accepts the input.
 
-`ai.personal_assistant.workspace_file.select`
-can return one opaque file ID for the selected active project. The same window
-submits it as a `workspace-file` part. Main checks the project and original input
-before a scheduled read of the current contents. Ordinary uploads use saved bytes.
+With an active project selected, the global composer offers project files
+through `@` and the quick panel. `ai.personal_assistant.workspace_file.select`
+accepts an optional suggestion with the project revision and a path.
+Main validates the candidate before using it to position the native picker.
+Only the file confirmed in that picker can produce a reference. The same
+window submits its opaque ID as a `workspace-file` part. Main rechecks the
+project and original input before reading the current file. Ordinary uploads
+use saved bytes.
 
 On the global route, `workspaceId` limits one input to a project and keeps
 the global conversation open. For a project conversation,

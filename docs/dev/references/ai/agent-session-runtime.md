@@ -460,13 +460,21 @@ pending. With `wake`, the queue also checks immediately for pending work.
 A status alone never starts a new model turn. Use `coordinate`
 when the scheduled task itself needs a decision.
 
-Reading a selected source for a current-value check leaves no comparison
-record. Plans that request an initial comparison retain the restricted
-read-only first turn and access to the last successful observation.
+The coordinator can request an initial read-only check of authorized
+sources when creating a plan. This turn cannot write business files,
+notify the user or advance the regular schedule. The card reports when
+the first completed initial check ended.
+
+During a regular run the executing Agent chooses relevant tools and
+comparison material. It can use its session history, Git or other
+authorized sources. Reading a plan source creates no comparison record.
+A valid conditional delivery does not require a prior observation or a
+specific file read. If the Agent cannot verify the condition, it should
+report `unable`.
 
 A scheduled coordinator can issue instructions to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Main forwards the saved instruction for that occurrence and leaves the original setup conversation out. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
 
-For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the saved evidence and authorization before publishing at the original local entry.
+For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the committed delivery request, current plan, file access and authorized recipient before publishing at the original local entry.
 
 Conditional plans can record `no-change` or `unable` without publishing. Plans configured to report every run request a notice even when nothing changed. After successful settlement, a plan with that setting may use final text after the last tool call if an earlier client recorded a suppression decision. Initialization and silent plans keep their results private.
 
@@ -697,15 +705,14 @@ the `session_id` of a different eligible conversation in the same workspace.
 A stale version cannot redirect a new write.
 
 `dispatch_work` and `coordinate_project` accept a single assignment or
-an `items` array. Only `input_id` and `group` can be shared across a batch.
-Malformed batches and duplicate positions fail before admission. Use a
-single call for a new worktree. Main rechecks each target separately.
-A failed item returns its position, `accepted: false` and an error. After
-a partial failure, correct only failed or missing items. If acceptance is uncertain,
-check the original items with `list_work` before retrying. When the user
-requests one report and the deliverables are known, supply the same
-ordered list in the optional top-level `group.items` on each dispatch.
-Batching alone creates no joint delivery.
+an `items` array. Only `input_id` can be shared across a batch. Main rejects
+invalid structure, unsupported fields and duplicate positions before
+admission. Use a single call for a new worktree. Main checks each target
+separately. A failed item returns its position, `accepted: false` and an
+error. When acceptance is uncertain, compare `list_work` entries and their
+stable `item` positions with the original request and available tool arguments.
+Retry only missing or failed items when safe. A call that never started has
+no work record.
 
 Each successful dispatch returns its acceptance to the current model loop.
 For mixed requests the coordinator answers immediate questions before
@@ -801,25 +808,18 @@ Missing or unverified evidence prevents a successful final and returns
 `CHILD_RESULT_UNVERIFIED`. Explicit requester cancellation has its own
 path that also stops the outstanding work.
 
-For an explicitly joint result, the first accepted item stores the ordered
-list of all deliverables. A later read can identify a missing item after a
-restart. The final publication waits for every current revision to reach a
-terminal outcome. A failure counts as an outcome. A new revision replaces
-only its own item. The original request and the ordered result identities
-deduplicate publication across separate receipt turns.
+The coordinator follows the latest user instructions when choosing whether
+to wait, publish individual results or send one report explaining any gaps.
+A batch creates independent assignments. Publishing one result leaves the
+other assignments open.
 
-Without a declared group, a text answer can cover one or more successful
-results from the same request. In `send_to_user`, `covered_delivery_ids`
-lists exactly the dispatch `delivery_id` values the answer covers. For
-example, a coordinator answering the original input can include a result
-that is already available before its receipt wakes the coordinator. A reply
-to the receipt itself needs no list for that result alone. When covering
-additional results, include the current one. Main checks 1–64 distinct
-IDs, ownership, current revisions and successful receipts. Only `answer` accepts the list. For a declared
-group, an explicit list must match the whole group. Once Pi commits the
-summary, later receipts for covered results cannot repeat it. Unlisted
-work keeps its own delivery status. This list cannot recover missing
-dispatches.
+A text answer can cover one or more successful results from the same
+request. In `send_to_user`, `covered_delivery_ids` lists exactly the dispatch
+`delivery_id` values the answer covers. A reply to the current receipt
+alone needs no list. When covering additional results, include the current
+one. Only `answer` accepts this list. Main checks 1–64 distinct IDs,
+ownership, current revisions and successful receipts. After Pi commits the
+response, a later receipt cannot publish a result the response covered.
 
 A project's initial worker items retain their positions across later
 receipt and review turns. Main checks the new turn's identity while
@@ -834,10 +834,14 @@ assignment open even when its initial turn failed or was interrupted,
 or another child's receipt failed. A confirmed routing failure before
 the project started, with no reply or downstream work, produces one
 failed final receipt for the requester. An unknown outcome or lost
-evidence requires review. If a successful start has no final and all
-child results are accounted for, the owner can receive one review
-notice on the original branch. An unanswered review marks the assignment
-for manual review. Recovery never resubmits a consumed start.
+evidence requires review. A verified request for help delays automatic
+review of that assignment while the parent has it queued or is handling it.
+Once the parent consumes the request or delivery fails, the next sweep
+checks the assignment again. Progress recorded without requesting attention
+does not delay review. If a successful start has no final and all child
+results are accounted for, the owner can receive one review notice on the
+original branch. An unanswered review marks the assignment for manual
+review. Recovery never resubmits a consumed start.
 
 The 24-hour checkpoint leaves the original public assignment eligible
 to continue, including after a long project pause. It still limits
@@ -885,11 +889,18 @@ Either coordinator can use `dispatch_work` to send a worker a self-contained
 Main does not append the parent request or check whether the instruction
 appears in it. The work card's global title stays with the sender.
 
-The coordinator can enumerate files attached to one request through
-`list_work`. Labels such as `f2` refer to positions in that input, including
-when two uploads share a name. File selection is part of the intent
-fingerprint. The transaction rechecks the delivered parts, source,
-destination and attachment grants together.
+A coordinator can pass an uploaded file's `file_…` handle from the input
+directly in `attachments` to `dispatch_work`, `coordinate_project` or
+`cron` when creating a plan. `list_work` lists the same references for
+that input. A file without a unique handle, such as a newly linked
+project file, uses its position (for example, `f2`). Positions are local
+to each input and can change on the next handoff. Names are for display.
+
+Main resolves the selection inside the authorized input before computing
+the intent fingerprint or saving plan sources. The plan card, scheduled
+input and `schedule_read_source` use the same references. The stored source
+position still identifies the same selection on retry. The transaction
+rechecks the delivered parts, source, destination and grants together.
 
 Invalid dispatch arguments or a label missing from the selected input
 return a tool error to the model. No work or approval card is
@@ -955,8 +966,11 @@ can open. `report_artifacts` accepts an `artifacts` list. Each item names
 either a finished file by `path` inside the coordinator's workspace or a
 verified result by `delivery_id` and `file_entry_id` from `list_work`.
 When specifying a `work_id`, include its `expected_revision`. Results must
-belong to the selected work or a ready joint member. Reporting the same
-verified results again for the request and its receipt reuses the declaration.
+belong to the selected work. A report can include other verified files
+from the same request if it includes the current receipt's result. The
+file list determines which producers are covered, in the selected order.
+Replaying the identical file selection for the request and its receipt
+reuses the declaration.
 A conflicting summary fails. A new user request can ask to resend the files.
 On direct delivery the model receives `message_id` and the number of files
 in `delivered`. Pi retains the full selection in its structured tool details
@@ -1031,7 +1045,12 @@ shows the work details, including its full ID and revision. The separate
 edit action continues that specific revision even when titles match.
 The work inspector leaves the coordinator composer usable. While open, it
 reads `GET /pa/works/:id/process` with the expected revision and entry
-scope. Execution and public delivery are separate. Main selects only the
+scope. The card and inspector use the same evidence for public delivery.
+A status answer can reference a work ID and revision while the worker
+is running. The reference alone cannot mark the result delivered, even
+after the worker finishes. Delivery requires a verified receipt and a
+committed response to it, confirmed coverage by a summary, or publication
+of a registered result file for that delivery. Main selects only the
 worker reply claimed by that delivery. A project handoff shows its verified
 child work. The project coordinator can report on several assignments in
 one turn, so its entire turn cannot be attributed to one card.

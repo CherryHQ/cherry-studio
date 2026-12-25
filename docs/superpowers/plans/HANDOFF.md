@@ -2,12 +2,14 @@
 
 **目标是让用户在一个地方交办、追问、纠正和收取成果。** Cherry 已经能在会话间通信。PA 负责在用户离开或切换项目后，仍能定位负责这件工作的会话、保存未完责任、把结果送回原入口。用户不需要自己跟踪每条会话。详见[原始方向评审](https://github.com/CherryHQ/cherry-studio/pull/28345#pullrequestreview-6393469564)和[产品答复](https://github.com/CherryHQ/cherry-studio/pull/28345#issuecomment-7841836712)。
 
-当前状态见[主线集成与开发顺序](#pa-integration-plan)。当前集成基于 PA `8f5047f36c` 和主线 [`6a83bf5894`](https://github.com/CherryHQ/cherry-studio/commit/6a83bf58948fdaf6794fd4e31627c185e3fa0ac7)。下文的历史 UI 和测试数据来自 `25b3dde9bf`，首次交接为 `22c78421da`。
+当前评审入口为 [#29973](https://github.com/CherryHQ/cherry-studio/pull/29973)，集成分支为 `integration/pa-main`。先读[三项工程职责](2026-12-16-personal-assistant-technical-design.md#pa-engineering-principles)和[M3 执行边界](2026-12-16-personal-assistant-technical-design.md#pa-agent-owned-comparison)。文件入口和引用以[方案 C](2026-12-16-personal-assistant-technical-design.md#pa-composer-files)为准，其他范围与待验项见[合并前复核](2026-12-16-personal-assistant-technical-design.md#pa-premerge-review)。下文历次集成记录保留各自的验证基线。
+
+本轮[职责审计与 Composer 调研](2026-12-25-personal-assistant-engineering-review.md)列出三项已复现的非 M3 问题。Composer 本轮只调研。
 
 ## 从哪里开始
 
-- 代码在 [#29019](https://github.com/CherryHQ/cherry-studio/pull/29019) 的 `codex/pa-delivery-facts`。直接基线是 [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) 的 `codex/pa-projects-entry`。交接时，21 个 Draft PR 从 [#28345](https://github.com/CherryHQ/cherry-studio/pull/28345) 逐层叠加。保留原有评审入口。核对累计功能要读顶层分支，查看本层差异要用直接基线。
-- [技术方案](2026-12-16-personal-assistant-technical-design.md) 第 9–11 节记录后续决定。前八节包括历史比较与候选方案。以同分支的[中文 Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#acceptance-criteria) 和 [English Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md#acceptance-criteria) 核对 AC1–26。Spec 仍在 proposed 阶段。
+- 原分层链顶端为 [#29019](https://github.com/CherryHQ/cherry-studio/pull/29019) 的 `codex/pa-delivery-facts`。直接基线是 [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) 的 `codex/pa-projects-entry`。交接时，21 个 Draft PR 从 [#28345](https://github.com/CherryHQ/cherry-studio/pull/28345) 逐层叠加。保留原有评审入口。累计功能以汇总 PR 为准，旧链用于追溯，避免两条路径重复合入。
+- [技术方案](2026-12-16-personal-assistant-technical-design.md) 第 9–14 节记录后续决定。前八节包括历史比较与候选方案。以同分支的[中文 Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#acceptance-criteria) 和 [English Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md#acceptance-criteria) 核对 AC1–26。Spec 仍在 proposed 阶段。
 - [路线图](2026-12-17-personal-assistant-roadmap.md)及 [M1](2026-12-17-personal-assistant-m1.md)、[M2](2026-12-17-personal-assistant-m2.md)、[M3](2026-12-17-personal-assistant-m3.md)、[M4](2026-12-17-personal-assistant-m4.md) 是分阶段计划。当前分支包括全局入口、项目协调、定时任务与 M4A 的 Projects 入口。M4B 多目录单独规划。旧清单的勾选状态和旧 PR 描述可能落后于后续改动。
 
 优先读同分支最新确认的决定，按 Spec 的验收条件核对用户承诺，再看源码与真实执行证据。三者不一致时记录具体差异。早期研究、历史评审或单条通过的测试都不能单独决定现行行为。
@@ -29,7 +31,7 @@
 2. **按会话选择下一条输入。** [共享事件](../../../src/main/ai/agentSession/coordinatorEvents.ts)在持久记录提交后发出引用。[投递服务](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts)重新查事实与资格。[排序](../../../src/main/ai/agentSession/coordinatorScheduler.ts)只比较同一目标尚可选的输入。P0 用户优先，其余按首次就绪时间加等待参数排序，用户工作回执 5 秒、计划及计划回执 30 秒，平局按入队顺序。这两个数用于比较，不需要等满。持续 P0 下不承诺后台最大等待时长。
 3. **明确谁接着做。** 总管能直接答、续接已知工作、批量交给 Session，或请项目总管持续协调。一个可独立验收的周报通常由一个 Worker 负责，内部是否使用 Subagent 交给它判断。多个不相干成果可分开。同一总管的忙时追加仍由它处理，遵守 Pi Steer 与显式 Follow-up。跨会话仍是独立投递。
 4. **保留上下文和责任。** 工具通过 `input_id` 消歧，工作修改携带 `work_id` 与观察到的 `expected_revision`，多项上行责任用 `assignment_id` 定位。附件标签只在对应输入下选择。需补前情时用 `list_work`、[受权的会话查询](../../../src/main/ai/mcp/servers/coordinatorHistoryTools.ts)或 Pi 的 `vcc_recall`。实际操作仍核验分支、目标、修订和授权。
-5. **分开结算。** 批量 `items` 允许部分受理。只有显式承诺合交才使用 `group.items`。已声明的 `jointItems` 用于中断后找回未发项。没有预声明时，可在发送答案时用 `covered_delivery_ids` 精确关联同一请求中已核实的成果。只有 Pi 已提交的声明才能确认覆盖范围。部分失败要能说明，不将“所有子项都成功”设为普遍交付条件。项目总管可报进度或一次终局。模型回合结束、投递消费和用户收到结果应分别举证。
+5. **分开结算。** 批量 `items` 允许部分受理。中断后按原请求和 `list_work` 的实际项号核对。总管根据最新指令决定等待、分开发或汇总。文本通过 `covered_delivery_ids` 标明同一请求的成功结果，文件按选中的派工和文件 ID 核验。只在 Pi 提交后确认覆盖范围。已受理的子项和待处理的回执仍保护父委派，详见[交付边界](2026-12-16-personal-assistant-technical-design.md#pa-result-coverage)。
 6. **回复与控制。** 业务结果自动回到请求者。项目例行进度保留在工作详情，只有显式求助才请求上级立即处理。见[回传与唤醒](2026-12-16-personal-assistant-technical-design.md#pa-recursive-return)。Worker 提问卡、工具审批沿原委派找到可处理它的入口，决定回原调用。工具受理、普通正文、内部回执都不能冒充正式答复。公开消息来自已确认的声明，仅在直接用户输入缺少公开回应且没有受理过委派时允许补答一次。来源消息的 `paCorrected` 表示领取机会，不能证明补答成功。回执不触发强制补答。对外操作结果未知时先核实，不能因一句“先等等”就承诺拦截成功或自动重发。
 
 ## 已确认的行为
@@ -49,7 +51,7 @@
 - **只有一个用户输入负责人。** 固定双 Agent 和忙时自动 Query Fork 都引入连续输入的归属、状态同步及交接竞态。当前按需委派，保留原生 Subagent 能力，不另建全局 Goal 台账。派工后自然收尾，混合请求先回答即时问题，再完成委派。一条输入的最终答复和当前用户委派的成功终报可带 `end_turn: true`。只有单个工具成功交付时才通过 Pi 结束回合。排队输入继续由 Pi 处理。见[收尾对照](2026-12-16-personal-assistant-technical-design.md#pa-round-release-review)。
 - **历史和能力。** [历史 SR](../../../src/main/ai/runtime/piDurable/coordinatorReminderHooks.ts)保留当时已提交的内容，事实变化增量追加。避免每轮改写前缀或按事件删工具。显式配置、压缩和现有 Tool Search 的变化单独统计。全局可发起项目委派，项目总管不再横向递归。不要靠匹配用户字符串决定意图、路由或权限。
 - **附件。** 复用会话运行时的内容处理。PA 只处理[选择、跨会话交接与访问](../../../src/main/ai/messages/coordinatorAttachments.ts)。上传快照、项目路径、获准的原件与成果文件各有生命周期。读取一个授权附件不等于访问整个目录。只有明确保存到工作目录才成为项目文件。
-- **计划。** 归属、执行、知情和交付各自独立。Job 负责可靠登记和交接，运行结束再结算。自然到期按计划、修订与预定时点防重。`lookup` 供查询，`next_turn` 在下轮知情，`wake` 立即重查队列，无实质工作就不触发额外推理。需要模型协调时使用 `coordinate`。普通路径可直接按授权读取。显式 `observeOnCreate` 仍保留只读初始化与可比较的上次成功结果。
+- **计划。** 归属、执行、知情和交付各自独立。Job 负责可靠登记和交接，运行结束再结算。自然到期按计划、修订与预定时点防重。`lookup` 供查询，`next_turn` 在下轮知情，`wake` 立即重查队列，无实质工作就不触发额外推理。需要模型协调时使用 `coordinate`。普通路径可直接按授权读取。显式 `observeOnCreate` 只请求首次只读检查，比较依据和通知判断归执行 Agent。
 - **已做与可扩展。** [总管 cron](../../../src/main/ai/mcp/servers/coordinatorTools.ts)通过 `runs` 查询状态、交付和原因码。工作挂载计划由接收报告的总管知情，执行会话只获取本次任务所需材料。[计划编辑](../../../src/main/ai/agents/paScheduleManagement.ts)支持指令、条件、交付、时间及其时区。更改执行者、归属或材料，增加计划卡的明细、任意文件自动唤醒以及新渠道都要单独判断需求。
 
 <a id="pa-integration-plan"></a>
