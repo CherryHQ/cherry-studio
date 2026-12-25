@@ -28,6 +28,10 @@ import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayou
 import { useMessageHeadersHidden } from '@renderer/components/chat/shell/useMessageHeadersHidden'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
 import {
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
+import {
   AgentConversationControls,
   type AgentConversationControlsProps,
   WorkspaceControl
@@ -47,7 +51,7 @@ import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
-import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
+import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
@@ -282,19 +286,28 @@ const AgentChat = ({
   const visibleWorkspace = sessionSnapshot?.workspace ?? null
   const activeAgent = conversationBootstrap.resources.agent
   const localRuntime = activeAgent?.localRuntime
-  const localView = useLocalAgentSessionInfo(
+  const localMeta = useLocalAgentSessionInfoSelector(
     sessionSnapshot?.id ?? '',
     activeAgent?.type === 'local' && activeAgent.id === visibleAgentId && !!sessionSnapshot,
+    (view) =>
+      view
+        ? {
+            providerId: view.providerId,
+            presetId: view.presetId,
+            subscriptionUsage: view.subscriptionUsage,
+            activeModelId: view.info?.activeModel?.id
+          }
+        : undefined,
     activeAgent && JSON.stringify([activeAgent.id, activeAgent.updatedAt])
   )
-  const localPresetId = localView?.providerId ? localView.presetId : localRuntime?.presetId
+  const localPresetId = localMeta?.providerId ? localMeta.presetId : localRuntime?.presetId
   const subscriptionUsageRevision =
     activeAgent?.type === 'local' &&
     activeAgent.id === visibleAgentId &&
     localRuntime?.enabled &&
-    localView?.subscriptionUsage &&
-    (localPresetId !== 'minimax' || !!localView.info?.activeModel?.id)
-      ? JSON.stringify([localView.providerId, activeAgent.updatedAt, localView.info?.activeModel?.id])
+    localMeta?.subscriptionUsage &&
+    (localPresetId !== 'minimax' || !!localMeta.activeModelId)
+      ? JSON.stringify([localMeta.providerId, activeAgent.updatedAt, localMeta.activeModelId])
       : undefined
   const isSupportAgent = activeAgent?.configuration?.builtin_role === BUILTIN_AGENT_ROLE.SUPPORT
   const isAssistantAgent = activeAgent?.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
@@ -700,7 +713,6 @@ const AgentChat = ({
     const identityProps = {
       agent: activeAgent ?? undefined,
       localSessionId: sessionSnapshot.id,
-      localView,
       model: activeModel,
       selectAgentLabel: t('chat.alerts.select_agent'),
       selectModelLabel: t('button.select_model'),
@@ -1014,7 +1026,7 @@ const AgentChatSessionCenter = ({
       !historyOnly &&
       !checkingRestore &&
       !runtime.editing &&
-      !runtime.editBusy &&
+      !runtime.turnBusy &&
       !runtime.isLoading &&
       !runtime.isPending,
     runWithProvision: runTurnWithProvision
@@ -1030,7 +1042,7 @@ const AgentChatSessionCenter = ({
       !historyOnly &&
       !checkingRestore &&
       !runtime.editing &&
-      !runtime.editBusy &&
+      !runtime.turnBusy &&
       !runtime.isLoading &&
       !runtime.isPending,
     runWithProvision: runTurnWithProvision
@@ -1174,34 +1186,39 @@ const AgentChatSessionCenter = ({
           )}
         </div>
       ) : (
-        <AgentComposerSlot
-          editBusy={runtime.editBusy}
-          agentId={agentId}
-          activeAgent={activeAgent}
-          activeModel={activeModel}
-          workspaceWarning={workspaceWarning}
-          isMultiSelectMode={isMultiSelectMode}
-          session={session}
-          sessionId={runtime.sessionId}
-          sendMessage={sendMessageWithProvision}
-          stop={runtime.stop}
-          isStreaming={runtime.isPending}
-          suggestSubscriptionModel={runtime.suggestSubscriptionModel}
-          queuedSessionDeliveries={runtime.queuedSessionDeliveries}
-          promptSuggestionMessages={runtime.promptSuggestionMessages}
-          sendDisabled={composerPending || environmentBusy}
-          onAgentChange={onAgentChange}
-          agentChanging={agentChanging}
-          onModelSelect={onModelSelect}
-          onCreateEmptySession={onCreateEmptySession}
-          composerContext={runtime.composerContext}
-          composerLaunchOptions={composerLaunchOptions}
-          editing={runtime.editing}
-          cancelEditing={runtime.cancelEditing}
-          resendEditedMessage={runtime.resendEditedMessage}
-          providerQuotaExhausted={runtime.providerQuotaExhausted}
-          aboveControls={aboveControls}
-        />
+        <AgentComposerStateProvider
+          value={{
+            session,
+            activeAgent,
+            activeModel,
+            workspaceWarning: workspaceWarning ?? null,
+            suggestSubscriptionModel: Boolean(runtime.suggestSubscriptionModel),
+            providerQuotaExhausted: Boolean(runtime.providerQuotaExhausted),
+            queuedSessionDeliveries: runtime.queuedSessionDeliveries ?? EMPTY_AGENT_COMPOSER_DELIVERIES,
+            promptSuggestionMessages: runtime.promptSuggestionMessages
+          }}>
+          <AgentComposerSlot
+            editBusy={runtime.editBusy}
+            agentId={agentId}
+            agentType={activeAgent?.type}
+            isMultiSelectMode={isMultiSelectMode}
+            sessionId={runtime.sessionId}
+            sendMessage={sendMessageWithProvision}
+            stop={runtime.stop}
+            isStreaming={runtime.isPending}
+            sendDisabled={composerPending || environmentBusy}
+            onAgentChange={onAgentChange}
+            agentChanging={agentChanging}
+            onModelSelect={onModelSelect}
+            onCreateEmptySession={onCreateEmptySession}
+            composerContext={runtime.composerContext}
+            composerLaunchOptions={composerLaunchOptions}
+            editing={runtime.editing}
+            cancelEditing={runtime.cancelEditing}
+            resendEditedMessage={runtime.resendEditedMessage}
+            aboveControls={aboveControls}
+          />
+        </AgentComposerStateProvider>
       )}
     </div>
   )
