@@ -311,9 +311,10 @@ function GitRefPickerPopoverInner({
             <MenuItem
               size="sm"
               title={item.name}
-              active={ctx.isSelected || ctx.isActive}
+              active={ctx.isActive}
               icon={<Check className={`size-3.5 shrink-0 ${ctx.isSelected ? 'text-primary' : 'invisible'}`} />}
               label={name}
+              labelClassName={ctx.isSelected ? 'font-medium' : undefined}
               suffix={suffix}
               onClick={ctx.onSelect}
               className="h-8 min-w-0 flex-1 rounded-md px-2 text-xs"

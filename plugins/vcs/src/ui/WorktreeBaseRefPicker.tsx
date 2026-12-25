@@ -143,10 +143,12 @@ function WorkspaceBaseRefPicker({
       onSelect={(item) => selectBase(item, preferRemote)}
       renderRowHint={(item) => {
         if (!preferRemote || item.kind !== 'local' || !item.upstream) return null
-        const source = item.upstream.remote + '/' + formatRefDisplayName(item.upstream.ref)
+        const upstreamBranch = formatRefDisplayName(item.upstream.ref)
+        const source = item.upstream.remote + '/' + upstreamBranch
+        const hint = upstreamBranch === item.name ? item.upstream.remote : source
         return (
-          <span className="max-w-32 truncate text-[11px] text-muted-foreground" title={source}>
-            {source}
+          <span className="max-w-28 truncate text-[11px] text-muted-foreground" title={source}>
+            {hint}
           </span>
         )
       }}
