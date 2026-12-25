@@ -50,6 +50,10 @@ const {
   chatDownloadSize,
   keptBundleBytes,
   isArtifactReady,
+  installedArtifactVersion,
+  installedArtifactDir,
+  resolveOpenTarget,
+  syncRuntimeVersion,
   removeArtifactIfUnused,
   restoreVerifiedFiles,
   sweepStaleDownloads
@@ -61,6 +65,10 @@ const {
   chatDownloadSize: vi.fn(),
   keptBundleBytes: vi.fn(() => 0),
   isArtifactReady: vi.fn(),
+  installedArtifactVersion: vi.fn((_artifact: { id: string }): string | undefined => undefined),
+  installedArtifactDir: vi.fn((_artifact: { id: string }): string | undefined => undefined),
+  resolveOpenTarget: vi.fn((): { kind: 'dir' | 'file'; path: string } | null => null),
+  syncRuntimeVersion: vi.fn(async () => {}),
   removeArtifactIfUnused: vi.fn(),
   restoreVerifiedFiles: vi.fn(async (_id: string, _signal: AbortSignal) => false),
   sweepStaleDownloads: vi.fn()
@@ -128,6 +136,8 @@ vi.mock('../installation/LocalModelStorageService', async (importOriginal) => {
       scanBundleFiles,
       keptBundleBytes,
       sweepStaleDownloads,
+      resolveOpenTarget,
+      syncRuntimeVersion,
       bundleInstallDir: () => '/install',
       bundleRootDir: () => '/install',
       pendingBundleFiles: () => []
@@ -141,6 +151,8 @@ vi.mock('../installation/modelResources', async (importOriginal) => ({
 }))
 vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
   ...(await importOriginal<typeof RuntimeStorageModule>()),
+  installedArtifactVersion,
+  installedArtifactDir,
   removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
 }))
 vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
@@ -172,6 +184,9 @@ beforeEach(() => {
   chatDownloadSize.mockReset()
   localInstallationIds.mockReset()
   getInstallation.mockReset()
+  installedArtifactVersion.mockReset()
+  installedArtifactDir.mockReset()
+  resolveOpenTarget.mockReset()
   getPendingInstallation.mockReset()
   MockMainCacheServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.resetMocks()
@@ -332,6 +347,23 @@ describe('lifecycle', () => {
   })
 })
 
+it('exposes native bundle files and regional model sources through the catalog IPC schema', async () => {
+  const { models } = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
+  const builtins = models.filter((model) => model.task !== 'llm')
+  expect(builtins.map((model) => model.task).sort()).toEqual(['asr', 'asr', 'embedding', 'ocr', 'tts', 'tts'])
+  for (const { display, weightBytes } of builtins) {
+    expect(display?.engine).toBeTruthy()
+    expect(display?.format).toBeTruthy()
+    expect(display?.repository).toBeTruthy()
+    expect(display?.modelScope?.repo).toBeTruthy()
+    expect(display?.files?.reduce((sum, file) => sum + file.sizeBytes, 0)).toBe(weightBytes)
+  }
+  expect(builtins.find((model) => model.task === 'ocr')?.display?.repoLinks).toEqual([
+    'PaddlePaddle/PP-OCRv6_medium_det_onnx',
+    'PaddlePaddle/PP-OCRv6_medium_rec_onnx'
+  ])
+})
+
 it('counts all GGUF shards and the projector when reporting weight size for the settings cards', async () => {
   const { models } = await localModelService.listModels()
   expect(models.find(({ id }) => id === 'qwen3.8-flash-next-iq4_nl')?.weightBytes).toBe(102_048_909_152 + 616_703_104)
@@ -361,10 +393,41 @@ it('reports only supported inference runtimes and checks installations independe
   })
   isArtifactReady.mockImplementation((id) => id === 'sherpa-onnx')
   const info = localModelRequestSchemas['local_model.get_runtime_info'].output.parse(localModelService.getRuntimeInfo())
-  expect(info.runtimes.filter((r) => r.installed)).toEqual([{ id: 'sherpa-onnx', installed: true }])
+  expect(info.runtimes.filter((r) => r.installed)).toEqual([
+    { id: 'sherpa-onnx', installed: true, version: expect.any(String) }
+  ])
   expect(info.runtimes.some((r) => r.id === 'mlx-node')).toBe(false)
   vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.2' })
-  expect(localModelService.getRuntimeInfo().runtimes).toContainEqual({ id: 'mlx-node', installed: false })
+  expect(localModelService.getRuntimeInfo().runtimes).toContainEqual({
+    id: 'mlx-node',
+    installed: false,
+    version: expect.any(String)
+  })
+})
+
+it('reports availableVersion and resolves folders for installed runtimes and models', () => {
+  installedArtifactVersion.mockImplementation((artifact: { id: string }) =>
+    artifact.id === 'sherpa-onnx' ? '0.0.1-old' : undefined
+  )
+  installedArtifactDir.mockImplementation((artifact: { id: string }) =>
+    artifact.id === 'sherpa-onnx' ? '/runtimes/sherpa-onnx' : undefined
+  )
+  isArtifactReady.mockReturnValue(false)
+  const info = localModelRequestSchemas['local_model.get_runtime_info'].output.parse(localModelService.getRuntimeInfo())
+  const sherpa = info.runtimes.find((r) => r.id === 'sherpa-onnx')
+  expect(sherpa).toMatchObject({
+    id: 'sherpa-onnx',
+    installed: true,
+    version: '0.0.1-old',
+    availableVersion: expect.any(String)
+  })
+  expect(localModelService.resolveRuntimeOpenDir('sherpa-onnx')).toBe('/runtimes/sherpa-onnx')
+  expect(localModelService.resolveRuntimeOpenDir('llama-server')).toBeNull()
+
+  resolveOpenTarget.mockReturnValueOnce({ kind: 'dir', path: '/models/embedding' })
+  expect(localModelService.resolveModelOpenTarget(EMBEDDING)).toEqual({ kind: 'dir', path: '/models/embedding' })
+  resolveOpenTarget.mockReturnValueOnce(null)
+  expect(localModelService.resolveModelOpenTarget(EMBEDDING)).toBeNull()
 })
 
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
@@ -712,7 +775,12 @@ it('lists independent releases and refreshes metadata only for matching weights 
   }
   const renamed = { ...release, name: 'New label', fit: 'recommended' as const, priority: 5, repoLinks: ['new/repo'] }
   const same = await list([renamed])
-  expect(same.display?.name).toBe(renamed.name)
+  expect(same.display).toMatchObject({
+    name: renamed.name,
+    modelId: release.modelId,
+    format: release.format,
+    files: release.files.map(({ relPath, sizeBytes }) => ({ relPath, sizeBytes }))
+  })
   expect(same.priority).toBe(5)
   expect(same.versions?.installed?.releaseId).toMatch(/^[a-f0-9]{64}$/)
   expect(same.versions?.available).toEqual(same.versions?.installed)

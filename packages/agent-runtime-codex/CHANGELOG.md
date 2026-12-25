@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-codex
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30201](https://github.com/CherryHQ/cherry-studio/pull/30201) [`b2ad562`](https://github.com/CherryHQ/cherry-studio/commit/b2ad5622d104af4e346cb7099c368ca0e8803e5c) Thanks [@1lck](https://github.com/1lck)! - Keep Codex tool titles from emitting half a surrogate pair when truncated.
+
 ## 0.3.1
 
 ### Patch Changes

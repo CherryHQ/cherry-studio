@@ -54,6 +54,15 @@ export interface GpuInfo {
   name: string
   vendor?: LocalModelHardwareVendor
   memory?: GpuMemory
+  utilization?: number
+  temperature?: number
+}
+
+export interface GpuSample {
+  gpu?: number
+  gpuBytes?: number
+  gpuTemp?: number
+  vramFreeBytes?: number
 }
 
 function controllerMemory(gpu: Awaited<ReturnType<typeof graphics>>['controllers'][number]): GpuMemory | undefined {
@@ -90,8 +99,31 @@ export async function readGpu(backend: 'cuda' | 'vulkan' | undefined): Promise<G
   return {
     name: device.model.trim(),
     vendor: gpuVendor(device.vendor, device.model),
+    utilization:
+      device.utilizationGpu !== undefined && device.utilizationGpu >= 0 && device.utilizationGpu <= 100
+        ? device.utilizationGpu
+        : undefined,
+    temperature: device.temperatureGpu !== undefined && device.temperatureGpu > 0 ? device.temperatureGpu : undefined,
     memory:
       candidates.length === 1 && (backend !== 'cuda' || matches.length === 1) ? controllerMemory(device) : undefined
+  }
+}
+
+export async function sampleGpu(backend?: 'cuda' | 'vulkan'): Promise<GpuSample> {
+  if (process.platform === 'darwin') {
+    return new Promise<GpuSample>((resolve) => {
+      execFile('/usr/sbin/ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1'], { timeout: 1500 }, (error, stdout) => {
+        const value = !error && /"Device Utilization %"=(\d+)/.exec(stdout)
+        const memory = !error && /"In use system memory"=(\d+)/.exec(stdout)
+        resolve({ gpu: value ? Number(value[1]) : undefined, gpuBytes: memory ? Number(memory[1]) : undefined })
+      })
+    })
+  }
+  const device = await readGpu(backend)
+  return {
+    gpu: device?.utilization,
+    gpuTemp: device?.temperature,
+    vramFreeBytes: device?.memory?.kind === 'dedicated' ? device.memory.freeBytes : undefined
   }
 }
 

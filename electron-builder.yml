@@ -189,6 +189,8 @@ mac:
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
       to: Helpers/cherry-system-speech
+    - from: native/inference-metrics/dist/darwin-${arch}/cherry-inference-metrics
+      to: Helpers/cherry-inference-metrics
   entitlementsInherit: build/entitlements.mac.plist
   sign: scripts/packaging/mac-sign.js
   notarize: false
