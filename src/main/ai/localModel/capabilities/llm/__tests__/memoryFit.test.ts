@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ChatModelRuntime } from '../../../runtime/modelRuntime'
+import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
+
+import { chatRuntime, type ChatModelRuntime } from '../../../runtime/modelRuntime'
 import { type ChatModelHost, planChatMemory } from '../memoryFit'
 
 const runtime = {
   maxContextSize: 65_536,
   sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 },
-  memoryBytes: { maxContext: 6_187_757_632, minContext: 4_129_402_944 },
+  memoryBytes: { backend: 'metal', maxContext: 6_187_757_632, minContext: 4_129_402_944 },
   agentTrial: { cpu: 'Apple M5', memoryBytes: 24 * 1024 ** 3, engineVersion: '3.22.1', backend: 'metal' }
 } satisfies ChatModelRuntime
 const host: ChatModelHost = {
@@ -22,6 +25,28 @@ const gpu = { kind: 'dedicated' as const, totalBytes: 16 * GiB, freeBytes: 8 * G
 const desktop = { ...host, backend: 'cuda' as const, gpuMemory: gpu }
 
 describe('planChatMemory', () => {
+  it('carries backend measurements through the release into the configured execution window', () => {
+    const release = LocalModelReleaseSchema.parse({
+      ...bundledLocalModels.models[0],
+      contextSize: runtime.maxContextSize,
+      contextWindow: runtime.maxContextSize,
+      memoryBytes: runtime.memoryBytes,
+      agentTrial: { ...runtime.agentTrial, medianFirstTokenMs: 3000, medianTokensPerSecond: 15 }
+    })
+    const { config } = chatRuntime(release)
+    expect(planChatMemory(config, host)).toMatchObject({ fit: 'recommended', bytes: runtime.memoryBytes.maxContext })
+    expect(planChatMemory(config, host, 0, { contextSize: 8192 })).toMatchObject({
+      fit: 'runnable',
+      bytes: runtime.memoryBytes.minContext
+    })
+  })
+
+  it('reports pressure from current GPU counters without promising a split placement', () => {
+    const busy = { ...desktop, gpuMemory: { ...gpu, freeBytes: 0 } }
+    expect(planChatMemory(undefined, busy, 3 * GiB)).toMatchObject({ fit: 'not_recommended', pressure: true })
+    expect(planChatMemory(undefined, desktop, 3 * GiB, { placement: 'split' }).fit).toBe('unverified')
+  })
+
   it('does not recommend a slot smaller than the default Agent prompt and tool definitions', () => {
     expect(planChatMemory(undefined, desktop, 2 * GiB, { contextSize: 16384 }).fit).toBe('runnable')
     expect(planChatMemory(undefined, desktop, 2 * GiB, { contextSize: 32768 }).fit).toBe('recommended')

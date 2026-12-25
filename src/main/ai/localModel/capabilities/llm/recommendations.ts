@@ -1,4 +1,4 @@
-import type { LocalModelCatalog } from '@cherrystudio/provider-registry'
+import type { LocalModelCatalog, LocalModelRelease } from '@cherrystudio/provider-registry'
 import { loggerService } from '@logger'
 import type { LocalChatModelFit } from '@shared/data/presets/localModel'
 
@@ -97,24 +97,65 @@ export function bestQuants(candidates: QuantCandidate[]) {
   return new Set(selected.values())
 }
 
-export function recommendationsFor(host: RecommendationHost, snapshot: LocalModelCatalog) {
-  const overrides = new Map<string, Recommendation>()
-  for (const entry of snapshot.models) overrides.set(entry.id, entry)
-
-  const matchedProfile = matchOfficialProfile(host, snapshot.officialProfiles)
-  if (matchedProfile) {
-    for (const profileModel of matchedProfile.models) {
-      const base = overrides.get(profileModel.id)
-      const merged: Recommendation = {
-        ...(base ?? { id: profileModel.id, fit: null }),
-        fit: profileModel.fit ?? base?.fit ?? 'recommended',
-        ...(profileModel.priority !== undefined && { priority: profileModel.priority }),
-        ...(profileModel.contextSize !== undefined && { contextSize: profileModel.contextSize }),
-        ...(profileModel.reason !== undefined && { reason: profileModel.reason })
-      }
-      overrides.set(profileModel.id, merged)
-    }
+export function profileSettings(profile: OfficialProfile | null, release: LocalModelRelease) {
+  const exact = profile?.models.find((m) => m.id === release.id && (!m.modelId || m.modelId === release.modelId))
+  return {
+    fit: exact?.fit ?? release.fit,
+    contextSize: Math.min(exact?.contextSize ?? release.contextSize, release.contextWindow)
   }
+}
 
+export function recommendationsFor(
+  host: RecommendationHost,
+  snapshot: LocalModelCatalog,
+  localFits: ReadonlyMap<string, LocalChatModelFit>
+) {
+  const overrides = new Map<string, Recommendation>()
+  const releases = [...snapshot.models, ...(snapshot.engineModels ?? [])]
+  const profile = matchOfficialProfile(host, snapshot.officialProfiles)
+  const candidates = releases.flatMap((release) => {
+    const local = localFits.get(release.id)
+    if (!local) return []
+    const { fit: cloudFit, contextSize } = profileSettings(profile, release)
+    const { fit } = resolveEffectiveChatFit(local, cloudFit)
+    const eligible = fit === 'recommended' || fit === 'runnable'
+    overrides.set(release.id, {
+      id: release.id,
+      fit: cloudFit,
+      contextSize,
+      priority: eligible ? release.priority : undefined
+    })
+    if (!profile || !eligible) return []
+    return [{ release, fit, bytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0) }]
+  })
+
+  for (const preference of profile?.models ?? []) {
+    const exact = releases.find((r) => r.id === preference.id)
+    const modelId = preference.modelId ?? exact?.modelId
+    if (!modelId || (exact && exact.modelId !== modelId)) continue
+    if (preference.fit === 'not_recommended' || preference.fit === 'unverified') continue
+
+    const selected = candidates
+      .filter(({ release }) => release.modelId === modelId)
+      .sort(
+        (a, b) =>
+          confidence[b.fit] - confidence[a.fit] ||
+          Number(b.release.id === preference.id) - Number(a.release.id === preference.id) ||
+          a.bytes - b.bytes ||
+          a.release.id.localeCompare(b.release.id)
+      )[0]?.release
+    if (!selected) continue
+
+    // A different quantization or engine inherits only the family's ordering.
+    const base = overrides.get(selected.id)!
+    overrides.set(selected.id, {
+      ...base,
+      priority: preference.priority ?? base.priority,
+      ...(selected.id === preference.id && {
+        fit: preference.fit ?? base.fit ?? 'recommended',
+        reason: preference.reason
+      })
+    })
+  }
   return overrides
 }

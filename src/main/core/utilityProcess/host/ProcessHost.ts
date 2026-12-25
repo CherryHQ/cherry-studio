@@ -145,6 +145,11 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
   private generationCounter = 0
   /** Owned from spawn until the observed exit — never two at once. */
   private live: Generation | null = null
+
+  get isReady(): boolean {
+    return this.live?.phase === 'ready' && !this.live.settled
+  }
+
   private failureCount = 0
   private idleTimer: NodeJS.Timeout | null = null
   private idleTimeoutMs: number | undefined
@@ -166,10 +171,6 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
   }
 
   // ─── Public API (mirrored 1:1 by UtilityProcessClient) ───
-
-  get isRunning(): boolean {
-    return this.live?.phase === 'ready'
-  }
 
   async request<M extends keyof Contract['methods'] & string>(
     method: M,

@@ -15,6 +15,7 @@ export interface ChatModelHost {
 export interface ChatMemoryPlan {
   fit: LocalChatModelFit
   bytes?: number
+  pressure?: boolean
   budgetBytes?: number
   suggestedContextSize?: number
   contextSize: number
@@ -56,17 +57,19 @@ export function planChatMemory(
     modelId = '',
     contextSize = runtime?.maxContextSize ?? 32768,
     mode = 'balanced',
-    parallel = false
+    parallel = false,
+    placement
   }: {
     modelId?: string
     contextSize?: number
     mode?: LocalMemoryMode
     parallel?: boolean
+    placement?: 'gpu' | 'split'
   } = {}
 ): ChatMemoryPlan {
   const { budgetBytes, maximum } = chatMemoryBudget(host, mode)
   const plan: ChatMemoryPlan = { fit: 'unverified', contextSize, slots: 1, budgetBytes }
-  const memory = host.backend === 'metal' ? runtime?.memoryBytes : undefined
+  const memory = runtime?.memoryBytes?.backend === host.backend ? runtime.memoryBytes : undefined
   if (!memory && !(weightBytes > 0)) return plan
   const estimate = (tokens: number, slots: number) => {
     if (memory && slots === 1) {
@@ -77,6 +80,9 @@ export function planChatMemory(
   }
   const bytes = estimate(contextSize, 1)
   plan.bytes = bytes
+  if (host.backend !== 'cpu' && host.gpuMemory?.kind === 'dedicated' && host.gpuMemory.freeBytes !== undefined)
+    plan.pressure = bytes > host.gpuMemory.freeBytes
+  if (placement === 'split') return plan
   if (maximum === undefined) return plan
   const available = budgetBytes ?? maximum
   if (bytes > available) {

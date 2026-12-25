@@ -169,6 +169,7 @@ patchedDependencies:
   # Carry native input correlation until an upstream release provides the same placement events.
   "@earendil-works/pi-coding-agent@1.7.0": patches/@earendil-works__pi-coding-agent@1.7.0.patch
 
+  # Add schema-aware durable store retention/rebuild SQL; remove when upstream exposes a prune API.
   "@earendil-works/pi-durable@1.7.0": patches/@earendil-works__pi-durable@1.7.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch

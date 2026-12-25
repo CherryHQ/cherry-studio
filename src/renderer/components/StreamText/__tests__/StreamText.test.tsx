@@ -201,6 +201,70 @@ describe('stream presentation', () => {
     expect(guard.current).toBe(false)
   })
 
+  it('coalesces streamed follow mutations into one frame', async () => {
+    vi.stubGlobal('ResizeObserver', resizeObserver)
+    const originalRequestAnimationFrame = globalThis.requestAnimationFrame
+    const originalCancelAnimationFrame = globalThis.cancelAnimationFrame
+    let frameId = 0
+    const frames = new Map<number, FrameRequestCallback>()
+    globalThis.requestAnimationFrame = (callback) => {
+      const id = ++frameId
+      frames.set(id, callback)
+      return id
+    }
+    globalThis.cancelAnimationFrame = (id) => {
+      frames.delete(id)
+    }
+    try {
+      const viewport = document.createElement('div')
+      let scrollTopValue = 0
+      let scrollHeightValue = 350
+      let writes = 0
+      let reads = 0
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 100 })
+      Object.defineProperty(viewport, 'scrollHeight', {
+        configurable: true,
+        get: () => {
+          reads++
+          return scrollHeightValue
+        }
+      })
+      Object.defineProperty(viewport, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTopValue,
+        set: (value: number) => {
+          writes++
+          scrollTopValue = value
+        }
+      })
+      render(<StreamFollow viewport={{ current: viewport }} />)
+      expect(viewport.scrollTop).toBe(250)
+      writes = 0
+      reads = 0
+
+      const text = document.createTextNode('a')
+      viewport.append(text)
+      await act(async () => {
+        text.data += 'b'
+        text.data += 'c'
+        await Promise.resolve()
+      })
+      expect(writes).toBe(0)
+      expect(reads).toBe(0)
+      expect(frames.size).toBe(1)
+
+      scrollHeightValue = 420
+      const pending = [...frames.values()]
+      frames.clear()
+      act(() => pending.forEach((callback) => callback(0)))
+      expect(writes).toBe(1)
+      expect(viewport.scrollTop).toBe(320)
+    } finally {
+      globalThis.requestAnimationFrame = originalRequestAnimationFrame
+      globalThis.cancelAnimationFrame = originalCancelAnimationFrame
+    }
+  })
+
   it('holds the announcement until the unpunctuated tail is visible and keeps settled edits immediate', async () => {
     vi.useFakeTimers()
     const settled = vi.fn()

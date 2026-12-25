@@ -381,7 +381,9 @@ export function LocalModelSettingsDrawer({ modelId, name, installed = true, onCl
                   </SelectTrigger>
                   <SelectContent>
                     {localMemoryModeSchema.options
-                      .filter((mode) => mode !== 'cpu' || config.engine !== 'mlx')
+                      .filter(
+                        (mode) => mode !== 'cpu' || (config.engine !== 'mlx' && config.engine !== 'ryzen-hybrid-bridge')
+                      )
                       .map((mode) => (
                         <SelectItem key={mode} value={mode}>
                           {t(localMemoryModeKeys[mode].label)}

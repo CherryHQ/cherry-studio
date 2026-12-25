@@ -63,11 +63,8 @@ export class UtilityProcessManager extends BaseService {
     this.definitions.set(definition.id, definition)
   }
 
-  /** Inspect residency without spawning a process or extending its idle deadline. */
-  isRunning<Contract extends UtilityProcessContract, InitData>(
-    definition: UtilityProcessDefinition<Contract, InitData>
-  ): boolean {
-    return this.definitions.get(definition.id) === definition && !!this.hosts.get(definition.id)?.isRunning
+  isProcessReady(id: string): boolean {
+    return this.hosts.get(id)?.isReady ?? false
   }
 
   /** Returns the cached client for a registered definition; accepts only the registered object itself. */

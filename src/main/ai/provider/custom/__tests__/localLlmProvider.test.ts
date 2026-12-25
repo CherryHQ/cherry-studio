@@ -1,25 +1,15 @@
-import { APICallError, type LanguageModelV3CallOptions, type LanguageModelV3StreamPart } from '@ai-sdk/provider'
+import {
+  APICallError,
+  type LanguageModelV3CallOptions,
+  type LanguageModelV3GenerateResult,
+  type LanguageModelV3StreamPart
+} from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import {
-  LLM_CONTEXT_OVERFLOW,
-  type LlmGenerateEvent,
-  type LlmGenerateInput,
-  type LlmGenerateResult
-} from '@main/ai/localModel'
+import { LLM_CONTEXT_OVERFLOW, type LlmInferenceService } from '@main/ai/localModel'
 
-const generate = vi.fn<
-  (
-    modelId: string,
-    input: LlmGenerateInput,
-    options: {
-      signal?: AbortSignal
-      onProgress?: (percent: number) => void
-      onEvent: (event: LlmGenerateEvent) => void
-    }
-  ) => Promise<LlmGenerateResult>
->()
+const generate = vi.fn<LlmInferenceService['generate']>()
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -32,9 +22,19 @@ vi.mock('@application', async () => {
   return result
 })
 
+import * as localModels from '@main/ai/localModel'
+
 import { createLocalLlmProvider } from '../localLlm/localLlmProvider'
 
-const RESULT: LlmGenerateResult = { finishReason: 'stop', usage: { inputTokens: 12, outputTokens: 3 } }
+const RESULT: LanguageModelV3GenerateResult = {
+  content: [],
+  warnings: [],
+  finishReason: { unified: 'stop', raw: undefined },
+  usage: {
+    inputTokens: { total: 12, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 3, text: undefined, reasoning: undefined }
+  }
+}
 
 function callOptions(overrides: Partial<LanguageModelV3CallOptions> = {}): LanguageModelV3CallOptions {
   return { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], ...overrides }
@@ -61,7 +61,10 @@ describe('local-llm language model', () => {
       before = cache.getShared(key)
       onProgress?.(53)
       during = cache.getShared(key)
-      onEvent({ type: 'text', delta: 'answer' })
+      onEvent?.({ type: 'text-start', id: '0' })
+      onEvent?.({ type: 'text-delta', id: '0', delta: 'answer' })
+      onEvent?.({ type: 'text-end', id: '0' })
+      onEvent?.({ type: 'finish', finishReason: RESULT.finishReason, usage: RESULT.usage })
       after = cache.getShared(key)
       return RESULT
     })
@@ -80,9 +83,14 @@ describe('local-llm language model', () => {
 
   it('streams reasoning and text as separate, closed parts before finishing', async () => {
     generate.mockImplementation(async (_modelId, _input, { onEvent }) => {
-      onEvent({ type: 'reasoning', delta: 'think' })
-      onEvent({ type: 'text', delta: 'Hel' })
-      onEvent({ type: 'text', delta: 'lo' })
+      onEvent?.({ type: 'reasoning-start', id: 'r' })
+      onEvent?.({ type: 'reasoning-delta', id: 'r', delta: 'think' })
+      onEvent?.({ type: 'reasoning-end', id: 'r' })
+      onEvent?.({ type: 'text-start', id: 't' })
+      onEvent?.({ type: 'text-delta', id: 't', delta: 'Hel' })
+      onEvent?.({ type: 'text-delta', id: 't', delta: 'lo' })
+      onEvent?.({ type: 'text-end', id: 't' })
+      onEvent?.({ type: 'finish', finishReason: RESULT.finishReason, usage: RESULT.usage })
       return RESULT
     })
 
@@ -145,7 +153,7 @@ describe('local-llm language model', () => {
     expect(error).toMatchObject({ statusCode: 400, isRetryable: false, message: 'Prompt is too long' })
   })
 
-  it('flattens the prompt to text turns and leaves past reasoning out', async () => {
+  it('passes SDK content parts and historical reasoning through to the engine', async () => {
     generate.mockResolvedValue(RESULT)
 
     await readStream(
@@ -170,10 +178,22 @@ describe('local-llm language model', () => {
       })
     )
 
-    expect(generate.mock.calls[0][1].messages).toEqual([
-      { role: 'system', text: 'Be brief.' },
-      { role: 'user', text: 'a\nb' },
-      { role: 'assistant', text: 'answer' }
+    expect(generate.mock.calls[0][1].prompt).toEqual([
+      { role: 'system', content: 'Be brief.' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'a' },
+          { type: 'text', text: 'b' }
+        ]
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'hidden' },
+          { type: 'text', text: 'answer' }
+        ]
+      }
     ])
   })
 
@@ -193,13 +213,12 @@ describe('local-llm language model', () => {
         ]
       })
     )
-    expect(generate.mock.calls[0][1].messages).toEqual([
+    expect(generate.mock.calls[0][1].prompt).toEqual([
       {
         role: 'user',
-        text: '',
-        parts: [
+        content: [
           { type: 'text', text: 'first' },
-          { type: 'file', mediaType: 'image/png', base64: 'AQI=' },
+          { type: 'file', mediaType: 'image/png', data: 'AQI=' },
           { type: 'text', text: 'second' }
         ]
       }
@@ -232,16 +251,18 @@ describe('local-llm language model', () => {
     expect(parts.at(-1)).toMatchObject({ type: 'error' })
   })
 
-  it.each([
-    ['nothing selected', undefined, false],
-    ['the toggle off', { 'local-llm': { reasoningEffort: 'none' } }, false],
-    ['the toggle on', { 'local-llm': { reasoningEffort: 'medium' } }, true]
-  ])('thinks only when asked: %s', async (_case, providerOptions, thinking) => {
+  it('keeps SDK provider options and sends cancellation outside the worker payload', async () => {
     generate.mockResolvedValue(RESULT)
-
-    await readStream(callOptions({ providerOptions }))
-
-    expect(generate.mock.calls[0][1].thinking).toBe(thinking)
+    const providerOptions = { 'local-llm': { reasoningEffort: 'medium' } }
+    const abortSignal = new AbortController().signal
+    await createLocalLlmProvider()
+      .languageModel('qwen3.5-4b-q4_k_m')
+      .doGenerate(callOptions({ providerOptions, abortSignal, headers: { example: 'unused' } }))
+    const [, input, transport] = generate.mock.calls[0]
+    expect(input.providerOptions).toEqual(providerOptions)
+    expect(input).not.toHaveProperty('headers')
+    expect(input).not.toHaveProperty('abortSignal')
+    expect(transport.signal).toBe(abortSignal)
   })
 
   it('overrides the recommended sampling only with values the request sets', async () => {
@@ -249,14 +270,14 @@ describe('local-llm language model', () => {
 
     await readStream(callOptions({ temperature: 0.2 }))
 
-    expect(generate.mock.calls[0][1].sampling).toEqual({ temperature: 0.2 })
+    expect(generate.mock.calls[0][1].temperature).toBe(0.2)
   })
 
   it('returns requested tool calls so the SDK can run them', async () => {
-    generate.mockResolvedValue({
-      finishReason: 'tool-calls',
-      toolCalls: [{ name: 'get_weather', params: { city: 'Paris' } }],
-      usage: { inputTokens: 30, outputTokens: 12 }
+    generate.mockImplementation(async (_id, _options, { onEvent }) => {
+      onEvent?.({ type: 'tool-call', toolCallId: 'native-id', toolName: 'get_weather', input: '{"city":"Paris"}' })
+      onEvent?.({ type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage: RESULT.usage })
+      return RESULT
     })
 
     const parts = await readStream(
@@ -272,41 +293,19 @@ describe('local-llm language model', () => {
     )
 
     expect(generate.mock.calls[0][1].tools).toEqual([
-      { name: 'get_weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }
+      {
+        type: 'function',
+        name: 'get_weather',
+        inputSchema: { type: 'object', properties: { city: { type: 'string' } } }
+      }
     ])
     const call = parts.find((part) => part.type === 'tool-call')
-    expect(call).toMatchObject({ toolName: 'get_weather', input: JSON.stringify({ city: 'Paris' }) })
-    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls' } })
-  })
-
-  it('retains reasoning only for the current tool loop while thinking is enabled', async () => {
-    generate.mockResolvedValue(RESULT)
-    const step = (id: string): LanguageModelV3CallOptions['prompt'] => [
-      { role: 'user', content: [{ type: 'text', text: 'Read the stock and export the total.' }] },
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning', text: id },
-          { type: 'tool-call', toolCallId: id, toolName: 'read', input: { path: 'stock.txt' } }
-        ]
-      },
-      {
-        role: 'tool',
-        content: [{ type: 'tool-result', toolCallId: id, toolName: 'read', output: { type: 'text', value: '16' } }]
-      }
-    ]
-    const prompt = [...step('previous'), ...step('current')]
-    await readStream(callOptions({ prompt, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } } }))
-    await readStream(callOptions({ prompt, providerOptions: { 'local-llm': { reasoningEffort: 'none' } } }))
-
-    const [thinking, direct] = generate.mock.calls.map(([, input]) => input.messages)
-    expect(thinking[1]).not.toHaveProperty('reasoning')
-    expect(thinking.at(-1)).toMatchObject({
-      text: '',
-      reasoning: 'current',
-      toolCalls: [{ name: 'read', result: '16' }]
+    expect(call).toMatchObject({
+      toolCallId: 'native-id',
+      toolName: 'get_weather',
+      input: JSON.stringify({ city: 'Paris' })
     })
-    expect(direct.at(-1)).not.toHaveProperty('reasoning')
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls' } })
   })
 
   it('pairs each tool result with the call that requested it', async () => {
@@ -344,14 +343,89 @@ describe('local-llm language model', () => {
       })
     )
 
-    expect(generate.mock.calls[0][1].messages.at(-1)).toEqual({
-      role: 'assistant',
-      text: '',
-      toolCalls: [
-        { name: 'get_weather', params: { city: 'Paris' }, result: { error: 'timeout' } },
-        { name: 'get_weather', params: { city: 'Rome' }, result: 'rain' }
-      ]
+    expect(generate.mock.calls[0][1].prompt.slice(-2)).toMatchObject([
+      { role: 'assistant', content: [{ toolCallId: 'a' }, { toolCallId: 'b' }] },
+      {
+        role: 'tool',
+        content: [
+          { toolCallId: 'b', output: { type: 'text', value: 'rain' } },
+          { toolCallId: 'a', output: { type: 'error-text', value: 'timeout' } }
+        ]
+      }
+    ])
+  })
+
+  it('limits Ryzen to the named function and forwards a structured call to the SDK', async ({ onTestFinished }) => {
+    const resolve = vi.spyOn(localModels, 'resolveLocalLlmModel').mockReturnValue({
+      bundleId: 'ryzen-test',
+      name: 'Ryzen',
+      group: 'Ryzen',
+      contextWindow: 32768,
+      inputModalities: ['text'],
+      functionCall: true,
+      supportsGenerationControls: true,
+      supportsToolChoice: true
     })
+    onTestFinished(() => {
+      resolve.mockRestore()
+    })
+    generate.mockResolvedValue({
+      ...RESULT,
+      finishReason: { unified: 'tool-calls', raw: undefined },
+      content: [{ type: 'tool-call', toolCallId: 'lookup-1', toolName: 'lookup', input: '{"id":"001"}' }]
+    })
+    const response = await createLocalLlmProvider()
+      .languageModel('ryzen-test')
+      .doGenerate(
+        callOptions({
+          frequencyPenalty: 0.2,
+          seed: 42,
+          providerOptions: { 'local-llm': { minP: 0.05 } },
+          stopSequences: ['END'],
+          tools: ['lookup', 'other'].map((name) => ({ type: 'function', name, inputSchema: { type: 'object' } })),
+          toolChoice: { type: 'tool', toolName: 'lookup' }
+        })
+      )
+    expect(generate.mock.calls[0][1]).toMatchObject({
+      frequencyPenalty: 0.2,
+      seed: 42,
+      providerOptions: { 'local-llm': { minP: 0.05 } },
+      stopSequences: ['END'],
+      toolChoice: { type: 'tool', toolName: 'lookup' },
+      tools: [{ name: 'lookup' }]
+    })
+    expect(response.warnings).toEqual([])
+    expect(response.content).toMatchObject([{ type: 'tool-call', toolName: 'lookup', input: '{"id":"001"}' }])
+  })
+
+  it('allows text turns with optional Agent tools on a model without function calling', async ({ onTestFinished }) => {
+    const resolve = vi.spyOn(localModels, 'resolveLocalLlmModel').mockReturnValue({
+      bundleId: 'ryzen-test',
+      name: 'Ryzen',
+      group: 'Ryzen',
+      contextWindow: 32768,
+      inputModalities: ['text']
+    })
+    onTestFinished(() => {
+      resolve.mockRestore()
+    })
+    generate.mockImplementation(async (_id, _input, { onEvent }) => {
+      onEvent?.({ type: 'finish', finishReason: RESULT.finishReason, usage: RESULT.usage })
+      return RESULT
+    })
+    const model = createLocalLlmProvider().languageModel('ryzen-test')
+    const options = callOptions({
+      tools: [{ type: 'function', name: 'get_weather', inputSchema: { type: 'object' } }],
+      toolChoice: { type: 'auto' }
+    })
+    const { stream } = await model.doStream(options)
+    const parts: LanguageModelV3StreamPart[] = []
+    for await (const part of stream) parts.push(part)
+    expect(parts[0]).toMatchObject({ type: 'stream-start', warnings: [{ type: 'unsupported', feature: 'tools' }] })
+    expect(parts.at(-1)?.type).toBe('finish')
+    expect(generate.mock.calls[0][1].tools).toBeUndefined()
+    await expect(model.doGenerate({ ...options, toolChoice: { type: 'required' } })).rejects.toThrow(/tool/i)
+    expect(generate).toHaveBeenCalledTimes(1)
   })
 
   it('stops a local decline without feedback before another inference can contradict it', async () => {

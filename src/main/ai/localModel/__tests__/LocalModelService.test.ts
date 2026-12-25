@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 
@@ -6,6 +7,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeEach, describe, expect, it, type TestContext, vi } from 'vitest'
 
 import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
+import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import {
   DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK,
@@ -29,7 +31,6 @@ const ASR = 'funasr-nano-int8'
 
 vi.mock('../acquisition/llamaAcceleration', () => ({
   detectLlamaAcceleration: async () => undefined,
-  readLlamaGpuMemory: async () => undefined,
   readMetalWorkingSetBytes: async () => (process.platform === 'darwin' ? 25_769_803_776 : undefined),
   readGpu: async () => ({ name: 'Test GPU', vendor: 'amd' }),
   availableLlamaAccelerators: () => []
@@ -314,8 +315,7 @@ async function stubRadeonHost(
     vi.spyOn(os, 'totalmem').mockReturnValue(total * gib),
     vi.spyOn(acceleration, 'detectLlamaAcceleration').mockResolvedValue('vulkan'),
     vi.spyOn(acceleration, 'availableLlamaAccelerators').mockReturnValue(['vulkan']),
-    vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd' }),
-    vi.spyOn(acceleration, 'readLlamaGpuMemory').mockResolvedValue({ kind: 'shared' })
+    vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: gpuName, vendor: 'amd', memory: { kind: 'shared' } })
   ]
   onTestFinished(() => {
     for (const mock of mocks) mock.mockRestore()
@@ -343,7 +343,8 @@ it.for([
   async ({ gpuName, platform, total, free, expected }, { onTestFinished }) => {
     await stubRadeonHost(onTestFinished, { gpuName, platform, total, free })
     const { models } = await localModelService.listModels()
-    const choices = models
+    const chatModels = models.filter((model) => model.task === 'llm')
+    const choices = chatModels
       .filter((model) => model.memory?.fit === 'recommended')
       .sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity))
     expect(choices.map((model) => model.id)).toEqual(expected)
@@ -351,7 +352,7 @@ it.for([
       true
     )
     if (total === 31)
-      expect(models.find((model) => model.id === 'gemma-4-12b-it-q4_k_m')?.memory?.fit).toBe('not_recommended')
+      expect(chatModels.find((model) => model.id === 'gemma-4-12b-it-q4_k_m')?.memory?.fit).toBe('not_recommended')
   }
 )
 
@@ -371,12 +372,15 @@ it('does not charge an already loaded model against its own remaining free memor
   residentPlan.mockReturnValueOnce({ id, releaseId, memory })
   const running = await localModelService.listModels()
   expect(running.host.engines).toContainEqual({ backend: 'vulkan', status: 'active' })
-  expect(running.models.find((model) => model.id === id)?.memory).toMatchObject({
-    bytes: memory.bytes,
-    slots: 4,
-    backend: 'vulkan',
-    budgetBytes: memory.budgetBytes
-  })
+  expect(running.models.find((model) => model.id === id)).toMatchObject({ priority: 1, memory: { fit: 'recommended' } })
+  expect(running.models.filter((model) => model.task === 'llm').find((model) => model.id === id)?.memory).toMatchObject(
+    {
+      bytes: memory.bytes,
+      slots: 4,
+      backend: 'vulkan',
+      budgetBytes: memory.budgetBytes
+    }
+  )
   for (const plan of [
     undefined,
     { id, releaseId: 'old', memory },
@@ -384,7 +388,9 @@ it('does not charge an already loaded model against its own remaining free memor
   ]) {
     residentPlan.mockReturnValueOnce(plan)
     const { models } = await localModelService.listModels()
-    expect(models.find((model) => model.id === id)?.memory?.fit).toBe('not_recommended')
+    expect(models.filter((model) => model.task === 'llm').find((model) => model.id === id)?.memory?.fit).toBe(
+      'not_recommended'
+    )
   }
 })
 
@@ -404,13 +410,24 @@ function stubMetalHost(onTestFinished: TestContext['onTestFinished'], totalGiB: 
 
 it('keeps cloud priorities within the current unified-memory budget', async ({ onTestFinished }) => {
   stubMetalHost(onTestFinished, 32, 15)
-  const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(
-    new Map([
-      ['qwen3.5-9b-q4_k_m', { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 }],
-      ['gpt-oss-20b-mxfp4', { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }]
-    ])
-  )
-
+  const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor')
+  const snapshot = vi.spyOn(providerRegistryService, 'getLocalModels').mockReturnValue({
+    ...bundledLocalModels,
+    officialProfiles: [
+      {
+        profileId: 'test',
+        match: { gpuPattern: 'Test GPU' },
+        models: [
+          { id: 'qwen3.5-9b-q4_k_m', fit: 'recommended', priority: 1, contextSize: 32_768 },
+          { id: 'gpt-oss-20b-mxfp4', fit: 'recommended', priority: 2 }
+        ]
+      }
+    ]
+  })
+  onTestFinished(() => {
+    snapshot.mockRestore()
+    cachedSpy.mockRestore()
+  })
   const { models } = await localModelService.listModels()
 
   expect(cachedSpy.mock.calls.at(-1)?.[0]).toEqual({
@@ -433,7 +450,59 @@ it('keeps cloud priorities within the current unified-memory budget', async ({ o
   expect(unratedFourB).toMatchObject({ fitSource: 'local' })
 
   const twentyB = models.find((m) => m.id === 'gpt-oss-20b-mxfp4')
-  expect(twentyB).toMatchObject({ priority: undefined, fitSource: 'local', memory: { fit: 'not_recommended' } })
+  expect(twentyB).not.toHaveProperty('priority')
+  expect(twentyB).toMatchObject({ fitSource: 'local', memory: { fit: 'not_recommended' } })
+})
+
+it('assesses the same explicit context that the inference plan receives', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  const { getLocalChatSettings, setLocalChatSettings } = await import('../capabilities/llm/chatSettings')
+  const { resolveChatPlan } = await import('../runtime/executionPlan')
+  const { chatCandidates } = await import('../installation/modelResolution')
+  const assess = async (contextSize: number) => {
+    await setLocalChatSettings(id, { contextSize })
+    const entry = (await localModelService.listModels()).models.find((m) => m.id === id)
+    assert(entry?.task === 'llm')
+    const plan = resolveChatPlan(chatCandidates().get(id)!.bundle, getLocalChatSettings(id).settings, null)
+    expect(plan.runtime.maxContextSize).toBe(contextSize)
+    expect(entry.memory.contextSize).toBe(plan.runtime.maxContextSize)
+    return entry.memory.bytes!
+  }
+  expect(await assess(4096)).toBeLessThan(await assess(32768))
+})
+
+it('withholds priority from oversized weights and keeps the local CPU rating for runnable releases', async ({
+  onTestFinished
+}) => {
+  vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64', availableMemory: () => 12 * 1024 ** 3 })
+  const total = vi.spyOn(os, 'totalmem').mockReturnValue(16 * 1024 ** 3)
+  const snapshot = vi.spyOn(providerRegistryService, 'getLocalModels').mockReturnValue({
+    ...bundledLocalModels,
+    officialProfiles: [
+      {
+        profileId: 'test',
+        match: { gpuPattern: 'Test GPU' },
+        models: [
+          { id: 'qwen4-35b-a3b-ud-q4_k_m', fit: 'recommended', priority: 1, contextSize: 8192 },
+          { id: 'qwen3.5-4b-q4_k_m', fit: 'recommended', priority: 2, contextSize: 16384 }
+        ]
+      }
+    ]
+  })
+  onTestFinished(() => {
+    total.mockRestore()
+    snapshot.mockRestore()
+    vi.unstubAllGlobals()
+  })
+  const { models } = await localModelService.listModels()
+  const large = models.find((m) => m.id === 'qwen4-35b-a3b-ud-q4_k_m')
+  expect(large).toMatchObject({ fitSource: 'local', memory: { fit: 'not_recommended' } })
+  expect(large).not.toHaveProperty('priority')
+  expect(models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')).toMatchObject({
+    priority: 2,
+    fitSource: 'local',
+    memory: { fit: 'runnable', contextSize: 32768 }
+  })
 })
 
 it('withdraws the MiniCPM5 recommendation while another app consumes unified memory', async ({ onTestFinished }) => {
@@ -626,31 +695,40 @@ it('retains hardware recommendations before the accelerator has downloaded', asy
   }
 })
 
+it('publishes all catalog statuses in one shared cache write', async () => {
+  const before = MockMainCacheServiceUtils.getMockCallCounts().setShared
+  const { models } = await localModelService.listModels()
+  const statuses = MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
+  expect(models.length).toBeGreaterThan(1)
+  expect(models.every(({ id }) => statuses?.[id]?.status)).toBe(true)
+  expect(MockMainCacheServiceUtils.getMockCallCounts().setShared - before).toBe(1)
+})
+
 it('keeps shared GPU memory out of the dedicated VRAM display and preserves a zero free reading', async ({
   onTestFinished
 }) => {
   const acceleration = await import('../acquisition/llamaAcceleration')
   vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
-  const gpu = vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: 'Test GPU', dedicatedVramBytes: 4096 })
-  const memory = vi.spyOn(acceleration, 'readLlamaGpuMemory')
+  const gpu = vi
+    .spyOn(acceleration, 'readGpu')
+    .mockResolvedValue({ name: 'Test GPU', memory: { kind: 'dedicated', totalBytes: 4096 } })
   onTestFinished(() => {
     gpu.mockRestore()
-    memory.mockRestore()
     vi.unstubAllGlobals()
   })
-  memory.mockResolvedValueOnce({ kind: 'shared' })
+  gpu.mockResolvedValueOnce({ name: 'Test GPU', memory: { kind: 'shared' } })
   expect((await localModelService.listModels()).host.vram).toBeUndefined()
-  memory.mockResolvedValueOnce({ kind: 'dedicated', totalBytes: 8192, freeBytes: 0 })
+  gpu.mockResolvedValueOnce({ name: 'Test GPU', memory: { kind: 'dedicated', totalBytes: 8192, freeBytes: 0 } })
   expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 8192, freeBytes: 0 })
   expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 4096 })
 })
 
-it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailable (Intel Arc Pro B60)', async () => {
+it('passes capacity from the selected GPU without a llama accelerator (Intel Arc Pro B60)', async () => {
   const accelMod = await import('../acquisition/llamaAcceleration')
   const readGpuSpy = vi.spyOn(accelMod, 'readGpu').mockResolvedValueOnce({
     name: 'Intel Arc Pro B60',
     vendor: 'intel',
-    dedicatedVramBytes: 24 * 1024 ** 3
+    memory: { kind: 'dedicated', totalBytes: 24 * 1024 ** 3 }
   })
   const cachedSpy = vi.spyOn(recommendations, 'recommendationsFor').mockReturnValueOnce(new Map())
 
@@ -853,6 +931,11 @@ describe('installation coordination', () => {
       stage: 'preparing'
     })
     await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
+    await localModelService.listModels()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]).toMatchObject({
+      status: 'downloading',
+      stage: 'preparing'
+    })
     const joined = localModelService.download(OCR, preference)
     onDisk({ [OCR]: { status: 'incomplete', missingFiles: ['det.onnx'] } })
     await localModelService.cancel(OCR)

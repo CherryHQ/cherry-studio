@@ -1,6 +1,7 @@
 import { ChevronDown, CircleAlert, Cpu } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, Label, Popover, PopoverContent, PopoverTrigger, Progress, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -11,6 +12,7 @@ import intel from '@renderer/assets/images/dependencies/intel.svg'
 import nvidia from '@renderer/assets/images/dependencies/nvidia.svg'
 import snapdragon from '@renderer/assets/images/dependencies/snapdragon.svg'
 import { MetricSparkline } from '@renderer/components/SettingsPrimitives'
+import { useLocalRuntimeInfo } from '@renderer/hooks/useLocalModelCatalog'
 import { ipcApi } from '@renderer/ipc'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
@@ -74,33 +76,18 @@ const HISTORY_SIZE = 30
 
 function LiveMemory({ label, host }: { label: string; host: Host }) {
   const [samples, setSamples] = useState<number[]>([])
-  useEffect(() => {
-    let disposed = false
-    let pending = false
-    let timer: number | undefined
-    const sample = async () => {
-      window.clearTimeout(timer)
-      if (document.hidden || pending) return
-      pending = true
-      try {
-        const bytes = await ipcApi.request('local_model.get_available_memory')
-        if (disposed || document.hidden || !Number.isFinite(bytes)) return
-        setSamples((prev) => [...prev.slice(1 - HISTORY_SIZE), bytes])
-        timer = window.setTimeout(sample, SAMPLE_INTERVAL_MS)
-      } catch (error) {
-        if (!disposed) logger.warn('Failed to read available memory', error as Error)
-      } finally {
-        pending = false
-      }
-    }
-    void sample()
-    document.addEventListener('visibilitychange', sample)
-    return () => {
-      disposed = true
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', sample)
-    }
-  }, [])
+  useSWR('local_model.get_available_memory', () => ipcApi.request('local_model.get_available_memory'), {
+    refreshInterval: samples.length ? SAMPLE_INTERVAL_MS : 0,
+    dedupingInterval: 0,
+    refreshWhenOffline: true,
+    revalidateOnReconnect: false,
+    focusThrottleInterval: 0,
+    isVisible: () => !document.hidden,
+    onSuccess(bytes) {
+      if (Number.isFinite(bytes)) setSamples((prev) => [...prev.slice(1 - HISTORY_SIZE), bytes])
+    },
+    onError: (error) => logger.warn('Failed to read available memory', error)
+  })
   return <Memory label={label} free={samples.at(-1) ?? host.availableBytes} total={host.totalBytes} samples={samples} />
 }
 
@@ -137,31 +124,18 @@ function Memory({ label, free, total, samples }: { label: string; free?: number;
   )
 }
 
-function Advanced({ host }: { host: Host }) {
+type MachineProps = { host: Host; session?: NonNullable<OutputFor<'local_model.get_loaded_models'>>['session'] }
+
+function Advanced({ host, session }: MachineProps) {
   const { t } = useTranslation()
   const id = useId()
   const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
-  const [info, setInfo] = useState<RuntimeInfo>()
-  useEffect(() => {
-    let mounted = true
-    let timer: ReturnType<typeof setTimeout>
-    const refresh = () =>
-      void ipcApi
-        .request('local_model.get_runtime_info')
-        .then((result) => {
-          if (!mounted) return
-          setInfo(result)
-          timer = setTimeout(refresh, 2500)
-        })
-        .catch((error) => logger.warn('Failed to read local runtimes', error as Error))
-    refresh()
-    return () => {
-      mounted = false
-      clearTimeout(timer)
-    }
-  }, [])
-  const chatBackends = host.engines.filter((engine) => engine.status !== 'notApplicable')
+  const { data: info, error, mutate } = useLocalRuntimeInfo()
   const active = info?.activeChat
+  const chatBackends = host.engines
+    .filter((engine) => engine.status !== 'notApplicable')
+    .map((engine) => engine.backend)
+  if (session?.backend && !chatBackends.includes(session.backend)) chatBackends.push(session.backend)
   const row = (label: string, value: string) => (
     <div className="flex items-baseline justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -177,13 +151,20 @@ function Advanced({ host }: { host: Host }) {
         {chatBackends.length > 0 &&
           row(
             t('settings.dependencies.localModels.machine.backend'),
-            chatBackends.map((engine) => backends[engine.backend]).join(' · ')
+            chatBackends.map((backend) => backends[backend]).join(' · ')
           )}
       </dl>
       {active && (
         <dl className="space-y-2 border-t border-border-subtle pt-3 tabular-nums">
           {row(t('settings.dependencies.localModels.machine.loaded'), active.modelId)}
-          {row(active.engine === 'mlx' ? 'MLX' : runtimeNames[active.engine], backends[active.backend])}
+          {row(
+            active.engine === 'mlx'
+              ? 'MLX'
+              : active.engine === 'ryzen-hybrid-bridge'
+                ? 'Ryzen Hybrid Bridge'
+                : 'llama.cpp',
+            backends[active.backend]
+          )}
           {active.effectiveContextSize !== undefined &&
             row(t('models.detail.context_window'), active.effectiveContextSize.toLocaleString())}
           {row(t('settings.dependencies.localModels.plan.slots'), String(active.slots))}
@@ -199,6 +180,11 @@ function Advanced({ host }: { host: Host }) {
           {active.tokensPerSecond !== undefined &&
             row(t('settings.dependencies.localModels.machine.speed'), active.tokensPerSecond + ' tok/s')}
         </dl>
+      )}
+      {error && (
+        <Button variant="outline" size="sm" onClick={() => void mutate()}>
+          {t('common.retry')}
+        </Button>
       )}
       {info && info.onnxProvider !== 'cpu' && (
         <div className="flex items-center justify-between gap-3">
@@ -217,6 +203,9 @@ function Advanced({ host }: { host: Host }) {
               {installed && id === 'onnxruntime-node' && (
                 <span className="text-muted-foreground">{backends[enabled ? info.onnxProvider : 'cpu']}</span>
               )}
+              {installed && session?.backend && id === session.engine && (
+                <span className="text-muted-foreground">{backends[session.backend]}</span>
+              )}
               <span className={cn(!installed && 'text-muted-foreground')}>
                 {installed
                   ? t('settings.dependencies.localModels.machine.installed')
@@ -230,7 +219,7 @@ function Advanced({ host }: { host: Host }) {
   )
 }
 
-export function MachineButton({ host }: { host: Host }) {
+export function MachineButton({ host, session }: MachineProps) {
   const { t } = useTranslation()
   const [advanced, setAdvanced] = useState(false)
   const brand = host.cpu ? cpuBrand(host.cpu) : host.gpuVendor
@@ -302,7 +291,7 @@ export function MachineButton({ host }: { host: Host }) {
             <span className="font-medium tabular-nums">{formatFileSize(host.diskFreeBytes)}</span>
           </div>
         )}
-        {host.fellBackToCpu && (
+        {session?.fallbackReason && (
           <p className="flex items-start gap-1.5 rounded-md bg-warning-subtle px-2 py-1.5 text-warning-subtle-foreground">
             <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
             {t('settings.dependencies.localModels.engine.fallback')}
@@ -318,7 +307,7 @@ export function MachineButton({ host }: { host: Host }) {
             {t('settings.dependencies.localModels.machine.advanced')}
             <ChevronDown aria-hidden="true" className={cn('size-4', !advanced && '-rotate-90')} />
           </Button>
-          {advanced && <Advanced host={host} />}
+          {advanced && <Advanced host={host} session={session} />}
         </div>
       </PopoverContent>
     </Popover>

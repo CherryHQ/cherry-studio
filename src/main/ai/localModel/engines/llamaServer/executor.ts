@@ -4,19 +4,31 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 
+import type {
+  LanguageModelV3GenerateResult,
+  LanguageModelV3Prompt,
+  LanguageModelV3FinishReason
+} from '@ai-sdk/provider'
 import { EventSourceParserStream } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
 import {
   LLM_CONTEXT_OVERFLOW,
   LLM_OFFLOAD_FAILED,
-  type LlmChatMessage,
-  type LlmGenerateResult,
-  type LlamaServerGenerationRequest,
   type LlmLoadPlan,
-  type PrepareLlmLoad,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
+import {
+  generationOutput,
+  samplingOverrides,
+  thinking,
+  toolCall,
+  toolResultText,
+  toolDefinition,
+  messageText
+} from '../sdk'
+import { nativeSession } from '../session'
+import type { LlamaServerGenerationRequest } from './adapter'
 
 interface ResidentServer extends LlmLoadPlan {
   gpuLayers?: number
@@ -34,8 +46,6 @@ interface ResidentServer extends LlmLoadPlan {
   stop: () => Promise<void>
 }
 
-/** Serialize cold starts, then serve independent requests on the active server. */
-let startup = Promise.resolve()
 let resident: ResidentServer | undefined
 
 export async function stopMultimodalServer(): Promise<void> {
@@ -71,7 +81,7 @@ export function formatLlamaServerExitDiagnostic(lines: string[]): string {
   return joined.length > DIAGNOSTIC_CHAR_LIMIT ? `${joined.slice(0, DIAGNOSTIC_CHAR_LIMIT)}…` : joined
 }
 
-async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal, prepare: PrepareLlmLoad) {
+export async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal) {
   if (
     resident?.model === input.modelPath &&
     resident.context === input.runtime.maxContextSize &&
@@ -84,8 +94,8 @@ async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSign
   }
   await stopMultimodalServer()
   signal.throwIfAborted()
-  const { backend, slots, cuda } = await prepare()
-  signal.throwIfAborted()
+  if (!input.loadPlan) throw new Error('Missing local memory plan')
+  const { backend, slots, cuda } = input.loadPlan
   const { executable, projector, ffmpegDir } = input
   const key = randomBytes(32).toString('hex')
   const env = Object.fromEntries(
@@ -252,38 +262,44 @@ async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSign
   return resident
 }
 
-function chatMessages(history: LlmChatMessage[], thinking: boolean) {
+function chatMessages(history: LanguageModelV3Prompt, replay: boolean) {
+  const lastUser = replay ? history.findLastIndex((message) => message.role === 'user') : -1
   const messages: Record<string, unknown>[] = []
-  for (const message of history) {
-    if (message.role === 'user' && message.parts) {
-      const content = message.parts.map((part) => {
-        if (part.type === 'text') return part
-        if (part.mediaType.startsWith('image/'))
-          return { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.base64}` } }
-        if (part.mediaType.startsWith('audio/')) return { type: 'input_audio', input_audio: { data: part.base64 } }
-        return { type: 'input_video', input_video: { data: part.base64 } }
-      })
-      messages.push({ role: 'user', content })
-    } else if (message.role === 'assistant' && message.toolCalls?.length) {
-      const calls = message.toolCalls.map((call, i) => ({
-        id: `call_${messages.length}_${i}`,
-        type: 'function',
-        function: { name: call.name, arguments: JSON.stringify(call.params ?? {}) }
-      }))
+  for (const [index, message] of history.entries()) {
+    if (message.role === 'tool') {
+      for (const part of message.content)
+        if (part.type === 'tool-result')
+          messages.push({ role: 'tool', tool_call_id: part.toolCallId, content: toolResultText(part.output) })
+    } else if (message.role === 'assistant') {
+      const calls = message.content
+        .filter((part) => part.type === 'tool-call')
+        .map((call) => ({
+          id: call.toolCallId,
+          type: 'function',
+          function: { name: call.toolName, arguments: JSON.stringify(call.input ?? {}) }
+        }))
+      // Only the current tool loop needs Qwen's reasoning to continue. Keep older turns out of the prompt.
+      const reasoning =
+        calls.length && lastUser >= 0 && index > lastUser
+          ? message.content.flatMap((part) => (part.type === 'reasoning' ? [part.text] : [])).join('\n')
+          : undefined
       messages.push({
         role: 'assistant',
-        content: message.text,
-        ...(thinking && message.reasoning && { reasoning_content: message.reasoning }),
-        tool_calls: calls
+        content: messageText(message),
+        ...(calls.length && { tool_calls: calls }),
+        ...(reasoning && { reasoning_content: reasoning })
       })
-      message.toolCalls.forEach((call, i) =>
-        messages.push({
-          role: 'tool',
-          tool_call_id: calls[i].id,
-          content: typeof call.result === 'string' ? call.result : JSON.stringify(call.result)
-        })
-      )
-    } else messages.push({ role: message.role, content: message.text })
+    } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
+      const content = message.content.map((part) => {
+        if (part.type === 'text') return { type: 'text', text: part.text }
+        if (typeof part.data !== 'string') throw new Error('Expected inline media')
+        if (part.mediaType.startsWith('image/'))
+          return { type: 'image_url', image_url: { url: `data:${part.mediaType};base64,${part.data}` } }
+        if (part.mediaType.startsWith('audio/')) return { type: 'input_audio', input_audio: { data: part.data } }
+        return { type: 'input_video', input_video: { data: part.data } }
+      })
+      messages.push({ role: 'user', content })
+    } else messages.push({ role: message.role, content: messageText(message) })
   }
   return messages
 }
@@ -295,7 +311,7 @@ interface ChatChunk {
     delta: {
       content?: string
       reasoning_content?: string
-      tool_calls?: Array<{ index: number; function?: { name?: string; arguments?: string } }>
+      tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>
     }
   }>
   usage?: { prompt_tokens: number; completion_tokens: number }
@@ -305,18 +321,11 @@ interface ChatChunk {
 export async function generateMultimodal(
   input: LlamaServerGenerationRequest,
   signal: AbortSignal,
-  emit: (event: LlmWorkerGenerateEvent) => void,
-  prepare: PrepareLlmLoad
-): Promise<LlmGenerateResult> {
-  const ready = startup.then(() => loadServer(input, signal, prepare))
-  startup = ready.then(
-    () => undefined,
-    () => undefined
-  )
-  const server = await ready
+  emit: (event: LlmWorkerGenerateEvent) => void
+): Promise<LanguageModelV3GenerateResult> {
+  const server = await loadServer(input, signal)
   signal.throwIfAborted()
-  const { backend, slots, gpuLayers } = server
-  emit({ type: 'context_info', effectiveContextSize: server.effectiveContextSize, backend, slots, gpuLayers })
+  const { slots } = server
   // Keep the last slot for titles so they don't evict the main conversation's prompt cache.
   let slot = input.utilityTask ? slots - 1 : 0
   if (!input.utilityTask) {
@@ -335,13 +344,16 @@ async function complete(
   slot: number,
   input: LlamaServerGenerationRequest,
   signal: AbortSignal,
-  emit: (event: LlmWorkerGenerateEvent) => void
-): Promise<LlmGenerateResult> {
-  const sampling = { ...input.runtime.sampling, ...input.sampling }
+  emit: (event: LlmWorkerGenerateEvent) => void,
+  enableThinking = !input.utilityTask && thinking(input),
+  output = generationOutput(input.stream, emit),
+  previousTokens = 0
+): Promise<LanguageModelV3GenerateResult> {
+  const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
   const prompt = {
-    messages: chatMessages(input.messages, input.thinking),
-    tools: input.tools?.map((tool) => ({ type: 'function', function: tool })),
-    chat_template_kwargs: { enable_thinking: input.thinking }
+    messages: chatMessages(input.prompt, enableThinking && !!input.tools?.length),
+    tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
+    chat_template_kwargs: { enable_thinking: enableThinking }
   }
   async function post(endpoint: string, body: unknown) {
     const response = await server.connection.request({
@@ -395,43 +407,39 @@ async function complete(
   })
   let hasReasoning = false
   let hasAnswer = false
-  const calls = new Map<number, { name: string; args: string }>()
-  const result: LlmGenerateResult = {
-    finishReason: 'other',
-    usage: { inputTokens: 0, outputTokens: 0 },
-    ...(server.effectiveContextSize !== undefined && { effectiveContextSize: server.effectiveContextSize })
-  }
+  const calls = new Map<number, { id?: string; name: string; args: string }>()
+  let finishReason: LanguageModelV3FinishReason['unified'] = 'other'
+  let inputTokens = 0,
+    outputTokens = 0
   const bytes = Readable.toWeb(response.body) as ReadableStream<Uint8Array<ArrayBuffer>>
   const events = bytes.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream())
   for await (const { data } of events) {
     if (data === '[DONE]') {
-      // Some thinking templates occasionally stop inside the reasoning block after a tool result.
-      // Retry once on the same slot, without replaying thoughts or re-executing existing tool calls.
-      if (input.thinking && hasReasoning && !hasAnswer && !calls.size && result.finishReason === 'stop') {
-        const remaining =
-          input.maxOutputTokens === undefined ? undefined : input.maxOutputTokens - result.usage.outputTokens
+      // A thinking template can stop before giving an answer. Retry once, with the remaining output budget.
+      if (enableThinking && hasReasoning && !hasAnswer && !calls.size && finishReason === 'stop') {
+        const remaining = input.maxOutputTokens === undefined ? undefined : input.maxOutputTokens - outputTokens
         if (remaining === undefined || remaining > 0) {
           signal.throwIfAborted()
-          const answer = await complete(
+          return complete(
             server,
             slot,
-            { ...input, thinking: false, maxOutputTokens: remaining },
+            { ...input, maxOutputTokens: remaining },
             signal,
-            emit
+            emit,
+            false,
+            output,
+            outputTokens
           )
-          // The prompt occupies one slot. Counting it twice would trigger spurious Agent compaction.
-          answer.usage.outputTokens += result.usage.outputTokens
-          return answer
         }
       }
-      if (calls.size)
-        result.toolCalls = [...calls.entries()]
+      return output.finish(
+        finishReason,
+        inputTokens,
+        outputTokens + previousTokens,
+        [...calls.entries()]
           .sort(([a], [b]) => a - b)
-          .map(([, call]) => ({
-            name: call.name,
-            params: JSON.parse(call.args || '{}')
-          }))
-      return result
+          .map(([, call]) => toolCall(call.name, JSON.parse(call.args || '{}'), call.id))
+      )
     }
     const chunk: ChatChunk = JSON.parse(data)
     if (chunk.error) throw new Error(chunk.error.message)
@@ -441,28 +449,46 @@ async function complete(
         emit({ type: 'prefill', percent: Math.floor((100 * processed) / total) })
       }
     }
-    if (chunk.usage)
-      result.usage = { inputTokens: chunk.usage.prompt_tokens, outputTokens: chunk.usage.completion_tokens }
+    if (chunk.usage) {
+      inputTokens = chunk.usage.prompt_tokens
+      outputTokens = chunk.usage.completion_tokens
+    }
     const choice = chunk.choices?.[0]
     if (!choice?.delta) continue
     const { content, reasoning_content, tool_calls } = choice.delta
-    if (reasoning_content && input.thinking) {
+    if (reasoning_content && enableThinking) {
       hasReasoning = true
-      emit({ type: 'reasoning', delta: reasoning_content })
+      output.delta('reasoning', reasoning_content)
     }
     if (content) {
       hasAnswer ||= content.trim().length > 0
-      emit({ type: 'text', delta: content })
+      output.delta('text', content)
     }
     for (const part of tool_calls ?? []) {
       const call = calls.get(part.index) ?? { name: '', args: '' }
+      if (part.id) call.id = part.id
       call.name += part.function?.name ?? ''
       call.args += part.function?.arguments ?? ''
       calls.set(part.index, call)
     }
-    if (choice.finish_reason === 'tool_calls') result.finishReason = 'tool-calls'
-    else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length')
-      result.finishReason = choice.finish_reason
+    if (choice.finish_reason === 'tool_calls') finishReason = 'tool-calls'
+    else if (choice.finish_reason === 'stop' || choice.finish_reason === 'length') finishReason = choice.finish_reason
   }
   throw new Error('Local multimodal runtime disconnected before completing the response')
 }
+
+export default nativeSession<LlamaServerGenerationRequest>(
+  async (input, signal) => {
+    const server = await loadServer(input, signal)
+    return {
+      engine: input.engine,
+      effectiveContextSize: server.effectiveContextSize,
+      backend: server.backend,
+      slots: server.slots,
+      gpuLayers: server.gpuLayers
+    }
+  },
+  generateMultimodal,
+  stopMultimodalServer,
+  () => resident !== undefined
+)

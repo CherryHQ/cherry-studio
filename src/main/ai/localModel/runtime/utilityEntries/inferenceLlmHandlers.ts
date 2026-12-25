@@ -1,312 +1,71 @@
-import { createRequire } from 'node:module'
-import os from 'node:os'
-import { pathToFileURL } from 'node:url'
-
-import type * as NodeLlamaCpp from 'node-llama-cpp'
-import type { ChatHistoryItem, ChatModelFunctions, Llama, LlamaContextSequence, LlamaModel } from 'node-llama-cpp'
-
-import {
-  LLM_CONTEXT_OVERFLOW,
-  LLM_OFFLOAD_FAILED,
-  type LlmChatMessage,
-  type LlmGenerateInput,
-  type LlmGenerateResult,
-  type LlmGenerationRequest,
-  type LlmWorkerGenerateEvent,
-  type LlmInferenceContract,
-  type PrepareLlmLoad,
-  type LlmLoadPlan,
-  type LlmInitData
-} from '@main/ai/localModel/capabilities/llm/protocol'
-import { toGbnfJsonSchema, toToolArguments } from '@main/ai/localModel/capabilities/llm/toolSchema'
 import type {
   UtilityProcessHandlers,
-  UtilityProcessLogger
+  UtilityProcessHandlerContext
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
-import { disposeMlx, generateMlx } from './mlxChat'
-import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
+import type { LlmGenerationRequest, LlmInferenceContract, LlmLoadPlan } from '../../capabilities/llm/protocol'
+import { openSession } from '../../engines/executors'
+import type { ModelSession } from '../../engines/session'
+export { initializeLlm } from '../../engines/executors'
 
-interface LoadedModel {
-  modelPath: string
-  model: LlamaModel
-  context?: { maxContextSize: number; sequence: LlamaContextSequence }
-}
-
-let appPath: string
-let logger: UtilityProcessLogger
-let runtime: typeof NodeLlamaCpp | undefined
-let llama: Llama | undefined
-let loaded: LoadedModel | undefined
-// Requests share a single context sequence.
+// Open one session at a time. Only a multi-slot server can service overlapping requests.
+const running = new Set<Promise<unknown>>()
 let queue: Promise<unknown> = Promise.resolve()
-
-const FINISH_REASONS = {
-  eogToken: 'stop',
-  stopGenerationTrigger: 'stop',
-  customStopTrigger: 'stop',
-  maxTokens: 'length',
-  functionCalls: 'tool-calls',
-  abort: 'other'
-} as const satisfies Record<string, LlmGenerateResult['finishReason']>
-
-export function initializeLlm(data: LlmInitData, context: { logger: UtilityProcessLogger }): void {
-  appPath = data.appPath
-  logger = context.logger
-  process.env.CHERRY_NODE_LLAMA_CPP_BINS_DIR = data.binsDir
-}
+let resident: { key: string; session: ModelSession<LlmGenerationRequest> } | undefined
 
 export async function disposeLlm(): Promise<void> {
-  await stopMultimodalServer()
-  await disposeMlx()
-  const previous = loaded
-  loaded = undefined
-  await previous?.model.dispose()
-  await llama?.dispose()
-  llama = undefined
+  const previous = resident
+  resident = undefined
+  await previous?.session.dispose()
 }
 
-interface LlmLoaderContext {
-  readonly contextSize: number
-  getSequence(): LlamaContextSequence
-  dispose(): Promise<void>
-}
-
-interface LlmLoaderModel<TContext extends LlmLoaderContext = LlmLoaderContext> {
-  readonly gpuLayers: number
-  readonly fileInsights: { readonly totalLayers: number }
-  createContext(options: { contextSize: number; threads?: number; createSignal: AbortSignal }): Promise<TContext>
-  dispose(): Promise<void>
-}
-
-const MAX_AUTO_CPU_THREADS = 8
-
-/**
- * Cap automatic CPU threads to avoid ggml spin-wait contention on virtualized or
- * hybrid-core hosts (e.g. WSL / Linux arm64) when running purely on CPU.
- */
-export function resolveCpuThreads(cpuMathCores?: number): number {
-  const cores =
-    typeof cpuMathCores === 'number' && Number.isFinite(cpuMathCores) && cpuMathCores > 0
-      ? Math.floor(cpuMathCores)
-      : Math.max(1, Math.floor(os.cpus().length / 2))
-  return Math.max(1, Math.min(cores, MAX_AUTO_CPU_THREADS))
-}
-
-export async function loadModelWithContext<TContext extends LlmLoaderContext, TModel extends LlmLoaderModel<TContext>>(
-  llamaInstance: {
-    readonly gpu: Llama['gpu']
-    readonly cpuMathCores?: number
-    loadModel(options: {
-      modelPath: string
-      gpuLayers?: NodeLlamaCpp.LlamaModelOptions['gpuLayers']
-      loadSignal?: AbortSignal
-      useMmap?: boolean
-    }): Promise<TModel>
-  },
-  modelPath: string,
-  maxContextSize: number,
-  signal: AbortSignal
-): Promise<{ model: TModel; llamaContext: TContext }> {
-  const model = await llamaInstance.loadModel({
-    modelPath,
-    gpuLayers: llamaInstance.gpu ? 'max' : 0,
-    loadSignal: signal,
-    useMmap: process.platform === 'win32' && llamaInstance.gpu === 'vulkan' ? false : undefined
-  })
-  try {
+function runWithSession<T>(
+  input: LlmGenerationRequest,
+  { signal, callHost }: Pick<UtilityProcessHandlerContext<never>, 'signal' | 'callHost'>,
+  action: (session: ModelSession<LlmGenerationRequest>) => Promise<T>
+) {
+  const run = queue.then(async () => {
     signal.throwIfAborted()
-    if (llamaInstance.gpu && (!model.gpuLayers || model.gpuLayers !== model.fileInsights.totalLayers))
-      throw Object.assign(new Error('The selected GPU could not load the model'), { code: LLM_OFFLOAD_FAILED })
-    return {
-      model,
-      llamaContext: await model.createContext({
-        contextSize: maxContextSize,
-        ...(!llamaInstance.gpu && { threads: resolveCpuThreads(llamaInstance.cpuMathCores) }),
-        createSignal: signal
-      })
+    const key = JSON.stringify([input.engine, input.releaseId, input.modelPath, input.runtime.maxContextSize])
+    if (resident?.key !== key || !resident.session.valid() || resident.session.matches?.(input) === false) {
+      await Promise.allSettled(running)
+      signal.throwIfAborted()
+      await disposeLlm()
+      signal.throwIfAborted()
+      const loadPlan = (await callHost('prepareLoad', null)) as LlmLoadPlan
+      signal.throwIfAborted()
+      const request = input.engine === 'llama-server' ? { ...input, loadPlan } : input
+      resident = { key, session: await openSession(request, signal) }
     }
-  } catch (error) {
-    await model.dispose().catch(() => undefined)
-    throw error
-  }
-}
-
-async function loadSequence(
-  modelPath: string,
-  maxContextSize: number,
-  signal: AbortSignal,
-  prepare: PrepareLlmLoad
-): Promise<LlamaContextSequence> {
-  if (loaded?.modelPath === modelPath && loaded.context?.maxContextSize === maxContextSize)
-    return loaded.context.sequence
-  if (loaded) await disposeLlm()
-  const { backend } = await prepare()
-  signal.throwIfAborted()
-  runtime ??= (await import(
-    pathToFileURL(createRequire(`${appPath}/`).resolve('node-llama-cpp')).href
-  )) as typeof NodeLlamaCpp
-  const gpu = backend === 'cpu' ? false : backend
-  if (llama && llama.gpu !== gpu) await disposeLlm()
-  llama ??= await runtime.getLlama({
-    gpu,
-    build: 'never',
-    logLevel: runtime.LlamaLogLevel.warn,
-    logger: (level, message) => logger[level === runtime!.LlamaLogLevel.warn ? 'warn' : 'error'](message)
+    signal.throwIfAborted()
+    const result = action(resident.session)
+    if ((resident.session.info.slots ?? 1) > 1) {
+      running.add(result)
+      const done = () => running.delete(result)
+      void result.then(done, done)
+    } else await result
+    return { result }
   })
-  if (llama.gpu !== gpu) {
-    await disposeLlm()
-    throw Object.assign(new Error('The local inference driver could not activate the selected backend'), {
-      code: LLM_OFFLOAD_FAILED
-    })
-  }
-  signal.throwIfAborted()
-  const { model, llamaContext } = await loadModelWithContext(llama, modelPath, maxContextSize, signal)
-  const sequence = llamaContext.getSequence()
-  loaded = {
-    modelPath,
-    model,
-    context: { maxContextSize, sequence }
-  }
-  logger.info('local chat model loaded', {
-    gpu: llama.gpu,
-    gpuLayers: model.gpuLayers,
-    threads: model.gpuLayers === 0 ? resolveCpuThreads(llama.cpuMathCores) : undefined,
-    contextSize: llamaContext.contextSize
-  })
-  return sequence
-}
-
-function toChatHistory(messages: LlmChatMessage[]): ChatHistoryItem[] {
-  const history = messages.map((message): ChatHistoryItem => {
-    if (message.role !== 'assistant') return { type: message.role, text: message.text }
-    const calls = (message.toolCalls ?? []).map((call) => ({ type: 'functionCall' as const, ...call }))
-    return { type: 'model', response: [...(message.text ? [message.text] : []), ...calls] }
-  })
-  // LlamaChat completes the trailing model item: after tool results it continues that turn,
-  // otherwise a new reply starts from an empty one.
-  if (messages.at(-1)?.role !== 'assistant') history.push({ type: 'model', response: [] })
-  return history
-}
-
-function toFunctions(tools: LlmGenerateInput['tools']): ChatModelFunctions | undefined {
-  if (!tools?.length) return undefined
-  return Object.fromEntries(
-    tools.map((tool) => [tool.name, { description: tool.description, params: toGbnfJsonSchema(tool.parameters) }])
-  )
-}
-
-// node-llama-cpp throws a plain Error when even the system prompt and latest turn exceed the context:
-// its context shift strategy fails to compress the history, or returns one that still does not fit.
-export function isContextOverflow(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.message.startsWith('Failed to compress chat history') ||
-      error.message.includes('did not return a history that fits the context size'))
-  )
-}
-
-function contextOverflowError(message: string): Error {
-  return Object.assign(new Error(message), { code: LLM_CONTEXT_OVERFLOW })
+  queue = run.catch(() => undefined)
+  return run.then(({ result }) => result)
 }
 
 export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
-  generate(input, { signal, emit, callHost }) {
-    const prepare = () => callHost('prepareLoad', null) as Promise<LlmLoadPlan>
-    // The parent replaces this worker when switching models or profiles.
-    if (input.engine === 'llama-server') return generateMultimodal(input, signal, emit, prepare)
-    const run = queue.then(async (): Promise<LlmGenerateResult> => {
-      signal.throwIfAborted()
-      if (input.engine === 'mlx') return generateMlx(input, signal, emit, prepare)
-      return generateLlamaCpp(input, signal, emit, prepare)
-    })
-    queue = run.catch(() => undefined)
-    return run
-  }
-}
-
-async function generateLlamaCpp(
-  input: Extract<LlmGenerationRequest, { engine: 'node-llama-cpp' }>,
-  signal: AbortSignal,
-  emit: (event: LlmWorkerGenerateEvent) => void,
-  prepare: PrepareLlmLoad
-): Promise<LlmGenerateResult> {
-  if (input.messages.some((message) => message.role === 'user' && message.parts)) {
-    throw new Error('This local model only supports text input')
-  }
-  const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal, prepare)
-  signal.throwIfAborted()
-  emit({
-    type: 'context_info',
-    effectiveContextSize: sequence.contextSize,
-    backend: llama?.gpu || 'cpu',
-    slots: 1,
-    gpuLayers: sequence.model.gpuLayers
-  })
-  const sampling = { ...input.runtime.sampling, ...input.sampling }
-  // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
-  // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
-  const chat = new runtime!.LlamaChat({ contextSequence: sequence })
-  let outputTokens = 0
-  let functionParams = ''
-  let textStarted = false
-  try {
-    const history = toChatHistory(input.messages)
-    const functions = toFunctions(input.tools)
-    if (input.maxInputTokens) {
-      const { contextText } = chat.chatWrapper.generateContextState({
-        chatHistory: history,
-        availableFunctions: functions
-      })
-      const count = contextText.tokenize(sequence.model.tokenizer).length
-      if (count > input.maxInputTokens) {
-        throw contextOverflowError(
-          `Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`
-        )
-      }
-    }
-    const result = await chat.generateResponse(history, {
-      signal,
-      stopOnAbortSignal: true,
-      functions,
-      budgets: input.thinking ? undefined : { thoughtTokens: 0 },
-      maxTokens: input.maxOutputTokens,
-      temperature: sampling.temperature,
-      topP: sampling.topP,
-      topK: sampling.topK,
-      repeatPenalty: { presencePenalty: sampling.presencePenalty },
-      // Tool-call parameters bypass onResponseChunk, so their tokens are counted from this text.
-      onFunctionCallParamsChunk: (chunk) => {
-        functionParams += chunk.paramsChunk
-      },
-      onResponseChunk: (chunk) => {
-        outputTokens += chunk.tokens.length
-        if (chunk.type === 'segment') {
-          // A zero thought budget still lets the first thought token through.
-          if (input.thinking && chunk.text) emit({ type: 'reasoning', delta: chunk.text })
-          return
+  load(input, context) {
+    return runWithSession(input, context, async (session) => session.info)
+  },
+  generate(input, context) {
+    const { signal, emit } = context
+    return runWithSession(input, context, async (session) => {
+      emit({ type: 'session_info', session: session.info })
+      try {
+        return await session.generate(input, signal, emit)
+      } finally {
+        if (!session.valid()) {
+          emit({ type: 'session_lost' })
+          if (resident?.session === session) await disposeLlm()
         }
-        const delta = textStarted ? chunk.text : chunk.text.trimStart()
-        if (!delta) return
-        textStarted = true
-        emit({ type: 'text', delta })
       }
     })
-    outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
-    return {
-      finishReason: FINISH_REASONS[result.metadata.stopReason],
-      toolCalls: result.functionCalls?.map((call) => ({
-        name: call.functionName,
-        params: toToolArguments(input.tools?.find((tool) => tool.name === call.functionName)?.parameters, call.params)
-      })),
-      usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens },
-      effectiveContextSize: sequence.contextSize
-    }
-  } catch (error) {
-    throw isContextOverflow(error)
-      ? contextOverflowError(`Prompt is too long for this local model's ${sequence.contextSize}-token context window`)
-      : error
-  } finally {
-    chat.dispose({ disposeSequence: false })
   }
 }

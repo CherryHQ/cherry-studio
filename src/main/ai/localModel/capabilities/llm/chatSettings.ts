@@ -9,7 +9,7 @@ import {
 } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { sameChatRelease } from '../../installation/modelBundles'
+import { type ChatModelRecord, sameChatRelease } from '../../installation/modelBundles'
 import { chatVersions, displayedChat } from '../../installation/modelResolution'
 
 let recommendations: ReadonlyMap<string, { contextSize?: number }> = new Map()
@@ -35,12 +35,16 @@ export function getLocalChatSettings(id: LocalModelBundleId, versions = chatVers
   const { available } = versions
   const selected = displayedChat(versions)
   if (!selected) throw new Error(`${id} is not a local chat model`)
-  const runtime = selected.bundle.runtime.config
-  const model = selected.llmModel
   const cloudContext =
     available && sameChatRelease(selected.bundle, available.bundle)
       ? (recommendations.get(id)?.contextSize ?? available.bundle.release.contextSize)
       : undefined
+  return resolveChatSettings(selected, cloudContext)
+}
+
+export function resolveChatSettings(selected: ChatModelRecord, cloudContext?: number) {
+  const { id, llmModel: model } = selected
+  const runtime = selected.bundle.runtime.config
   const contextSize =
     cloudContext !== undefined && cloudContext <= model.contextWindow
       ? Math.min(model.contextWindow, Math.max(cloudContext, MIN_RECOMMENDED_AGENT_CONTEXT))

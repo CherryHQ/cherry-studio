@@ -19,16 +19,17 @@ import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  replaceMessagePartsWithDeferredToolMedia,
+  saveCompletedMessagePartsWithDeferredToolMedia,
+  saveMessageWithDeferredToolMedia
+} from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
   createToolMediaBackfillJobHandler,
   enqueueToolMediaBackfill,
   TOOL_MEDIA_BACKFILL_JOB
 } from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
-import {
-  externalizePersistedAgentSessionToolMedia,
-  hasInlineToolOutputMedia
-} from '@main/ai/contextBuild/toolMediaStore'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -665,6 +666,17 @@ export class AgentSessionRuntimeService extends BaseService {
     const forking = this.forks.fork(sourceSessionId, messageId, ...args)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
+  }
+
+  canCompactDurableStore(ownEditOperationId?: string): boolean {
+    return (
+      !this.isShuttingDown &&
+      !this.isWriteQuiesced &&
+      !this.recovery &&
+      !this.replyRecoveries.size &&
+      !this.forks.pending.size &&
+      [...this.forks.edits.values()].every((edit) => edit.operationId === ownEditOperationId)
+    )
   }
 
   cancelSessionFork(operationId: string): boolean {
@@ -4542,7 +4554,7 @@ export class AgentSessionRuntimeService extends BaseService {
           readAgentSessionAncestry(db, entry.sessionId, head).some(({ id }) => id === parentId)
         )
           markerParentId = head
-        agentSessionMessageService.saveMessage(
+        saveMessageWithDeferredToolMedia(
           {
             sessionId: entry.sessionId,
             parentId: markerParentId,
@@ -5037,7 +5049,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } as CherryMessagePart
 
     try {
-      agentSessionMessageService.saveMessage(
+      saveMessageWithDeferredToolMedia(
         {
           sessionId: entry.sessionId,
           message: {
@@ -5212,7 +5224,7 @@ export class AgentSessionRuntimeService extends BaseService {
       entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
       { sessionId: entry.sessionId, messageId }
     )
-    agentSessionMessageService.replaceMessageParts(
+    replaceMessagePartsWithDeferredToolMedia(
       entry.sessionId,
       messageId,
       body,
@@ -5256,17 +5268,8 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
+      if (saveCompletedMessagePartsWithDeferredToolMedia(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
-        if (hasInlineToolOutputMedia(completed.parts.values())) {
-          void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
-            logger.warn('Failed to externalize completed agent reply tool media', {
-              sessionId: entry.sessionId,
-              messageId: turn.runId,
-              error: error instanceof Error ? error.message : String(error)
-            })
-          })
-        }
       }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
@@ -5616,7 +5619,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const background = turn.origin?.kind === 'background-work'
     if (background) entry.persistedMessageIds?.delete(turn.runId)
     const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
-    agentSessionMessageService.saveMessage(
+    saveMessageWithDeferredToolMedia(
       {
         sessionId: entry.sessionId,
         partBody,

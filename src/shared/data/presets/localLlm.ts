@@ -58,6 +58,8 @@ export interface LocalLlmModel {
   contextWindow: number
   inputModalities: readonly ('text' | 'image' | 'audio' | 'video')[]
   functionCall?: boolean
+  supportsToolChoice?: boolean
+  supportsGenerationControls?: boolean
   thinkingToggle?: boolean
 }
 
@@ -80,7 +82,7 @@ export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmMode
     group,
     contextWindow,
     inputModalities,
-    functionCall: entry.functionCall,
+    functionCall: entry.functionCall ?? false,
     ...(thinkingToggle && { thinkingToggle })
   }
 }

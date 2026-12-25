@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
-import type { LlamaServerGenerationRequest } from '../../../capabilities/llm/protocol'
+import type { LlamaServerGenerationRequest } from '../../../engines/llamaServer/adapter'
 
 const { spawnMock, agentRequestMock, agentDestroyMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
@@ -24,19 +24,8 @@ vi.mock('undici', () => ({
   }
 }))
 
-const {
-  formatLlamaServerExitDiagnostic,
-  generateMultimodal: generate,
-  stopMultimodalServer
-} = await import('../multimodalServer')
-
-function generateMultimodal(
-  input: LlamaServerGenerationRequest,
-  signal: AbortSignal,
-  emit: Parameters<typeof generate>[2]
-) {
-  return generate(input, signal, emit, async () => ({ backend: 'cpu', slots: 1 }))
-}
+const { formatLlamaServerExitDiagnostic, generateMultimodal, stopMultimodalServer } =
+  await import('../../../engines/llamaServer/executor')
 
 function makeChildProcess() {
   const proc = new EventEmitter() as EventEmitter & {
@@ -59,13 +48,15 @@ function makeChildProcess() {
 }
 
 const REQUEST: LlamaServerGenerationRequest = {
+  releaseId: 'test-release',
   modelPath: '/tmp/model.gguf',
   runtime: {
     maxContextSize: 8192,
     sampling: { temperature: 1, topP: 0.95, topK: 20, presencePenalty: 1.5 }
   },
-  messages: [{ role: 'user', text: 'hi' }],
-  thinking: false,
+  prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  stream: false,
+  loadPlan: { backend: 'cpu', slots: 1 },
   engine: 'llama-server',
   executable: '/tmp/llama-server',
   projector: '/tmp/mmproj.gguf',
@@ -104,16 +95,38 @@ describe('multimodalServer', () => {
     const run = generateMultimodal(
       {
         ...REQUEST,
-        messages: [
-          { role: 'user', text: 'Check the stock.' },
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Previous question' }] },
           {
             role: 'assistant',
-            text: '',
-            reasoning: 'check inventory',
-            toolCalls: [{ name: 'read', params: {}, result: '18 - 5' }]
+            content: [
+              { type: 'reasoning', text: 'previous' },
+              { type: 'tool-call', toolName: 'read', toolCallId: 'past', input: {} }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolName: 'read', toolCallId: 'past', output: { type: 'text', value: 'old' } }
+            ]
+          },
+          { role: 'user', content: [{ type: 'text', text: 'Check the stock.' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'reasoning', text: 'check inventory' },
+              { type: 'tool-call', toolName: 'read', toolCallId: 'now', input: {} }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolName: 'read', toolCallId: 'now', output: { type: 'text', value: '18 - 5' } }
+            ]
           }
         ],
-        thinking: true,
+        tools: [{ type: 'function', name: 'read', inputSchema: { type: 'object' } }],
+        providerOptions: { 'local-llm': { reasoningEffort: 'medium' } },
         maxOutputTokens: 128
       },
       new AbortController().signal,
@@ -123,15 +136,17 @@ describe('multimodalServer', () => {
     child.stderr.write('server is listening on http://127.0.0.1:22381\n')
     const result = await run
     expect(requests.map((r) => r.chat_template_kwargs)).toEqual([{ enable_thinking: true }, { enable_thinking: false }])
-    expect(requests[0]).toHaveProperty('messages.1.reasoning_content', 'check inventory')
-    expect(requests[1]).not.toHaveProperty('messages.1.reasoning_content')
+    expect(requests[0]).not.toHaveProperty('messages.1.reasoning_content')
+    expect(requests[0]).toHaveProperty('messages.4.reasoning_content', 'check inventory')
+    expect(requests[0]).toHaveProperty('messages.5.tool_call_id', 'now')
+    expect(requests[1]).not.toHaveProperty('messages.4.reasoning_content')
     expect(requests[1]).toMatchObject({ id_slot: 0, max_tokens: 108 })
-    expect(emit.mock.calls.map(([event]) => event).filter((event) => event.type !== 'context_info')).toEqual([
-      { type: 'reasoning', delta: 'private draft' },
-      { type: 'text', delta: '13' }
+    expect(result.content).toEqual([
+      { type: 'reasoning', text: 'private draft' },
+      { type: 'text', text: '13' }
     ])
-    expect(result.usage).toEqual({ inputTokens: 200, outputTokens: 21 })
-    expect(result.finishReason).toBe('stop')
+    expect(result.usage).toMatchObject({ inputTokens: { total: 200 }, outputTokens: { total: 21 } })
+    expect(result.finishReason.unified).toBe('stop')
   })
 
   it('reserves a separate title slot, reports real input progress and only loads the selected CUDA plugin', async ({
@@ -144,7 +159,7 @@ describe('multimodalServer', () => {
     const child = makeChildProcess()
     spawnMock.mockReturnValue(child)
     const cuda = { runtimeDir: '/gpu/libs', plugin: '/gpu/backend/libggml-cuda.so' }
-    const prepare = vi.fn(async () => ({ backend: 'cuda' as const, slots: 4, cuda }))
+    const request = { ...REQUEST, loadPlan: { backend: 'cuda' as const, slots: 4, cuda } }
     const requests: Record<string, unknown>[] = []
     const pending = Promise.withResolvers<void>()
     agentRequestMock.mockImplementation(async ({ path, body }) => {
@@ -158,17 +173,21 @@ describe('multimodalServer', () => {
     })
     const signal = new AbortController().signal
     const emit = vi.fn()
-    const first = generate({ ...REQUEST, thinking: true }, signal, emit, prepare)
+    const first = generateMultimodal(
+      { ...request, providerOptions: { 'local-llm': { reasoningEffort: 'medium' } }, stream: true },
+      signal,
+      emit
+    )
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
     child.stderr.write(
       'using device CUDA0 (NVIDIA)\noffloaded 33/33 layers to GPU\nserver is listening on http://127.0.0.1:12345\n'
     )
     await vi.waitFor(() => expect(requests).toHaveLength(1))
-    await generate({ ...REQUEST, utilityTask: true }, signal, vi.fn(), prepare)
-    await generate(REQUEST, signal, vi.fn(), prepare)
+    await generateMultimodal({ ...request, utilityTask: true }, signal, vi.fn())
+    await generateMultimodal(request, signal, vi.fn())
     pending.resolve()
     await first
-    expect(prepare).toHaveBeenCalledOnce()
+    expect(spawnMock).toHaveBeenCalledOnce()
     const [, args, opts] = spawnMock.mock.calls[0]
     expect(args).toEqual(expect.arrayContaining(['CUDA0', 'all', '--parallel', '4', '32768']))
     expect(args).toContain('--image-min-tokens')
@@ -178,11 +197,8 @@ describe('multimodalServer', () => {
     expect(requests.map((req) => req.id_slot)).toEqual([0, 3, 1])
     expect(requests[0]).toMatchObject({ return_progress: true, chat_template_kwargs: { enable_thinking: true } })
     expect(requests[1]).toMatchObject({ chat_template_kwargs: { enable_thinking: false } })
-    expect(emit.mock.calls.map(([event]) => event)).toEqual([
-      { type: 'context_info', effectiveContextSize: undefined, backend: 'cuda', slots: 4, gpuLayers: 33 },
-      { type: 'prefill', percent: 75 },
-      { type: 'text', delta: 'ok' }
-    ])
+    expect(emit.mock.calls.map(([event]) => event)).toContainEqual({ type: 'prefill', percent: 75 })
+    expect(emit.mock.calls.map(([event]) => event)).toContainEqual({ type: 'text-delta', id: '0', delta: 'ok' })
   })
 
   it.each([
@@ -192,10 +208,11 @@ describe('multimodalServer', () => {
   ])('rejects a server that did not fully offload to Vulkan (%s)', async (output) => {
     const child = makeChildProcess()
     spawnMock.mockReturnValueOnce(child)
-    const completion = generate(REQUEST, new AbortController().signal, vi.fn(), async () => ({
-      backend: 'vulkan',
-      slots: 1
-    }))
+    const completion = generateMultimodal(
+      { ...REQUEST, loadPlan: { backend: 'vulkan', slots: 1 } },
+      new AbortController().signal,
+      vi.fn()
+    )
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
     child.stderr.write(output + '\nserver is listening on http://127.0.0.1:12345\n')
     await expect(completion).rejects.toMatchObject({ code: 'offload_failed' })
@@ -243,11 +260,11 @@ describe('multimodalServer', () => {
     secondChild.stderr.write('server is listening on http://127.0.0.1:12346\n')
     const result = await secondRun
 
-    expect(result.effectiveContextSize).toBe(4096)
-    expect(events).toEqual([
-      { type: 'context_info', effectiveContextSize: 4096, backend: 'cpu', slots: 1 },
-      { type: 'text', delta: 'ok' }
-    ])
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }])
+    expect(events).toEqual([])
+    const { default: open } = await import('../../../engines/llamaServer/executor')
+    const session = await open(REQUEST, new AbortController().signal)
+    expect(session.info).toMatchObject({ engine: 'llama-server', effectiveContextSize: 4096, backend: 'cpu', slots: 1 })
   })
 
   it('omits --mmproj and --video-ffmpeg-dir for text-only llama-server requests', async () => {
@@ -377,7 +394,7 @@ describe('multimodalServer', () => {
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2))
     secondChild.stderr.write('server is listening on http://127.0.0.1:22362\n')
     const result = await secondRun
-    expect(result.effectiveContextSize).toBe(4096)
+    expect(result.content).toEqual([{ type: 'text', text: 'ok' }])
   })
 
   it('surfaces non-JSON HTTP error responses without throwing SyntaxError', async () => {
@@ -418,7 +435,7 @@ describe('multimodalServer', () => {
         }
       }
       const sse = [
-        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"second","arguments":"{\\"b\\":2}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"second-native","function":{"name":"second","arguments":"{\\"b\\":2}"}}]}}]}',
         'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"first","arguments":"{\\"a\\":1}"}}]},"finish_reason":"tool_calls"}]}',
         'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
         'data: [DONE]'
@@ -431,11 +448,11 @@ describe('multimodalServer', () => {
     child.stderr.write('server is listening on http://127.0.0.1:22381\n')
     const result = await run
 
-    expect(result.finishReason).toBe('tool-calls')
-    expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 })
-    expect(result.toolCalls).toEqual([
-      { name: 'first', params: { a: 1 } },
-      { name: 'second', params: { b: 2 } }
+    expect(result.finishReason.unified).toBe('tool-calls')
+    expect(result.usage).toMatchObject({ inputTokens: { total: 10 }, outputTokens: { total: 5 } })
+    expect(result.content.filter((part) => part.type === 'tool-call')).toMatchObject([
+      { toolName: 'first', input: '{"a":1}' },
+      { toolCallId: 'second-native', toolName: 'second', input: '{"b":2}' }
     ])
   })
 })

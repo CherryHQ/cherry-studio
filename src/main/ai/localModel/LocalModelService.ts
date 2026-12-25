@@ -6,7 +6,7 @@ import type { ModelTask } from '@cherrystudio/provider-registry'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK, LOCAL_INFERENCE_RUNTIMES } from '@shared/data/presets/localModel'
 import type {
   LocalModelBundleId,
@@ -15,10 +15,10 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
-import { availableLlamaAccelerators, readGpu } from './acquisition/llamaAcceleration'
+import { availableLlamaAccelerators } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
-import { getLocalChatSettings, getStoredChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
+import { resolveChatSettings, getStoredChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
 import { planChatRuntime, probeChatHost } from './capabilities/llm/hardware'
 import type { ChatModelHost } from './capabilities/llm/memoryFit'
 import {
@@ -26,9 +26,12 @@ import {
   bestQuants,
   type QuantCandidate,
   recommendationsFor,
+  matchOfficialProfile,
+  profileSettings,
   resolveEffectiveChatFit
 } from './capabilities/llm/recommendations'
 import { taskHooksFor } from './capabilities/taskHooks'
+import { engineDefinitions } from './engines/registry'
 import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
@@ -37,6 +40,7 @@ import {
   findBuiltinBundle,
   sameChatRelease,
   type ChatBundle,
+  runtimeUpgrade,
   type ChatModelRecord,
   type ModelBundle
 } from './installation/modelBundles'
@@ -45,6 +49,7 @@ import {
   currentSnapshot,
   chatVersions,
   displayedChat,
+  resolveRuntimeUpdate,
   summarizeChatVersions
 } from './installation/modelResolution'
 import {
@@ -93,6 +98,13 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
   }
 }
 
+type HostContext = {
+  host: Omit<ChatModelHost, 'engineVersion'> & {
+    profiles: ReadonlyMap<string, string>
+  }
+  cloudHost: RecommendationHost
+}
+
 interface DownloadOperation {
   phase: 'installing' | 'finalizing'
   target: ModelBundle
@@ -106,13 +118,14 @@ type ModelOperation =
   | { phase: 'removing'; target: ModelBundle; promise: Promise<{ removed: boolean }> }
 
 @Injectable('LocalModelService')
+@DependsOn(['LlmInferenceService'])
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
   private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
   private readonly interruptions = new Map<LocalModelBundleId, InstallationInterruption>()
   private registrationPending = false
-  private recommendationHost?: RecommendationHost
+  private recommendationHost?: HostContext
 
   // Shared runtime receipts and free space affect download plans for other models too.
   private notifyCatalogChange() {
@@ -123,12 +136,37 @@ export class LocalModelService extends BaseService {
     )
   }
 
-  private recommendations(host: RecommendationHost) {
-    this.recommendationHost = host
+  private recommendations(context: HostContext) {
+    this.recommendationHost = context
     const snapshot = currentSnapshot()
-    const overrides = recommendationsFor(host, snapshot)
+    const candidates = chatCandidates(snapshot)
+    const profile = matchOfficialProfile(context.cloudHost, snapshot.officialProfiles)
+    const resident = application.get('LlmInferenceService').getResidentPlan()
+    const assess = (record: ChatModelRecord, cloudContext?: number) => {
+      const { bundle } = record
+      const { settings } = resolveChatSettings(record, cloudContext)
+      // The OS already subtracted the resident allocation from free memory. Reuse it before ranking.
+      if (
+        resident?.id === bundle.id &&
+        resident.releaseId === bundle.releaseId &&
+        resident.memory.contextSize === settings.contextSize &&
+        resident.memory.mode === settings.memoryMode
+      )
+        return resident.memory
+      const { host } = context
+      const assessment = planChatRuntime(bundle, host, settings, host.profiles.get(bundle.runtime.engine) ?? null)
+      return { ...assessment, fit: isBundleSupported(bundle) ? assessment.fit : ('unverified' as const) }
+    }
+    const assessments = new Map(
+      [...candidates].map(([id, record]) => {
+        const { contextSize } = profileSettings(profile, record.bundle.release)
+        return [id, assess(record, contextSize)]
+      })
+    )
+    const fits = new Map([...assessments].map(([id, assessment]) => [id, assessment.fit]))
+    const overrides = recommendationsFor(context.cloudHost, snapshot, fits)
     setChatRecommendations(overrides)
-    return { snapshot, overrides }
+    return { candidates, overrides, assessments, assess, resident }
   }
 
   private chats(candidates = chatCandidates()) {
@@ -156,7 +194,13 @@ export class LocalModelService extends BaseService {
       })
     )
     const bundles = this.knownBundles()
-    const sweeps = [runtimeArtifactManager.sweepAll()]
+    const sweeps = [
+      runtimeArtifactManager.sweepAll(),
+      localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
+      runtimeArtifactManager
+        .sweepArchives(localModelStorageService.referencedArchives())
+        .catch((error) => logger.warn('Runtime cleanup failed', error as Error))
+    ]
     for (const bundle of bundles) {
       const id = bundle.id
       const sweep = localModelStorageService
@@ -177,8 +221,7 @@ export class LocalModelService extends BaseService {
     // Files may have been added or deleted while the app was closed.
     this.syncRegistration()
     try {
-      const { cloudHost } = await this.probeHostContext()
-      this.recommendations(cloudHost)
+      this.recommendations(await this.probeHostContext())
     } catch {
       // Non-fatal: listModels() also sets host context before querying overrides.
     }
@@ -195,7 +238,20 @@ export class LocalModelService extends BaseService {
 
   private async probeHostContext() {
     const [host, npu, diskFreeBytes] = await Promise.all([probeChatHost(), readNpuName(), freeBytesForChatModels()])
-    const gpu = await readGpu(availableLlamaAccelerators()[0])
+    const { gpu } = host
+    const profiles = new Map(
+      await Promise.all(
+        Object.values(engineDefinitions).map(
+          async (engine) =>
+            [
+              engine.id,
+              (await engine.profile?.(runtimeArtifactManager, {
+                accelerator: availableLlamaAccelerators(engine.id)[0]
+              })) ?? engine.id
+            ] as const
+        )
+      )
+    )
     const cloudHost: RecommendationHost = {
       platform: process.platform,
       arch: process.arch,
@@ -208,17 +264,15 @@ export class LocalModelService extends BaseService {
             ? (host.gpuMemory.limitBytes ?? null)
             : null
           : host.gpuMemory?.kind === 'dedicated'
-            ? (host.gpuMemory.totalBytes ?? gpu?.dedicatedVramBytes ?? null)
-            : (gpu?.dedicatedVramBytes ?? null)
+            ? (host.gpuMemory.totalBytes ?? null)
+            : null
     }
-    return { host, gpu, npu, diskFreeBytes, cloudHost }
+    return { host: { ...host, profiles }, gpu, npu, diskFreeBytes, cloudHost }
   }
 
   async listModels() {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
-    const { snapshot, overrides } = this.recommendations(cloudHost)
-    const candidates = chatCandidates(snapshot)
-    const resident = application.get('LlmInferenceService').getResidentPlan()
+    const { candidates, overrides, assessments, assess, resident } = this.recommendations({ host, cloudHost })
     const eligible: QuantCandidate[] = []
     const bundleEntries: Array<{
       id: LocalModelBundleId
@@ -227,7 +281,8 @@ export class LocalModelService extends BaseService {
     }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(candidates)]
 
     const models = bundleEntries.map(({ id, bundle, display }) => {
-      const { task, files } = bundle
+      const { task } = bundle
+      const files = bundle.task === 'llm' ? bundle.release.files : bundle.files
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
@@ -240,14 +295,7 @@ export class LocalModelService extends BaseService {
         versions.installed && available && !current && isBundleSupported(available.bundle)
           ? chatDownloadSize(available.bundle, this.runtimePlans(available.bundle))
           : undefined
-      const { settings } = getLocalChatSettings(id, versions)
-      // Free memory already excludes a resident model. Its original plan holds until reallocation.
-      const loaded =
-        resident?.id === id &&
-        resident.releaseId === bundle.releaseId &&
-        resident.memory.contextSize === settings.contextSize &&
-        resident.memory.mode === (settings.memoryMode ?? 'balanced')
-      const memory = loaded ? resident.memory : planChatRuntime(bundle, host, settings)
+      const memory = (current && assessments.get(id)) ?? assess(describeChatBundle(bundle))
       const { fit, fitSource } = resolveEffectiveChatFit(memory.fit, cloudEntry?.fit)
       const { modelId, quant, engine } = bundle.release
       const tuned = bundle.tunedFor !== undefined && bundle.tunedFor === gpu?.vendor
@@ -269,7 +317,7 @@ export class LocalModelService extends BaseService {
         versions: summarizeChatVersions(versions),
         updateBytes: update ? update.archives + update.weights : undefined,
         tunedFor: bundle.tunedFor,
-        priority: cloudEntry?.priority,
+        ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
         fitSource,
         display: current?.display ?? display,
         memory: { ...memory, fit }
@@ -278,21 +326,20 @@ export class LocalModelService extends BaseService {
     const preferred = eligible.filter((entry) => entry.priority !== undefined)
     const best = bestQuants(preferred.length ? preferred : eligible)
     for (const model of models) {
-      if (!model.memory || best.has(model.id)) continue
-      model.priority = undefined
+      if (model.task !== 'llm' || best.has(model.id)) continue
+      if (model.memory.fit === 'runnable' && host.backend === 'cpu') continue
+      delete model.priority
       if (model.memory.fit === 'recommended') {
         model.memory.fit = 'runnable'
         model.fitSource = 'local'
       }
     }
     // The same snapshot the fit ratings were computed from, so the page can explain them.
-    const { cpu, totalBytes, backend } = host
+    const { cpu, totalBytes } = host
+    this.refreshCatalogStatuses(bundleEntries)
     // Metal's working set and shared GPU memory both draw from system RAM.
     const dedicated = host.gpuMemory?.kind === 'dedicated' ? host.gpuMemory : undefined
-    const vramBytes =
-      process.platform === 'darwin' || host.gpuMemory?.kind === 'shared'
-        ? undefined
-        : (dedicated?.totalBytes ?? gpu?.dedicatedVramBytes)
+    const vramBytes = process.platform === 'darwin' ? undefined : dedicated?.totalBytes
     return {
       host: {
         platform: process.platform,
@@ -305,11 +352,35 @@ export class LocalModelService extends BaseService {
         totalBytes,
         availableBytes: host.availableBytes ?? 0,
         diskFreeBytes,
-        backend,
+        backend: host.backend,
         ...chatBackends(resident?.memory.backend)
       },
       models
     }
+  }
+
+  private needsRegistration(bundle: ModelBundle) {
+    return (
+      bundle.task === 'llm' &&
+      (this.registrationPending ||
+        Boolean(this.runnableChat(bundle.id)) !== modelService.isLocalChatAvailable(bundle.id))
+    )
+  }
+
+  private refreshCatalogStatuses(entries: readonly { bundle: ModelBundle }[]) {
+    const cache = application.get('CacheService')
+    const snapshots = { ...cache.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) }
+    let sync = false
+    for (const { bundle } of entries) {
+      const { id } = bundle
+      // A disk scan cannot describe an in-flight install, replacement or removal.
+      if (this.operations.has(id)) continue
+      const info = getBundleStatus(bundle, this.interruptions.get(id))
+      snapshots[id] = this.statusSnapshot(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
+      sync ||= this.needsRegistration(bundle)
+    }
+    if (sync) this.syncRegistration()
+    cache.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, snapshots)
   }
 
   refreshStatus(id: LocalModelBundleId): ReturnType<typeof getBundleStatus> {
@@ -317,12 +388,7 @@ export class LocalModelService extends BaseService {
     if (operation && operation.phase !== 'removing') return { status: 'downloading' }
     const bundle = this.statusBundle(id)
     const info = getBundleStatus(bundle, this.interruptions.get(id))
-    if (
-      bundle.task === 'llm' &&
-      (this.registrationPending || Boolean(this.runnableChat(id)) !== modelService.isLocalChatAvailable(id))
-    ) {
-      this.syncRegistration()
-    }
+    if (this.needsRegistration(bundle)) this.syncRegistration()
     const { missingAccelerator } = this.publishStatus(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
     return missingAccelerator ? { ...info, missingAccelerator } : info
   }
@@ -330,15 +396,16 @@ export class LocalModelService extends BaseService {
   async download(
     id: LocalModelBundleId,
     resolvePreference: ResolveDownloadSourcePreference,
-    options: { repairAccelerator?: boolean; releaseId?: string } = {}
+    options: { repairAccelerator?: boolean; releaseId?: string; runtimeOnly?: boolean } = {}
   ): Promise<LocalModelDownloadResult> {
     if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return 'cancelled'
-    const { repairAccelerator = false, releaseId } = options
+    const { repairAccelerator = false, releaseId, runtimeOnly = false } = options
     const current = this.operations.get(id)
     if (current) {
       if (current.phase === 'removing') throw new Error(`Local model bundle ${id} is being removed.`)
       if (
         current.phase === 'installing' &&
+        !runtimeOnly &&
         (!releaseId || releaseId === bundleRevision(current.target)) &&
         current.repairAccelerator === repairAccelerator
       )
@@ -347,10 +414,21 @@ export class LocalModelService extends BaseService {
       return this.download(id, resolvePreference, options)
     }
 
+    const installed = localModelStorageService.getInstallation(id)?.bundle
+    const available = chatCandidates().get(id)?.bundle
+    const upgrade = runtimeOnly ? resolveRuntimeUpdate(installed, available) : runtimeUpgrade(installed, available)
+    if (
+      runtimeOnly &&
+      (!upgrade || localModelStorageService.pendingBundleFiles(upgrade).some((file) => file.key !== 'runtime'))
+    ) {
+      throw new Error('No compatible runtime update available')
+    }
     const bundle = repairAccelerator
-      ? localModelStorageService.getInstallation(id)?.bundle
-      : (findBuiltinBundle(id) ??
-        chatCandidates().get(id)?.bundle ??
+      ? installed
+      : (upgrade ??
+        (installed?.weightsDir && installed.releaseId === available?.releaseId ? installed : undefined) ??
+        findBuiltinBundle(id) ??
+        available ??
         localModelStorageService.getPendingInstallation(id)?.bundle)
     if (!bundle) throw new Error(`No downloadable local model: ${id}`)
     if (releaseId && (repairAccelerator || bundle.task !== 'llm' || releaseId !== bundle.releaseId)) {
@@ -387,7 +465,14 @@ export class LocalModelService extends BaseService {
     const replacing = previous && target.task === 'llm' && !sameChatRelease(previous.bundle, target)
     const result = await installBundle({
       replaceRelease: replacing
-        ? (commit) => application.get('LlmInferenceService').replaceModelThen(target.id, controller.signal, commit)
+        ? (commit) => {
+            const service = application.get('LlmInferenceService')
+            return target.task === 'llm' && target.weightsDir
+              ? service.replaceRuntime(target.id, controller.signal, commit, () =>
+                  localModelStorageService.restoreRelease(previous)
+                )
+              : service.replaceModelThen(target.id, controller.signal, commit)
+          }
         : undefined,
       target,
       repairAccelerator: operation.repairAccelerator,
@@ -538,6 +623,12 @@ export class LocalModelService extends BaseService {
     const { id } = bundle
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
+    const status = this.statusSnapshot(bundle, snapshot)
+    cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: status })
+    return status
+  }
+
+  private statusSnapshot(bundle: ModelBundle, snapshot: LocalModelStatusSnapshot) {
     if (
       bundle.task === 'llm' &&
       snapshot.status !== 'downloading' &&
@@ -567,7 +658,6 @@ export class LocalModelService extends BaseService {
       const keptBytes = localModelStorageService.keptBundleBytes(bundle)
       if (keptBytes > 0) snapshot = { ...snapshot, keptBytes }
     }
-    cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
     return snapshot
   }
 

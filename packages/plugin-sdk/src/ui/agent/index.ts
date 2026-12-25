@@ -58,6 +58,19 @@ export type {
   RightPanePublicWidthPreset
 }
 
+/**
+ * Formats a provisioned workspace environment name for display. Older VCS worktree
+ * environments stored "<project> (<branch>)"; show the branch detail alone because
+ * the project name is displayed separately.
+ */
+export function formatWorkspaceEnvironmentName(name: string): string {
+  if (!name.endsWith(')')) return name
+  const open = name.lastIndexOf(' (')
+  if (open <= 0) return name
+  const detail = name.slice(open + 2, -1).trim()
+  return detail || name
+}
+
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
   /** Defaults to the contribution's translated `titleKey`. */
@@ -117,7 +130,7 @@ export interface AgentSessionDetailsSectionContribution extends SlotContribution
   readonly defaultVisible?: boolean
   readonly component: ComponentType<{
     readonly scope: AgentSessionScope
-    readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+    readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
   }>
 }
 

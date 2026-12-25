@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react'
 
-import { useSharedCacheValue } from '@data/hooks/useCache'
+import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import { LOCAL_MODEL_STATUS_CACHE_KEY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
@@ -9,13 +9,16 @@ export function removeLocalModel(id: LocalModelBundleId) {
 }
 
 export function useLocalModel(id: LocalModelBundleId) {
-  const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
-  const snapshot = snapshots?.[id]
-
   useEffect(() => {
     void ipcApi.request('local_model.get_status', { id }).catch(() => {})
   }, [id])
 
+  return useLocalModelSnapshot(id)
+}
+
+/** The catalog refreshes every bundle, including rows hidden by filters. */
+export function useLocalModelSnapshot(id: LocalModelBundleId) {
+  const snapshot = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) => snapshots?.[id])
   const download = useCallback(async () => {
     const result = await ipcApi.request('local_model.download', { id })
     return result.result === 'ready'

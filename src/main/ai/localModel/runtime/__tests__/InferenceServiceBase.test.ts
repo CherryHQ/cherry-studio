@@ -491,6 +491,51 @@ describe('model replacement', () => {
     await service.terminate()
   })
 
+  it('does not publish a queued replacement after removal while another model is running', async () => {
+    const { service, adapter } = await createService()
+    const active = service.block()
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    const id = 'pp-ocrv6-medium'
+    const commit = vi.fn(async () => {})
+    const offload = service.unload(id)
+    const replacement = service.replaceModelThen(id, new AbortController().signal, commit)
+    const next = service.ping(undefined, id)
+    await service.removeModelThen(id, async () => {})
+    const results = Promise.allSettled([replacement, next])
+    childStates[0].release()
+    await active
+    await offload
+    expect(await results).toEqual([
+      expect.objectContaining({ status: 'rejected', reason: expect.objectContaining({ code: 'PROCESS_BLOCKED' }) }),
+      expect.objectContaining({ status: 'rejected', reason: expect.objectContaining({ code: 'PROCESS_BLOCKED' }) })
+    ])
+    expect(commit).not.toHaveBeenCalled()
+    await service.ping()
+    expect(adapter.spawns).toHaveLength(1)
+    await service.terminate()
+  })
+
+  it('holds the queue until an in-progress commit completes even if the caller cancels', async () => {
+    const { service, adapter } = await createService()
+    await service.ping()
+    const controller = new AbortController()
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const replacing = service.replaceModelThen('qwen3-embedding-0.6b', controller.signal, async () => {
+      started.resolve()
+      await finish.promise
+    })
+    await started.promise
+    controller.abort()
+    const next = service.ping()
+    expect(adapter.spawns).toHaveLength(1)
+    finish.resolve()
+    await replacing
+    await next
+    expect(adapter.spawns).toHaveLength(2)
+    await service.terminate()
+  })
+
   it('cancels a queued replacement without stopping the old worker or committing later', async () => {
     const { service, adapter } = await createService()
     const active = service.block()
@@ -525,16 +570,20 @@ describe('model-scoped removal', () => {
     await service.terminate()
   })
 
-  it('invalidates queued work for a removed model without cancelling active work for another', async () => {
+  it('does not relaunch a removed resident after a blocked call and queued offload', async () => {
     const { service, adapter } = await createService()
-    const active = service.block()
+    const id = 'qwen3-embedding-0.6b'
+    const active = rejectionOf(service.block())
     await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
-    const queued = rejectionOf(service.ping(undefined, 'pp-ocrv6-medium'))
-    await service.removeModelThen('pp-ocrv6-medium', async () => {})
-    childStates[0].release()
-    await expect(active).resolves.toBe('released')
+    const offload = service.unload(id)
+    const queued = rejectionOf(service.ping())
+    await service.removeModelThen(id, async () => {
+      expect(adapter.spawns[0].child.exited).toBe(true)
+    })
+    await active
+    await offload
     expect(await queued).toHaveProperty('code', 'PROCESS_BLOCKED')
-    expect(adapter.spawns[0].child.exited).toBe(false)
+    expect(adapter.spawns).toHaveLength(1)
     await service.terminate()
   })
 })

@@ -1,14 +1,16 @@
-import { TriangleAlert } from 'lucide-react'
+import { ContactRound, Settings2, TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageStreamingLayers } from '@renderer/components/chat/messages/types'
+import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   ConversationPanelPresentation,
   type ResourcePaneConfig,
@@ -82,9 +84,10 @@ import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {
   type AgentFileNavigationRequest,
+  AgentComposerStatusCapsule,
   AgentRightPane,
-  AgentTaskProgressCapsule,
   useAgentRightPaneActions,
+  useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
 import {
@@ -953,6 +956,8 @@ const AgentChatSessionCenter = ({
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
+  const profile = useProfilePaneToggle()
+  const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
@@ -1064,9 +1069,89 @@ const AgentChatSessionCenter = ({
     }
   }, [agentId, canActivateRuntime, sessionId, usesSessionLease, workspacePath])
 
+  const showGreeting = isEmptyConversation && !provisioning.activity
+  const profileLabel =
+    showGreeting && profile && activeAgent ? t('chat.profile_pane.open', { name: activeAgent.name }) : undefined
+  const modelSettingsLabel =
+    showGreeting && minimalHome && activeAgent && !composerPending && !activeModel && activeAgent.type !== 'local'
+      ? t('library.config.prompt.open_default_model_settings')
+      : undefined
+  const workspaceControls =
+    canChangeWorkspace && !provisioning.activity ? (
+      <WorkspaceEnvironmentComposerBar
+        session={session}
+        leadingControl={
+          <WorkspaceControl
+            workspace={
+              session.workspace && session.environment
+                ? { ...session.workspace, path: session.environment.path }
+                : session.workspace
+            }
+            workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
+            workspaceChanging={workspaceChanging || environmentBusy}
+            workspaceWarning={workspaceWarning}
+            selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
+            side="top"
+            compact
+            onWorkspaceChange={onWorkspaceChange}
+          />
+        }
+        pendingProvision={provisioning.pendingProvision}
+        onPendingProvisionChange={onPendingProvisionChange}
+        onWorkspaceModeChange={onWorkspaceModeChange}
+        onSelectEnvironment={onSelectEnvironment}
+        environmentChanging={workspaceChanging || provisioning.environmentSwitching}
+        operationId={provisioning.operationId}
+        progress={provisioning.progress}
+        onCancelProvision={onCancelProvision}
+        data={environmentBarData}
+      />
+    ) : undefined
+  const aboveControls =
+    profileLabel || modelSettingsLabel ? (
+      <div className="flex min-w-0 items-center gap-1.5">
+        {workspaceControls && <div className="min-w-0 flex-1">{workspaceControls}</div>}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {profile && profileLabel && (
+            <Tooltip content={profileLabel} asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={profileLabel}
+                aria-pressed={profile.active}
+                onClick={profile.toggle}>
+                <ContactRound />
+              </Button>
+            </Tooltip>
+          )}
+          {modelSettingsLabel && (
+            <Tooltip content={modelSettingsLabel} asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={modelSettingsLabel}
+                onClick={() => openSettingsTab('/settings')}>
+                <Settings2 />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+    ) : (
+      workspaceControls
+    )
+
   const composer = (
     <div className="flex w-full flex-col">
-      {!isMultiSelectMode && <AgentTaskProgressCapsule />}
+      {!isMultiSelectMode && (
+        <AgentComposerStatusCapsule
+          sessionId={sessionId}
+          streaming={runtime.isPending}
+          onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
+        />
+      )}
       {checkingRestore ? (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground" role="status">
           {t('common.loading')}
@@ -1109,42 +1194,7 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
-          aboveControls={
-            canChangeWorkspace && !provisioning.activity ? (
-              <WorkspaceEnvironmentComposerBar
-                session={session}
-                leadingControl={
-                  <WorkspaceControl
-                    workspace={
-                      session.workspace && session.environment
-                        ? {
-                            ...session.workspace,
-                            name: session.environment.name,
-                            path: session.environment.path
-                          }
-                        : session.workspace
-                    }
-                    workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
-                    workspaceChanging={workspaceChanging || environmentBusy}
-                    workspaceWarning={workspaceWarning}
-                    selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
-                    side="top"
-                    compact
-                    onWorkspaceChange={onWorkspaceChange}
-                  />
-                }
-                pendingProvision={provisioning.pendingProvision}
-                onPendingProvisionChange={onPendingProvisionChange}
-                onWorkspaceModeChange={onWorkspaceModeChange}
-                onSelectEnvironment={onSelectEnvironment}
-                environmentChanging={workspaceChanging || provisioning.environmentSwitching}
-                operationId={provisioning.operationId}
-                progress={provisioning.progress}
-                onCancelProvision={onCancelProvision}
-                data={environmentBarData}
-              />
-            ) : undefined
-          }
+          aboveControls={aboveControls}
         />
       )}
     </div>
@@ -1181,32 +1231,20 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && !provisioning.activity && (
-        <div className="pointer-events-none absolute inset-0 z-10">
-          <ConversationGreeting
-            avatarIcon={
-              activeAgent?.localRuntime ? (
-                <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
-              ) : undefined
-            }
-            avatar={
-              activeAgent
-                ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
-                : undefined
-            }
-            profileName={activeAgent?.name}
-            title={homeWelcomeText ?? ''}>
-            {minimalHome && activeAgent && !composerPending && !activeModel && activeAgent.type !== 'local' && (
-              <Button
-                type="button"
-                variant="outline"
-                className="pointer-events-auto"
-                onClick={() => openSettingsTab('/settings')}>
-                {t('library.config.prompt.open_default_model_settings')}
-              </Button>
-            )}
-          </ConversationGreeting>
-        </div>
+      {showGreeting && (
+        <ConversationGreeting
+          avatarIcon={
+            activeAgent?.localRuntime ? (
+              <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
+            ) : undefined
+          }
+          avatar={
+            activeAgent
+              ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)
+              : undefined
+          }
+          title={homeWelcomeText ?? ''}
+        />
       )}
       {messageList}
     </div>
@@ -1290,7 +1328,10 @@ function AgentChatLayout({
       isMessageHistoryLoading={isMessageHistoryLoading}
       workspaceId={sessionSnapshot?.workspaceId}
       workspacePath={sessionSnapshot ? getSessionWorkingDirectory(sessionSnapshot) : undefined}
-      workspaceName={sessionSnapshot?.environment?.name ?? sessionSnapshot?.workspace?.name}
+      workspaceName={sessionSnapshot?.workspace?.name}
+      environmentName={
+        sessionSnapshot?.environment ? formatWorkspaceEnvironmentName(sessionSnapshot.environment.name) : undefined
+      }
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
       hasOlder={hasOlder}

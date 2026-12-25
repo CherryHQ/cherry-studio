@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 // Not exported by the package; these are what LlamaChat runs when a prompt outgrows the context.
 import { GeneralChatWrapper } from '../../../../../../../node_modules/node-llama-cpp/dist/chatWrappers/GeneralChatWrapper.js'
 import { eraseFirstResponseAndKeepFirstSystemChatContextShiftStrategy } from '../../../../../../../node_modules/node-llama-cpp/dist/evaluator/LlamaChat/utils/contextShiftStrategies/eraseFirstResponseAndKeepFirstSystemChatContextShiftStrategy.js'
-import { isContextOverflow, loadModelWithContext, resolveCpuThreads } from '../inferenceLlmHandlers'
+import { isContextOverflow, loadModelWithContext, resolveCpuThreads } from '../../../engines/nodeLlamaCpp/executor'
 
 // One token per character keeps the arithmetic obvious without loading a model.
 const tokenizer: Tokenizer = Object.assign((text: string) => Array.from(text, (_, index) => index as Token), {

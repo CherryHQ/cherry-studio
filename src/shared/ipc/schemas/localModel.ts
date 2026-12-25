@@ -35,15 +35,37 @@ const bundleInput = z.object({ id: bundleIdSchema })
 
 const backend = z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
 const chatRelease = z.object({
+  runtimeVersion: z.string().optional(),
   releaseId: z.string(),
   capabilities: ModelSchema.shape.capabilities,
-  engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx']),
+  engine: z.string().min(1),
   contextSize: z.number(),
   weightBytes: z.number()
 })
 
+const sessionInfo = z.object({
+  engine: z.string().min(1),
+  slots: z.int32().positive().optional(),
+  backend: backend.optional(),
+  effectiveContextSize: z.int32().positive().optional(),
+  gpuLayers: z.int32().nonnegative().optional(),
+  placement: z.enum(['gpu', 'split']).optional(),
+  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
+})
+export type LocalSessionInfo = z.infer<typeof sessionInfo>
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
+  'local_model.load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.unload': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.cancel_load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.get_loaded_models': defineRoute({
+    input: z.void(),
+    output: z
+      .object({ id: bundleIdSchema, state: z.enum(['loading', 'running', 'loaded']), session: sessionInfo.optional() })
+      .nullable()
+  }),
+  'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
     output: z.object({
@@ -119,6 +141,7 @@ export const localModelRequestSchemas = {
           updateBytes: z.number().nonnegative().optional(),
           versions: z
             .object({
+              runtimeUpdate: z.boolean().optional(),
               installed: chatRelease.optional(),
               pending: chatRelease.optional(),
               available: chatRelease.optional()
@@ -144,6 +167,7 @@ export const localModelRequestSchemas = {
               backend: backend.optional(),
               mode: localMemoryModeSchema.optional(),
               slots: z.int32().positive().optional(),
+              pressure: z.boolean().optional(),
               contextSize: z.number().optional(),
               fit: z.enum(LOCAL_CHAT_MODEL_FITS)
             })

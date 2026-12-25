@@ -6240,6 +6240,102 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('stops a detached host ACP terminal task and reports a stopped notification', async () => {
+    const scriptPath = path.join(cwd, 'detached-host-terminal-stop.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'let nextId = 1',
+        'const pending = new Map()',
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const request = (method, params) => new Promise((resolve) => { const id = "r-" + nextId++; pending.set(id, resolve); send({ id, method, params }) })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', async (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id && pending.has(msg.id)) { const res = pending.get(msg.id); pending.delete(msg.id); return res(msg.result) }',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-term-stop', modes: { currentModeId: 'bypassPermissions', availableModes: [{ id: 'bypassPermissions', name: 'Bypass' }] } })",
+        "  if (msg.method === 'session/prompt') {",
+        "    const created = await request('terminal/create', { sessionId: 's-term-stop', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 5000)'] })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call', toolCallId: 'tool-bash-stop', kind: 'execute', title: 'Bash', status: 'in_progress' })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call_update', toolCallId: 'tool-bash-stop', status: 'completed', content: [{ type: 'terminal', terminalId: created.terminalId }] })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'codebuddy-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      let taskId = ''
+      await vi.waitFor(() => {
+        const bg = events.find(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-tasks' }> =>
+            e.type === 'background-tasks' && e.tasks.length === 1
+        )
+        expect(bg?.tasks[0]).toMatchObject({ type: 'local_bash', toolCallId: 'tool-bash-stop' })
+        taskId = bg?.tasks[0]?.id ?? ''
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'started',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              canStop: true
+            })
+          })
+        )
+      })
+
+      expect(await connection.stopTask(taskId)).toBe(true)
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'notification',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              status: 'stopped',
+              canStop: false
+            })
+          })
+        )
+      })
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
   it('preserves authoritative mid-turn harness background task identity and outputFile across turn settle', async () => {
     const scriptPath = path.join(cwd, 'mid-turn-harness-bg.mjs')
     await writeFile(
