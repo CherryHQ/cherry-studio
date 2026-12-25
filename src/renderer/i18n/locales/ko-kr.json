@@ -7360,6 +7360,7 @@
   "settings.skills.editor.unsupported.size": "2 MiB보다 큰 파일은 미리보기만 가능합니다",
   "settings.skills.enableToTry.confirm": "활성화 후 사용해 보기",
   "settings.skills.enableToTry.description": "Cherry 어시스턴트가 {{name}}을 사용하려면 먼저 전역으로 활성화해야 합니다.",
+  "settings.skills.enableToTry.pluginDescription": "{{name}}을(를) 사용해 보면 이 스킬이 전역으로 활성화되고 {{plugin}} 플러그인도 활성화됩니다.",
   "settings.skills.enableToTry.title": "이 스킬을 활성화하시겠습니까?",
   "settings.skills.enabledOnly": "활성화된 스킬만",
   "settings.skills.externalAgents": "외부 에이전트에서 사용 가능",

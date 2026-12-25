@@ -7360,6 +7360,7 @@
   "settings.skills.editor.unsupported.size": "ไฟล์ที่ใหญ่กว่า 2 MiB แสดงพรีวิวอย่างเดียว",
   "settings.skills.enableToTry.confirm": "เปิดใช้แล้วลอง",
   "settings.skills.enableToTry.description": "{{name}} ต้องเปิดใช้ระดับส่วนกลางก่อน Cherry Assistant จึงจะใช้ได้",
+  "settings.skills.enableToTry.pluginDescription": "การทดลองใช้ {{name}} จะเปิดใช้ทักษะนี้ทั่วทั้งระบบและเปิดใช้ปลั๊กอิน {{plugin}} ด้วย",
   "settings.skills.enableToTry.title": "เปิดใช้ Skill นี้?",
   "settings.skills.enabledOnly": "แสดงเฉพาะสกิลที่เปิดใช้งาน",
   "settings.skills.externalAgents": "พร้อมใช้งานสำหรับเอเจนต์ภายนอก",

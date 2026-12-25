@@ -7361,6 +7361,7 @@
   "settings.skills.editor.unsupported.size": "Os ficheiros com mais de 2 MiB só podem ser pré-visualizados",
   "settings.skills.enableToTry.confirm": "Ativar e experimentar",
   "settings.skills.enableToTry.description": "A competência {{name}} tem de estar ativada globalmente para que o Cherry Assistant a possa usar.",
+  "settings.skills.enableToTry.pluginDescription": "Ao experimentar {{name}}, vai ativar esta competência globalmente e também o plugin {{plugin}}.",
   "settings.skills.enableToTry.title": "Ativar esta competência?",
   "settings.skills.enabledOnly": "Apenas competências ativadas",
   "settings.skills.externalAgents": "Disponível para agentes externos",
