@@ -3,10 +3,13 @@ import {
   Cpu,
   Box,
   FolderOpen,
+  Gauge,
   HardDrive,
+  Layers,
   MemoryStick,
   RefreshCw,
   Thermometer,
+  Timer,
   Trash2,
   CircuitBoard,
   type LucideIcon
@@ -16,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import {
+  Badge,
   Button,
   HelpTooltip,
   Input,
@@ -73,13 +77,16 @@ const runtimeNames = {
   'sherpa-onnx': 'Sherpa-ONNX'
 } satisfies Record<RuntimeInfo['runtimes'][number]['id'], string>
 
-const runtimeRoleKeys = {
-  'node-llama-cpp': 'settings.dependencies.localModels.advanced.engineRole.llm',
-  'llama-server': 'settings.dependencies.localModels.advanced.engineRole.llm',
-  'onnxruntime-node': 'settings.dependencies.localModels.advanced.engineRole.embeddingOcr',
-  'mlx-node': 'settings.dependencies.localModels.advanced.engineRole.llmAudio',
-  'sherpa-onnx': 'settings.dependencies.localModels.advanced.engineRole.audio'
-} as const satisfies Record<RuntimeInfo['runtimes'][number]['id'], string>
+const runtimeRoleTags = {
+  'node-llama-cpp': ['settings.dependencies.localModels.category.llm'],
+  'llama-server': ['settings.dependencies.localModels.category.llm'],
+  'onnxruntime-node': [
+    'settings.dependencies.localModels.category.embedding',
+    'settings.dependencies.localModels.category.ocr'
+  ],
+  'mlx-node': ['settings.dependencies.localModels.category.llm', 'settings.dependencies.localModels.category.audio'],
+  'sherpa-onnx': ['settings.dependencies.localModels.category.audio']
+} as const satisfies Record<RuntimeInfo['runtimes'][number]['id'], readonly string[]>
 
 const MAX_IDLE_UNLOAD_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
 
@@ -188,7 +195,16 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                 <SettingRow className="min-h-11 py-2.5">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="font-medium">{runtimeNames[runtimeId]}</span>
-                    <span className="text-muted-foreground text-xs">{t(runtimeRoleKeys[runtimeId])}</span>
+                    <div className="flex items-center gap-1">
+                      {runtimeRoleTags[runtimeId].map((tagKey) => (
+                        <Badge
+                          key={tagKey}
+                          variant="secondary"
+                          className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                          {t(tagKey)}
+                        </Badge>
+                      ))}
+                    </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {installed && version && (
@@ -571,18 +587,8 @@ function useTrends(history: Reading[], total: number) {
   return { root, plot }
 }
 
-function Metric({ label, value, values }: { label: string; value: string; values?: number[] }) {
-  return (
-    <div className="flex min-w-0 items-center gap-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="ms-auto">
-        {values && values.length > 1 && (
-          <MetricSparkline values={values} minRange={1} className="h-6 w-24 max-w-full text-success" />
-        )}
-      </span>
-      <span className="font-medium tabular-nums">{value}</span>
-    </div>
-  )
+function EmptyTrend() {
+  return <div aria-hidden className="h-10 w-full border-border-subtle border-b border-dashed" />
 }
 
 export function Monitor({
@@ -659,15 +665,23 @@ export function Monitor({
   )
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
 
+  const tpsSeries = recent.map(getGenerationTokensPerSecond).filter((v) => v !== undefined)
+  const ttftSeries = recent.map((v) => v.timeFirstTokenMs).filter((v) => v !== null)
+  const contextUsed =
+    last && last.inputTokens !== undefined && last.outputTokens !== null
+      ? last.inputTokens + last.outputTokens
+      : undefined
+  const contextTotal = last?.contextSize
+
   return (
     <div className="space-y-5 ps-4 text-sm">
-      <section className="space-y-4">
+      <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="font-semibold text-base">
             {residency ? nameFor(residency.id) : t('settings.dependencies.localModels.machine.idle')}
           </h3>
           {residency && (
-            <span className="text-success">
+            <span className="text-success text-xs">
               {residency.state === 'running'
                 ? t('settings.dependencies.localModels.running')
                 : residency.state === 'loading'
@@ -675,50 +689,108 @@ export function Monitor({
                   : t('settings.dependencies.localModels.loaded')}
             </span>
           )}
+          {!residency && last && (
+            <span className="text-muted-foreground text-xs">
+              {t('settings.dependencies.localModels.machine.recent')} · {nameFor(last.id)}
+            </span>
+          )}
           {session && (
-            <span className="ms-auto">
+            <span className="ms-auto text-muted-foreground text-xs">
               {session.engine} {session.backend && backends[session.backend]}
             </span>
           )}
         </div>
-        {session?.loadMs !== undefined && (
-          <Metric
-            label={t('settings.dependencies.localModels.machine.loadTime')}
-            value={Math.round(session.loadMs) + ' ms'}
-          />
-        )}
-        {last && (
-          <>
-            <h4 className="font-medium">
-              {t('settings.dependencies.localModels.machine.recent')} {!residency && nameFor(last.id)}
-            </h4>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-x-10 gap-y-3">
-              <Metric
-                label={t('settings.usage.table.tps')}
-                value={tps === undefined ? '—' : t('settings.usage.table.tpsValue', { value: tps.toFixed(1) })}
-                values={recent.map(getGenerationTokensPerSecond).filter((v) => v !== undefined)}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(30%,15rem)),1fr))] gap-3">
+          <HardwareCard
+            title={t('settings.usage.table.tps')}
+            icon={Gauge}
+            tone="text-success"
+            value={tps === undefined ? '—' : t('settings.usage.table.tpsValue', { value: tps.toFixed(1) })}
+            plot={
+              tpsSeries.length > 1 ? (
+                <MetricSparkline values={tpsSeries} minRange={1} className="h-10 w-full text-success" />
+              ) : (
+                <EmptyTrend />
+              )
+            }>
+            <Facts
+              items={[
+                [
+                  t('settings.dependencies.localModels.machine.average'),
+                  tpsSeries.length > 1
+                    ? t('settings.usage.table.tpsValue', {
+                        value: (tpsSeries.reduce((a, b) => a + b, 0) / tpsSeries.length).toFixed(1)
+                      })
+                    : '—'
+                ],
+                [
+                  t('settings.dependencies.localModels.machine.peak'),
+                  tpsSeries.length > 1
+                    ? t('settings.usage.table.tpsValue', { value: Math.max(...tpsSeries).toFixed(1) })
+                    : '—'
+                ]
+              ]}
+            />
+          </HardwareCard>
+          <HardwareCard
+            title={t('settings.usage.table.ttft')}
+            icon={Timer}
+            tone="text-chart-2"
+            value={last?.timeFirstTokenMs == null ? '—' : Math.round(last.timeFirstTokenMs) + ' ms'}
+            plot={
+              ttftSeries.length > 1 ? (
+                <MetricSparkline values={ttftSeries} minRange={1} className="h-10 w-full text-chart-2" />
+              ) : (
+                <EmptyTrend />
+              )
+            }>
+            <Facts
+              items={[
+                [
+                  t('settings.dependencies.localModels.machine.loadTime'),
+                  session?.loadMs !== undefined ? Math.round(session.loadMs) + ' ms' : '—'
+                ],
+                [
+                  t('settings.dependencies.localModels.machine.peak'),
+                  ttftSeries.length > 1 ? Math.round(Math.max(...ttftSeries)) + ' ms' : '—'
+                ]
+              ]}
+            />
+          </HardwareCard>
+          <HardwareCard
+            title={t('agent.right_pane.info.context')}
+            icon={Layers}
+            tone="text-chart-4"
+            value={
+              contextUsed !== undefined && contextTotal !== undefined ? (
+                <>
+                  {contextUsed.toLocaleString()} {small('/ ' + contextTotal.toLocaleString())}
+                </>
+              ) : (
+                '—'
+              )
+            }>
+            {contextUsed !== undefined && contextTotal && contextTotal > 0 ? (
+              <Progress
+                aria-label={t('agent.right_pane.info.context')}
+                value={Math.min(contextUsed, contextTotal)}
+                max={contextTotal}
+                className="h-1.5 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-chart-4"
               />
-              <Metric
-                label={t('settings.usage.table.ttft')}
-                value={last.timeFirstTokenMs === null ? '—' : Math.round(last.timeFirstTokenMs) + ' ms'}
-                values={recent.map((v) => v.timeFirstTokenMs).filter((v) => v !== null)}
-              />
-              <Metric label={t('settings.usage.local.inputTokens')} value={last.inputTokens?.toLocaleString() ?? '—'} />
-              <Metric
-                label={t('settings.usage.local.outputTokens')}
-                value={last.outputTokens?.toLocaleString() ?? '—'}
-              />
-            </div>
-            {last.inputTokens !== undefined && last.outputTokens !== null && (
-              <Memory
-                label={t('agent.right_pane.info.context')}
-                free={last.inputTokens + last.outputTokens}
-                total={last.contextSize}
-                tokens
-              />
+            ) : (
+              <div aria-hidden className="h-1.5 rounded-full bg-muted" />
             )}
-          </>
-        )}
+            <Facts
+              items={[
+                [t('settings.usage.local.inputTokens'), last?.inputTokens?.toLocaleString() ?? '—'],
+                [
+                  t('settings.usage.local.outputTokens'),
+                  last?.outputTokens != null ? last.outputTokens.toLocaleString() : '—'
+                ]
+              ]}
+            />
+          </HardwareCard>
+        </div>
       </section>
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
