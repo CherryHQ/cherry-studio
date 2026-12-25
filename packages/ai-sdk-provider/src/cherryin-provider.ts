@@ -307,9 +307,25 @@ function omitToolInputExamples(options: LanguageModelV3CallOptions): LanguageMod
   }
 }
 
+// CherryIN's Bedrock channel rejects updates. Normalize before the SDK adds its beta header (#28963).
+function normalizeUnsupportedThinkingDisplay(options: LanguageModelV3CallOptions): LanguageModelV3CallOptions {
+  let providerOptions = options.providerOptions
+  for (const key of ['anthropic', CHERRYIN_PROVIDER_NAME]) {
+    const namespace = providerOptions?.[key]
+    const thinking = namespace?.thinking
+    if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking) || thinking.display !== 'updates') continue
+
+    providerOptions = {
+      ...providerOptions,
+      [key]: { ...namespace, thinking: { ...thinking, display: 'summarized' } }
+    }
+  }
+  return providerOptions === options.providerOptions ? options : { ...options, providerOptions }
+}
+
 class CherryInAnthropicMessagesLanguageModel extends AnthropicMessagesLanguageModel {
   private prepareOptions(options: LanguageModelV3CallOptions): LanguageModelV3CallOptions {
-    const prepared = omitToolInputExamples(options)
+    const prepared = normalizeUnsupportedThinkingDisplay(omitToolInputExamples(options))
     if (!/^(?:anthropic\/)?claude-sonnet-4[.-]5(?:-\d{8})?$/i.test(this.modelId)) return prepared
 
     // CherryIN's Bedrock route for Sonnet 4.5 rejects the per-tool wire field.

@@ -842,6 +842,15 @@ function buildAgentOptions(
     if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
       delete bodyParams.store
     }
+    // Flat custom parameters bypass the CherryIN adapter when the SDK omits thinking (#28963).
+    if (
+      endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+      sdkConfig.providerId === 'cherryin' &&
+      isPlainObject(bodyParams.thinking) &&
+      bodyParams.thinking.display === 'updates'
+    ) {
+      bodyParams.thinking = { ...bodyParams.thinking, display: 'summarized' }
+    }
     const customChoice = bodyParams.tool_choice
     if (
       endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&

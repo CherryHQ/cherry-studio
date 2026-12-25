@@ -20,6 +20,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -2738,6 +2739,73 @@ describe('buildAgentParams standard model parameters', () => {
     })
     expect(chatEnabled.options.maxOutputTokens).toBe(262_144)
   })
+})
+
+describe('CherryIN Messages thinking display', () => {
+  it.each(['default', 'anthropic', 'cherryin', 'thinking', 'callOverrides', 'direct Anthropic'])(
+    'sends the supported display for %s',
+    async (source) => {
+      const direct = source === 'direct Anthropic'
+      const providerId = direct ? 'anthropic' : 'cherryin'
+      const modelId = direct ? 'claude-sonnet-5-5' : 'anthropic/claude-sonnet-5.5'
+      const thinking = { type: 'adaptive', display: 'updates' }
+      const requests: { body: Record<string, unknown>; headers: Headers }[] = []
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        requests.push({ body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) })
+        return new Response('{}')
+      }
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId, providerSettings: { fetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const { options, sdkConfig } = await buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          reasoningEffort: 'high',
+          callOverrides: source === 'callOverrides' ? { providerOptions: { anthropic: { thinking } } } : undefined
+        },
+        provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }),
+        model: makeModel({
+          id: `${providerId}::${modelId}`,
+          providerId,
+          apiModelId: modelId,
+          presetModelId: modelId,
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+          capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+          customParameters:
+            source === 'default' || source === 'callOverrides'
+              ? undefined
+              : [
+                  {
+                    name: direct ? 'anthropic' : source,
+                    type: 'json',
+                    value: JSON.stringify(source === 'thinking' ? thinking : { thinking })
+                  }
+                ]
+        }),
+        assistant: makeAssistant(),
+        signal: undefined
+      })
+      const settings = { apiKey: 'test', fetch: sdkConfig.providerSettings.fetch }
+      const model = direct
+        ? createAnthropic(settings)(modelId)
+        : createCherryIn({ ...settings, endpointType: 'anthropic' })(modelId)
+      await model.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+        tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object', properties: {} } }],
+        providerOptions: options.providerOptions
+      })
+      if (source === 'thinking') {
+        // Exercise raw passthrough when the SDK omits thinking from its serialized body.
+        await settings.fetch!('https://open.cherryin.net/v1/messages', { method: 'POST', body: '{}' })
+      }
+      expect(requests).toHaveLength(source === 'thinking' ? 2 : 1)
+      for (const { body, headers } of requests) {
+        expect.soft(body.thinking).toEqual(direct ? thinking : { type: 'adaptive', display: 'summarized' })
+        expect((headers.get('anthropic-beta') ?? '').includes('thinking-display-updates-2026-08-18')).toBe(direct)
+      }
+    }
+  )
 })
 
 describe.each(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-6', 'claude-sonnet-4-5'] as const)(

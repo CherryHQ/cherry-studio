@@ -309,6 +309,75 @@ it.each(['google/gemini-2.5-flash-image', 'google/gemini-nano-banana-2.1'])(
   }
 )
 
+describe('CherryIN Anthropic thinking display', () => {
+  const beta = 'thinking-display-updates-2026-08-18'
+
+  it.each(['anthropic', 'cherryin', 'both'])(
+    'summarizes updates from %s without changing shared options',
+    async (key) => {
+      const { requests, fetch } = captureRequest()
+      const settings = { apiKey: 'test-key', fetch }
+      const thinking = { type: 'adaptive', display: 'updates', blockBinding: { prefixMismatchBehavior: 'error' } }
+      const namespace = { thinking, effort: 'high' }
+      const options = {
+        ...callOptions(),
+        providerOptions: key === 'both' ? { anthropic: namespace, cherryin: namespace } : { [key]: namespace }
+      }
+      const sonnet = createCherryIn(settings)('anthropic/claude-sonnet-5.5')
+      const opus = createCherryIn({ ...settings, endpointType: 'anthropic' })('anthropic/claude-opus-5.5')
+      await expect(sonnet.doStream(options)).rejects.toMatchObject({ statusCode: 400 })
+      await expect(opus.doGenerate(options)).rejects.toMatchObject({ statusCode: 400 })
+
+      expect(requests).toHaveLength(2)
+      for (const { body, headers } of requests) {
+        expect.soft(body).toMatchObject({
+          thinking: { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'error' } },
+          output_config: { effort: 'high' }
+        })
+        expect(headers.get('anthropic-beta')).toContain('thinking-binding-controls-2026-08-01')
+        expect(headers.get('anthropic-beta')).not.toContain(beta)
+      }
+      expect(thinking.display).toBe('updates')
+      if (key === 'anthropic') {
+        await expect(createAnthropic(settings)('claude-sonnet-5-5').doStream(options)).rejects.toMatchObject({
+          statusCode: 400
+        })
+        expect(requests[2].body).toHaveProperty('thinking.display', 'updates')
+        expect(requests[2].headers.get('anthropic-beta')).toContain(beta)
+      }
+    }
+  )
+
+  it.each([
+    [
+      { type: 'adaptive', display: 'summarized' },
+      { type: 'adaptive', display: 'summarized' }
+    ],
+    [
+      { type: 'adaptive', display: 'omitted' },
+      { type: 'adaptive', display: 'omitted' }
+    ],
+    [
+      { type: 'enabled', budgetTokens: 4000 },
+      { type: 'enabled', budget_tokens: 4000 }
+    ],
+    [{ type: 'disabled' }, { type: 'disabled' }],
+    [{ type: 'between_tools' }, { type: 'between_tools' }]
+  ] as const)('preserves supported thinking %j', async (thinking, expected) => {
+    const { requests, fetch } = captureRequest()
+    const model = createCherryIn({ apiKey: 'test-key', fetch })('anthropic/claude-sonnet-5.5')
+    const options = { prompt: [], providerOptions: { anthropic: { thinking } } }
+    const spy = vi.spyOn(AnthropicMessagesLanguageModel.prototype, 'doGenerate')
+    try {
+      await expect(model.doGenerate(options)).rejects.toMatchObject({ statusCode: 400 })
+      expect(spy.mock.calls[0][0]).toBe(options)
+      expect(requests[0].body).toHaveProperty('thinking', expected)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 describe('CherryIN Anthropic tool streaming', () => {
   it.each(['anthropic/claude-sonnet-4.5', 'claude-sonnet-4-5-20250929'])(
     'omits default and explicitly enabled eager streaming for %s',
