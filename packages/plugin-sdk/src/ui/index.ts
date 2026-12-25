@@ -354,6 +354,11 @@ export function usePersistCache<T>(key: string, initialValue: T): readonly [T, (
   return useRequiredPluginScope().usePersistCache(key, initialValue)
 }
 
+/** Cross-window, plugin-scoped in-memory cache cleared with the plugin's cache. */
+export function useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
+  return useRequiredPluginScope().useSharedCache(key, initialValue)
+}
+
 export function usePluginContextKey(key: string, value: boolean | number | string | undefined): void {
   useRequiredPluginScope().useContextKey(key, value)
 }

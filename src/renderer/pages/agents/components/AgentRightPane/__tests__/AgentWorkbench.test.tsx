@@ -422,6 +422,7 @@ const testPluginHostBridge: PluginUiHostBridge = {
   invokeRpc: async () => null,
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
+  useSharedCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
   useContextKey: () => {},
   useTranslation: () => ({ t: (key) => key })
 }

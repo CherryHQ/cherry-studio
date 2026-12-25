@@ -4382,6 +4382,7 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4501,6 +4502,7 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }

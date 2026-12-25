@@ -457,6 +457,8 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Disposable cross-window memory cache partitioned per plugin (concrete segment is hex-encoded plugin id).
+  'plugin.ui_shared_cache.${pluginId}': Record<string, unknown>
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -528,7 +530,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
-  'agent.workbench.tab_groups.${sessionId}': null
+  'agent.workbench.tab_groups.${sessionId}': null,
+  'plugin.ui_shared_cache.${pluginId}': {}
 }
 
 /**

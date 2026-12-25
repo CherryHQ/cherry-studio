@@ -16,7 +16,7 @@ import { ipcApi } from '@renderer/ipc'
 import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
-  clearPluginUiPersistCache,
+  clearPluginUiCaches,
   uiPluginRegistry,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -199,7 +199,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.b': { tab: 'issues' }
     })
 
-    clearPluginUiPersistCache('fixture.a')
+    clearPluginUiCaches('fixture.a')
 
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
       'fixture.a.extra': { tab: 'extra' },

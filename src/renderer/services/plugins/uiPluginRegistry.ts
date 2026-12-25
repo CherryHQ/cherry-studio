@@ -26,6 +26,7 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
+import { clearPluginUiSharedCache } from './pluginUiSharedCache'
 import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
@@ -129,7 +130,10 @@ export class UiPluginRegistry {
     if (event || hadLocale)
       for (const listener of this.i18nListeners) notify(() => listener(event ?? { type: 'dispose', pluginId: id }))
     for (const listener of this.listeners) notify(listener)
-    if (previous?.active !== next?.active) previous?.active?.store.dispose()
+    if (previous?.active !== next?.active) {
+      if (previous?.active && !next?.active) clearPluginUiSharedCache(id)
+      previous?.active?.store.dispose()
+    }
   }
 
   private activate(module: UiModule, generation = 0) {
@@ -238,8 +242,8 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
-/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
-export function clearPluginUiPersistCache(
+/** Removes all renderer cache entries owned by `pluginId` and notifies UI listeners. */
+export function clearPluginUiCaches(
   pluginId: string,
   scope: 'cache' | 'data' = 'cache',
   registry: UiPluginRegistry = uiPluginRegistry
@@ -250,6 +254,7 @@ export function clearPluginUiPersistCache(
     delete next[pluginId]
     return next
   })
+  clearPluginUiSharedCache(pluginId)
   registry.notifyStorageCleared(pluginId, scope)
 }
 

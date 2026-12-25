@@ -37,6 +37,7 @@ export interface PluginUiHostBridge {
     options?: { readonly requirePublic?: boolean }
   ): () => void
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useSharedCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
   readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
@@ -53,6 +54,7 @@ export interface BoundPluginScope {
     listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
   ): () => void
   usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: string, value: boolean | number | string | undefined): void
   useTranslation(): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
   readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
@@ -146,6 +148,9 @@ export function PluginScopeProvider({
       },
       usePersistCache<T>(key: string, initialValue: T) {
         return requireBridge().usePersistCache(pluginId, key, initialValue)
+      },
+      useSharedCache<T>(key: string, initialValue: T) {
+        return requireBridge().useSharedCache(pluginId, key, initialValue)
       },
       useContextKey(key: string, value: boolean | number | string | undefined) {
         requireBridge().useContextKey(getPluginContextKey(pluginId, key), value)
