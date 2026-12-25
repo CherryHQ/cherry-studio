@@ -7,6 +7,7 @@ import {
   MemoryStick,
   RefreshCw,
   Thermometer,
+  Trash2,
   CircuitBoard,
   type LucideIcon
 } from 'lucide-react'
@@ -14,7 +15,21 @@ import { useId, useState, useEffect, useRef, useCallback, type ReactNode } from 
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Button, Skeleton, Label, Progress, Switch, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  HelpTooltip,
+  Input,
+  Label,
+  Progress,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  Switch,
+  Tooltip
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import amd from '@renderer/assets/images/dependencies/amd.svg'
@@ -22,13 +37,27 @@ import apple from '@renderer/assets/images/dependencies/apple.svg'
 import intel from '@renderer/assets/images/dependencies/intel.svg'
 import nvidia from '@renderer/assets/images/dependencies/nvidia.svg'
 import snapdragon from '@renderer/assets/images/dependencies/snapdragon.svg'
-import { MetricSparkline } from '@renderer/components/SettingsPrimitives'
+import {
+  MetricSparkline,
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingRowTitle,
+  SettingTitle
+} from '@renderer/components/SettingsPrimitives'
 import { useLocalRuntimeInfo } from '@renderer/hooks/useLocalModelCatalog'
 import { ipcApi } from '@renderer/ipc'
+import {
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { getGenerationTokensPerSecond } from '@renderer/utils/generationSpeed'
 import { cn } from '@renderer/utils/style'
+import type { LocalModelDownloadSource } from '@shared/data/preference/preferenceTypes'
+import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { OutputFor } from '@shared/ipc/types'
 
 type Host = OutputFor<'local_model.list'>['host']
@@ -43,6 +72,16 @@ const runtimeNames = {
   'mlx-node': 'MLX',
   'sherpa-onnx': 'Sherpa-ONNX'
 } satisfies Record<RuntimeInfo['runtimes'][number]['id'], string>
+
+const runtimeRoleKeys = {
+  'node-llama-cpp': 'settings.dependencies.localModels.advanced.engineRole.llm',
+  'llama-server': 'settings.dependencies.localModels.advanced.engineRole.llm',
+  'onnxruntime-node': 'settings.dependencies.localModels.advanced.engineRole.embeddingOcr',
+  'mlx-node': 'settings.dependencies.localModels.advanced.engineRole.llmAudio',
+  'sherpa-onnx': 'settings.dependencies.localModels.advanced.engineRole.audio'
+} as const satisfies Record<RuntimeInfo['runtimes'][number]['id'], string>
+
+const MAX_IDLE_UNLOAD_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
 
 const badges = {
   apple: [apple, 'bg-[#22262c]', 'size-3.5'],
@@ -106,7 +145,7 @@ type MachineProps = { host: Host; session?: NonNullable<OutputFor<'local_model.g
 
 export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'> & { onUpdated?: () => void }) {
   const { t } = useTranslation()
-  const id = useId()
+  const accelId = useId()
   const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
   const { data: info, error, mutate } = useLocalRuntimeInfo()
   const [updatingId, setUpdatingId] = useState<string | null>(null)
@@ -132,76 +171,297 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
     }
   }
   return (
-    <div className="space-y-3 text-sm">
+    <div className="text-sm">
       {!info && !error && <Skeleton className="h-24" />}
       {error && (
         <Button variant="outline" size="sm" onClick={() => void mutate()}>
           {t('common.retry')}
         </Button>
       )}
-      {info && info.onnxProvider !== 'cpu' && (
-        <div className="flex items-center justify-between gap-3">
-          <Label htmlFor={id} className="font-normal text-xs">
-            {t('settings.dependencies.localModels.acceleration.label')}
-          </Label>
-          <Switch id={id} checked={enabled} onCheckedChange={(value) => void setEnabled(value)} />
-        </div>
-      )}
       {info && info.runtimes.length > 0 && (
-        <div className="space-y-3">
-          {info.runtimes.map(({ id: runtimeId, installed, version, availableVersion }) => (
-            <div key={runtimeId} className="flex items-center gap-2">
-              <span className="flex-1">{runtimeNames[runtimeId]}</span>
-              {installed && version && (
-                <span className="text-muted-foreground">
-                  v{version}
-                  {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
-                </span>
-              )}
-              {installed && runtimeId === 'onnxruntime-node' && (
-                <span className="text-muted-foreground">{backends[enabled ? info.onnxProvider : 'cpu']}</span>
-              )}
-              {installed && session?.backend && runtimeId === session.engine && (
-                <span className="text-muted-foreground">{backends[session.backend]}</span>
-              )}
-              {installed && availableVersion && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={updatingId !== null}
-                  onClick={() => void updateRuntime(runtimeId)}>
-                  <RefreshCw
-                    className={cn('size-3.5', updatingId === runtimeId && 'animate-spin')}
-                    aria-hidden="true"
-                  />
-                  {t('settings.dependencies.localModels.updateRuntime')}
-                </Button>
-              )}
-              {(!installed || !availableVersion) && (
-                <span className={cn(!installed && 'text-muted-foreground')}>
-                  {installed
-                    ? t('settings.dependencies.localModels.machine.installed')
-                    : t('settings.dependencies.localModels.machine.notInstalled')}
-                </span>
-              )}
-              {installed && (
-                <Tooltip title={t('library.skill_detail.open_folder')} asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-7 text-muted-foreground"
-                    aria-label={`${runtimeNames[runtimeId]} · ${t('library.skill_detail.open_folder')}`}
-                    onClick={() => void openFolder(runtimeId)}>
-                    <FolderOpen className="size-3.5" aria-hidden="true" />
-                  </Button>
-                </Tooltip>
-              )}
-            </div>
-          ))}
+        <div>
+          {info.runtimes.map(({ id: runtimeId, installed, version, availableVersion }, index) => {
+            const hasOnnxAccel = runtimeId === 'onnxruntime-node' && info.onnxProvider !== 'cpu'
+            return (
+              <div key={runtimeId}>
+                {index > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
+                <SettingRow className="min-h-11 py-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="font-medium">{runtimeNames[runtimeId]}</span>
+                    <span className="text-muted-foreground text-xs">{t(runtimeRoleKeys[runtimeId])}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {installed && version && (
+                      <span className="text-muted-foreground text-xs tabular-nums">
+                        v{version}
+                        {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
+                      </span>
+                    )}
+                    {installed && runtimeId === 'onnxruntime-node' && (
+                      <span className="text-muted-foreground text-xs">
+                        {backends[enabled ? info.onnxProvider : 'cpu']}
+                      </span>
+                    )}
+                    {installed && session?.backend && runtimeId === session.engine && (
+                      <span className="text-muted-foreground text-xs">{backends[session.backend]}</span>
+                    )}
+                    {installed && availableVersion && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7"
+                        disabled={updatingId !== null}
+                        onClick={() => void updateRuntime(runtimeId)}>
+                        <RefreshCw
+                          className={cn('size-3.5', updatingId === runtimeId && 'animate-spin')}
+                          aria-hidden="true"
+                        />
+                        {t('settings.dependencies.localModels.updateRuntime')}
+                      </Button>
+                    )}
+                    {(!installed || !availableVersion) && (
+                      <span className={cn('text-xs', !installed && 'text-muted-foreground')}>
+                        {installed
+                          ? t('settings.dependencies.localModels.machine.installed')
+                          : t('settings.dependencies.localModels.machine.notInstalled')}
+                      </span>
+                    )}
+                    {installed && (
+                      <Tooltip title={t('library.skill_detail.open_folder')} asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground"
+                          aria-label={`${runtimeNames[runtimeId]} · ${t('library.skill_detail.open_folder')}`}
+                          onClick={() => void openFolder(runtimeId)}>
+                          <FolderOpen className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </div>
+                </SettingRow>
+                {hasOnnxAccel && (
+                  <div className="mb-2.5 rounded-lg border border-border-subtle bg-muted/30 px-3">
+                    <SettingRow className="min-h-10 py-2">
+                      <Label htmlFor={accelId} className="font-normal text-xs">
+                        {t('settings.dependencies.localModels.acceleration.label')} ({backends[info.onnxProvider]})
+                      </Label>
+                      <Switch id={accelId} checked={enabled} onCheckedChange={(value) => void setEnabled(value)} />
+                    </SettingRow>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
+    </div>
+  )
+}
+
+export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'session'> & { onUpdated?: () => void }) {
+  const { t } = useTranslation()
+  const sourceLabelId = useId()
+  const idleInputId = useId()
+  const [downloadSource, setDownloadSource] = usePreference('feature.local_model.download_source')
+  const [idleUnloadMinutes, setIdleUnloadMinutes] = usePreference('feature.local_model.idle_unload_minutes')
+  const [idleDraft, setIdleDraft] = useState(String(idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES))
+  const [cleaning, setCleaning] = useState(false)
+  const {
+    data: storage,
+    error: storageError,
+    mutate: refreshStorage
+  } = useSWR('local_model.get_storage_info', () => ipcApi.request('local_model.get_storage_info'), {
+    revalidateOnFocus: false
+  })
+
+  useEffect(() => {
+    setIdleDraft(String(idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES))
+  }, [idleUnloadMinutes])
+
+  const commitIdleMinutes = () => {
+    const parsed = Number.parseInt(idleDraft.trim(), 10)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_IDLE_UNLOAD_MINUTES) {
+      setIdleDraft(String(idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES))
+      return
+    }
+    if (parsed !== idleUnloadMinutes) void setIdleUnloadMinutes(parsed)
+  }
+
+  const openModelsDir = async () => {
+    try {
+      await ipcApi.request('local_model.open_models_dir')
+    } catch (err) {
+      logger.warn('Failed to open local models directory', err as Error)
+      toast.error(t('library.skill_detail.open_folder_failed'))
+    }
+  }
+
+  const cleanCache = async () => {
+    setCleaning(true)
+    try {
+      const result = await ipcApi.request('local_model.clean_cache')
+      await refreshStorage()
+      onUpdated?.()
+      toast.success(
+        result.freedBytes > 0
+          ? t('settings.dependencies.localModels.advanced.storage.cleaned', {
+              size: formatFileSize(result.freedBytes)
+            })
+          : t('settings.dependencies.localModels.advanced.storage.nothingToClean')
+      )
+    } catch (err) {
+      logger.warn('Failed to clean local model cache', err as Error)
+      toast.error(t('common.error'))
+    } finally {
+      setCleaning(false)
+    }
+  }
+
+  const handleRuntimeUpdated = () => {
+    void refreshStorage()
+    onUpdated?.()
+  }
+
+  return (
+    <div className="space-y-6 ps-4">
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={3}>
+          {t('settings.dependencies.localModels.advanced.general')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow className="min-h-11 py-2">
+          <SettingRowTitle id={sourceLabelId} className="flex items-center gap-1.5">
+            {t('settings.dependencies.localModels.advanced.downloadSource.label')}
+            <HelpTooltip content={t('settings.dependencies.localModels.advanced.downloadSource.help')} />
+          </SettingRowTitle>
+          <Select
+            value={downloadSource ?? 'auto'}
+            onValueChange={(value) => void setDownloadSource(value as LocalModelDownloadSource)}>
+            <SelectTrigger size="sm" className="h-8 w-64" aria-labelledby={sourceLabelId}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className={settingsSelectContentClassName} align="end">
+              <SelectItem value="auto">
+                {t('settings.dependencies.localModels.advanced.downloadSource.auto')}
+              </SelectItem>
+              <SelectItem value="hf-mirror">
+                {t('settings.dependencies.localModels.advanced.downloadSource.hfMirror')}
+              </SelectItem>
+              <SelectItem value="modelscope">
+                {t('settings.dependencies.localModels.advanced.downloadSource.modelscope')}
+              </SelectItem>
+              <SelectItem value="huggingface">
+                {t('settings.dependencies.localModels.advanced.downloadSource.huggingface')}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow className="min-h-11 py-2">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            <Label htmlFor={idleInputId} className="font-normal">
+              {t('settings.dependencies.localModels.idleUnloadMinutes')}
+            </Label>
+            <HelpTooltip content={t('settings.dependencies.localModels.advanced.idleUnload.help')} />
+          </SettingRowTitle>
+          <div className="flex items-center gap-2">
+            <Input
+              id={idleInputId}
+              type="number"
+              min={0}
+              max={MAX_IDLE_UNLOAD_MINUTES}
+              value={idleDraft}
+              onChange={(event) => setIdleDraft(event.target.value)}
+              onBlur={commitIdleMinutes}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commitIdleMinutes()
+              }}
+              className="h-8 w-24 text-right tabular-nums"
+            />
+            {idleDraft === '0' && (
+              <span className="text-muted-foreground text-xs">
+                {t('settings.dependencies.localModels.advanced.idleUnload.never')}
+              </span>
+            )}
+          </div>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={3}>
+          {t('settings.dependencies.localModels.advanced.storage.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        {!storage && !storageError ? (
+          <Skeleton className="my-3 h-16" />
+        ) : storageError ? (
+          <div className="py-2">
+            <Button variant="outline" size="sm" onClick={() => void refreshStorage()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        ) : storage ? (
+          <>
+            <SettingRow className="min-h-11 gap-4 py-2">
+              <div className="flex min-w-0 flex-1 items-baseline gap-3">
+                <SettingRowTitle className="shrink-0">
+                  {t('settings.dependencies.localModels.advanced.storage.directory')}
+                </SettingRowTitle>
+                <span className="min-w-0 truncate font-mono text-muted-foreground text-xs" title={storage.modelsDir}>
+                  {storage.modelsDir}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0"
+                onClick={() => void openModelsDir()}>
+                <FolderOpen className="size-3.5" aria-hidden="true" />
+                {t('library.skill_detail.open_folder')}
+              </Button>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <SettingRow className="min-h-11 gap-4 py-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4 gap-y-1">
+                <SettingRowTitle className="shrink-0">
+                  {t('settings.dependencies.localModels.advanced.storage.usage')}
+                </SettingRowTitle>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {t('settings.dependencies.localModels.advanced.storage.models')} {formatFileSize(storage.modelsBytes)}{' '}
+                  · {t('settings.dependencies.localModels.advanced.storage.runtimes')}{' '}
+                  {formatFileSize(storage.runtimesBytes)} ·{' '}
+                  {t('settings.dependencies.localModels.advanced.storage.cache')} {formatFileSize(storage.cacheBytes)}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0"
+                disabled={cleaning}
+                onClick={() => void cleanCache()}>
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                {t('settings.dependencies.localModels.advanced.storage.cleanCache')}
+              </Button>
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </>
+        ) : null}
+      </SettingGroup>
+
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={3}>
+          {t('settings.dependencies.localModels.machine.runtimes')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <RuntimeList session={session} onUpdated={handleRuntimeUpdated} />
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
     </div>
   )
 }

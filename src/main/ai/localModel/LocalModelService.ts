@@ -1,4 +1,4 @@
-import { statfs } from 'node:fs/promises'
+import { mkdir, readdir, stat, statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -81,6 +81,38 @@ type ChatBackend = ChatModelHost['backend']
 function availableBackends(): ChatBackend[] {
   if (process.platform === 'darwin') return ['metal']
   return [...availableLlamaAccelerators(), 'cpu']
+}
+
+/** Walk a directory tree, classifying staging/temp files as cache bytes. */
+async function measureTree(root: string, inStaging = false): Promise<{ dataBytes: number; cacheBytes: number }> {
+  let entries
+  try {
+    entries = await readdir(root, { withFileTypes: true })
+  } catch {
+    return { dataBytes: 0, cacheBytes: 0 }
+  }
+  let dataBytes = 0
+  let cacheBytes = 0
+  for (const entry of entries) {
+    const full = path.join(root, entry.name)
+    const isCache =
+      inStaging ||
+      entry.name === '.tmp' ||
+      entry.name.endsWith('.part') ||
+      entry.name.endsWith('.part.json') ||
+      entry.name.includes('.tmp-')
+    if (entry.isDirectory()) {
+      const sub = await measureTree(full, isCache)
+      dataBytes += sub.dataBytes
+      cacheBytes += sub.cacheBytes
+    } else if (entry.isFile()) {
+      const info = await stat(full).catch(() => undefined)
+      if (!info) continue
+      if (isCache) cacheBytes += info.size
+      else dataBytes += info.size
+    }
+  }
+  return { dataBytes, cacheBytes }
 }
 
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
@@ -628,6 +660,54 @@ export class LocalModelService extends BaseService {
     const artifact = getSharedArtifact(id)
     if (!runtimeArtifactManager.isReady(id) && installedArtifactVersion(artifact) === undefined) return null
     return installedArtifactDir(artifact) ?? null
+  }
+
+  modelsRootDir(): string {
+    return path.dirname(application.getPath('feature.llm.models'))
+  }
+
+  async ensureModelsRootDir(): Promise<string> {
+    const dir = this.modelsRootDir()
+    await mkdir(dir, { recursive: true })
+    return dir
+  }
+
+  async getStorageInfo() {
+    const modelsDir = this.modelsRootDir()
+    const [modelsTree, ...runtimeTrees] = await Promise.all([
+      measureTree(modelsDir),
+      ...LOCAL_INFERENCE_RUNTIMES.map((id) => measureTree(application.getPath(getSharedArtifact(id).installDirKey)))
+    ])
+    const runtimesBytes = runtimeTrees.reduce((sum, item) => sum + item.dataBytes, 0)
+    const cacheBytes = modelsTree.cacheBytes + runtimeTrees.reduce((sum, item) => sum + item.cacheBytes, 0)
+    return {
+      modelsDir,
+      modelsBytes: modelsTree.dataBytes,
+      runtimesBytes,
+      cacheBytes
+    }
+  }
+
+  async cleanCache(): Promise<{ freedBytes: number }> {
+    const before = await this.getStorageInfo()
+    const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
+    const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))
+    await Promise.all([
+      ...idleBundles.map((bundle) =>
+        localModelStorageService
+          .sweepStaleDownloads(bundle)
+          .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: bundle.id, error }))
+      ),
+      localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
+      runtimeArtifactManager
+        .sweepArchives(localModelStorageService.referencedArchives())
+        .catch((error) => logger.warn('Runtime cleanup failed', error as Error)),
+      runtimeArtifactManager.sweepAll(),
+      this.collectUnusedRuntimes()
+    ])
+    const after = await this.getStorageInfo()
+    const afterTotal = after.modelsBytes + after.runtimesBytes + after.cacheBytes
+    return { freedBytes: Math.max(0, beforeTotal - afterTotal) }
   }
 
   private statusBundle(id: LocalModelBundleId) {

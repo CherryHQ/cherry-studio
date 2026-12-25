@@ -65,6 +65,20 @@ export const localModelRequestSchemas = {
   'local_model.update_shared_runtime': defineRoute({ input: runtimeInput, output: z.void() }),
   'local_model.open_folder': defineRoute({ input: bundleInput, output: z.void() }),
   'local_model.open_runtime_folder': defineRoute({ input: runtimeInput, output: z.void() }),
+  'local_model.get_storage_info': defineRoute({
+    input: z.void(),
+    output: z.object({
+      modelsDir: z.string(),
+      modelsBytes: z.number().nonnegative(),
+      runtimesBytes: z.number().nonnegative(),
+      cacheBytes: z.number().nonnegative()
+    })
+  }),
+  'local_model.open_models_dir': defineRoute({ input: z.void(), output: z.void() }),
+  'local_model.clean_cache': defineRoute({
+    input: z.void(),
+    output: z.object({ freedBytes: z.number().nonnegative() })
+  }),
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
     output: z.object({

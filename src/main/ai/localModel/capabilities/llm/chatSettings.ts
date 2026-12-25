@@ -17,6 +17,16 @@ export function setChatRecommendations(value: typeof recommendations) {
 }
 
 const key = 'feature.local_model.chat_settings'
+const globalIdleKey = 'feature.local_model.idle_unload_minutes'
+const MAX_IDLE_UNLOAD_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
+
+function defaultIdleUnloadMinutes(): number {
+  const value = application.get('PreferenceService').get(globalIdleKey)
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_IDLE_UNLOAD_MINUTES) {
+    return value
+  }
+  return DEFAULT_IDLE_UNLOAD_MINUTES
+}
 // Agent prompts plus tool definitions (~18k tokens) overflow smaller cloud defaults like 4096/8192.
 const MIN_CLOUD_DEFAULT_CONTEXT_SIZE = 32_768
 
@@ -49,7 +59,7 @@ export function resolveChatSettings(selected: ChatModelRecord, cloudContext?: nu
       : runtime.maxContextSize
   const { temperature, topK, topP } = runtime.sampling
   const defaults = {
-    idleUnloadMinutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+    idleUnloadMinutes: defaultIdleUnloadMinutes(),
     contextSize,
     maxInputTokens: 0,
     maxOutputTokens: 0,

@@ -8,6 +8,7 @@
  */
 import { application } from '@application'
 import type { DownloadUrls, ModelSourceId } from '@cherrystudio/provider-registry'
+import type { LocalModelDownloadSource } from '@shared/data/preference/preferenceTypes'
 import { BINARY_INSTALL_PREFERENCE_KEY } from '@shared/data/presets/binaryTools'
 
 export type { ModelSourceId } from '@cherrystudio/provider-registry'
@@ -53,8 +54,25 @@ export function defaultModelSourceId(preference: DownloadSourcePreference): Mode
   return preference === 'china-first' ? 'modelscope' : 'huggingface'
 }
 
-/** Region-preferred order across every declared catalog source. */
-export function modelSourceOrder(preference: DownloadSourcePreference): [ModelSourceId, ...ModelSourceId[]] {
+/** Read user-configured local model download source preference, defaulting to automatic region selection. */
+export function readLocalModelDownloadSource(): LocalModelDownloadSource {
+  try {
+    const value = application.get('PreferenceService')?.get?.('feature.local_model.download_source')
+    if (value === 'huggingface' || value === 'hf-mirror' || value === 'modelscope') return value
+  } catch {
+    // Fall back to automatic region selection when PreferenceService is unavailable.
+  }
+  return 'auto'
+}
+
+/** Region-preferred order across every declared catalog source, with optional user source override. */
+export function modelSourceOrder(
+  preference: DownloadSourcePreference,
+  source: LocalModelDownloadSource = 'auto'
+): [ModelSourceId, ...ModelSourceId[]] {
+  if (source === 'hf-mirror') return ['hf-mirror', 'modelscope', 'huggingface']
+  if (source === 'huggingface') return ['huggingface', 'hf-mirror', 'modelscope']
+  if (source === 'modelscope') return ['modelscope', 'hf-mirror', 'huggingface']
   return defaultModelSourceId(preference) === 'modelscope'
     ? ['modelscope', 'hf-mirror', 'huggingface']
     : ['huggingface', 'hf-mirror', 'modelscope']

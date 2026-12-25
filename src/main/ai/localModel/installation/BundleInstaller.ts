@@ -7,7 +7,12 @@ import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 import { downloadBundleFiles, type BundleDownloadOptions } from '../acquisition/bundleDownload'
 import { DownloadError, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
-import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
+import {
+  type DownloadSourcePreference,
+  type ModelSourceId,
+  modelSourceOrder,
+  readLocalModelDownloadSource
+} from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { assertChatDownloadSpace } from './chatDownloadSpace'
@@ -54,9 +59,15 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
     signal.throwIfAborted()
     releaseReservations = await runtimeArtifactManager.reserve(requiredArtifacts(target.runtime), signal)
     signal.throwIfAborted()
-    const preference = await waitFor(Promise.resolve().then(resolvePreference), signal)
+    const downloadSource = readLocalModelDownloadSource()
+    const preference =
+      downloadSource === 'huggingface'
+        ? 'global-first'
+        : downloadSource === 'hf-mirror' || downloadSource === 'modelscope'
+          ? 'china-first'
+          : await waitFor(Promise.resolve().then(resolvePreference), signal)
     signal.throwIfAborted()
-    await performDownload(attempt, modelSourceOrder(preference), artifactRegistryOrder(preference))
+    await performDownload(attempt, modelSourceOrder(preference, downloadSource), artifactRegistryOrder(preference))
   } catch (error) {
     failure = error
   }

@@ -40,7 +40,6 @@ import {
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
@@ -55,11 +54,7 @@ import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsSty
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
-import {
-  DEFAULT_IDLE_UNLOAD_MINUTES,
-  LOCAL_LLM_PROVIDER_ID,
-  localLlmUniqueModelId
-} from '@shared/data/presets/localLlm'
+import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
@@ -78,7 +73,7 @@ import {
   type CategoryTab,
   type ListedModel
 } from './localModelCatalog'
-import { Monitor, RuntimeList } from './LocalModelPanels'
+import { AdvancedPanel, Monitor } from './LocalModelPanels'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -310,19 +305,7 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
 }
 
 type Residency = OutputFor<'local_model.get_loaded_models'>
-function IdleTimeout({ id }: { id: ModelEntry['id'] }) {
-  const { t } = useTranslation()
-  const [settings] = usePreference('feature.local_model.chat_settings')
-  return (
-    <span className="text-muted-foreground text-xs">
-      {t('settings.dependencies.localModels.idleUnloadMinutes')}{' '}
-      {settings?.[id]?.idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES}
-    </span>
-  )
-}
-
 interface ModelRowProps extends ModelEntry {
-  advanced: boolean
   state?: NonNullable<Residency>['state']
   busy: boolean
   refresh: (target: 'catalog' | 'installation' | 'session') => void
@@ -333,7 +316,6 @@ interface ModelRowProps extends ModelEntry {
 }
 
 const ModelRow = memo(function ModelRow({
-  advanced,
   id,
   task,
   weightBytes,
@@ -564,29 +546,7 @@ const ModelRow = memo(function ModelRow({
               : t('settings.dependencies.localModels.load')}
         </Button>
       )}
-      {advanced && ready && versions?.runtimeUpdate && (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || pending}
-          onClick={() => void manage('local_model.update_runtime')}>
-          <RefreshCw />
-          {t('settings.dependencies.localModels.updateRuntime')} v{versions.available?.runtimeVersion}
-        </Button>
-      )}
-      {advanced && ready && (
-        <Button type="button" variant="outline" size="sm" onClick={() => void openFolder()}>
-          <FolderOpen />
-          {t('library.skill_detail.open_folder')}
-        </Button>
-      )}
-      {advanced && ready && (
-        <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-          <SlidersHorizontal />
-          {t('common.settings')}
-        </Button>
-      )}
-      {advanced && ready ? null : downloading ? (
+      {downloading ? (
         <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
           <X className="size-3.5" aria-hidden="true" />
           {t('settings.dependencies.localModels.cancel')}
@@ -594,7 +554,7 @@ const ModelRow = memo(function ModelRow({
       ) : (
         action
       )}
-      {!advanced && (ready || sources.length > 0) && (
+      {(ready || sources.length > 0) && (
         <DropdownMenu modal={false}>
           <Tooltip title={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
@@ -672,19 +632,6 @@ const ModelRow = memo(function ModelRow({
       )}
     </div>
   )
-  if (advanced)
-    return (
-      <div className="flex flex-wrap items-center gap-3 py-2">
-        <div className="min-w-0">
-          <div className="font-medium">{name}</div>
-          <div className="text-muted-foreground text-xs">
-            {release?.engine} {release?.runtimeVersion && 'v' + release.runtimeVersion}
-          </div>
-        </div>
-        <IdleTimeout id={id} />
-        {actions}
-      </div>
-    )
   return (
     <LocalModelDetail
       model={{ id, task, display, name, summary, versions, weightBytes }}
@@ -794,22 +741,16 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     <ModelRow
       key={model.id}
       {...model}
-      advanced={view === 'advanced'}
       variants={variants}
       select={select}
       state={residency?.id === model.id ? residency.state : undefined}
       busy={model.task === 'llm' && (residency?.state === 'loading' || residency?.state === 'running')}
       refresh={refresh}
-
       onCreateAgent={onCreateAgent}
       onFreeSpace={onFreeSpace}
     />
   )
 
-  const installed =
-    view === 'advanced'
-      ? models.filter((m) => m.task === 'llm' && (statuses[m.id] === 'ready' || m.versions?.installed))
-      : []
   const revealRow = !local && showReveal && (
     <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
@@ -892,18 +833,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
           {view === 'monitor' ? (
             <Monitor host={data.host} residency={residency} models={models} />
           ) : (
-            <>
-              <section className="space-y-4">
-                <h3 className="font-semibold text-base">{t('settings.dependencies.localModels.machine.runtimes')}</h3>
-                <RuntimeList session={residency?.session} onUpdated={() => refresh('installation')} />
-              </section>
-              {installed.length > 0 && (
-                <section className="space-y-2 border-border-subtle border-t pt-5">
-                  <h3 className="font-semibold text-base">{t('settings.dependencies.localModels.title')}</h3>
-                  {installed.map((m) => renderRow(m, [m]))}
-                </section>
-              )}
-            </>
+            <AdvancedPanel session={residency?.session} onUpdated={() => refresh('installation')} />
           )}
         </ScrollArea>
       ) : local && !available.length ? (

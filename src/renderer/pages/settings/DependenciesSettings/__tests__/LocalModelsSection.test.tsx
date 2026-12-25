@@ -362,10 +362,10 @@ describe('LocalModelsSection', () => {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
     })
     expect(acceleration).not.toBeChecked()
-    expect(screen.getByText('ONNX Runtime').parentElement).toHaveTextContent(
+    expect(screen.getByText('ONNX Runtime').parentElement?.parentElement).toHaveTextContent(
       'settings.dependencies.localModels.machine.installed'
     )
-    expect(screen.getByText('MLX').parentElement).toHaveTextContent(
+    expect(screen.getByText('MLX').parentElement?.parentElement).toHaveTextContent(
       'settings.dependencies.localModels.machine.notInstalled'
     )
     await user.click(acceleration)
@@ -778,12 +778,20 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', { id })
   })
 
-  it('offers preloading and idle settings only for installed chat models in Advanced', async () => {
+  it('configures global keep-alive, storage directory, and cache cleanup in Advanced', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
       if (route === 'local_model.get_runtime_info')
         return { onnxProvider: 'cpu', runtimes: [{ id: 'mlx-node', installed: true, version: '1.2.3' }] }
+      if (route === 'local_model.get_storage_info')
+        return {
+          modelsDir: '/data/runtime/models',
+          modelsBytes: 2 * 1024 ** 3,
+          runtimesBytes: 128 * 1024 ** 2,
+          cacheBytes: 64 * 1024 ** 2
+        }
+      if (route === 'local_model.clean_cache') return { freedBytes: 64 * 1024 ** 2 }
       return null
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
@@ -792,12 +800,21 @@ describe('LocalModelsSection', () => {
       await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
     )
     expect(await screen.findByText('v1.2.3')).toBeInTheDocument()
-    expect(screen.getByText(/settings.dependencies.localModels.idleUnloadMinutes/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common.settings' })).toBeEnabled()
+    expect(await screen.findByText('/data/runtime/models')).toBeInTheDocument()
+
+    const idleInput = screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    await userEvent.clear(idleInput)
+    await userEvent.type(idleInput, '25')
+    await userEvent.tab()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(25)
+
     await userEvent.click(screen.getByRole('button', { name: 'library.skill_detail.open_folder' }))
-    expect(mockRequest).toHaveBeenCalledWith('local_model.open_folder', { id })
-    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.load' }))
-    expect(mockRequest).toHaveBeenCalledWith('local_model.load', { id })
+    expect(mockRequest).toHaveBeenCalledWith('local_model.open_models_dir')
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'settings.dependencies.localModels.advanced.storage.cleanCache' })
+    )
+    expect(mockRequest).toHaveBeenCalledWith('local_model.clean_cache')
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_monitor')
   })
 

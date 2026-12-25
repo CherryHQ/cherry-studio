@@ -34,6 +34,14 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
     const errorMessage = await shell.openPath(dir)
     if (errorMessage) throw new Error(`Failed to open runtime folder: ${errorMessage}`)
   },
+  'local_model.get_storage_info': async () => application.get('LocalModelService').getStorageInfo(),
+  'local_model.open_models_dir': async (_input, { senderId }) => {
+    if (!senderId) throw new Error('Local model folders can only be opened from a managed window')
+    const dir = await application.get('LocalModelService').ensureModelsRootDir()
+    const errorMessage = await shell.openPath(dir)
+    if (errorMessage) throw new Error(`Failed to open local models directory: ${errorMessage}`)
+  },
+  'local_model.clean_cache': async () => application.get('LocalModelService').cleanCache(),
   'local_model.get_chat_settings': async ({ id }) => {
     const result = getLocalChatSettings(id)
     const effectiveContextSize = application
