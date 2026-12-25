@@ -209,8 +209,8 @@ export function RightPaneTabs({
                 onClose(tab.key, false)
               }}
               className={cn(
-                'flex h-7 min-w-0 flex-1 basis-28 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
-                visible.length === 1 ? 'max-w-96' : 'max-w-48',
+                'flex h-7 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 text-sm transition-[color,background-color] [-webkit-app-region:no-drag]',
+                visible.length === 1 ? 'max-w-96 flex-none' : 'max-w-48 flex-1 basis-28',
                 active
                   ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
                   : 'text-muted-foreground hover:bg-resource-list-row-hover hover:text-foreground'
