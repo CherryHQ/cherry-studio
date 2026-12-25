@@ -11,7 +11,7 @@ import { openClawCli } from '@cherrystudio/agent-runtime-openclaw-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { atomicWriteFile, remove, removeDir } from '@main/utils/file'
@@ -590,6 +590,16 @@ export class OpenClawService extends BaseService {
 
   public get gatewayUrl(): string {
     return `ws://127.0.0.1:${this.gatewayPort}/ws`
+  }
+
+  public isRunning(): boolean {
+    return (
+      this.startingGateway ||
+      this.gatewayLeases.size > 0 ||
+      Boolean(this.getLiveOwnedGateway()) ||
+      this.gatewayStatus === 'starting' ||
+      this.gatewayStatus === 'running'
+    )
   }
 
   protected async onInit(): Promise<void> {
@@ -1213,7 +1223,9 @@ export class OpenClawService extends BaseService {
     this.startingGateway = true
     if (port !== undefined) this.gatewayPort = port
 
+    let launchLease: Disposable | undefined
     try {
+      launchLease = application.get('LocalAgentInstallService').acquirePresetLaunchLease(openClawCli.id)
       const running = this.getLiveOwnedGateway()
       const runningSelection = running?.launch?.selection ?? null
       // Opening WebUI can retain a healthy gateway without rerunning launch preflight.
@@ -1270,6 +1282,7 @@ export class OpenClawService extends BaseService {
       logger.error('Failed to start gateway:', error as Error)
       return { success: false, message: errorMessage }
     } finally {
+      launchLease?.dispose()
       this.startingGateway = false
       this.onGatewayPortPreferenceChanged()
     }
