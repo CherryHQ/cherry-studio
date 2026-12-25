@@ -148,8 +148,19 @@ function installBrowserProbe(config) {
     window.__cherryRerenderProbe.stop()
   }
 
-  const target = document.querySelector(config.selector)
-  const focusEl = config.focusSelector ? document.querySelector(config.focusSelector) : null
+  const pickVisible = (sel) => {
+    if (!sel) return null
+    const all = [...document.querySelectorAll(sel)]
+    return (
+      all.find((el) =>
+        typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.getBoundingClientRect().width > 0
+      ) ??
+      all[0] ??
+      null
+    )
+  }
+  const target = pickVisible(config.selector)
+  const focusEl = pickVisible(config.focusSelector)
   const watchSet = new Set(config.watchFibers || [])
   const cleanups = []
 
@@ -245,7 +256,10 @@ function installBrowserProbe(config) {
         else if (record.type === 'attributes') state.domMutations.attributes += 1
         else if (record.type === 'characterData') state.domMutations.characterData += 1
 
-        if (record.type === 'attributes' && record.attributeName === 'data-composer-compact') {
+        if (
+          record.type === 'attributes' &&
+          (record.attributeName === 'data-composer-presentation' || record.attributeName === 'data-composer-compact')
+        ) {
           state.compactFlips += 1
         }
         if (record.type === 'childList') {
@@ -327,30 +341,59 @@ function installBrowserProbe(config) {
       if (typeof type === 'string') return type
       return type.displayName || type.name || type.type?.displayName || type.type?.name
     }
-    const walkUpdatedFibers = (rootFiber) => {
+    const prevFibersByRoot = new WeakMap()
+    const snapshotRootFibers = (rootFiber) => {
+      const fibers = new Set()
       const stack = [rootFiber]
       let visited = 0
       while (stack.length > 0 && visited < 20_000) {
         const fiber = stack.pop()
         if (!fiber) continue
         visited += 1
+        fibers.add(fiber)
+        if (fiber.sibling) stack.push(fiber.sibling)
+        if (fiber.child) stack.push(fiber.child)
+      }
+      return fibers
+    }
+    // Seed current fiber references so untouched fibers in subsequent commits are never miscounted.
+    if (typeof hook.getFiberRoots === 'function') {
+      for (const rendererID of hook.renderers?.keys?.() ?? []) {
+        for (const root of hook.getFiberRoots(rendererID) ?? []) {
+          if (root?.current) prevFibersByRoot.set(root, snapshotRootFibers(root.current))
+        }
+      }
+    }
+    const walkUpdatedFibers = (root) => {
+      const rootFiber = root?.current
+      if (!rootFiber) return
+      const prevFibers = prevFibersByRoot.get(root)
+      const nextFibers = new Set()
+      const stack = [rootFiber]
+      let visited = 0
+      while (stack.length > 0 && visited < 20_000) {
+        const fiber = stack.pop()
+        if (!fiber) continue
+        visited += 1
+        nextFibers.add(fiber)
         const name = fiberName(fiber)
         if (name && watchSet.has(name)) {
-          const prev = fiber.alternate
-          const didUpdate =
-            !prev || fiber.memoizedProps !== prev.memoizedProps || fiber.memoizedState !== prev.memoizedState
-          if (didUpdate) {
+          // React double-buffers fibers and sets PerformedWork (1) only when the component actually rendered
+          // (excluding React.memo bail-outs on the outer wrapper).
+          const renderedThisCommit = (prevFibers ? !prevFibers.has(fiber) : true) && Boolean(fiber.flags & 1)
+          if (renderedThisCommit) {
             state.reactCommits.fiberCommitsByName[name] = (state.reactCommits.fiberCommitsByName[name] ?? 0) + 1
           }
         }
         if (fiber.sibling) stack.push(fiber.sibling)
         if (fiber.child) stack.push(fiber.child)
       }
+      prevFibersByRoot.set(root, nextFibers)
     }
     const wrappedOnCommitFiberRoot = function (rendererID, root, ...rest) {
       try {
         state.reactCommits.rootCommits += 1
-        if (root?.current) walkUpdatedFibers(root.current)
+        if (root?.current) walkUpdatedFibers(root)
       } catch {
         // Never break host React commits from a diagnostic hook.
       }
@@ -479,6 +522,8 @@ async function runCli() {
     writeFileSync(config.outPath, serialized)
   }
   process.stdout.write(serialized)
+  // Playwright's CDP WebSocket keeps the event loop alive because we intentionally avoid browser.close().
+  process.exit(0)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
