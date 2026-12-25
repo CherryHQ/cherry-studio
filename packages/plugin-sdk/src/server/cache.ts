@@ -57,6 +57,8 @@ export interface PluginCacheNamespace<T> {
 
 export interface PluginCacheFactory {
   namespace<T>(name: string, options?: PluginCacheNamespaceOptions): PluginCacheNamespace<T>
+  /** Allocates the next flight sequence number shared across this factory's namespaces. */
+  allocateSeq(): number
   /** Clears memory entries and fences flights with seq < beforeSeq while preserving newer flights. */
   invalidateBefore(beforeSeq: number): void
 }
@@ -448,6 +450,7 @@ export function createPluginCache(handles: PluginCacheHandles): PluginCacheFacto
 
   return {
     namespace: <T>(name: string, options?: PluginCacheNamespaceOptions) => createNamespace<T>(name, options),
+    allocateSeq,
     invalidateBefore: (beforeSeq: number) => {
       const epoch = getCacheEpoch()
       memoryCache.clear()
