@@ -49,6 +49,9 @@ export interface RequestScope extends ToolApplyScope {
   /** Pre-resolved compression model (explicit pick, else current request
    *  model). null when compression is disabled or resolution failed. */
   readonly compressionModel: CompressionModelDescriptor | null
+  /** Resolved `max_tokens` for this request, if any — billed against the window
+   *  alongside the prompt, so compaction triggers use the input room, not the raw window. */
+  readonly requestedMaxOutputTokens?: number
   /** Reports compaction progress to the UI (see CompactionSink). */
   readonly compactionSink?: CompactionSink
 }

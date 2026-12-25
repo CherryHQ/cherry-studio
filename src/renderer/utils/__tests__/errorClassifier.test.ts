@@ -13,7 +13,7 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '../errorClassifier'
-import { serializeToastError } from '../errorToast'
+import { errorToastPresentations, serializeToastError } from '../errorToast'
 
 function makeError(overrides: Partial<SerializedError> = {}): SerializedError {
   return { name: 'Error', message: 'test error', stack: null, ...overrides }
@@ -1359,6 +1359,17 @@ required service tier.`
   it('classifies a context window error as context_length', () => {
     const result = classifyError(makeError({ message: 'request exceeds the context window of this model' }))
     expect(result.category).toBe('context_length')
+  })
+
+  it('offers context trimming when a local model rejects a request 21 tokens over its available context', () => {
+    const error = makeError({
+      message: '400: request (72213 tokens) exceeds the available context size (72192 tokens), try increasing it',
+      streamStage: 'response-stream'
+    })
+
+    const result = classifyError(error, 'local-model')
+    expect(result.i18nKey).toBe('error.diagnosis.context_length')
+    expect(errorToastPresentations[result.category].action).toBe('trimContext')
   })
 
   it('classifies ECONNRESET as stream', () => {

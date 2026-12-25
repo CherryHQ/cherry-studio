@@ -18,7 +18,7 @@ export function isContextOverflowError(error: unknown): boolean {
     const status = payload.status ?? payload.statusCode
     if (status != null && status !== 400) return false
     const nested = payload.error as Record<string, unknown> | undefined
-    text = [payload.code, nested?.code, payload.message, nested?.message]
+    text = [payload.code, nested?.code, payload.type, nested?.type, payload.message, nested?.message]
       .filter((field): field is string => typeof field === 'string')
       .join('\n')
   }
