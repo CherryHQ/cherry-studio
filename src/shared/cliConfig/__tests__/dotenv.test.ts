@@ -27,12 +27,45 @@ function decodePythonDotenvEscapes(text: string, pattern: RegExp): string {
   return text.replace(pattern, (_match, escaped: string) => PYTHON_ESCAPED_CHARS[escaped] ?? escaped)
 }
 
+const PYTHON_DOTENV_TEST_ENV: Readonly<Record<string, string>> = {
+  HOME: '/home/tester',
+  PRESENT: 'present'
+}
+const PYTHON_DOTENV_POSIX_VARIABLE = /\$\{([^}:]*)(?::-([^}]*))?\}/g
+
+function resolvePythonDotenvVariables(
+  values: Map<string, string | null>,
+  env: Readonly<Record<string, string>>
+): Map<string, string | null> {
+  const resolved = new Map<string, string | null>()
+  for (const [name, value] of values) {
+    if (value === null) {
+      resolved.set(name, null)
+      continue
+    }
+    const resolvedValue = value.replace(
+      PYTHON_DOTENV_POSIX_VARIABLE,
+      (_match, variable: string, fallback: string | undefined) => {
+        if (Object.hasOwn(env, variable)) return env[variable]
+        if (resolved.has(variable)) return resolved.get(variable) ?? ''
+        return fallback ?? ''
+      }
+    )
+    resolved.set(name, resolvedValue)
+  }
+  return resolved
+}
+
 /**
  * Oracle for the `python-dotenv` parser versions pinned by the Python CLIs (Vibe 1.2.2, Hermes 1.2.4).
- * Mirrors `parser.py` value scanning, including greedy quote matching and escape decoding, so the tests
- * reject representations (such as backtick delimiters) that only npm `dotenv` accepts.
+ * Mirrors `parser.py` value scanning plus `variables.py` interpolation, so the tests reject
+ * representations (such as backtick delimiters or `${VAR}` references) that only npm `dotenv` accepts.
  */
-function parseWithPythonDotenv(content: string, version: PythonDotenvVersion): Map<string, string | null> {
+function parseWithPythonDotenv(
+  content: string,
+  version: PythonDotenvVersion,
+  env: Readonly<Record<string, string>> = PYTHON_DOTENV_TEST_ENV
+): Map<string, string | null> {
   // Reading the file as text normalizes CR/CRLF line endings before parsing.
   const source = content.replace(/\r\n?/g, '\n')
   let pos = 0
@@ -96,7 +129,7 @@ function parseWithPythonDotenv(content: string, version: PythonDotenvVersion): M
     const [key, value] = parseBinding()
     if (key !== null) values.set(key, value)
   }
-  return values
+  return resolvePythonDotenvVariables(values, env)
 }
 
 describe('renderDotenvFile', () => {
@@ -154,6 +187,15 @@ describe('renderDotenvFile', () => {
       )
     }
   )
+
+  it.each(['sk-${HOME}-x', '${TOKEN}', '${MISSING:-fallback}', 'a${}:b', '"quoted-${HOME}"'])(
+    'rejects %j because python-dotenv interpolates POSIX variables after unquoting',
+    (value) => {
+      expect(() => renderDotenvFile(new Map([['KEY', value]]))).toThrow(
+        'Cannot render dotenv value compatibly with npm dotenv and python-dotenv'
+      )
+    }
+  )
 })
 
 describe('renderDotenvFile output round-trips through npm dotenv and python-dotenv', () => {
@@ -172,7 +214,10 @@ describe('renderDotenvFile output round-trips through npm dotenv and python-dote
     'carriage\rreturn',
     'a`b#c',
     'C:\\\\path',
-    'line1\nline2'
+    'line1\nline2',
+    'sk-$HOME-x',
+    'sk-${HOME-x',
+    'sk-${HOME:literal}-x'
   ]
 
   it.each(cases)('renders %j so both parsers read it back unchanged', (value) => {
@@ -180,6 +225,20 @@ describe('renderDotenvFile output round-trips through npm dotenv and python-dote
     expect(parseWithRealDotenv(rendered).KEY).toBe(value)
     for (const version of PYTHON_DOTENV_VERSIONS) {
       expect(parseWithPythonDotenv(rendered, version).get('KEY'), `python-dotenv ${version}`).toBe(value)
+    }
+  })
+
+  it('models python-dotenv variable interpolation that npm dotenv leaves literal', () => {
+    const content = 'KEY=sk-${HOME}-x\nDEFAULT_KEY=${MISSING:-fallback}\n'
+    expect(parseWithRealDotenv(content)).toEqual({
+      KEY: 'sk-${HOME}-x',
+      DEFAULT_KEY: '${MISSING:-fallback}'
+    })
+    for (const version of PYTHON_DOTENV_VERSIONS) {
+      expect(Object.fromEntries(parseWithPythonDotenv(content, version)), `python-dotenv ${version}`).toEqual({
+        KEY: 'sk-/home/tester-x',
+        DEFAULT_KEY: 'fallback'
+      })
     }
   })
 })
@@ -198,6 +257,13 @@ describe('renderDotenvFile merge with the original content', () => {
   it('keeps unchanged entries byte-for-byte (quoting style and inline comment survive)', () => {
     const original = "export USER_KEY='keep' # mine\n"
     expect(renderDotenvFile(parseDotenv(original), original)).toBe(original)
+  })
+
+  it('leaves unchanged user entries containing interpolation verbatim', () => {
+    const original = 'USER_KEY=sk-${HOME}-x\nGEMINI_API_KEY=old\n'
+    const envMap = parseDotenv(original)
+    envMap.set('GEMINI_API_KEY', 'new')
+    expect(renderDotenvFile(envMap, original)).toBe('USER_KEY=sk-${HOME}-x\nGEMINI_API_KEY=new\n')
   })
 
   it('drops every occurrence of a deleted key', () => {

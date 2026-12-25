@@ -53,7 +53,14 @@ function quoteDotenvValue(value: string): string {
   throw new Error('Cannot render dotenv value compatibly with npm dotenv and python-dotenv')
 }
 
+// python-dotenv expands `${VAR}` / `${VAR:-default}` after quote handling, so no quote style
+// can preserve a value matching its POSIX variable pattern; npm dotenv leaves it literal.
+const PYTHON_DOTENV_POSIX_VARIABLE = /\$\{[^}:]*(?::-[^}]*)?\}/
+
 function renderDotenvEntry(key: string, value: string): string {
+  if (PYTHON_DOTENV_POSIX_VARIABLE.test(value)) {
+    throw new Error('Cannot render dotenv value compatibly with npm dotenv and python-dotenv')
+  }
   return `${key}=${needsDotenvQuoting(value) ? quoteDotenvValue(value) : value}`
 }
 
