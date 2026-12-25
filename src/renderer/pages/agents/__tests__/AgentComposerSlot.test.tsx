@@ -1,9 +1,15 @@
+import { createRenderTracker } from '@test-helpers/renderer/renderTracker'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import {
+  type AgentComposerState,
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 
 import AgentComposerSlot from '../AgentComposerSlot'
@@ -110,5 +116,41 @@ describe('AgentComposerSlot', () => {
       await agentComposerPropsMock.last.launchOptions.editing.onCancel()
     })
     expect(agentComposerPropsMock.last.launchOptions).toEqual(original)
+  })
+
+  it('does not re-render AgentComposerSlot when AgentComposerStateProvider publishes volatile session updates', async () => {
+    const tracker = createRenderTracker()
+    const makeState = (overrides: Partial<AgentComposerState> = {}): AgentComposerState => ({
+      session: { workspace: null, environment: null, workspaceId: null },
+      activeAgent: undefined,
+      activeModel: undefined,
+      workspaceWarning: null,
+      suggestSubscriptionModel: false,
+      providerQuotaExhausted: false,
+      queuedSessionDeliveries: EMPTY_AGENT_COMPOSER_DELIVERIES,
+      promptSuggestionMessages: undefined,
+      ...overrides
+    })
+    const stableSlot = (
+      <tracker.Probe id="agent-composer-slot">
+        <AgentComposerSlot {...baseProps} />
+      </tracker.Probe>
+    )
+
+    const view = render(<AgentComposerStateProvider value={makeState()}>{stableSlot}</AgentComposerStateProvider>)
+
+    await tracker.expectStableDuring('agent-composer-slot', () => {
+      view.rerender(
+        <AgentComposerStateProvider
+          value={makeState({
+            providerQuotaExhausted: true,
+            suggestSubscriptionModel: true,
+            workspaceWarning: 'Missing directory',
+            session: { workspace: null, environment: { path: '/tmp/ws' }, workspaceId: 'ws-1' }
+          })}>
+          {stableSlot}
+        </AgentComposerStateProvider>
+      )
+    })
   })
 })

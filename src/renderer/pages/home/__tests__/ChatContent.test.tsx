@@ -1,3 +1,4 @@
+import { createRenderTracker } from '@test-helpers/renderer/renderTracker'
 import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
@@ -136,7 +137,7 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistantApiById: () => ({ assistant: { id: 'assistant-1', emoji: '😀' } })
 }))
 
-let capturedComposerRenderCount = 0
+const composerRenderTracker = createRenderTracker()
 
 function TestChatContextUsageLeaf() {
   const contextUsage = useChatContextUsage()
@@ -231,7 +232,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>
     onConversationControlsChange?: typeof capturedControlsChange
   }) => {
-    capturedComposerRenderCount += 1
+    composerRenderTracker.recordRender('chat-placement-composer')
     capturedOnSend = onSend
     capturedControlsChange = onConversationControlsChange
     if (placement === 'home') {
@@ -512,7 +513,7 @@ describe('ChatContent', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
-  it('shows reported context only for the active live reply before history catches up', () => {
+  it('shows reported context only for the active live reply before history catches up', async () => {
     const pending = {
       ...createUiMessage('active', 'assistant'),
       metadata: { createdAt: '2026-01-01T00:00:01.000Z', modelId: 'provider::model', status: 'pending' }
@@ -533,35 +534,33 @@ describe('ChatContent', () => {
       mutate: vi.fn().mockResolvedValue(undefined)
     })
     mockLiveReplies.current = [{ ...live, id: 'sibling' }]
-    capturedComposerRenderCount = 0
+    composerRenderTracker.reset()
     const view = render(<ChatContent topic={topic} />)
     expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
-    const initialComposerRenders = capturedComposerRenderCount
 
-    mockLiveReplies.current = [live]
-    view.rerender(<ChatContent topic={topic} />)
-    expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '42')
+    await composerRenderTracker.expectStableDuring('chat-placement-composer', () => {
+      mockLiveReplies.current = [live]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '42')
 
-    mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 57 } } }]
-    view.rerender(<ChatContent topic={topic} />)
-    expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '57')
+      mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 57 } } }]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '57')
 
-    mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 0 } } }]
-    view.rerender(<ChatContent topic={topic} />)
-    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
-    expect(screen.getByText('pending usage')).toBeInTheDocument()
+      mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 0 } } }]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+      expect(screen.getByText('pending usage')).toBeInTheDocument()
 
-    mockLiveReplies.current = [pending]
-    view.rerender(<ChatContent topic={topic} />)
-    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
-    expect(screen.getByText('pending usage')).toBeInTheDocument()
+      mockLiveReplies.current = [pending]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+      expect(screen.getByText('pending usage')).toBeInTheDocument()
 
-    mockLiveReplies.current = []
-    view.rerender(<ChatContent topic={{ ...topic, name: 'Renamed Topic' }} />)
-    expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
-    // Dynamic context-usage updates and topic metadata refreshes flow through the leaf store / primitive IDs
-    // and must not re-render the composer shell.
-    expect(capturedComposerRenderCount).toBe(initialComposerRenders)
+      mockLiveReplies.current = []
+      view.rerender(<ChatContent topic={{ ...topic, name: 'Renamed Topic' }} />)
+      expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
+    })
   })
 
   it('hides context usage while topic history is stale', () => {
