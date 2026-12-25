@@ -46,7 +46,7 @@ export interface PiApprovalContext {
   workspacePath: string
   agentDataPath: string
   additionalReadOnlyRoots: readonly string[]
-  getInteractionState(): ToolGuardInteractionState
+  getInteractionState(): ToolGuardInteractionState & { readonly attachmentPaths?: readonly string[] }
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
   builtinRole?: string
@@ -74,7 +74,7 @@ async function inspectCall(
   input: Input,
   fromSubagent: boolean,
   mode: AgentPermissionMode,
-  interaction: ToolGuardInteractionState,
+  interaction: ReturnType<PiApprovalContext['getInteractionState']>,
   planning: boolean
 ) {
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
@@ -190,6 +190,7 @@ async function inspectCall(
       basePath: ctx.workspacePath,
       requiredRoots: [ctx.workspacePath, ctx.agentDataPath],
       optionalRoots: effectiveCategory === 'read' ? ctx.additionalReadOnlyRoots : [],
+      allowedFiles: effectiveCategory === 'read' ? (interaction.attachmentPaths ?? []) : [],
       allowMissingTarget: mode === 'auto' || effectiveCategory === 'edit',
       allowMissingRoots: false
     }))

@@ -140,10 +140,41 @@ export const defaultServiceInstances = {
       targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
     )
   },
-  LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
+  LocalAgentInstallService: {
+    isUninstalling: vi.fn(() => false),
+    acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })),
+    onLocalAgentEnabled: vi.fn()
+  },
+  LocalAgentWebUiService: { isRunning: vi.fn(() => false), stop: vi.fn(async () => {}) },
+  OpenClawService: {
+    isRunning: vi.fn(() => false),
+    stopGateway: vi.fn(async () => ({ success: true }))
+  },
+  DeepSeekHarnessService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(() => ({ status: 'stopped' as const })),
+    stop: vi.fn(async () => {})
+  },
+  CodeBuddyWebUiService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(async () => ({ status: 'stopped' as const, owned: false })),
+    stop: vi.fn(async () => {})
+  },
+  HermesDashboardService: {
+    isRunning: vi.fn(() => false),
+    getStatus: vi.fn(() => ({ status: 'stopped' as const })),
+    stop: vi.fn(async () => {})
+  },
+  SchedulerService: {
+    registerSchedule: vi.fn(() => ({ dispose: vi.fn() })),
+    unregister: vi.fn()
+  },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
   AgentSessionRuntimeService: {
     closeIdleSessions: vi.fn(async () => true),
+    getConnectedLocalRuntime: vi.fn(() => undefined),
+    getSessionBusyState: vi.fn(() => ({ busy: false })),
+    listTrackedSessionIds: vi.fn(() => []),
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
     closeSessionForArchive: vi.fn(async () => {}),
@@ -152,7 +183,8 @@ export const defaultServiceInstances = {
   },
   ComposerFollowupQueueService: {
     hasQueuedItemsForSession: vi.fn(() => false),
-    hasRunnableItemsForSession: vi.fn(() => false)
+    hasRunnableItemsForSession: vi.fn(() => false),
+    listQueuedAgentSessionIds: vi.fn(() => [])
   },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
