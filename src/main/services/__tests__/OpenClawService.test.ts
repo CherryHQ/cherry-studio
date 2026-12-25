@@ -15,6 +15,7 @@ import { ENDPOINT_TYPE, type Model as DataModel, MODEL_CAPABILITY, type UniqueMo
 import type { Provider as DataProvider } from '@shared/data/types/provider'
 
 const binaryManagerMock = vi.hoisted(() => ({ getToolSnapshots: vi.fn() }))
+const launchLeaseMock = vi.hoisted(() => vi.fn(() => ({ dispose: vi.fn() })))
 const crossPlatformSpawnMock = vi.hoisted(() => vi.fn())
 const terminateProcessTreeMock = vi.hoisted(() => vi.fn())
 const execSyncMock = vi.hoisted(() => vi.fn())
@@ -134,6 +135,7 @@ vi.mock('@application', () => ({
       if (name === 'BinaryManager') return binaryManagerMock
       if (name === 'IpcApiService') return { broadcast: broadcastMock }
       if (name === 'CacheService') return { setShared: cacheSetSharedMock }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: launchLeaseMock }
       if (name === 'PreferenceService') return { get: preferenceGetMock }
       if (name === 'ApiGatewayService') return apiGatewayMock
       throw new Error(`[MockApplication] Unknown service: ${name}`)
@@ -1255,6 +1257,18 @@ describe('OpenClawService gateway status state machine', () => {
         path: resolvePath('/usr/local/bin/openclaw')
       })
       expect(binaryManagerMock.getToolSnapshots).toHaveBeenCalledWith(['openclaw'])
+    })
+
+    it('fails startup without spawning when the agent installation is being updated', async () => {
+      launchLeaseMock.mockImplementationOnce(() => {
+        throw new Error('Local agent is being updated')
+      })
+
+      await expect(service.startGateway()).resolves.toEqual({
+        success: false,
+        message: 'Local agent is being updated'
+      })
+      expect(startAndWaitSpy).not.toHaveBeenCalled()
     })
 
     it('rejects concurrent startup calls', async () => {
