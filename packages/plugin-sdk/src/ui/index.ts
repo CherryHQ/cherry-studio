@@ -30,6 +30,17 @@ import {
   useRequiredPluginScope
 } from './scope'
 
+export {
+  type PluginQueryFetcherContext,
+  type PluginQueryOptions,
+  type PluginQueryPollContext,
+  type PluginQueryPollInterval,
+  type PluginQueryRefreshTrigger,
+  type PluginQueryResult,
+  type PluginQuerySnapshot,
+  usePluginQuery
+} from './query'
+
 export { getPluginContextKey }
 export type {
   AnyContractRouter,
