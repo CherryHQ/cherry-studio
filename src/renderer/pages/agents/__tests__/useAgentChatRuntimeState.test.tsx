@@ -1459,7 +1459,7 @@ describe('useAgentChatRuntimeState', () => {
     expect(currentRuntime().optimisticAskUserQuestionInputsByToolCallId).toEqual({})
   })
 
-  it('evicts the AskUserQuestion draft cache only when the persisted part settles the answers', async () => {
+  it.each(['input', 'pi-output'] as const)('retires temporary %s answers', async (source) => {
     MockCacheUtils.resetMocks()
     writeAskUserQuestionDraftCache('approval-ask', {
       selectedAnswers: { 0: ['Winston'] },
@@ -1485,7 +1485,18 @@ describe('useAgentChatRuntimeState', () => {
     })
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
-    const liveAnswer = makeAskUserQuestionPart({ state: 'output-available', input: askUserQuestionUpdatedInput })
+    const liveAnswer = makeAskUserQuestionPart(
+      source === 'input'
+        ? { state: 'output-available', input: askUserQuestionUpdatedInput }
+        : {
+            state: 'output-available',
+            output: {
+              content: [{ type: 'text', text: 'The user answered your questions.' }],
+              isError: false,
+              details: { ...askUserQuestionUpdatedInput, outcome: 'answered' }
+            }
+          }
+    )
     mocks.useAgentSessionParts.mockReturnValue({
       ...mocks.useAgentSessionParts(),
       messages: [{ ...assistantMessage, parts: [liveAnswer] }],
@@ -1493,6 +1504,7 @@ describe('useAgentChatRuntimeState', () => {
     })
     mocks.useHistoryReplies.mockReturnValue([{ ...assistantMessage, parts: [liveAnswer] }])
     rerender()
+    expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
     expect(readAskUserQuestionDraftCache('approval-ask').selectedAnswers[0]).toEqual(['Winston'])
 
     // Only the database update allows the draft to be retired.
