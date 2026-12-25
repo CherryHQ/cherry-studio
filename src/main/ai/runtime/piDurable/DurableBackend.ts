@@ -38,6 +38,7 @@ import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
+import { globalCompactionPercent } from '../taskCompaction'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
@@ -176,11 +177,15 @@ export class DurableBackend {
         backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
-          settings: {
-            retry: {
-              enabled: false,
-              resumeInterrupted: true,
-              transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+          settings: () => {
+            const thresholdPercent = globalCompactionPercent()
+            return {
+              retry: {
+                enabled: false,
+                resumeInterrupted: true,
+                transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+              },
+              ...(thresholdPercent === undefined ? {} : { compaction: { thresholdPercent } })
             }
           },
           telemetry: createPiTelemetry({

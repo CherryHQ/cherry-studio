@@ -2799,6 +2799,46 @@ describe('desktop Pi Durable connection', () => {
     }
   )
 
+  it('compacts at the Context Management threshold inside a turn without a host pre-check', async () => {
+    snapshot.model.contextWindow = 100_000
+    snapshot.compactionPercent = undefined
+    const previousThreshold = MockMainPreferenceServiceUtils.getPreferenceValue(
+      'chat.context_settings.compress.threshold_percent'
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 20)
+    onTestFinished(() =>
+      MockMainPreferenceServiceUtils.setPreferenceValue(
+        'chat.context_settings.compress.threshold_percent',
+        previousThreshold
+      )
+    )
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 100_000 }, stream: script.model })
+    )
+    script = respondingModel((call) => {
+      if (call.systemPrompt.startsWith('You are a context summarization assistant')) return assistantReply('summary')
+      const answer = assistantReply('answer')
+      if (script.calls.length === 1) return answer
+      return { ...answer, usage: { ...answer.usage, input: 25000, totalTokens: 25007 } }
+    })
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Original research objective') })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('Previous findings '.repeat(9000)) })
+    await done(events)
+    events.length = 0
+
+    await connection.send({ message: message('Continue research') })
+    await done(events)
+
+    expect(script.calls.some((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))).toBe(
+      true
+    )
+    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+  })
+
   it('reports unchanged history when standalone /compact has no summary to commit', async () => {
     BaseService.resetInstances()
     const service = new AgentSessionRuntimeService()
@@ -2881,12 +2921,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
-    'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+  it.each([0, 4096])(
+    'writes a standalone compaction summary without a max-token cap (model limit %s)',
+    async (modelLimit) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -2906,7 +2943,7 @@ describe('desktop Pi Durable connection', () => {
         value: { compacted: true, summary: 'Compacted history' }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 
