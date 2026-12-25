@@ -286,6 +286,30 @@ describe('message tool-output projection', () => {
     expect(snippet?.isWellFormed()).toBe(true)
   })
 
+  it('keeps a well-formed citation grep snippet when the budget boundary splits a surrogate pair', () => {
+    const first = 'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 4)
+    const output = {
+      conceptId: 'concept-1',
+      title: 'Doc',
+      type: 'note',
+      totalMatches: 3,
+      matches: [
+        { line: 1, charStart: 0, charEnd: first.length, snippet: first },
+        { line: 2, charStart: 0, charEnd: 12, snippet: `😀${'b'.repeat(10)}` },
+        { line: 3, charStart: 0, charEnd: DEFER_TOOL_OUTPUT_BYTES, snippet: 'c'.repeat(DEFER_TOOL_OUTPUT_BYTES) }
+      ]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { skeleton?: { matches: Array<{ snippet: string }> } }
+    }
+
+    const snippets = projected.output.skeleton?.matches.map((match) => match.snippet) ?? []
+    expect(snippets).toHaveLength(2)
+    expect(snippets[0]).toBe(first)
+    expect(snippets[1]).toBe('…')
+    expect(snippets.every((snippet) => snippet.isWellFormed())).toBe(true)
+  })
+
   it('trims derived citation entities from the tail to fit the transport budget', () => {
     const projected = projectMessagePartForRenderer(partWith(manyAgentWebSearch), TOPIC_ID, MESSAGE_ID) as unknown as {
       output: { skeleton?: { content: unknown[] } }
