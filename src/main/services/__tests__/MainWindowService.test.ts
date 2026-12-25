@@ -1935,6 +1935,119 @@ describe('MainWindowService', () => {
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
     })
+
+    // Mirrors Electron's BrowserWindow/WebContents destruction semantics: accessing
+    // win.webContents after win.isDestroyed() or removing listeners on a destroyed
+    // webContents throws TypeError('Object has been destroyed').
+    function createDestroyableMockWindow() {
+      const win = createMockWindow()
+      const contents = win.webContents
+      let windowDestroyed = false
+      let contentsDestroyed = false
+      win.isDestroyed.mockImplementation(() => windowDestroyed)
+      contents.isDestroyed.mockImplementation(() => contentsDestroyed)
+      contents.removeListener.mockImplementation(() => {
+        if (contentsDestroyed) {
+          throw new TypeError('Object has been destroyed')
+        }
+      })
+      Object.defineProperty(win, 'webContents', {
+        configurable: true,
+        get() {
+          if (windowDestroyed) {
+            throw new TypeError('Object has been destroyed')
+          }
+          return contents
+        }
+      })
+      return {
+        win,
+        contents,
+        markDestroyed({ window = true, webContents = true } = {}) {
+          windowDestroyed = window
+          contentsDestroyed = webContents
+        }
+      }
+    }
+
+    it('cleans up safely when a launch-to-tray window is destroyed before ever showing', async () => {
+      platformState.isMac = true
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+      initial.emit('ready-to-show')
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(initial.show).not.toHaveBeenCalled()
+
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.reportStartupState('main', 'failed')
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
+    })
+
+    it('cancels the logo timer and cleans up when a foreground window is destroyed before paint', async ({
+      onTestFinished
+    }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      main.emit('ready-to-show')
+
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      await vi.advanceTimersByTimeAsync(300)
+      expect(main.show).not.toHaveBeenCalled()
+    })
+
+    it('skips listener removal when closed with a live window but destroyed webContents', async () => {
+      const { created } = await bootWith(true)
+      const { win: initial, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: initial })
+
+      markDestroyed({ window: false, webContents: true })
+      expect(() => initial.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(initial.show).toHaveBeenCalledOnce()
+    })
+
+    it('cleans up safely when closed after a main-frame load failure', async () => {
+      vi.mocked(dialog.showMessageBox).mockReturnValueOnce(new Promise(() => {}))
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      created({ window: main })
+      const loadError = contents.on.mock.calls.find(([event]) => event === 'did-fail-load')![1]
+      loadError({}, -6, 'ERR_FILE_NOT_FOUND', 'file:///index.html', true)
+      expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      applicationMock.dismissStartupPanel.mockClear()
+      windowManagerMock.open.mockClear()
+      markDestroyed()
+      expect(() => main.emit('closed')).not.toThrow()
+      expect(contents.removeListener).not.toHaveBeenCalled()
+      expect(applicationMock.dismissStartupPanel).toHaveBeenCalledOnce()
+
+      svc.showMainWindow()
+      expect(windowManagerMock.open).toHaveBeenCalledOnce()
+    })
   })
 
   describe('crash recovery', () => {
