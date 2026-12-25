@@ -1,27 +1,27 @@
 # Agent Note: 基于 @cherrystudio/ui 可组合 Selector 原语统一选择器外壳
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-26-unify-composable-selector.md) | 中文
 
 ## 问题
 
-Cherry Studio 当前在 PR #30229 引入的可组合 `Selector.*` 原语之外，还同时存在两套单体化、重配置的选择器外壳：
+Cherry Studio 此前在 PR #30229 引入的可组合 `Selector.*` 原语之外，还同时存在两套单体化、重配置的选择器外壳：
 
 - `src/renderer/components/SelectorShell.tsx`（685 行，仅限渲染进程）服务于 `ModelSelector`、`LocalAgentModelSelector`、`ResourceSelectorShell`（`AgentSelector`、`AssistantSelector`）、`WorkspaceSelector`、`KnowledgeBaseSelector` 和 `FileProcessorSelector`。由于位于 `src/renderer/` 下，插件无法复用；同时每个调用方都必须传入约 25 个配置 props（`search`、`searchEnd`、`headerEnd`、`filterContent`、`multiSelect`、`bottomAction`、`footerEnd`、`presentation`）以及 `children={({ availableListHeight, portalContainer, contentElement }) => ...}` render-prop。
 - `packages/ui/src/components/composites/entity-selector/` 在 `src/` 和 `plugins/` 中没有任何生产调用方，却以另一套 20+ props 的单体 API 重复实现了弹出层接入、搜索头、筛选切换、多选工具栏与键盘导航。
 
-在 `@cherrystudio/ui` 可组合 `Selector.*` 之外继续保留两套单体外壳，会导致内置选择器与插件选择器视觉漂移、重复维护显隐与高度测量逻辑，并助长布尔/插槽 props 膨胀而非显式组合。
+在 `@cherrystudio/ui` 可组合 `Selector.*` 之外继续保留两套单体外壳，导致内置选择器与插件选择器视觉漂移、重复维护显隐与高度测量逻辑，并助长布尔/插槽 props 膨胀而非显式组合。
 
 ## 现状与证据
 
-基于 `cherry/worktree-1d5abe` 在 `packages/ui/src/components/composites/`、`src/renderer/components/` 与 `plugins/vcs/src/ui/` 中的当前实现：
+迁移前在 `packages/ui/src/components/composites/`、`src/renderer/components/` 与 `plugins/vcs/src/ui/` 中统计的基线情况：
 
-| 领域 | 当前基线 | 观察到的缺口 |
+| 领域 | 迁移前基线 | 已解决缺口 |
 | --- | --- | --- |
-| 渲染进程外壳 | `src/renderer/components/SelectorShell.tsx` 通过 `presentation` prop 封装 Radix Popover 与 Dialog，持有 `lazy-keep` 退场计时、`ResizeObserver` 高度测量与 `animation.css` 关键帧，并以 25 个配置 props 加 render-prop 暴露。 | 插件无法从 `src/renderer/` 导入；所有调用方被迫承担布尔与插槽 props 膨胀，无法通过显式原语组合。 |
-| 未使用 UI 单体组件 | `packages/ui/src/components/composites/entity-selector/` 导出 `EntitySelector`，重复实现弹出层、搜索、筛选、多选与 `data-entity-context-menu-root` 防护。 | 全仓库检索确认 `src/` 与 `plugins/` 中零生产调用方；继续保留会与规范原语竞争并带来误用风险。 |
-| 可组合原语 | [Selector](../../../../packages/ui/src/components/composites/selector/index.ts) 提供弹出层根、搜索框、列表、虚拟列表、选项与底栏原语，已被 `plugins/vcs`（`GitRefPickerPopover` 与 `WorktreeBaseRefPicker`）消费。 | 缺少 Dialog 展示变体、裸外层加内层 `FloatingSurface` 拆分、共享进退场主题动画、`lazy-keep` 退场保持、`ResizeObserver` 布局 Hook 以及筛选/多选/动作组合子组件。 |
+| 渲染进程外壳 | `src/renderer/components/SelectorShell.tsx` 通过 `presentation` prop 封装 Radix Popover 与 Dialog，持有 `lazy-keep` 退场计时、`ResizeObserver` 高度测量与 `animation.css` 关键帧，并以 25 个配置 props 加 render-prop 暴露。 | 已由直接组合 `@cherrystudio/ui` `Selector.*` 与 `useSelectorLayout()` 替代，消除了仅限渲染进程的外壳重复与 render-prop 间接层。 |
+| 未使用 UI 单体组件 | `packages/ui/src/components/composites/entity-selector/` 导出 `EntitySelector`，重复实现弹出层、搜索、筛选、多选与 `data-entity-context-menu-root` 防护。 | 在全仓库检索确认 `src/` 与 `plugins/` 中零生产调用方后，已连同导出、测试、Story 与右键菜单防护一并删除。 |
+| 可组合原语 | [Selector](../../../../packages/ui/src/components/composites/selector/index.ts) 此前仅面向 `plugins/vcs` 提供弹出层根、搜索框、列表、虚拟列表、选项与底栏原语。 | 已扩展显式 Dialog 变体、裸外层加内层 `FloatingSurface` 拆分、共享进退场主题动画、`lazy-keep` 退场保持、`ResizeObserver` 布局 Hook 以及筛选/多选/动作组合子组件。 |
 
 ## 限界上下文与领域模型
 
@@ -49,7 +49,7 @@ Cherry Studio 当前在 PR #30229 引入的可组合 `Selector.*` 原语之外�
 
 ## 不变量
 
-- **单一规范选择器外壳**：`src/renderer/` 与 `plugins/` 中的所有弹出层与弹窗选择器统一组合 `@cherrystudio/ui` `Selector.*`；最终层完成后仓库中不再保留 `SelectorShell` 或 `EntitySelector`。
+- **单一规范选择器外壳**：`src/renderer/` 与 `plugins/` 中的所有弹出层与弹窗选择器统一组合 `@cherrystudio/ui` `Selector.*`；仓库中不再保留 `SelectorShell` 或 `EntitySelector`。
 - **显式展示变体**：Popover（`Selector.Root` / `Selector.Content`）与 Dialog（`Selector.DialogRoot` / `Selector.DialogContent`）保持为共享同一上下文接口的独立组件；不将仅限弹出层的定位 props 与仅限弹窗的可访问性 props 合并到同一根组件的布尔或枚举开关中。
 - **裸定位外层加内层 `FloatingSurface`**：外层 Radix 定位容器绝不承载描边、背景或阴影样式；内层面板统一渲染 `FloatingSurface`，确保所有调用方拥有一致的进退场动效与层级阴影。
 - **禁止嵌套 ARIA 选项角色与误劫持控件按键**：行内已声明 `role="option"` 的选择器（如 `ModelSelectorRow`）在 `Selector.Body` 内直接渲染而不嵌套 `Selector.Option`；根级键盘处理忽略搜索输入框与列表框之外的交互控件，确保通过 Tab 聚焦清空按钮或底部开关时按 Enter 不会误提交选项。
@@ -75,34 +75,40 @@ Cherry Studio 当前在 PR #30229 引入的可组合 `Selector.*` 原语之外�
 
 - 将 `SelectorShell` 保留为 `Selector.*` 之上的薄兼容封装：会保留两套公开选择器 API，并让每个渲染进程调用方继续背负 render-prop 与配置大对象间接层。
 - 不拆解 props 直接把 `SelectorShell` 原样搬入 `@cherrystudio/ui`：会把 25 个配置 props 的单体和 render-prop API 扩散到共享 UI 包，违背组合模式。
-- 与 `Selector.*` 并存保留 `EntitySelector`：会留下零调用方的死代码与测试，与规范选择器原语竞争并带来误用风险。
+- 与 `Selector.*` 并存保留 `EntitySelector`：会留下零调用方的死代码与测试，与规范选择器原语竞争。
 - 在 `Selector.Root` 上通过 `presentation="popover" | "dialog"` 折叠两种形态：会把仅适用于弹出层的 props（`side`、`align`、`sideOffset`、`mountStrategy`）与仅适用于弹窗的 props（`label`）混杂到同一接口，而非提供显式变体组件。
 
-## 提案
+## 决策
 
-将渲染进程与插件中的所有弹出层和弹窗选择器统一收敛到 `@cherrystudio/ui` 的可组合 `Selector.*` 复合组件架构，并彻底移除 `SelectorShell` 与未使用的 `EntitySelector`：
+渲染进程与插件中的所有弹出层和弹窗选择器已统一组合 `@cherrystudio/ui` 的 `Selector.*` 复合组件架构，同时移除了 `SelectorShell` 与未使用的 `EntitySelector`。
 
-1. **扩展 `@cherrystudio/ui` `Selector.*` 原语**：提供共享同一个 React 19 `use()` 上下文接口（`{ state, actions, meta }`）的显式 Popover（`Selector.Root` / `Selector.Content`）与 Dialog（`Selector.DialogRoot` / `Selector.DialogContent`）变体、裸外层/内层 `FloatingSurface` 拆分、`packages/ui/scripts/build-theme-css.ts` 与 `packages/ui/src/styles/theme.css` 共享进退场关键帧、`packages/ui/src/hooks/` 中的 `useExitPresence`、基于 `ResizeObserver` 的 `useSelectorLayout()`，以及可组合外框子组件（`Selector.Filter`、`Selector.MultiSelectBar`、`Selector.Body`、`Selector.Action`、`Selector.SelectableAction`）。
-2. **迁移简单与资源目录选择器**：将 `KnowledgeBaseSelector`、`FileProcessorSelector`、`WorkspaceSelector` 与 `ResourceSelectorShell`（覆盖 `AgentSelector` 与 `AssistantSelector`）直接迁移到 `Selector.*` 与 `useSelectorLayout()`，并同步更新 `tests/__mocks__/renderer/CherrystudioUI.tsx`。
-3. **迁移模型选择器并移除旧外壳**：将 `LocalAgentModelSelector` 与 `ModelSelector` 迁移到 `Selector.*`（保持运行时弹出层/弹窗切换、`lazy-keep`、`DynamicVirtualList` 吸顶分组、悬浮卡片 Portal 容器与置顶拖拽排序），删除 `src/renderer/components/SelectorShell.tsx` 及其测试与 `src/renderer/assets/styles/animation.css` 中的选择器外壳规则，并删除未使用的 `packages/ui/src/components/composites/entity-selector/` 及其导出、测试、Story 与 `data-entity-context-menu-root` 防护。
+1. `@cherrystudio/ui` `Selector.*` 提供可组合的表面、显隐、布局测量与外框原语：
+   - 显式展示变体（弹出层使用 `Selector.Root` / `Selector.Content`，弹窗使用 `Selector.DialogRoot` / `Selector.DialogContent`）共享同一个 React 19 `use()` 上下文接口（`{ state, actions, meta }`）。
+   - 外层裸定位壳与内层 `FloatingSurface` 面板拆分、生成于 `packages/ui/scripts/build-theme-css.ts` 的 `packages/ui/src/styles/theme.css` 共享进退场动效（尊重 `prefers-reduced-motion`）、`lazy-keep` 挂载/退场状态管理（`packages/ui/src/hooks/use-exit-presence.ts` 及外部点击时间戳防护）以及局部兜底 Portal 容器解析均归口到 `@cherrystudio/ui`。
+   - 选择器表面内部通过 `ResizeObserver` 测量已注册的 `[data-selector-chrome]` 元素（`useSelectorChromeRef`），并通过 `useSelectorLayout()` 直接暴露 `{ availableListHeight, portalContainer, contentElement }`，不再需要 render-prop 外壳。
+   - 可组合外框子组件包括 `Selector.Search`（尾部通过 `children` 插槽组合筛选按钮、多选徽标与形态切换按钮）、`Selector.Filter`、`Selector.MultiSelectBar`、`Selector.Body`、`Selector.Footer`、`Selector.Action` 和 `Selector.SelectableAction`。
+2. 所有渲染进程选择器均直接组合 `Selector.*`：
+   - `KnowledgeBaseSelector`、`FileProcessorSelector`、`WorkspaceSelector` 与 `ResourceSelectorShell`（`AgentSelector`、`AssistantSelector`）组合 `Selector.Root` / `Selector.Content` 并读取 `useSelectorLayout()`。
+   - `LocalAgentModelSelector` 与 `ModelSelector` 组合 `Selector.Root` / `Selector.Content`（`ModelSelector` 弹窗切换使用 `Selector.DialogRoot` / `Selector.DialogContent`），保持 `lazy-keep`、`DynamicVirtualList` 吸顶分组、悬浮卡片 Portal 容器与置顶拖拽排序。
+3. 已删除 `src/renderer/components/SelectorShell.tsx` 及其测试、`src/renderer/assets/styles/animation.css` 中的选择器外壳规则，以及未使用的 `packages/ui/src/components/composites/entity-selector/`（含导出、测试、Story 与 `data-entity-context-menu-root` 防护）。
 
 ## 兼容性与迁移
 
-- 采用 4 层栈式交付（`docs/spec-unify-composable-selector` → `@cherrystudio/ui` 原语 → 简单/资源选择器迁移 → 模型选择器迁移与旧外壳删除），保证每个中间层都可构建、可测试且可独立回退，避免一次性大规模切换风险。
-- 在所有中间层和最终层保持现有 `plugins/vcs` 调用方（`GitRefPickerPopover`、`WorktreeBaseRefPicker`、`GitBranchStatusPill`、`VcsDiffHeaderActions`）源码兼容，不破坏 `Selector.Root` / `Selector.Content` / `Selector.Search` / `Selector.VirtualList` 的默认行为。
-- 不涉及数据库、IPC、偏好配置 Schema 或持久化用户状态迁移。
+- 以 4 层栈式 PR 交付（`docs/spec-unify-composable-selector` → `@cherrystudio/ui` 原语 → 简单/资源选择器迁移 → 模型选择器迁移与旧外壳删除），确保每个中间层均可独立构建、测试与回退。
+- 现有 `plugins/vcs` 调用方（`GitRefPickerPopover`、`WorktreeBaseRefPicker`、`GitBranchStatusPill`、`VcsDiffHeaderActions`）在每一层均保持源码兼容。
+- 未涉及数据库、IPC、偏好配置 Schema 或持久化用户状态迁移。
 
-## 验收标准
+## 后果
 
-- AC1 — `@cherrystudio/ui` 暴露可组合的 `Selector.*` 原语，支持显式 Popover（`Selector.Root` / `Selector.Content`）与 Dialog（`Selector.DialogRoot` / `Selector.DialogContent`）变体、裸外层定位加内层 `FloatingSurface` 进退场动效、`lazy-keep` 退场保持、`useSelectorLayout()` 高度/Portal 测量以及可组合外框子组件（`Selector.Search`、`Selector.Filter`、`Selector.MultiSelectBar`、`Selector.Body`、`Selector.Footer`、`Selector.Action`、`Selector.SelectableAction`），不引入 render-prop 或位置枚举外壳膨胀 (verification: unit, renderer)
-- AC2 — `KnowledgeBaseSelector`、`FileProcessorSelector`、`WorkspaceSelector` 和 `ResourceSelectorShell`（`AgentSelector` 与 `AssistantSelector`）直接组合 `@cherrystudio/ui` `Selector.*`，保持搜索、筛选、多选切换、置顶/编辑/新建、键盘导航与动态列表高度计算 (verification: renderer, Electron)
-- AC3 — `LocalAgentModelSelector` 与 `ModelSelector` 直接组合 `@cherrystudio/ui` `Selector.*`，保持弹出层/弹窗切换、`lazy-keep` 显隐、虚拟滚动吸顶分组、悬浮卡片 Portal 容器、置顶拖拽排序、标签筛选、多选徽标与底部操作栏 (verification: renderer, Electron)
-- AC4 — 移除 `src/renderer/components/SelectorShell.tsx` 和未使用的 `packages/ui/src/components/composites/entity-selector/`（导出、测试、Story 与 `data-entity-context-menu-root` 防护），全仓库 `src/`、`packages/`、`plugins/` 零残留生产或测试引用 (verification: source search, scoped typechecks, unit)
-- AC5 — 在 Electron 实机验证中确认 `ModelSelector`（弹出层与弹窗）、`WorkspaceSelector`、`AgentSelector` / `AssistantSelector`、`KnowledgeBaseSelector` 以及 `plugins/vcs` `WorktreeBaseRefPicker` 具备一致的搜索栏外观、进退场动效、键盘导航，且无布局或 Portal 回归 (verification: Electron)
-- AC6 — 各层作用域 Oxlint（`--deny-warnings`）、Oxfmt 格式化、`@cherrystudio/ui` 构建、受影响的单元测试/渲染进程测试、文档配对（`pnpm docs:check-pairing`）以及 `pnpm docs:check` 全部通过 (verification: scoped local checks, docs gate)
+- 渲染进程选择器与插件（`plugins/vcs`）共享同一套 `@cherrystudio/ui` 可组合 `Selector.*` 实现、搜索头、`FloatingSurface` 动效与高度测量机制。
+- 从 `@cherrystudio/ui` 移除 `EntitySelector` 对任何外部直接导入方属于破坏性变更；全仓库检索确认 `src/` 与 `plugins/` 中零生产调用方。
+- 渲染 `ModelSelectorRow` 的渲染进程选择器通过 `<Selector.Body>` + `<ScrollArea>` + `useSelectorLayout()` 组合，而不在 `ModelSelectorRow` 外层嵌套 `<Selector.Option>`，避免产生嵌套的 `role="option"` ARIA 元素。
 
-## 风险
+## 验证
 
-将定位/面板拆分、CSS 动画和 `ResizeObserver` 高度测量迁入 `@cherrystudio/ui` 涉及对时序敏感的 `lazy-keep` 显隐、`ModelSelector` 弹出层切弹窗时的 Radix 焦点恢复以及悬浮卡片 / `DragOverlay` 的 Portal 容器隔离。每一层都会保留独立的单元/显隐测试套件，并在删除 `SelectorShell` 前通过 Electron 实机视觉验证。
-
-删除 `EntitySelector` 对外部直接从 `@cherrystudio/ui` 导入它的消费者属于破坏性变更；全仓库检索已确认 `src/` 与 `plugins/` 中零生产调用方，且 Storybook 示例会在同一最终层一并移除。
+- AC1 — `pnpm exec vitest run packages/ui/src/components/composites/selector/__tests__/selector.test.tsx packages/ui/scripts/__tests__/build-theme-css.test.ts`（PR #30239）：10/10 项 `Selector` 单元测试与 4/4 项主题契约测试通过，覆盖 Popover/Dialog 变体、裸外层/FloatingSurface 拆分、`lazy-keep` 退场保持与提前重开、`useSelectorLayout()` 高度扣除与动态 `Filter` 切换、`autoFocus={false}`、Clear 按钮 Enter/焦点防护、`Action`/`SelectableAction` 以及独立 `SelectorSearch`。
+- AC2 — `pnpm test:renderer src/renderer/components/__tests__/KnowledgeBaseSelector.test.tsx src/renderer/components/resourceCatalog/selectors/__tests__/ResourceSelectorShell.test.tsx src/renderer/components/resourceCatalog/selectors/__tests__/WorkspaceSelector.test.tsx src/renderer/components/resourceCatalog/selectors/__tests__/AgentSelector.test.tsx src/renderer/components/resourceCatalog/selectors/__tests__/AssistantSelector.test.tsx src/renderer/pages/knowledge/panels/ragConfig/__tests__/RagConfigPanel.test.tsx`（PR #30241）：6/6 个测试文件、102/102 项测试通过。
+- AC3 — `pnpm test:renderer src/renderer/components/ModelSelector/__tests__/ModelSelector.test.tsx src/renderer/components/ModelSelector/__tests__/ModelSelector.presentation.test.tsx src/renderer/components/ModelSelector/__tests__/ModelSelector.scroll.test.tsx src/renderer/components/ModelSelector/__tests__/ModelSelector.pinnedReorder.test.tsx src/renderer/components/localAgent/__tests__/LocalAgentModelList.test.tsx`：5/5 个测试文件、68/68 项测试通过，覆盖弹出层/弹窗焦点保持、虚拟滚动、置顶 dnd-kit 排序、标签筛选、多选徽标与底部操作栏。
+- AC4 — `rg -n "SelectorShell|EntitySelector|entity-selector|animation-selector-shell|data-selector-shell|data-entity-context-menu-root" src/ packages/ plugins/` 以及 `pnpm --filter @cherrystudio/ui build && pnpm --filter @cherrystudio/ui type:check && pnpm typecheck:web`：仓库中零残留已删除的 `SelectorShell` 或 `EntitySelector` 引用，全部包与渲染进程类型检查通过。
+- AC5 — Electron 实机 CDP 验证（CDP 端口 9322，0 控制台/页面报错）：截图实测确认 `ModelSelector`（弹出层、多选徽标、弹窗三种形态）、`WorkspaceSelector` 以及 `plugins/vcs` `WorktreeBaseRefPicker` 均具备统一的 `FloatingSurface` + `Selector.Search` 外观、搜索自动聚焦、弹出层切弹窗以及底部操作栏。
+- AC6 — `pnpm --filter @cherrystudio/ui build`、`pnpm --filter @cherrystudio/ui theme:check`、`pnpm --dir plugins/vcs test`（47/47 文件、453/453 用例）、作用域 `oxfmt` / `oxlint --deny-warnings`（0 warnings、0 errors）、`pnpm docs:check-pairing`、`pnpm docs:check-notes`、`pnpm docs:check` 与 `pnpm agent-notes:check-transition --base docs/spec-unify-composable-selector` 全部通过。

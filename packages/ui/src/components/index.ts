@@ -71,17 +71,6 @@ export {
 export { default as Ellipsis } from './composites/ellipsis'
 export { default as EmojiAvatar } from './composites/emoji-avatar'
 export { EmptyState, type EmptyStateIllustration, type EmptyStateProps } from './composites/empty-state'
-export {
-  type EntityItemBase,
-  EntitySelector,
-  type EntitySelectorContextMenuFactory,
-  type EntitySelectorMultiSelect,
-  type EntitySelectorPopoverContentProps,
-  type EntitySelectorProps,
-  type EntitySelectorRowContext,
-  type EntitySelectorSearch,
-  type EntitySelectorSection
-} from './composites/entity-selector'
 export { Box, Center, ColFlex, Flex, RowFlex, SpaceBetweenRowFlex } from './composites/flex'
 export { default as HorizontalScrollContainer } from './composites/horizontal-scroll-container'
 export {
