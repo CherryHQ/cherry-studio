@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
 ## 0.13.3
 
 ### Patch Changes
