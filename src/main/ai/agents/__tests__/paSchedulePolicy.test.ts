@@ -626,8 +626,7 @@ describe('Personal Assistant schedule policy', () => {
         target_agent_id: AGENT_ID,
         message: 'Prepare the weekly report.',
         workspace_id: workspaceId,
-        environment: 'selected',
-        item: 1
+        environment: 'selected'
       })
       const save = host.next('scheduled-checkout', 'Prepare the weekly report.')
       const request: PlanInput = { ...planInput(), execution: 'work', target: { kind: 'work', ref: work.workRef } }
@@ -688,7 +687,6 @@ describe('Personal Assistant schedule policy', () => {
     const prompt = 'Prepare the weekly report.'
     const work = await dispatchWork(host.next('direct', prompt), {
       message: prompt,
-      item: 1,
       target_agent_id: AGENT_ID,
       workspace_id: id
     })
@@ -710,8 +708,7 @@ describe('Personal Assistant schedule policy', () => {
       const prompt = 'Prepare the weekly report.'
       const work = await dispatchWork(host.next('assigned', prompt), {
         message: prompt,
-        target_agent_id: AGENT_ID,
-        item: 1
+        target_agent_id: AGENT_ID
       })
       const { sessionId, deliveryId } = work
       let anchor = deliveryId
@@ -804,13 +801,12 @@ describe('Personal Assistant schedule policy', () => {
     const request = host.next('two-work-items', 'Prepare the weekly report.')
     const first = await dispatchWork(request, {
       target_agent_id: AGENT_ID,
-      message: 'Prepare the weekly report.',
-      item: 1
+      message: 'Prepare the weekly report.'
     })
     const second = await dispatchWork(request, {
       target_agent_id: AGENT_ID,
       message: 'Prepare the weekly report.',
-      item: 2
+      title: 'Independent weekly report'
     })
     const input: PlanInput = {
       ...planInput(),

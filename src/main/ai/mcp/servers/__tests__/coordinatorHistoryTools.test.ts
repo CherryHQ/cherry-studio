@@ -63,7 +63,6 @@ describe('PA history on an interactive coordinator root', () => {
     expect(JSON.parse(read.output).sessionName).toBe('Review')
     const job = await dispatchWork(turn, {
       message: 'Private coordinated request',
-      item: 2,
       target_session_id: target.id
     })
     expect((await call(turn, 'session_read', { session_id: target.id, message_id: job.deliveryId })).isError).toBe(true)
@@ -95,7 +94,6 @@ describe('PA history on an interactive coordinator root', () => {
     const initial = save('Accepted branch')
     const job = await dispatchWork(turn, {
       message: 'Private coordinated request',
-      item: 2,
       target_session_id: sessionId
     })
     const other = save('Switched branch')

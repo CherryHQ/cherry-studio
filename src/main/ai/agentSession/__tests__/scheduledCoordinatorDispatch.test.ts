@@ -335,8 +335,8 @@ describe('scheduled coordinator work delivery', () => {
     const db = fixture.db
     const sessionId = origin.sessionId
     const head = getAgentSessionHead(db, sessionId)
-    const first = await dispatchWork(origin, { message: 'Prepare the report.', item: 1 })
-    const second = await dispatchWork(origin, { message: 'Verify risks.', item: 2 })
+    const first = await dispatchWork(origin, { message: 'Prepare the report.' })
+    const second = await dispatchWork(origin, { message: 'Verify risks.' })
     db.update(assistantWorkTable)
       .set({ jointItems: ['Report', 'Risks', 'Extra'] })
       .where(eq(assistantWorkTable.deliveryId, first.deliveryId))
@@ -520,7 +520,7 @@ describe('scheduled coordinator work delivery', () => {
     for (const reasonCode of ['awaiting-work', 'reviewing-work']) {
       db.update(agentTaskRunTable).set({ reasonCode }).where(eq(agentTaskRunTable.id, runId)).run()
       expect(mayDispatchScheduledWork(db, origin, 'dispatch_work')).toBe(false)
-      await expect(dispatchWork(origin, { item: 2, message: instruction })).rejects.toThrow()
+      await expect(dispatchWork(origin, { title: 'Follow-up', message: instruction })).rejects.toThrow()
     }
     db.update(agentTaskRunTable).set({ reasonCode: null }).where(eq(agentTaskRunTable.id, runId)).run()
     db.update(agentSessionContextTable)
@@ -528,7 +528,7 @@ describe('scheduled coordinator work delivery', () => {
       .where(eq(agentSessionContextTable.id, contextId))
       .run()
     expect(createTrustedTurn(live)).toBeUndefined()
-    await expect(dispatchWork(origin, { item: 2, message: instruction })).rejects.toThrow()
+    await expect(dispatchWork(origin, { title: 'Follow-up', message: instruction })).rejects.toThrow()
     setInteractive()
     expect(createTrustedTurn({ ...live, nativeRoot: '9912', headless: false })).toBeUndefined()
     expect(db.select().from(assistantWorkTable).all()).toHaveLength(1)
@@ -619,6 +619,7 @@ describe('scheduled coordinator work delivery', () => {
     const shape = { message: 'Verify risks.' }
     expect((await attempt(dispatch, shape)).block).toBeUndefined()
     const disallowed: Record<string, JsonValue>[] = [
+      { ...shape, delivery_id: 'old' },
       { ...shape, work_id: 'old', expected_revision: 1 },
       { ...shape, session_id: 'ordinary' },
       { ...shape, new_worktree: true },

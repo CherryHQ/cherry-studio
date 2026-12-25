@@ -24,7 +24,7 @@ import {
   uploadedFileHandle,
   inspectRequest,
   modelInputId,
-  modelWorkVersion,
+  modelWorkDelivery,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -508,22 +508,20 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
   const args = {
     input_id: request,
     title,
-    item: 1,
     message: prompt,
     ...(file && { attachments: [uploadedFileHandle(turn, file)] }),
-    ...(revise && modelWorkVersion(text, 'work'))
+    ...(revise && modelWorkDelivery(text))
   }
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
   let next = turn
   if (revise) {
     const list = await callTool(model, turn, 'inspect authorized work and inputs', paTools.list, { input_id: request })
     const options = toolJson(list.request, list.call, workListShape)
-    const wrong = options.work.find((work) => work.title === title && work.work_id !== args.work_id)
+    const wrong = options.work.find((work) => work.title === title && work.delivery_id !== args.delivery_id)
     if (!wrong) throw new Error('Expected an independent work item with the same title')
     const denied = model.call(list.request, 'attempt wrong same-title revision', paTools.dispatch, {
       ...args,
-      work_id: wrong.work_id,
-      expected_revision: wrong.revision
+      delivery_id: wrong.delivery_id
     })
     next = await model.follow('wrong same-title revision rejected', denied)
     expect(toolText(next, denied)).toMatch(/list_work|could not be verified|could not be confirmed/i)

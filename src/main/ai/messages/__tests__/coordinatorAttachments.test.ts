@@ -220,7 +220,6 @@ describe('coordinator attachment delivery', () => {
         revision: 1,
         ownerSessionId: turn.sessionId,
         sourceId: turn.sourceRef,
-        item: 1,
         fingerprint: 'same-work',
         title: 'Review quotation',
         sessionId: targetId,
@@ -646,7 +645,6 @@ describe('coordinator attachment delivery', () => {
         message: wording,
         title: wording,
         acceptance: wording,
-        item: 1,
         attachments: [ref]
       }
       const signal = new AbortController().signal
@@ -810,9 +808,8 @@ describe('coordinator attachment delivery', () => {
     }
   })
 
-  async function completeWithFile(origin: TrustedTurn, item: number, name: string) {
+  async function completeWithFile(origin: TrustedTurn, name: string) {
     const receipt = await dispatchWork(origin, {
-      item,
       message: 'Combine these reports.',
       workspace_id: 'target',
       title: name
@@ -839,7 +836,7 @@ describe('coordinator attachment delivery', () => {
   it('keeps a coordinator file linked to the work separate from the worker result', async () => {
     const origin = host.next('original', 'Prepare the report.')
     publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
-    const { receipt: work, result } = await completeWithFile(origin, 1, 'report.csv')
+    const { receipt: work, result } = await completeWithFile(origin, 'report.csv')
     await writeFile(path.join(source, 'notes.txt'), 'Introductory notes')
     const input = { work_id: work.workRef, expected_revision: work.revision, artifacts: [{ path: 'notes.txt' }] }
     const output = await declareCoordinatorArtifacts(origin, input, new AbortController().signal)
@@ -868,8 +865,8 @@ describe('coordinator attachment delivery', () => {
   it('counts only the registered result sent on a later user input', async () => {
     const origin = host.next('original', 'Prepare the report.')
     publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
-    const { receipt: work, id, result } = await completeWithFile(origin, 1, 'report.csv')
-    const sibling = await completeWithFile(origin, 2, 'translation.csv')
+    const { receipt: work, id, result } = await completeWithFile(origin, 'report.csv')
+    const sibling = await completeWithFile(origin, 'translation.csv')
     const turn = host.receive(result.id)
     const followUp = host.next('follow-up', 'Send me the report.')
     messages.finalizeSessionDelivery({
@@ -910,8 +907,8 @@ describe('coordinator attachment delivery', () => {
   it('keeps an earlier single file out of a later summary and still allows the new result', async () => {
     const origin = host.next('reports', 'Report and translation')
     publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
-    const a = await completeWithFile(origin, 1, 'report.csv')
-    const b = await completeWithFile(origin, 2, 'translation.csv')
+    const a = await completeWithFile(origin, 'report.csv')
+    const b = await completeWithFile(origin, 'translation.csv')
     const report = { delivery_id: a.receipt.deliveryId, file_entry_id: a.id }
     const translation = { delivery_id: b.receipt.deliveryId, file_entry_id: b.id }
     const first = host.receive(a.result.id)
@@ -926,12 +923,12 @@ describe('coordinator attachment delivery', () => {
 
   it('publishes only selected files from the same request while another item is pending', async () => {
     const other = host.next('different', 'Combine these reports.')
-    await completeWithFile(other, 1, 'private.csv')
+    await completeWithFile(other, 'private.csv')
     const origin = host.next('joint-files', 'Combine these reports.')
     publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
-    const a = await completeWithFile(origin, 1, 'alpha.csv')
-    const b = await completeWithFile(origin, 2, 'beta.csv')
-    const pending = await dispatchWork(origin, { item: 3, message: 'Postscript', title: 'Postscript' })
+    const a = await completeWithFile(origin, 'alpha.csv')
+    const b = await completeWithFile(origin, 'beta.csv')
+    const pending = await dispatchWork(origin, { message: 'Postscript', title: 'Postscript' })
     const event = host.receive(b.result.id)
     const listed = listWorkTargets(event).visible.work
     const find = (name: string) => listed.find((row) => row.results?.some((result) => result.name === name))!
@@ -1418,15 +1415,15 @@ describe('coordinator attachment delivery', () => {
     expect(prompt).not.toContain(createAssistantFileAttachmentHandle(id))
     const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
     const items = [createAssistantFileAttachmentHandle(id), createAssistantFileAttachmentHandle(otherId), 'f2'].map(
-      (ref, index) => ({ item: index + 1, title: 'Check', message: 'Check quote', attachments: [ref] })
+      (ref) => ({ title: 'Check', message: 'Check quote', attachments: [ref] })
     )
     const result = await tool.execute(origin, { input_id: first.sourceRef, items }, new AbortController().signal)
-    expect(JSON.parse(result.output).items).toMatchObject([
-      { accepted: false },
-      { accepted: false },
-      { accepted: true }
+    expect(JSON.parse(result.output).items).toEqual([
+      { title: 'Check', accepted: false, error: expect.any(String) },
+      { title: 'Check', accepted: false, error: expect.any(String) },
+      expect.objectContaining({ accepted: true, item: 1 })
     ])
-    expect(db.db.select().from(assistantWorkTable).all()).toMatchObject([{ sourceId: first.sourceRef, item: 3 }])
+    expect(db.db.select().from(assistantWorkTable).all()).toMatchObject([{ sourceId: first.sourceRef, item: 1 }])
   })
 
   it('dispatches and replays only the selected same-name source through the coordinator tools', async () => {
@@ -1450,7 +1447,6 @@ describe('coordinator attachment delivery', () => {
     const args = {
       title: 'Weekly',
       message: 'Prepare a weekly report.',
-      item: 1,
       attachments: [handles[1]]
     }
     publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
@@ -1473,7 +1469,10 @@ describe('coordinator attachment delivery', () => {
     const batch = await dispatch.execute(turn, { items: [args] }, signal)
     expect(JSON.parse(batch.output).items).toEqual([JSON.parse(accepted.output)])
     const replay = await dispatchWork(turn, args, signal)
-    expect((await dispatch.execute(turn, { ...args, attachments: ['f1'] }, signal)).isError).toBe(true)
+    const changed = { ...args, attachments: ['f1'] }
+    const approved = dispatch.describeApproval!(turn, args)
+    expect(await dispatch.execute(turn, changed, signal, approved.identity)).toMatchObject({ isError: true })
+    await expect(dispatchWork(turn, changed, signal, approved.identity)).rejects.toThrow()
     expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
     expect(host.kick.mock.calls).toEqual([[replay.sessionId]])
 
@@ -1486,6 +1485,14 @@ describe('coordinator attachment delivery', () => {
     const attached = parts.filter((part): part is FileUIPart => part.type === 'file')
     expect(attached.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual([secondId])
     expect(await readFile(fileURLToPath(attached[0].url), 'utf-8')).toBe('chosen second')
+
+    const another = await dispatch.execute(turn, changed, signal)
+    expect(JSON.parse(another.output)).toMatchObject({ accepted: true, item: 2 })
+    const { session_id: sessionId, delivery_id: deliveryId } = JSON.parse(another.output)
+    const files = messages.getSessionMessage(sessionId, deliveryId).data.parts?.filter((part) => part.type === 'file')
+    expect(files?.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual([firstId])
+    expect(await dispatch.execute(turn, changed, signal)).toEqual(another)
+    expect(host.kick.mock.calls).toEqual([[replay.sessionId], [sessionId]])
 
     db.db
       .insert(agentTable)
@@ -1509,10 +1516,10 @@ describe('coordinator attachment delivery', () => {
     const targets = JSON.parse((await list.execute(turn, {}, signal)).output).agents
     const selected = targets.find(({ name }: { name: string }) => name === 'Unsupported executor')
     expect(selected?.agent_id).toBe('unsupported-agent')
-    const unavailable = await dispatch.execute(turn, { ...args, agent_id: selected.agent_id, item: 2 }, signal)
+    const unavailable = await dispatch.execute(turn, { ...args, agent_id: selected.agent_id }, signal)
     expect(unavailable.isError).toBe(true)
     expect(unavailable.output).toContain('cannot read the selected attachments')
-    expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
+    expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(2)
   })
 
   it.each([false, true])('stops a revoked multi-file report and preserves concurrent refs (%s)', async (shared) => {

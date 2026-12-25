@@ -133,12 +133,16 @@ export function modelAssignmentId(text: string) {
   return matches[0][1]
 }
 
-export function modelWorkVersion(text: string, kind: 'work' | 'result') {
-  const matches = [...text.matchAll(/<(work|result) [^>]*work_id="([^"]+)" revision="(\d+)"/g)].filter(
-    ([, type]) => type === kind
-  )
-  if (matches.length !== 1) throw new Error(`Expected one ${kind} version`)
-  return { work_id: matches[0][2], expected_revision: Number(matches[0][3]) }
+export function modelWorkDelivery(text: string) {
+  const matches = [...text.matchAll(/<work [^>]*delivery_id="([^"]+)"/g)]
+  if (matches.length !== 1) throw new Error('Expected one selected work delivery')
+  return { delivery_id: matches[0][1] }
+}
+
+export function modelResultVersion(text: string) {
+  const matches = [...text.matchAll(/<result [^>]*work_id="([^"]+)" revision="(\d+)"/g)]
+  if (matches.length !== 1) throw new Error('Expected one result version')
+  return { work_id: matches[0][1], expected_revision: Number(matches[0][2]) }
 }
 
 type Evidence =
@@ -295,7 +299,7 @@ export async function receiptResult(
   continuation?: MockChatRequest
 ) {
   const receipt = continuation ?? (await model.next('receive work completion', isCompletion))
-  const work = modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
+  const work = modelResultVersion(inspectRequest(receipt).currentUserText)
   const list = await callTool(model, receipt, 'inspect receipted work', paTools.list, {})
   const listed = toolJson(list.request, list.call, workListShape)
   return {

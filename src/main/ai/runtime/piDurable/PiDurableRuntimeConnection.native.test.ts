@@ -1592,11 +1592,11 @@ describe('desktop Pi Durable connection', () => {
           : 'Write the weekly report and translate my bio separately.'
       )
       recordCoordinatorInput(source.id)
-      const report = toolCallPart('report', dispatch, { item: 1, title: 'Report', message: 'Write the weekly report' })
+      const report = toolCallPart('report', dispatch, { title: 'Report', message: 'Write the weekly report' })
       const remaining =
         next === 'answer'
           ? toolCallPart('sum', 'mcp__workspace__send_to_user', { message: '25' })
-          : toolCallPart('bio', dispatch, { item: 2, title: 'Bio', message: 'Translate the bio' })
+          : toolCallPart('bio', dispatch, { title: 'Bio', message: 'Translate the bio' })
       setScript([assistantReply([report], 'toolUse'), assistantReply([remaining], 'toolUse'), assistantReply('')])
       const { settled } = await mainTurn(source, 'default')
       expect((await settled).threw).toBeUndefined()
@@ -1613,8 +1613,7 @@ describe('desktop Pi Durable connection', () => {
       const onDelivery = await installActualProjectTools()
       const user = message('Deliver both reports together')
       const group = { items: ['Quotes', 'Sales'] }
-      const jobs = group.items.map((title, index) => ({
-        item: index + 1,
+      const jobs = group.items.map((title) => ({
         title,
         message: 'Write the ' + title + ' report'
       }))
@@ -1654,8 +1653,8 @@ describe('desktop Pi Durable connection', () => {
         })
         .run()
       const user = message('Prepare two independent reports')
-      const first = { item: 1, title: 'Figures', message: 'Prepare the figures' }
-      const second = { item: 2, title: 'Labels', message: 'Check the labels' }
+      const first = { title: 'Figures', message: 'Prepare the figures' }
+      const second = { title: 'Labels', message: 'Check the labels' }
       setScript([
         assistantReply(
           [toolCallPart('partial', dispatch, { items: [first, { ...second, attachments: ['f99'] }] })],
@@ -1670,12 +1669,10 @@ describe('desktop Pi Durable connection', () => {
       for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
       const partial = findToolOutput('partial')
       expect(partial).toMatchObject({ isError: true })
-      expect(JSON.parse(messageText(partial!))).toMatchObject({
-        items: [
-          { item: 1, accepted: true },
-          { item: 2, accepted: false, error: expect.stringContaining('list_work') }
-        ]
-      })
+      expect(JSON.parse(messageText(partial!)).items).toEqual([
+        expect.objectContaining({ item: 1, accepted: true }),
+        { title: second.title, accepted: false, error: expect.stringContaining('list_work') }
+      ])
       expect(script.calls).toHaveLength(3)
       expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
       expect(messages.getSessionMessage(input.sessionId, assistant.id).status).toBe('success')
@@ -1709,7 +1706,7 @@ describe('desktop Pi Durable connection', () => {
           })
           .run()
         const user = message('Write an independent figures report')
-        const args = { message: 'Check the figures', title: 'Figures report', item: 1 }
+        const args = { message: 'Check the figures', title: 'Figures report' }
         setScript([
           assistantReply(
             [
@@ -1819,8 +1816,7 @@ describe('desktop Pi Durable connection', () => {
               toolCallPart('dispatch-existing', dispatch, {
                 session_id: targetId,
                 message: 'Continue the report',
-                title: 'Report',
-                item: 1
+                title: 'Report'
               })
             ],
             'toolUse'
@@ -1921,7 +1917,6 @@ describe('desktop Pi Durable connection', () => {
         const checkout = {
           workspace_id: workspaceId,
           new_worktree: true,
-          item: 1,
           title: 'Figures',
           message: 'Check the figures'
         }
@@ -2069,7 +2064,6 @@ describe('desktop Pi Durable connection', () => {
         }
       })
       const job = (index: number, label: string) => ({
-        item: index + 1,
         title: filenames[index],
         message: instructions[index],
         attachments: [label]
@@ -2162,7 +2156,6 @@ describe('desktop Pi Durable connection', () => {
         toolCallPart(id, dispatch, {
           message: title,
           title,
-          item: 1,
           ...(selected && { input_id: selected })
         })
       script = respondingModel((modelRequest, index) => {
@@ -2800,8 +2793,7 @@ describe('desktop Pi Durable connection', () => {
             [
               toolCallPart('assign-report', dispatch, {
                 message: 'Make the figures report',
-                title: 'Figures',
-                item: 1
+                title: 'Figures'
               }),
               toolCallPart('inspect-assign-report', 'mcp__workspace__list_work')
             ],
@@ -3176,7 +3168,6 @@ console.log(JSON.stringify({ visible, denied }));`
           [
             toolCallPart('unknown-target', dispatch, {
               message: 'Check the figures',
-              item: 1,
               title: 'Figures',
               session_id: 'missing'
             })
@@ -3225,12 +3216,10 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('project-member', coordinateProjectTool, {
                 workspace_id: project,
-                item: 1,
                 title: 'Report',
                 acceptance: 'Report the risks'
               }),
               toolCallPart('direct-member', dispatch, {
-                item: 2,
                 title: 'Resume',
                 message: 'Translate the resume'
               })
@@ -3273,7 +3262,6 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('start-native-project-handoff', coordinateProjectTool, {
                 workspace_id: project,
-                item: 1,
                 title: 'Figures',
                 acceptance
               })
@@ -3328,7 +3316,7 @@ console.log(JSON.stringify({ visible, denied }));`
         }
         const project = workspaces.find(({ name }) => name === 'Work')?.workspace_id
         if (!project) throw new Error('Missing project reference')
-        const job = { workspace_id: project, item: 1, title: 'Figures', message: assignment, acceptance }
+        const job = { workspace_id: project, title: 'Figures', message: assignment, acceptance }
         if (index === 2)
           return assistantReply(
             [
@@ -3392,7 +3380,7 @@ console.log(JSON.stringify({ visible, denied }));`
         script = respondingModel((_request, index) => {
           if (index === 1)
             return assistantReply(
-              [toolCallPart('queue', dispatch, { item: 1, title: 'Report', message: 'Prepare the report.' })],
+              [toolCallPart('queue', dispatch, { title: 'Report', message: 'Prepare the report.' })],
               'toolUse'
             )
           if (index === 2) {
@@ -3435,7 +3423,6 @@ console.log(JSON.stringify({ visible, denied }));`
       const { coordinateProject } = await import('@main/ai/agentSession/coordinatorAssignments')
       const { deliveryId } = await coordinateProject(origin, {
         project: workspaceId,
-        item: 1,
         title: 'Figures',
         message: workText,
         acceptance
@@ -3504,7 +3491,6 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('accepted-native-project-worker', dispatch, {
                 message: workText,
-                item: 1,
                 title: 'Figures'
               }),
               toolCallPart('inspect-accepted-native-project-worker', 'mcp__workspace__list_work')
@@ -3664,7 +3650,6 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('unauthorized-native-coordinate', coordinateProjectTool, {
                 workspace_id: 'forged-project',
-                item: 1,
                 title: 'Figures',
                 message: 'Check the figures.',
                 acceptance: 'Report the total.'

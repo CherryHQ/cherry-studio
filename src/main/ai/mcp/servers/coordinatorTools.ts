@@ -123,19 +123,15 @@ const dispatch = z.strictObject({
     ),
   attachments: z.array(attachmentReference).min(1).optional().describe(attachmentHint),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
-  item: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_WORK_ITEMS)
-    .describe('Stable position of this deliverable in the request, starting at 1. Reuse the same position on retry.'),
+  delivery_id: id
+    .optional()
+    .describe('To revise or transfer, pass the delivery_id of the version you observed. Omit for new work.'),
   transfer: z
     .literal(true)
     .optional()
     .describe(
-      'Use only for an explicit transfer to another eligible session in the same workspace. Supply work_id, expected_revision and session_id.'
+      'Use only for an explicit transfer to another eligible session in the same workspace. Supply delivery_id and session_id.'
     ),
-  ...workVersion,
   agent_id: id.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
   session_id: id.optional().describe('An eligible existing session, only for an explicit target.'),
   workspace_id: id
@@ -146,18 +142,17 @@ const dispatch = z.strictObject({
     .literal(true)
     .optional()
     .describe(
-      'Create a new isolated Git worktree from the workspace HEAD for this new assignment. Requires a Git workspace. Never combine with session_id, environment_id or work_id. No automatic merge.'
+      'Create a new isolated Git worktree from the workspace HEAD for this new assignment. Requires a Git workspace. Never combine with session_id, environment_id or delivery_id. No automatic merge.'
     )
 })
 
 type WorkTargets = ReturnType<typeof listWorkTargets>
 
 function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispatch>) {
-  const work = targets.work(args.work_id, args.item, args.expected_revision)
+  const work = targets.delivery(args.delivery_id)
   return {
     message: args.message,
     title: args.title,
-    item: args.item,
     transfer: args.transfer,
     attachments: args.attachments,
     target_agent_id: targets.agent(args.agent_id),
@@ -166,7 +161,7 @@ function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispat
     environment: targets.environment(args.environment_id),
     new_worktree: args.new_worktree,
     workRef: work?.workRef,
-    expectedRevision: args.expected_revision
+    expectedRevision: work?.revision
   }
 }
 
@@ -193,16 +188,15 @@ const projectRequest = dispatch
       .describe('Concrete criteria for accepting the result of this project assignment.')
   })
 function resolveProject(targets: WorkTargets, args: z.output<typeof projectRequest>) {
-  const work = targets.work(args.work_id, args.item, args.expected_revision)
+  const work = targets.delivery(args.delivery_id)
   return {
     project: targets.workspace(args.workspace_id)!,
     message: args.message,
     title: args.title,
-    item: args.item,
     acceptance: args.acceptance,
     attachments: args.attachments,
     workRef: work?.workRef,
-    expectedRevision: args.expected_revision
+    expectedRevision: work?.revision
   }
 }
 
@@ -223,17 +217,15 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
   const parameters = schema.partial().extend({
     items: batch.shape.items
       .optional()
-      .describe('Submit multiple assignments with distinct item numbers. Only input_id may be shared.')
+      .describe('Submit independent assignments in order. Only input_id may be shared.')
   })
   function parse(row: Record<string, unknown>): z.output<S> {
     const parsed = schema.safeParse(row)
     if (!parsed.success)
       throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
     const input = parsed.data as z.output<S>
-    if ((input.work_id === undefined) !== (input.expected_revision === undefined))
-      throw new DispatchInputCorrection('Supply work_id and expected_revision together.')
-    if ('transfer' in input && input.transfer && (!input.work_id || !input.session_id))
-      throw new DispatchInputCorrection('A transfer requires work_id, expected_revision and session_id.')
+    if ('transfer' in input && input.transfer && (!input.delivery_id || !input.session_id))
+      throw new DispatchInputCorrection('A transfer requires delivery_id and session_id.')
     return input
   }
 
@@ -244,10 +236,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
         'Invalid batch. Give each item its own fields and submit new worktrees separately.'
       )
     const { input_id, items } = parsed.data
-    const inputs = items.map((row) => parse({ ...row, input_id }))
-    if (new Set(inputs.map((row) => row.item)).size !== inputs.length)
-      throw new DispatchInputCorrection('Use a distinct item number for each deliverable.')
-    return inputs
+    return items.map((row) => parse({ ...row, input_id }))
   }
 
   function preview(origin: TrustedTurn, input: Input) {
@@ -279,7 +268,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     delegation: true,
     description:
       description +
-      ' Use items for multiple deliverables. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
+      ' Use items for multiple deliverables. Identical requests for the same input return the same receipt. Use distinct titles for independent copies. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
     parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     describeApproval(origin, args) {
       if (!('items' in args)) return preview(origin, resolve(listWorkTargets(origin), parse(args)))
@@ -294,7 +283,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
         const inputs = many ? parseBatch(args) : [parse(args)]
         const items: (
           | { item: number; accepted: true; work_id: string; revision: number; session_id: string; delivery_id: string }
-          | { item: number; accepted: false; error: string }
+          | { title: string; accepted: false; error: string }
         )[] = []
         for (const input of inputs) {
           signal.throwIfAborted()
@@ -307,7 +296,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
                 : approvedIdentity
             const row = await submit(origin, target, signal, identity)
             items.push({
-              item: input.item,
+              item: row.item,
               accepted: true,
               work_id: row.workRef,
               revision: row.revision,
@@ -317,7 +306,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
           } catch (error) {
             signal.throwIfAborted()
             if (!many) throw error
-            items.push({ item: input.item, accepted: false, error: toolFailure(error).output })
+            items.push({ title: input.title, accepted: false, error: toolFailure(error).output })
           }
         }
         const isError = items.some((row) => !row.accepted)
@@ -436,7 +425,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     delegationTool(
       'dispatch_work',
-      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For uncertain targets or attachment references use list_work. Include the relevant context for each recipient. Request a new Git worktree separately. Acceptance does not mean completion.',
+      'Assign independent work asynchronously or revise existing work. Each assignment requires title and message. For uncertain targets or attachment references use list_work. Include the relevant context for each recipient. Request a new Git worktree separately. Acceptance does not mean completion.',
       dispatch,
       dispatch.omit({ input_id: true, new_worktree: true }),
       resolveDispatchInput,
@@ -445,7 +434,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     delegationTool(
       'coordinate_project',
-      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires item, title, workspace_id and acceptance. Include message for specific instructions.',
+      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires title, workspace_id and acceptance. Include message for specific instructions.',
       projectRequest,
       projectRequest.omit({ input_id: true }),
       resolveProject,

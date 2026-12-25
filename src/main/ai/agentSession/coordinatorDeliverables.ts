@@ -100,7 +100,7 @@ export async function declareCoordinatorArtifacts(
 
     const targets = work_id || results.length ? listWorkTargets(origin) : undefined
     const initial = targets?.visible.work.find((item) => item.delivery_id === results[0]?.delivery_id)
-    const work = targets?.work(work_id ?? initial?.work_id, undefined, expected_revision ?? initial?.revision)
+    const work = targets?.work(work_id ?? initial?.work_id, expected_revision ?? initial?.revision)
     if (results.length && (!work || !targets)) throw unavailableMaterial()
     let index = 0
     const files = artifacts.map((file) =>

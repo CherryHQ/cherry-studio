@@ -35,7 +35,7 @@ describe('project assignment admission', () => {
   let root: string
   let project: string
   const text = 'Prepare the report. Verify risks.'
-  const reserve = (item = 1) => ({ project, item, title: 'Report', acceptance: 'Include a risk matrix.' })
+  const reserve = (title = 'Report') => ({ project, title, acceptance: 'Include a risk matrix.' })
   const all = () => dbh.db.select().from(works).all()
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'pa-assign-'))
@@ -99,7 +99,10 @@ describe('project assignment admission', () => {
       instructions.map((text) => ({ type: 'text', text }))
     )
     expect(dbh.db.select().from(assignments).get()?.acceptance).toBe(input.acceptance)
-    await expect(coordinateProject(origin, { ...input, message: 'Do something else.' })).rejects.toThrow()
+    await expect(
+      coordinateProject(origin, { ...input, message: 'Do something else.' }, undefined, identity)
+    ).rejects.toThrow()
+    expect(all()).toHaveLength(1)
   })
 
   it('rejects a changed user request during preparation and rolls back the stale assignment', async () => {
@@ -126,10 +129,11 @@ describe('project assignment admission', () => {
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     const [a, b, retry] = await Promise.all([
       coordinateProject(origin, reserve()),
-      coordinateProject(origin, reserve(2)),
+      coordinateProject(origin, reserve('Cost analysis')),
       coordinateProject(origin, reserve())
     ])
     expect(retry).toEqual(a)
+    expect([a.item, b.item]).toEqual([1, 2])
     expect(a.workRef).not.toEqual(b.workRef)
     expect(a.deliveryId).not.toEqual(b.deliveryId)
     expect(host.kick).toHaveBeenCalledTimes(2)
@@ -147,13 +151,19 @@ describe('project assignment admission', () => {
       sender: { sessionId: host.sessionId }
     })
     expect(publications.conversation().work).toHaveLength(2)
-    await expect(coordinateProject(origin, { ...reserve(), acceptance: 'Prepare the report.' })).rejects.toThrow()
-    await expect(dispatchWork(origin, { item: 1, message: text })).rejects.toThrow()
+    dbh.db.update(works).set({ item: 3 }).where(eq(works.deliveryId, b.deliveryId)).run()
+    expect(
+      listWorkTargets(origin)
+        .visible.work.map((row) => row.item)
+        .sort()
+    ).toEqual([1, 3])
+    expect(await coordinateProject(origin, reserve('Cost analysis'))).toEqual({ ...b, item: 3 })
     expect(all()).toHaveLength(2)
+    expect(host.kick).toHaveBeenCalledTimes(2)
   })
 
   it.each(['dispatch_work', 'coordinate_project'])(
-    'rejects obsolete group arguments before any %s delivery',
+    'rejects obsolete group and version arguments before any %s delivery',
     async (name) => {
       const origin = host.next('invalid-group', text)
       const tool = createCoordinatorTools().find((t) => t.name === name)!
@@ -162,14 +172,19 @@ describe('project assignment admission', () => {
         name === 'coordinate_project'
           ? { workspace_id: workspace.workspace_id, acceptance: reserve().acceptance }
           : { message: text }
-      const first = { item: 1, title: 'Report', ...fields }
-      const second = { item: 2, title: 'Resume', ...fields }
+      const first = { title: 'Report', ...fields }
+      const second = { title: 'Resume', ...fields }
       const group = { items: ['Report', 'Resume'] }
       for (const args of [
         { ...first, group },
         { group, items: [first, second] },
         { items: [first, { ...second, group }] },
-        { items: [first, { ...second, item: first.item }] }
+        { ...first, item: 1 },
+        { ...first, work_id: 'old', expected_revision: 1 },
+        { ...first, expected_revision: 1 },
+        { items: [first, { ...second, item: 2 }] },
+        { items: [first, { ...second, work_id: 'old', expected_revision: 1 }] },
+        { items: [first, { ...second, expected_revision: 1 }] }
       ]) {
         expect(() => tool.describeApproval!(origin, args)).toThrow()
         expect(await tool.execute(origin, args, new AbortController().signal)).toMatchObject({ isError: true })
@@ -181,20 +196,20 @@ describe('project assignment admission', () => {
       const retry = { items: [second] }
       const view = tool.describeApproval!(origin, retry)
       const result = await tool.execute(origin, retry, new AbortController().signal, view.identity)
-      expect(JSON.parse(result.output)).toMatchObject({ items: [{ item: 2, accepted: true }] })
-      expect(all().map((row) => row.item)).toEqual([2])
+      expect(JSON.parse(result.output)).toMatchObject({ items: [{ item: 1, accepted: true }] })
+      expect(all().map((row) => row.item)).toEqual([1])
     }
   )
 
-  it('lists only accepted project items with their original nonconsecutive numbers', async () => {
+  it('returns project receipts in request order and replays their assigned numbers after reordering', async () => {
     const origin = host.next('separate', text)
     const tool = createCoordinatorTools().find((t) => t.name === 'coordinate_project')!
     const location = listWorkTargets(origin).visible.workspaces.find((row) => row.project === 'active')!
     const { title, acceptance } = reserve()
     const args = {
       items: [
-        { item: 3, title, acceptance, workspace_id: location.workspace_id },
-        { item: 1, acceptance, title: 'Risks', workspace_id: location.workspace_id }
+        { title, acceptance, workspace_id: location.workspace_id },
+        { acceptance, title: 'Risks', workspace_id: location.workspace_id }
       ]
     }
     const invalid = { items: [args.items[0], { ...args.items[1], work_id: 'missing-revision' }] }
@@ -212,30 +227,43 @@ describe('project assignment admission', () => {
         delivery_id: row.deliveryId
       }))
     })
-    expect(
-      all()
-        .map((row) => row.item)
-        .sort()
-    ).toEqual([1, 3])
+    const { items } = JSON.parse(result.output)
+    expect(items).toMatchObject([{ item: 1 }, { item: 2 }])
+    const retry = await tool.execute(origin, { items: [...args.items].reverse() }, new AbortController().signal)
+    expect(JSON.parse(retry.output).items).toEqual([...items].reverse())
     expect(
       listWorkTargets(origin)
         .visible.work.map((row) => row.item)
         .sort()
-    ).toEqual([1, 3])
+    ).toEqual([1, 2])
     expect(messages.listAcceptedSessionDeliveries(pa.ensureProjectCoordinator(project).mainSessionId)).toHaveLength(2)
+  })
+
+  it('rejects a real delivery owned by another coordinator before redirecting its work', async () => {
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.next('project-owner', text, (session, source) =>
+      publications.recordInputTx(dbh.db, session, source)
+    )
+    const work = await dispatchWork(turn, { message: text })
+    finish(work)
+    const origin = host.next('foreign', text)
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const args = { title: 'Report', message: 'Revise the report', delivery_id: work.deliveryId }
+    expect(() => tool.describeApproval!(origin, args)).toThrow()
+    expect(await tool.execute(origin, args, new AbortController().signal)).toMatchObject({ isError: true })
+    expect(all().map((row) => row.deliveryId)).toEqual([work.deliveryId])
+    expect(messages.listAcceptedSessionDeliveries(work.sessionId)).toEqual([])
   })
 
   it('accepts a new item after a revision and replays only that revision on retry', async () => {
     const first = host.next('independent', text)
-    const draft = await dispatchWork(first, { item: 1, message: text })
+    const draft = await dispatchWork(first, { message: text })
     finish(draft)
     const origin = host.next('combined', 'Revise the report and deliver it together with the resume.')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
     const update = {
-      work_id: draft.workRef,
-      expected_revision: draft.revision,
-      item: 1,
+      delivery_id: draft.deliveryId,
       title: 'Report',
       message: 'Revise the report'
     }
@@ -248,7 +276,7 @@ describe('project assignment admission', () => {
       revision: 2,
       delivery_id: expect.any(String)
     })
-    const second = await tool.execute(origin, { item: 2, title: 'Resume', message: 'Translate the resume' }, signal)
+    const second = await tool.execute(origin, { title: 'Resume', message: 'Translate the resume' }, signal)
     expect(JSON.parse(second.output)).toMatchObject({ accepted: true, item: 2 })
     expect(await tool.execute(origin, update, signal)).toEqual(partial)
     expect(all()).toHaveLength(3)
@@ -270,8 +298,9 @@ describe('project assignment admission', () => {
     }
     const started = await coordinateProject(origin, reserve())
     expect(await coordinateProject(origin, reserve())).toEqual(started)
-    await expect(dispatchWork(origin, { item: 1, message: text })).rejects.toThrow()
-    await dispatchWork(origin, { title: 'Resume', item: 2, message: text })
+    expect(started.item).toBe(1)
+    const worker = await dispatchWork(origin, { title: 'Resume', message: text })
+    expect(worker.item).toBe(2)
     expect(
       all()
         .map((work) => work.item)
@@ -283,12 +312,12 @@ describe('project assignment admission', () => {
   it('ignores a legacy manifest when filling another slot and explicitly covering both receipts', async () => {
     const origin = host.next('combined', text)
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
-    const first = await dispatchWork(origin, { item: 1, message: text })
+    const first = await dispatchWork(origin, { title: 'Report', message: text })
     dbh.db
       .update(works)
       .set({ jointItems: ['Report', 'Resume', 'Extra'] })
       .run()
-    const second = await dispatchWork(origin, { item: 2, message: text })
+    const second = await dispatchWork(origin, { title: 'Resume', message: text })
     const a = finish(first)!
     const b = finish(second)!
     const receivedA = host.receive(a.id)
@@ -306,8 +335,8 @@ describe('project assignment admission', () => {
   it('allows an independent answer while a sibling is pending and revises only the selected result', async () => {
     const origin = host.next('independent-answers', text)
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
-    const one = await dispatchWork(origin, { item: 1, message: text })
-    const two = await dispatchWork(origin, { item: 2, message: text })
+    const one = await dispatchWork(origin, { title: 'Report', message: text })
+    const two = await dispatchWork(origin, { title: 'Resume', message: text })
     dbh.db
       .update(works)
       .set({ jointItems: ['Report', 'Resume'] })
@@ -330,7 +359,8 @@ describe('project assignment admission', () => {
 
   it('limits a root to 64 distinct accepted slots and charges neither replays nor rollbacks', async () => {
     const origin = host.next('quota', text)
-    for (let item = 1; item <= 60; item++) await coordinateProject(origin, reserve(item))
+    const districtReport = (district: number) => coordinateProject(origin, reserve('District ' + district + ' report'))
+    for (let district = 1; district <= 60; district++) await districtReport(district)
     const parent = all().find((row) => row.item === 1)!
     // Persisted child work still costs a slot even after its executor is gone.
     dbh.db
@@ -346,10 +376,10 @@ describe('project assignment admission', () => {
         sessionId: 'removed-session'
       })
       .run()
-    const last = await Promise.allSettled([61, 62, 63, 64].map((item) => coordinateProject(origin, reserve(item))))
+    const last = await Promise.allSettled([61, 62, 63, 64].map(districtReport))
     expect(last.filter((r) => r.status === 'fulfilled')).toHaveLength(3)
     expect(last[3]).toMatchObject({ status: 'rejected' })
-    const replay = await coordinateProject(origin, reserve(61))
+    const replay = await districtReport(61)
     expect(last[0]).toMatchObject({ status: 'fulfilled', value: replay })
     expect(all()).toHaveLength(64)
     expect(host.kick).toHaveBeenCalledTimes(63)

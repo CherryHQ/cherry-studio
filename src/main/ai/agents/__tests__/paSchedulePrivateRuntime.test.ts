@@ -88,8 +88,7 @@ describe('private scheduled execution and work-owner wake', () => {
     const work = await dispatchWork(origin, {
       target_agent_id: 'worker',
       workspace_id: workspaceId,
-      message: 'Prepare the weekly report.',
-      item: 1
+      message: 'Prepare the weekly report.'
     })
     const plan: PaPlan = {
       revision: 1,

@@ -1057,12 +1057,13 @@ test('collects two scheduled assignments before publishing one Personal Assistan
       `dispatch ${title} without an explicit target`,
       paTools.dispatch,
       {
-        item,
         title,
         message: workerMessage
       }
     )
-    work.add(toolJson(dispatched.request, dispatched.call, acceptedShape).work_id)
+    const accepted = toolJson(dispatched.request, dispatched.call, acceptedShape)
+    expect(accepted.item).toBe(item)
+    work.add(accepted.work_id)
     current = dispatched.request
   }
   expect(work.size).toBe(2)

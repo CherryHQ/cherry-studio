@@ -91,12 +91,11 @@ export function readCoordinatorFacts(
         workspaceId: project.workspaceId,
         revision: project.revision
       })
-    if (selected)
-      facts.push({
-        kind: 'work',
-        workId: selected.workRef,
-        revision: selected.expectedRevision
-      })
+    if (selected) {
+      const work = assistantWorkService.byRevisionTx(db, selected.workRef, selected.expectedRevision)
+      if (work?.ownerSessionId === sessionId)
+        facts.push({ kind: 'work', workId: work.workRef, revision: work.revision, deliveryId: work.deliveryId })
+    }
     return facts
   }
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled', partial: 'partial' } as const

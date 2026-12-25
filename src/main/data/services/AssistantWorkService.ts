@@ -12,8 +12,7 @@ import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas
 import {
   assistantProjectTable as projects,
   assistantWorkTable as works,
-  type AssistantWorkRow,
-  type InsertAssistantWorkRow
+  type AssistantWorkRow
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -22,7 +21,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSe
 
 import { agentSessionPathIds, validateAgentSessionParent } from './agentSessionMessageTree'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
-import { admitItemTx, readAssignmentTx, verifyAssignmentHolderTx } from './assistantAssignments'
+import { admitItemTx, readAssignmentTx, verifyAssignmentHolderTx, type WorkAdmission } from './assistantAssignments'
 import { coordinatedDeliverySql } from './coordinatedMessageVisibility'
 import { notCoordinatorAgent } from './utils/coordinatorAgent'
 
@@ -146,7 +145,7 @@ class AssistantWorkService {
     return { ...target, anchorId: undefined }
   }
 
-  findIntentTx(tx: DbOrTx, owner: string, sourceId: string, item: number, parentId?: string) {
+  findIntentTx(tx: DbOrTx, owner: string, sourceId: string, fingerprint: string, parentId?: string) {
     return tx
       .select()
       .from(works)
@@ -154,9 +153,10 @@ class AssistantWorkService {
         and(
           eq(works.ownerSessionId, owner),
           parentId ? and(eq(works.parentDeliveryId, parentId), eq(works.revision, 1)) : eq(works.sourceId, sourceId),
-          eq(works.item, item)
+          eq(works.fingerprint, fingerprint)
         )
       )
+      .orderBy(works.item)
       .get()
   }
 
@@ -164,11 +164,19 @@ class AssistantWorkService {
     return tx.select().from(works).where(eq(works.deliveryId, deliveryId)).get()
   }
 
+  byRevisionTx(tx: DbOrTx, workRef: string, revision: number) {
+    return tx
+      .select()
+      .from(works)
+      .where(and(eq(works.workRef, workRef), eq(works.revision, revision)))
+      .get()
+  }
+
   currentTx(tx: DbOrTx, workRef: string) {
     return tx.select().from(works).where(eq(works.workRef, workRef)).orderBy(desc(works.revision)).limit(1).get()
   }
 
-  recordTx(tx: DbOrTx, work: InsertAssistantWorkRow) {
+  recordTx(tx: DbOrTx, work: WorkAdmission) {
     return tx.insert(works).values(admitItemTx(tx, work)).returning().get()
   }
 

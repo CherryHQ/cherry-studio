@@ -122,6 +122,11 @@ describe('coordinator work dispatch', () => {
       .run()
     const turn = host.next('request', 'Write the report')
     const args = { message: 'Write the report', workspace_id: 'A', environment: 'tree' }
+    const { identity } = describeDispatchWork(turn, args)
+    await expect(
+      dispatchWork(turn, { message: args.message, workspace_id: 'B' }, undefined, identity)
+    ).rejects.toThrow()
+    expect(rows()).toEqual([])
     const [first, replayed] = await Promise.all([dispatchWork(turn, args), dispatchWork(turn, args)])
     expect(replayed).toEqual(first)
     expect(rows()).toHaveLength(1)
@@ -142,7 +147,6 @@ describe('coordinator work dispatch', () => {
     expect(body).not.toContain('<system-reminder>')
     for (const value of [host.sessionId, host.agentId, first.deliveryId, first.sessionId])
       expect(content).not.toContain(value)
-    await expect(dispatchWork(turn, { ...args, workspace_id: 'B', environment: undefined })).rejects.toThrow()
     dbh.db.update(agentWorkspaceEnvironmentTable).set({ releasedAt: Date.now() }).run()
     expect(() => pa.assertWorkDeliveryTx(dbh.db, first.sessionId, first.deliveryId)).toThrow()
     await expect(
@@ -197,7 +201,7 @@ describe('coordinator work dispatch', () => {
       const found = await history.execute(origin, { query: 'Notes' }, new AbortController().signal)
       expect(JSON.parse(found.output).sessions).toContainEqual(expect.objectContaining({ session_id: ordinary.id }))
       for (const target of [{ target_session_id: ordinary.id }, { target_agent_id: 'assistant' }]) {
-        const args = { ...target, item: 'target_agent_id' in target ? 2 : 1, message: 'Check this.' }
+        const args = { ...target, message: 'Check this.' }
         expect.soft(() => describeDispatchWork(origin, args)).toThrow()
         await expect.soft(dispatchWork(origin, args)).rejects.toThrow()
       }
@@ -239,7 +243,7 @@ describe('coordinator work dispatch', () => {
           : sessions.create({ agentId: 'assistant', name: 'Report', workspace: { type: 'system' } }).id
       const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
       const signal = new AbortController().signal
-      const args = { input_id: origin.sourceRef, [field]: target, item: 1, title: 'Report', message: 'Check totals.' }
+      const args = { input_id: origin.sourceRef, [field]: target, title: 'Report', message: 'Check totals.' }
       const accepted = await tool.execute(origin, args, signal)
       expect(JSON.parse(accepted.output)).toMatchObject({ accepted: true })
       dbh.db.update(agentTable).set({ model: null }).where(eq(agentTable.id, 'assistant')).run()
@@ -249,7 +253,7 @@ describe('coordinator work dispatch', () => {
       expect(await tool.execute(origin, { ...args, message: 'Replace totals.' }, signal)).toMatchObject({
         isError: true
       })
-      expect(await tool.execute(origin, { ...args, item: 2 }, signal)).toMatchObject({ isError: true })
+      expect(await tool.execute(origin, { ...args, title: 'Another report' }, signal)).toMatchObject({ isError: true })
       expect(rows()).toHaveLength(1)
       expect(host.kick).toHaveBeenCalledOnce()
     }
@@ -287,7 +291,7 @@ describe('coordinator work dispatch', () => {
     ).resolves.toMatchObject({ sessionId: ordinary.id })
   })
 
-  it('limits ordinary discovery and cancellation to the project selected for this input', async () => {
+  it('limits ordinary discovery, revision and cancellation to the project selected for this input', async () => {
     pa.enableProject({ workspaceId: 'A' })
     const chosen = sessions.create({
       agentId: 'assistant',
@@ -300,6 +304,10 @@ describe('coordinator work dispatch', () => {
     const choices = listWorkTargets(turn)
     expect(choices.visible.sessions).toMatchObject([{ session_id: chosen.id }])
     expect(() => listWorkTargets(turn, first.workRef)).toThrow()
+    expect(() => choices.delivery(first.deliveryId)).toThrow()
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const args = { title: 'Report', message: 'Revise', delivery_id: first.deliveryId }
+    expect(await tool.execute(turn, args, new AbortController().signal)).toMatchObject({ isError: true })
     await expect(cancelWork(turn, first.deliveryId)).rejects.toThrow()
     expect(messages.getSessionMessage(first.sessionId, first.deliveryId).delivery?.status).toBe('accepted')
     const second = await dispatchWork(turn, { message: 'Second report', target_session_id: chosen.id })
@@ -475,8 +483,8 @@ describe('coordinator work dispatch', () => {
       await expect(dispatchWork(origin, { message: 'write', target_agent_id: target })).rejects.toThrow()
     }
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(before)
-    const one = await dispatchWork(origin, { message: 'a', item: 1 })
-    const two = await dispatchWork(origin, { message: 'b', item: 2, target_agent_id: 'explicit' })
+    const one = await dispatchWork(origin, { message: 'a' })
+    const two = await dispatchWork(origin, { message: 'b', target_agent_id: 'explicit' })
     expect(sessions.getById(two.sessionId).agentId).toBe('explicit')
     expect(sessions.getById(two.sessionId).workspaceId).not.toBe(sessions.getById(one.sessionId).workspaceId)
     expect(rows()).toHaveLength(2)
@@ -502,7 +510,7 @@ describe('coordinator work dispatch', () => {
   it('keeps cancellation scoped to the owned delivery and preserves a newer live turn', async () => {
     const origin = host.next('first')
     const one = await dispatchWork(origin, { message: 'write' })
-    const two = await dispatchWork(origin, { message: 'read', item: 2 })
+    const two = await dispatchWork(origin, { message: 'read' })
     await cancelWork(origin, one.deliveryId)
     await cancelWork(origin, one.deliveryId)
     const results = messages.listAcceptedSessionDeliveries(host.sessionId)
@@ -557,7 +565,38 @@ describe('coordinator work dispatch', () => {
     )
     expect(views[0]).not.toEqual(views[1])
   })
-  it('replays an acknowledged tool revision once with its original expected revision', async () => {
+
+  it('creates and revises work on the same input, replaying each normalized request only once', async () => {
+    const origin = host.next('same-input', 'Prepare a report and translate it.')
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const draft = { title: 'Weekly', message: 'Write report' }
+    const created = await tool.execute(origin, draft, signal)
+    const first = JSON.parse(created.output)
+    expect(first).toMatchObject({ accepted: true, item: 1, revision: 1 })
+    finish(rows()[0])
+
+    const edit = { ...draft, delivery_id: first.delivery_id, message: 'Translate the report' }
+    const approved = tool.describeApproval!(origin, edit)
+    const updated = await tool.execute(origin, edit, signal, approved.identity)
+    const second = JSON.parse(updated.output)
+    expect(second).toMatchObject({
+      accepted: true,
+      item: 2,
+      work_id: first.work_id,
+      session_id: first.session_id,
+      revision: 2
+    })
+    expect(second.delivery_id).not.toBe(first.delivery_id)
+    const retry = { ...edit, message: '  Translate the report  ' }
+    expect(await tool.execute(origin, retry, signal)).toEqual(updated)
+    expect(await tool.execute(origin, draft, signal)).toEqual(created)
+    expect(rows().map((row) => row.deliveryId)).toEqual([first.delivery_id, second.delivery_id])
+    expect(messages.listAcceptedSessionDeliveries(first.session_id)).toMatchObject([{ id: second.delivery_id }])
+    expect(host.kick.mock.calls.filter(([id]) => id === first.session_id)).toHaveLength(2)
+  })
+
+  it('replays an acknowledged tool revision once by the original delivery ID', async () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     finish(first)
     const origin = host.next('second')
@@ -566,9 +605,7 @@ describe('coordinator work dispatch', () => {
     const args = {
       title: 'Weekly',
       message: 'Translate',
-      work_id: first.workRef,
-      expected_revision: first.revision,
-      item: 1
+      delivery_id: first.deliveryId
     }
     expect(tool.describeApproval!(origin, args).preview).toMatchObject({ workRef: first.workRef, revision: 1 })
     const original = await tool.execute(origin, args, signal)
@@ -583,7 +620,7 @@ describe('coordinator work dispatch', () => {
     const origin = host.next('pair')
     const args = { title: 'Weekly', message: 'Report' }
     const first = await dispatchWork(origin, args)
-    await dispatchWork(origin, { ...args, item: 2 })
+    await dispatchWork(origin, { ...args, message: 'Review the report' })
     const { result } = finish(first)
     const receipt = host.receive(result.id)
     const [fact] = readCoordinatorFacts(host.sessionId, result.id)
@@ -638,24 +675,48 @@ describe('coordinator work dispatch', () => {
       origin,
       {
         items: [
-          { item: 1, title: 'Report', message: 'Prepare report' },
-          { item: 2, title: 'Review', message: 'Submit for review', session_id: session.id }
+          { title: 'Report', message: 'Prepare report' },
+          { title: 'Review', message: 'Submit for review', session_id: session.id }
         ]
       },
       new AbortController().signal
     )
-    expect(JSON.parse(result.output)).toMatchObject({ items: [{ accepted: true }, { accepted: false }] })
+    const [accepted, rejected] = JSON.parse(result.output).items
+    expect(accepted).toMatchObject({ accepted: true, item: 1 })
+    expect(rejected).toEqual({ title: 'Review', accepted: false, error: expect.any(String) })
     expect(result.isError).toBe(true)
     expect(messages.listAcceptedSessionDeliveries(session.id)).toEqual([])
     expect(rows()).toHaveLength(1)
   })
+  it('replays a partially accepted batch in request order and assigns only the corrected work a new number', async () => {
+    const origin = host.next('retry-batch')
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const first = { title: 'Report', message: 'Prepare the report' }
+    const second = { title: 'Review', message: 'Review the report' }
+    const pending = await tool.execute(origin, { items: [{ ...first, session_id: 'missing' }, second] }, signal)
+    expect(pending.isError).toBe(true)
+    const [failed, accepted] = JSON.parse(pending.output).items
+    expect(failed).toEqual({ title: first.title, accepted: false, error: expect.any(String) })
+    expect(accepted).toMatchObject({ accepted: true, item: 1 })
+    expect(rows()).toHaveLength(1)
+
+    const batch = { items: [first, second] }
+    const corrected = await tool.execute(origin, batch, signal)
+    expect(corrected.isError).toBeFalsy()
+    expect(JSON.parse(corrected.output).items).toEqual([expect.objectContaining({ accepted: true, item: 2 }), accepted])
+    expect(await tool.execute(origin, batch, signal)).toEqual(corrected)
+    expect(rows().map((row) => row.item)).toEqual([1, 2])
+    expect(host.kick).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects ambiguous batches and worktree creation before accepting any member', async () => {
     const origin = host.next('batch')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
-    const first = { item: 1, title: 'First', message: 'Prepare first report' }
-    const second = { item: 2, title: 'Second', message: 'Prepare second report' }
+    const first = { title: 'First', message: 'Prepare first report' }
+    const second = { title: 'Second', message: 'Prepare second report' }
     for (const args of [
-      { items: [first, { ...second, item: 1 }] },
+      { items: [first, { ...second, item: 2 }] },
       { items: [first, { ...second, new_worktree: true }] },
       { items: [first, second], new_worktree: true },
       { items: [first, second], ...first }
@@ -673,8 +734,7 @@ describe('coordinator work dispatch', () => {
     const signal = new AbortController().signal
     const request = {
       title: 'Article A',
-      message: 'Check the spelling in Article A.',
-      item: 1
+      message: 'Check the spelling in Article A.'
     }
     const legacy = { ...request, source_excerpts: ['Proofread Article A.'] }
     expect(await tool.execute(origin, legacy, signal)).toMatchObject({ isError: true })
@@ -686,7 +746,7 @@ describe('coordinator work dispatch', () => {
     expect(message.data.parts).toEqual([{ type: 'text', text: request.message }])
     expect(await tool.execute(origin, legacy, signal)).toMatchObject({ isError: true })
     expect(
-      await tool.execute(origin, { ...request, item: 3, parts: [{ type: 'file', url: 'file:///tmp/outside' }] }, signal)
+      await tool.execute(origin, { ...request, parts: [{ type: 'file', url: 'file:///tmp/outside' }] }, signal)
     ).toMatchObject({ isError: true })
     expect(rows()).toHaveLength(1)
     expect(host.kick).toHaveBeenCalledOnce()
@@ -696,7 +756,7 @@ describe('coordinator work dispatch', () => {
     await expect(dispatchWork({ ...origin }, { message: 'forged' })).rejects.toThrow()
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
-    const args = { title: 'Report', message: 'Draft', item: 1 }
+    const args = { title: 'Report', message: 'Draft' }
     expect(await tool.execute(origin, { ...args, target_session_id: 'raw' }, signal)).toMatchObject({ isError: true })
     const accepted = JSON.parse((await tool.execute(origin, args, signal)).output)
     const [row] = rows()
@@ -712,8 +772,8 @@ describe('coordinator work dispatch', () => {
     expect(() => listWorkTargets(next).session(row.sessionId)).toThrow()
     expect(() => listWorkTargets(next).session(host.sessionId)).toThrow()
     await expect(dispatchWork(next, { message: 'forged', target_session_id: row.sessionId })).rejects.toThrow()
-    await expect(dispatchWork(origin, { item: 2, message: 'late' })).rejects.toThrow()
-    const edit = { ...args, message: 'Translate', work_id: accepted.work_id, expected_revision: accepted.revision }
+    await expect(dispatchWork(origin, { message: 'late' })).rejects.toThrow()
+    const edit = { ...args, message: 'Translate', delivery_id: accepted.delivery_id }
     const revised = JSON.parse((await tool.execute(next, edit, signal)).output)
     expect(revised).toMatchObject({ accepted: true, work_id: row.workRef, revision: 2, session_id: row.sessionId })
     const latest = host.next('third')

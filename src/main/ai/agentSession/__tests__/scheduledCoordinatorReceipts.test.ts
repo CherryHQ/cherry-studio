@@ -129,7 +129,6 @@ describe('private schedule coordinator receipts', () => {
         revision: 1,
         ownerSessionId: sessionId,
         sourceId: inputId,
-        item: 1,
         title: 'Assignment',
         fingerprint: 'one',
         ...target
@@ -344,7 +343,7 @@ describe('private schedule coordinator receipts', () => {
     expect(readProjectBrief(origin, workspaceId)).toEqual([])
     expect(() => readProjectBrief(origin, other)).toThrow()
     expect(mayDispatchScheduledWork(dbh.db, origin, 'coordinate_project')).toBe(false)
-    await expect(dispatchWork(origin, { message, item: 2, workspace_id: other })).rejects.toThrow()
+    await expect(dispatchWork(origin, { message, title: 'Follow-up', workspace_id: other })).rejects.toThrow()
     const claim = () => pa.assertWorkDeliveryTx(dbh.db, work.sessionId, work.deliveryId)
     const setProjectState = (state: 'active' | 'paused') =>
       dbh.db
@@ -353,7 +352,7 @@ describe('private schedule coordinator receipts', () => {
         .where(eq(assistantProjectTable.workspaceId, workspaceId))
         .run()
     setProjectState('paused')
-    await expect(dispatchWork(origin, { message, item: 2 })).rejects.toThrow()
+    await expect(dispatchWork(origin, { message, title: 'Follow-up' })).rejects.toThrow()
     expect(claim).toThrow(expect.objectContaining({ code: 'RESOURCE_LOCKED' }))
     expect(f.receipt(work.deliveryId)?.deliveryStatus).toBe('accepted')
     setProjectState('active')
@@ -364,7 +363,7 @@ describe('private schedule coordinator receipts', () => {
       .where(eq(assistantProjectTable.workspaceId, workspaceId))
       .run()
     expect(claim).toThrow()
-    await expect(dispatchWork(origin, { message, item: 2 })).rejects.toThrow()
+    await expect(dispatchWork(origin, { message, title: 'Follow-up' })).rejects.toThrow()
     const request = messages.getSessionMessage(work.sessionId, work.deliveryId)
     const result = messages.failSessionDelivery(request, { code: 'TARGET_UNAVAILABLE', message: 'Unavailable' })
     f.check(result!.id)

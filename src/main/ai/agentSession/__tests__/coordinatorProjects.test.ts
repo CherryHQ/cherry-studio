@@ -175,7 +175,6 @@ describe('project scopes', () => {
       turn,
       {
         title: 'Report with private salary',
-        item: 2,
         workspace_id: ref,
         message: 'Write report.'
       },
@@ -185,7 +184,6 @@ describe('project scopes', () => {
     const third = await dispatchWork(turn, {
       title: 'Write',
       message: 'Write report.',
-      item: 3,
       workspace_id: workdir.id
     })
     expect(publications.work(third.workRef).title).toBe('Write')
@@ -336,7 +334,7 @@ describe('project scopes', () => {
     expect(readCoordinatorFacts(turn.sessionId, turn.sourceRef)).toEqual(facts)
     expect(listWorkTargets(turn).visible.project?.instructions).toBe('Use the new evidence.')
     pa.updateProject(a.workspaceId, { expectedRevision: next.revision, state: 'paused' })
-    await expect(dispatchWork(turn, { item: 2, message: 'Prepare the report.' })).rejects.toThrow()
+    await expect(dispatchWork(turn, { message: 'Review the report.' })).rejects.toThrow()
     expect(host.kick.mock.calls).toEqual([[direct.sessionId]])
   })
 

@@ -40,12 +40,17 @@ describe('scoped project replies', () => {
   const text = 'Prepare the report. Verify risks.'
   const reportAcceptance = 'A reviewed report is ready.'
   const risksAcceptance = 'Blocking risks have mitigations.'
-  const reserve = (item = 1) => ({
+  const reserve = () => ({
     project,
-    item,
     title: 'Prepare the report.',
     message: 'Prepare the report.',
     acceptance: reportAcceptance
+  })
+  const reserveRisks = () => ({
+    project,
+    title: 'Verify risks.',
+    message: 'Verify risks.',
+    acceptance: risksAcceptance
   })
   const all = () => dbh.db.select().from(works).all()
   beforeEach(async () => {
@@ -98,7 +103,7 @@ describe('scoped project replies', () => {
     const turn = projectHost.receive(a.deliveryId)
     expect(listParentAssignments(turn)).toMatchObject([{ acceptance: reportAcceptance, revision: 1 }])
     await expect(publishToUser(turn, { message: 'I should not publish' })).rejects.toThrow()
-    await expect(coordinateProject(turn, reserve(2))).rejects.toThrow()
+    await expect(coordinateProject(turn, reserveRisks())).rejects.toThrow()
     const child = await dispatchWork(turn, { message: text })
     expect(all().find((row) => row.deliveryId === child.deliveryId)).toMatchObject({
       workspaceId: project,
@@ -199,8 +204,8 @@ describe('scoped project replies', () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
-    const first = await dispatchWork(start, { item: 1, message: 'Prepare the report.' })
-    const second = await dispatchWork(start, { item: 2, message: 'Verify risks.' })
+    const first = await dispatchWork(start, { message: 'Prepare the report.' })
+    const second = await dispatchWork(start, { message: 'Verify risks.' })
     settle(start)
     const fail = (child: typeof first) =>
       messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
@@ -235,12 +240,7 @@ describe('scoped project replies', () => {
   it('requires a current named choice when two assignments are open and never routes by the last input', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, {
-      ...reserve(2),
-      title: 'Verify risks.',
-      message: 'Verify risks.',
-      acceptance: risksAcceptance
-    })
+    const b = await coordinateProject(origin, reserveRisks())
     const projectHost = seedCoordinatorTurn(dbh.db, project)
     const active = projectHost.receive(a.deliveryId)
     const options = listParentAssignments(active)
@@ -311,7 +311,7 @@ describe('scoped project replies', () => {
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
     const child = await dispatchWork(start, { message: 'Prepare the report.' })
-    const failed = await dispatchWork(start, { item: 2, message: 'Verify risks.' })
+    const failed = await dispatchWork(start, { message: 'Verify risks.' })
     settle(start)
     const failure = messages.failSessionDelivery(messages.getSessionMessage(failed.sessionId, failed.deliveryId), {
       code: 'TARGET_UNAVAILABLE',
@@ -363,12 +363,7 @@ describe('scoped project replies', () => {
   it('refreshes result references for an open sibling only on its authorized reply target', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, {
-      ...reserve(2),
-      title: 'Verify risks.',
-      message: 'Verify risks.',
-      acceptance: risksAcceptance
-    })
+    const b = await coordinateProject(origin, reserveRisks())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
     const child = await dispatchWork(start, { message: text })
@@ -475,7 +470,7 @@ describe('scoped project replies', () => {
       owner.next(id, text, (session, source) => publications.recordInputTx(dbh.db, session, source))
     const initial = next('initial')
     const first = await dispatchWork(initial, { message: text })
-    const second = await dispatchWork(initial, { message: text, item: 2 })
+    const second = await dispatchWork(initial, { message: 'Verify risks.' })
     await cancelWork(initial, first.deliveryId)
     const [receipt] = messages.listAcceptedSessionDeliveries(owner.sessionId)
     const completion = owner.receive(receipt.id)
@@ -494,7 +489,7 @@ describe('scoped project replies', () => {
   it('reserves cancellation of delegated children for the global owner even with the raw delivery id', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, reserve(2))
+    const b = await coordinateProject(origin, reserveRisks())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
     const child = await dispatchWork(start, { message: text })
@@ -512,12 +507,7 @@ describe('scoped project replies', () => {
     async (message) => {
       const origin = begin()
       const a = await coordinateProject(origin, reserve())
-      const b = await coordinateProject(origin, {
-        ...reserve(2),
-        title: 'Verify risks.',
-        message: 'Verify risks.',
-        acceptance: risksAcceptance
-      })
+      const b = await coordinateProject(origin, reserveRisks())
       const owner = seedCoordinatorTurn(dbh.db, project)
       expect(settle(owner.receive(a.deliveryId))).toBeNull()
       const turn = owner.receive(b.deliveryId)
@@ -617,12 +607,11 @@ describe('scoped project replies', () => {
     const origin = begin()
     const projectTool = findTool('coordinate_project')
     const targets = listWorkTargets(origin).visible
-    const { title, message, acceptance, item } = reserve()
+    const { title, message, acceptance } = reserve()
     const args = {
       title,
       message,
       acceptance,
-      item,
       workspace_id: targets.workspaces.find((location) => location.project)!.workspace_id
     }
     const approved = projectTool.describeApproval!(origin, args)
@@ -729,7 +718,7 @@ describe('scoped project replies', () => {
   it('retires only unclaimed requests for the assignment that closed', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, { ...reserve(2), acceptance: risksAcceptance })
+    const b = await coordinateProject(origin, reserveRisks())
     const projectHost = seedCoordinatorTurn(dbh.db, project)
     settle(projectHost.receive(b.deliveryId))
     const start = projectHost.receive(a.deliveryId)
@@ -753,7 +742,7 @@ describe('scoped project replies', () => {
   it('shows only the latest verified progress on an explicit work lookup', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, { ...reserve(2), acceptance: risksAcceptance })
+    const b = await coordinateProject(origin, reserveRisks())
     const start = seedCoordinatorTurn(dbh.db, project).receive(a.deliveryId)
     await replyToParent(start, { ...progress, assignment_id: a.deliveryId })
     const latest = await replyToParent(start, { message: 'Second pass', final: false, assignment_id: a.deliveryId })
@@ -786,7 +775,7 @@ describe('scoped project replies', () => {
   it('gives a later project decision a scoped summary of earlier direct work without the other project or private title', async () => {
     const earlier = host.next('previous', text + ' unrelated salary')
     const previous = await dispatchWork(earlier, { title: 'unrelated salary', message: text, workspace_id: project })
-    await dispatchWork(earlier, { message: 'unrelated salary', item: 2 })
+    await dispatchWork(earlier, { message: 'unrelated salary' })
     const item = await coordinateProject(begin(), { ...reserve(), title: 'private payroll memo' })
     const owner = seedCoordinatorTurn(dbh.db, project)
     const turn = owner.receive(item.deliveryId)
@@ -804,7 +793,7 @@ describe('scoped project replies', () => {
     expect(visible.assignments).toMatchObject([{ title: reportAcceptance, acceptance: reportAcceptance }])
     expect(JSON.stringify(visible)).not.toContain('private payroll memo')
     expect(JSON.stringify(visible)).not.toContain('unrelated salary')
-    expect(() => listWorkTargets(turn).work(previous.workRef, 1, previous.revision)).toThrow()
+    expect(() => listWorkTargets(turn).work(previous.workRef, previous.revision)).toThrow()
   })
 
   it('rejects project peer work, a custom executor, and a forged start before spending any slot', async () => {

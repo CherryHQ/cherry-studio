@@ -311,7 +311,11 @@ export function coordinatorAccess(
     !targets.some(disabledProjectTarget) &&
     (ctx.canDispatchProjectWork?.(name) ||
       (targets.every(
-        (item) => item.work === undefined && item.work_id === undefined && item.expected_revision === undefined
+        (item) =>
+          item.work === undefined &&
+          item.work_id === undefined &&
+          item.expected_revision === undefined &&
+          item.delivery_id === undefined
       ) &&
         ctx.canDispatchScheduledWork?.(name)))
   const receipt = work?.name === name && work.view.preview.kind === 'work-receipt' && work.canApprove()

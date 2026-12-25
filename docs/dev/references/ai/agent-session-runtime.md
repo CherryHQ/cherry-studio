@@ -691,11 +691,12 @@ unavailable. Page with `cursor` and `limit`, or read a specific `message_id`
 and optionally its `tool_call_id`. History queries leave the worker idle,
 omit attachment contents and grant no right to revise earlier project work.
 
-Main keys each accepted item by coordinator, original input and position in
-that request (`item`, starting at 1). Each success returns `accepted: true`,
-`item`, `work_id`, `revision`, `session_id` and `delivery_id`. After validating
-access, an exact retry returns the original receipt. Conflicting parameters
-fail. Main creates a worker and its first `completion` delivery
+Main assigns `item` when it accepts work. Each success returns
+`accepted: true`, `item`, `work_id`, `revision`, `session_id` and `delivery_id`.
+After validating access, Main returns the original receipt for identical
+normalized arguments from the same coordinator and input. Independent
+copies need distinct titles. A new user input can repeat the same request.
+Main creates a worker and its first `completion` delivery
 together with the work revision. The default executor is Cherry Assistant.
 For new work the coordinator omits `session_id` and `agent_id` unless the
 user names a target. A conversation listed by `list_work` is only a candidate.
@@ -705,18 +706,20 @@ over recent activity.
 An unscoped new worker receives a separate managed directory.
 Each accepted slot, including work assigned by the project, counts toward
 the original request's limit of 64. A transaction that rolls back leaves the
-slot available. To revise a deliverable, pass its stable `work_id` and the
-observed `expected_revision`. A transfer also requires `transfer: true` and
+slot available. To revise a deliverable, pass the `delivery_id` of the observed
+version. Main resolves its work and revision before checking ownership and
+the current version. An exact retry can return a receipt for an earlier
+revision without creating a new one. A transfer also requires `transfer: true` and
 the `session_id` of a different eligible conversation in the same workspace.
 A stale version cannot redirect a new write.
 
 `dispatch_work` and `coordinate_project` accept a single assignment or
 an `items` array. Only `input_id` can be shared across a batch. Main rejects
-invalid structure, unsupported fields and duplicate positions before
-admission. Use a single call for a new worktree. Main checks each target
-separately. A failed item returns its position, `accepted: false` and an
-error. When acceptance is uncertain, compare `list_work` entries and their
-stable `item` positions with the original request and available tool arguments.
+invalid structure and unsupported fields before admission. Use a single
+call for a new worktree. Main checks each target separately and returns
+results in request order. A failed item returns its `title`, `accepted: false`
+and an error. Failures do not reserve numbers. When acceptance is uncertain,
+compare `list_work` entries with the original request and available arguments.
 Retry only missing or failed items when safe. A call that never started has
 no work record.
 
@@ -827,10 +830,10 @@ one. Only `answer` accepts this list. Main checks 1–64 distinct IDs,
 ownership, current revisions and successful receipts. After Pi commits the
 response, a later receipt cannot publish a result the response covered.
 
-A project's initial worker items retain their positions across later
-receipt and review turns. Main checks the new turn's identity while
-matching an earlier item's arguments and receipt. A changed item requires
-a new revision. Project pause keeps accepted work queued. A changed
+Project coordinators can retry an initial worker assignment across receipt
+and review turns under the same parent delivery. Main checks the new
+turn's identity and matches the original arguments. To change an accepted
+assignment, include the corresponding `delivery_id`. Project pause keeps accepted work queued. A changed
 instruction or an older active decision that crossed the pause boundary
 requires review. Other eligible inputs on the branch can still run.
 

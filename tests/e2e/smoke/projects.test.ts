@@ -29,7 +29,7 @@ import {
   callTool,
   inspectRequest,
   modelInputId,
-  modelWorkVersion,
+  modelWorkDelivery,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -571,8 +571,7 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
     input_id: request,
     title,
     message: prompt,
-    item: 1,
-    ...(revise && modelWorkVersion(current, 'work'))
+    ...(revise && modelWorkDelivery(current))
   })
   const worker = await workerRequest(model, prompt)
   const card = timeline(view).getByRole('article', { name: title })

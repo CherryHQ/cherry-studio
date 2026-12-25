@@ -468,9 +468,9 @@ describe('Projects read models and work continuation', () => {
   it('counts just the results explicitly included in a multi-work summary', async () => {
     const host = seedCoordinatorTurn(dbh.db)
     const origin = request(host, 'joint')
-    const first = await dispatchWork(origin, { message: instruction, item: 1 })
-    const second = await dispatchWork(origin, { message: 'Translate', item: 2 })
-    const later = await dispatchWork(origin, { message: 'Check totals', item: 3 })
+    const first = await dispatchWork(origin, { message: instruction })
+    const second = await dispatchWork(origin, { message: 'Translate' })
+    const later = await dispatchWork(origin, { message: 'Check totals' })
     const { receipt } = finish(first)
     finish(second)
     const turn = host.receive(receipt.id)
@@ -526,7 +526,7 @@ describe('Projects read models and work continuation', () => {
     const host = seedCoordinatorTurn(dbh.db, workspaceId)
     const origin = request(host, 'work-model')
     const work = await dispatchWork(origin, { message: instruction })
-    const sibling = await dispatchWork(origin, { message: instruction, item: 2 })
+    const sibling = await dispatchWork(origin, { message: instruction, title: 'Second review' })
     const agentId = agentSessionService.getById(work.sessionId).agentId!
     dbh.db
       .insert(userProviderTable)
@@ -675,7 +675,7 @@ describe('Projects read models and work continuation', () => {
       const host = seedCoordinatorTurn(dbh.db, a)
       const turn = request(host, 'direct')
       const ready = await dispatchWork(turn, { message: instruction })
-      const queued = await dispatchWork(turn, { message: instruction, item: 2 })
+      const queued = await dispatchWork(turn, { message: instruction, title: 'Queued follow-up' })
       const { receipt } = finish(ready)
       const locked = { code: ErrorCode.RESOURCE_LOCKED }
       pa.updateProject(a, { state, expectedRevision: 1 })

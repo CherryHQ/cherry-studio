@@ -260,8 +260,8 @@ describe('Personal Assistant public conversation', () => {
   })
   it('can publish one result while a sibling runs and settle the sibling independently', async () => {
     const turn = input('original')
-    const a = await dispatchWork(turn, { item: 1, message: 'Report' })
-    const b = await dispatchWork(turn, { item: 2, message: 'Translation' })
+    const a = await dispatchWork(turn, { message: 'Report' })
+    const b = await dispatchWork(turn, { message: 'Translation' })
     const first = host.receive(finish(a).id)
     await publishToUser(first, { message: 'Report ready' })
     settle(first)
@@ -285,8 +285,8 @@ describe('Personal Assistant public conversation', () => {
     'keeps a follow-up on the selected result of an earlier request (published = %s)',
     async (published) => {
       const turn = input('original')
-      const a = await dispatchWork(turn, { item: 1, message: 'A' })
-      const b = await dispatchWork(turn, { item: 2, message: 'B' })
+      const a = await dispatchWork(turn, { message: 'A' })
+      const b = await dispatchWork(turn, { message: 'B' })
       settle(host.receive(finish(a).id))
       const last = host.receive(finish(b).id)
       if (published)
@@ -310,18 +310,17 @@ describe('Personal Assistant public conversation', () => {
   )
   it('can summarize a revision and a new result from the same request without consuming earlier work', async () => {
     const original = input('original')
-    const a = await dispatchWork(original, { item: 1, message: 'A' })
-    const b = await dispatchWork(original, { item: 2, message: 'B' })
+    const a = await dispatchWork(original, { message: 'A' })
+    const b = await dispatchWork(original, { message: 'B' })
     settle(host.receive(finish(a).id))
     settle(host.receive(finish(b).id))
     const turn = input('revision')
     const revision = await dispatchWork(turn, {
-      item: 1,
       workRef: a.workRef,
       expectedRevision: a.revision,
       message: 'Revise A'
     })
-    const c = await dispatchWork(turn, { item: 2, message: 'C' })
+    const c = await dispatchWork(turn, { message: 'C' })
     const receipt = finish(revision)
     finish(c)
     expect(() =>
@@ -359,9 +358,9 @@ describe('Personal Assistant public conversation', () => {
   )
   it('covers only the named results after the combined answer commits across receipt turns', async () => {
     const turn = input('summary')
-    const one = await dispatchWork(turn, { item: 1, message: 'Calculate' })
-    const two = await dispatchWork(turn, { item: 2, message: 'Translate' })
-    const three = await dispatchWork(turn, { item: 3, message: 'Review' })
+    const one = await dispatchWork(turn, { message: 'Calculate' })
+    const two = await dispatchWork(turn, { message: 'Translate' })
+    const three = await dispatchWork(turn, { message: 'Review' })
     settle(host.receive(finish(one).id))
     settle(host.receive(finish(three).id))
     const origin = host.receive(finish(two).id)
@@ -388,15 +387,15 @@ describe('Personal Assistant public conversation', () => {
     const elsewhere = await dispatchWork(input('separate'), { message: 'Separate request' })
     settle(host.receive(finish(elsewhere).id))
     const turn = input('together')
-    const one = await dispatchWork(turn, { item: 1, message: 'First' })
-    const two = await dispatchWork(turn, { item: 2, message: 'Second' })
-    const three = await dispatchWork(turn, { item: 3, message: 'Pending' })
-    const failed = await dispatchWork(turn, { item: 4, message: 'Fails' })
+    const one = await dispatchWork(turn, { message: 'First' })
+    const two = await dispatchWork(turn, { message: 'Second' })
+    const three = await dispatchWork(turn, { message: 'Pending' })
+    const failed = await dispatchWork(turn, { message: 'Fails' })
     messages.failSessionDelivery(messages.getSessionMessage(failed.sessionId, failed.deliveryId), {
       code: 'EXECUTION_FAILED',
       message: 'Worker failed'
     })
-    const old = await dispatchWork(turn, { item: 5, message: 'Old version' })
+    const old = await dispatchWork(turn, { message: 'Old version' })
     settle(host.receive(finish(old).id))
     await dispatchWork(input('revision'), { message: 'Revised', workRef: old.workRef, expectedRevision: old.revision })
     const firstReceipt = finish(one)
@@ -587,7 +586,8 @@ describe('Personal Assistant public conversation', () => {
     expect(readCoordinatorFacts(host.sessionId, turn.sourceRef)).toContainEqual({
       kind: 'work',
       workId: work.workRef,
-      revision: 1
+      revision: 1,
+      deliveryId: work.deliveryId
     })
     await expect(dispatchWork(turn, { message: 'Translate' })).rejects.toThrow()
     const changed = await dispatchWork(turn, { message: 'Translate', ...selection })
@@ -618,7 +618,7 @@ describe('Personal Assistant public conversation', () => {
   it('cannot cancel a different item while a work card is selected', async () => {
     const source = input('source', 'Write reports A and B')
     const first = await dispatchWork(source, { message: 'A' })
-    const second = await dispatchWork(source, { message: 'B', item: 2 })
+    const second = await dispatchWork(source, { message: 'B' })
     const edit = input('cancel', 'Stop that report', { workRef: first.workRef, expectedRevision: first.revision })
     await expect(cancelWork(edit, second.deliveryId)).rejects.toThrow()
     expect(publications.work(second.workRef).status).toBe('accepted')

@@ -6,7 +6,7 @@ type DeliveryFact = { readonly inputId: string; readonly deliveryId: string } & 
 export type CoordinatorFact =
   | { readonly kind: 'request'; readonly inputId: string }
   | { readonly kind: 'project'; readonly workspaceId: string; readonly revision: number }
-  | ({ readonly kind: 'work' } & WorkVersion)
+  | ({ readonly kind: 'work'; readonly deliveryId: string } & WorkVersion)
   | ({ readonly kind: 'assignment'; readonly inputId: string; readonly assignmentId: string } & WorkVersion)
   | ({ readonly kind: 'result'; readonly status: (typeof RESULT_STATUSES)[number] } & DeliveryFact)
   | ({ readonly kind: 'pending' } & DeliveryFact)
@@ -35,8 +35,9 @@ export function buildCoordinatorReminder(facts: readonly CoordinatorFact[]): str
       case 'assignment': {
         if (!validId(fact.workId) || !validRevision(fact.revision)) break
         const work = `work_id="${fact.workId}" revision="${fact.revision}"`
-        if (fact.kind === 'work') lines.add(`  <work ${work} />`)
-        else if (validId(fact.inputId) && validId(fact.assignmentId)) {
+        if (fact.kind === 'work') {
+          if (validId(fact.deliveryId)) lines.add(`  <work ${work} delivery_id="${fact.deliveryId}" />`)
+        } else if (validId(fact.inputId) && validId(fact.assignmentId)) {
           lines.add(`  <assignment input_id="${fact.inputId}" assignment_id="${fact.assignmentId}" ${work} />`)
           lines.add(
             '  New work inherits this project. Use dispatch_work directly unless you need more information. Report verified results to your coordinator via reply.'

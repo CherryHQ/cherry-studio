@@ -763,7 +763,7 @@ older summaries with newer instructions and mark unknown outcomes clearly.
 
 ### 模型可发现的工具
 
-**分支实现。** [实际注册的工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)包括 `list_work`、`dispatch_work`、`coordinate_project`、`reply`、`send_to_user`、`cancel_work` 以及 `cron`。当前轮次可调用的子集由 Main 校验。派工的 `item` 为从 1 起算的数字，`list_work` 返回已受理项的编号。向用户发消息时 `kind` 可为 `answer`、`progress` 或 `notice`，用 `work_id` 和 `expected_revision` 引用特定工作。第 9 节给出[当前派工示例](#pa-worker-instructions)。
+**分支实现。** [实际注册的工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)包括 `list_work`、`dispatch_work`、`coordinate_project`、`reply`、`send_to_user`、`cancel_work` 以及 `cron`。当前轮次可调用的子集由 Main 校验。主进程在受理时分配 `item`，成功回执和 `list_work` 返回该编号。向用户发消息时 `kind` 可为 `answer`、`progress` 或 `notice`，用 `work_id` 和 `expected_revision` 引用特定工作。第 9 节给出[当前派工示例](#pa-worker-instructions)。
 
 **早期契约，保留供对照。** 下文到本节结束的短引用、类型和工具说明记录最初的设计。新方案见[第 11 节](#pa-id-contract)，现行参数见上方链接中的实际 schema。
 
@@ -812,12 +812,12 @@ type DelegateLocal = Context & Material & {
 type DispatchWork = Context & Material & {
   message: string          // The worker's complete instruction
   title: string
-  item: number
+  delivery_id?: Ref
 }
 type CoordinateProject = Context & Material & {
   project: Ref
   title: string
-  item: number
+  delivery_id?: Ref
   message?: string         // Project-specific guidance, if needed
   acceptance: string       // Completion criteria, in the coordinator's words
 }
@@ -1196,7 +1196,7 @@ flowchart LR
 
 ### 已确认 · 总管在派工后自然结束本轮
 
-全局总管和项目总管收到混合请求时，先回答能立即解决的问题，再在同一轮派工。新工作默认省略 `session_id` 和 `agent_id`，除非用户明确指定目标。不能仅因 `list_work` 列出普通会话就选中它。续改按原 `work_id` 和 `expected_revision` 定位。派工工具只返回各项受理结果。收到结果后仍可补派独立工作或处理错误。确实只剩等待时直接结束当前回合，保留固定主会话和跨轮责任。下级独立推进，用户可继续交办其他事。
+全局总管和项目总管收到混合请求时，先回答能立即解决的问题，再在同一轮派工。新工作默认省略 `session_id` 和 `agent_id`，除非用户明确指定目标。不能仅因 `list_work` 列出普通会话就选中它。续改只传所见版本的 `delivery_id`，主进程从受理记录解析工作和版本。派工工具只返回各项受理结果。收到结果后仍可补派独立工作或处理错误。确实只剩等待时直接结束当前回合，保留固定主会话和跨轮责任。下级独立推进，用户可继续交办其他事。
 
 例如用户只要求写一份周报。Main 持久化派工，调度接收方，工作卡显示已受理。Pi 将受理结果交回当前模型循环，允许一次自然收尾。无需轮询 `list_work`、向用户另发已受理消息或调用独立的让出工具。**受理只更新工作状态，不单独唤醒上级。** Worker 结束后，结果由 Delivery 送回直接请求方。若经项目总管转派，项目总管用 `reply` 向上级汇报有用进展、阻塞或最终结果。子项或必要回执仍在途中时，不得提前调用 `reply(final: true)`。沿途的工具审批仍走[原入口](#pa-approval-runtime)。
 
@@ -1243,13 +1243,13 @@ flowchart LR
 | 用户要求一起交付，但只派出第一项 | 模型查看原始输入与已受理的项号，决定补派或说明缺口。第一项的成功回执不能证明第二项已完成 |
 | 当前轮还包含其他工具或已接收的追加输入 | 核对这些事项是否已处理。无法确认时保留继续处理的机会。尚未进入本轮的 Steer 和 Follow-up 沿用原生队列 |
 
-**调用约定。** [两种委派工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)兼容原来的单项参数。批量调用只共用可选的 `input_id`，每个 `items` 成员分别指定编号、目标、指令和所选附件。格式冲突、重复编号或混入新建工作树时，整批在写入前返回错误。目标过期、附件不可用等受理问题逐项返回。某个目标在批次中途失效时，其他已受理的工作保持有效。
+**调用约定。** [两种委派工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)都支持单项和批量。批量调用只共用可选的 `input_id`，每个 `items` 成员分别指定标题、目标、指令和所选附件。派工时无需填写编号。格式冲突、传入旧字段或混入新建工作树时，整批在写入前返回错误。目标过期、附件不可用等受理问题逐项返回。某个目标在批次中途失效时，其他已受理的工作保持有效。
 
 ```json
 {
   "items": [
-    { "item": 1, "title": "周报", "message": "按开发记录整理本周进展", "attachments": ["file_96e402cddd9c8daf"] },
-    { "item": 2, "title": "翻译", "message": "将产品简介翻译成英文", "attachments": ["file_2486415ace92c4e3"] }
+    { "title": "周报", "message": "按开发记录整理本周进展", "attachments": ["file_96e402cddd9c8daf"] },
+    { "title": "翻译", "message": "将产品简介翻译成英文", "attachments": ["file_2486415ace92c4e3"] }
   ]
 }
 ```
@@ -1489,7 +1489,6 @@ Main 根据当前授权提供可核实的记录。总管优先使用已有上下
 ```json
 {
   "title": "英文周报草稿",
-  "item": 1,
   "message": "根据进度表和风险清单整理本周周报，生成英文版，只保存草稿，不发布。",
   "attachments": ["file_96e402cddd9c8daf", "file_2486415ace92c4e3"]
 }
@@ -1816,7 +1815,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | 正在处理的输入 | `input_id` | Main 认可的当前输入消息 ID，即 `sourceRef`。用户消息、计划输入和回执各有自己的 ID。单一来源可省略，多输入时写操作必须指定 |
 | 执行者与位置 | `agent_id`、`workspace_id`、`environment_id` | 对应 Agent、Workspace、Environment 的 ID。项目沿用 `workspaceId`。Main 检查当前允许的目标、运行资格、工作区归属和实际工作树 |
 | 已有会话 | `session_id` | 用于定位查询或派工目标。Main 根据调用者、当前输入和目标会话确定允许的操作。模型无需持有授权凭据 |
-| 成果与修订 | `work_id`、`revision`、`expected_revision` | `work_id` 直接对应 `workRef`。读取返回 `revision`，续改、转交和按工作发布时将观察到的版本作为 `expected_revision` 传回。禁止在写入前自动换成最新版本 |
+| 成果与修订 | `work_id`、`revision`、`expected_revision` | `work_id` 直接对应 `workRef`。读取返回 `revision`。续改、转交时只传所见版本的 `delivery_id`。按工作发布仍使用 `work_id` 和 `expected_revision`。禁止在写入前自动换成最新版本 |
 | 派工与向上汇报 | `delivery_id`、`assignment_id` | `delivery_id` 是该次派工请求消息的 ID。项目 `reply` 用作目标的 `assignment_id` 就是项目委派起始的 `delivery_id`。进度和终报各有自己的消息 ID |
 | 结果文件 | `file_entry_id` | 对应 `fileEntryId`。通过所属派工及当前有效的成果关系校验。相同文件出现在其他工作中，也要按本次来源判断 |
 | 计划与运行 | `plan_id`、`run_id`、`plan_revision` | 分别来自计划 ID、运行记录 ID、运行所依据的计划版本。编辑计划不改变旧运行的身份。短编号仅供展示和消歧 |
@@ -1867,8 +1866,8 @@ A draft or an attempted tool call alone does not establish delivery.
 
 | 工具 | 输入 | 成功返回与约束 |
 | --- | --- | --- |
-| `dispatch_work` | `item, title, message`。新建可选 `agent_id, workspace_id, environment_id`。选已有会话用 `session_id`。续改用 `work_id + expected_revision`。可附 `attachments` | 返回下方受理凭据。续改自动定位原执行者。显式转交还需 `transfer: true` 和同工作区另一合法目标的 `session_id`。新建 Git 工作树沿用单项 `new_worktree` 和原审批 |
-| `coordinate_project` | `item, title, workspace_id, acceptance`，可加 `message, attachments`。修订同一委派时带 `work_id + expected_revision` | 返回相同字段的受理凭据，`session_id` 指项目主会话。Main 传递绑定的原请求或计划指令。项目总管按需向下派工，不能再创建下一级项目 |
+| `dispatch_work` | `title, message`。新建可选 `agent_id, workspace_id, environment_id`。选已有会话用 `session_id`。续改用 `delivery_id`。可附 `attachments` | 返回下方受理凭据。续改自动定位原执行者。显式转交还需 `transfer: true` 和同工作区另一合法目标的 `session_id`。新建 Git 工作树沿用单项 `new_worktree` 和原审批 |
+| `coordinate_project` | `title, workspace_id, acceptance`，可加 `message, attachments`。修订同一委派时带 `delivery_id` | 返回相同字段的受理凭据，`session_id` 指项目主会话。Main 传递绑定的原请求或计划指令。项目总管按需向下派工，不能再创建下一级项目 |
 | `reply` | `assignment_id?, message, final`。进度省略 `outcome`，需要上级介入时加 `needs_attention: true`。当前用户委派的成功终报可传 `end_turn: true`。终报必填 `outcome`，取 `success / partial / failed / cancelled`。只有成功或部分成功的终报可通过 `attachments` 附上成果 | 返回 `reported, final, assignment_id, message_id`。明确求助时 `attention_queued` 标明是否排队，私有定时任务为 `false`。唯一合法候选可省略目标，多项时返回含标题和版本的候选。进度不关闭责任，终报只记录一次。接收方由 Main 沿原路解析 |
 | `send_to_user` | `message, kind?`，默认 `answer`，另有 `progress / notice`。仅答复可选用 [`end_turn` 或 `covered_delivery_ids`](#pa-declarative-result)。关联工作时提供 `work_id + expected_revision` | 返回 `message_id`。Pi 提交成功工具结果后文本才生效。计划运行返回 `queued: true` 等待结算。均不证明用户已读或第三方已送达 |
 | `report_artifacts` | `artifacts` 按展示顺序选择 `{ path }` 或 `{ delivery_id, file_entry_id }`，可附 `summary`，指定工作时带版本 | 直接交付时返回 `message_id, delivered`，后者是文件数量。完整清单随 Pi 的工具详情保存。受托项目通过 `reply` 汇报，计划交付沿用运行工具 |
@@ -1876,7 +1875,11 @@ A draft or an attempted tool call alone does not establish delivery.
 
 **材料。** 派工和创建计划的 `attachments` 接收当前来源的文件引用，如 `["file_96e402cddd9c8daf"]`。回报与发布已登记成果时，各项传 `{ delivery_id, file_entry_id }`，前者指产出该文件的派工。Main 校验该成果属于本次允许的工作版本、子委派或同一请求中明确选择的工作。回执轮汇总时须包含本轮结果。计划内交付沿用本次运行的成果校验。文件名只用于展示。
 
-**单项与批量。** `dispatch_work` 和 `coordinate_project` 可各自提交单项委派，也可用 `items` 批量提交同类委派。批次只共享可选的 `input_id`，每项保留从 1 起算的唯一 `item`。混合直派和项目委派时分别调用两个工具。整批格式错误或重复编号在写入前拒绝。受理时逐项复核目标，部分失败只补失败项。以下为直派的单项成功返回示例，ID 为示意值。
+**受理与重试。** 同一总管在同一输入下使用相同的规范化参数重试时，主进程复核权限后返回原回执。项目总管为同一上级委派首次派工时，按上级投递识别跨回合重试。整批补交可以调整顺序。两份独立复核可用不同标题区分。另一条用户输入可以再次交办相同工作。
+
+**继续工作。** 选中工作时，新增的 SR 带上所选版本的 `delivery_id`。委派工具按该次投递查询原工作及版本，复核归属和可见性。旧投递只允许取回同一次修订的原回执，禁止以新参数覆盖已有修订。用户在同一条输入中先建稿再修订，工程为两次受理分别分配编号。查询、发布和定时计划沿用各自契约。
+
+**单项与批量。** `dispatch_work` 和 `coordinate_project` 可各自提交单项委派，也可用 `items` 批量提交同类委派。批次只共享可选的 `input_id`，按提交顺序返回结果。主进程在受理事务中分配 `item`，失败的成员不占号。混合直派和项目委派时分别调用两个工具。整批格式错误在写入前拒绝。受理时逐项复核目标，部分失败只补失败项。以下为直派的单项成功返回示例，ID 为示意值。
 
 ```json
 {
@@ -1889,15 +1892,15 @@ A draft or an attempted tool call alone does not establish delivery.
 }
 ```
 
-批量返回 `{ items: [...] }`，每项为上述凭据或 `{ item, accepted: false, error }`。受理只代表工作已登记。成功时直接返回[原始受理记录](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L79-L87)，避免从最新工作列表反查而误报版本。[项目委派](../../../src/main/ai/agentSession/coordinatorAssignments.ts#L217-L235)从相同记录补齐项目主会话 ID。项目即使在下一回合收到子任务回执，向上汇报时也使用原项目委派的 ID。
+批量返回 `{ items: [...] }`，每项为上述凭据或 `{ title, accepted: false, error }`。受理只代表工作已登记。成功时直接返回[原始受理记录](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L79-L87)，避免从最新工作列表反查而误报版本。[项目委派](../../../src/main/ai/agentSession/coordinatorAssignments.ts#L217-L235)从相同记录补齐项目主会话 ID。项目即使在下一回合收到子任务回执，向上汇报时也使用原项目委派的 ID。
 
 #### 跨轮示例
 
 | 时点 | 工具调用或事件 | 预期结果 |
 | --- | --- | --- |
-| 用户要求写周报 | `dispatch_work({ item: 1, title: "周报", message: "整理研发进展" })` | 上例的 `W7` 第 1 版由 `S3` 执行，派工为 `D1` |
-| 完成后，下一条消息要求翻译 | `dispatch_work({ item: 1, title: "英文周报", message: "译成英文", work_id: "W7", expected_revision: 1 })` | 直接返回 `W7` 第 2 版、`S3`、`D2`。无需先刷新别名 |
-| 上一项受理成功但返回丢失 | 原输入、原编号、原内容及原预期版本重试 | 授权仍有效时返回已登记的 `D2`，不产生第 3 版 |
+| 用户要求写周报 | `dispatch_work({ title: "周报", message: "整理研发进展" })` | 上例的 `W7` 第 1 版由 `S3` 执行，派工为 `D1` |
+| 完成后，下一条消息要求翻译 | `dispatch_work({ title: "英文周报", message: "译成英文", delivery_id: "D1" })` | 直接返回 `W7` 第 2 版、`S3`、`D2`。无需先刷新别名 |
+| 上一项受理成功但返回丢失 | 原输入、原内容及 `D1` 重试 | 授权仍有效时返回已登记的 `D2`，不产生第 3 版 |
 | 有人尝试取消旧派工 | `cancel_work({ delivery_id: "D1" })` | 拒绝过期操作，`D2` 继续运行 |
 | 用户明确取消这次翻译 | `cancel_work({ delivery_id: "D2" })` | 只请求取消 `D2`，确认最终状态后再向用户答复 |
 

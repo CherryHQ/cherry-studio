@@ -34,10 +34,9 @@ describe('coordinator responsibility recovery', () => {
   let root: string
   let project: string
   const text = 'Prepare the report. Verify risks.'
-  const reserve = (item = 1) => ({
+  const reserve = (title = 'Prepare the report.') => ({
     project,
-    item,
-    title: 'Prepare the report.',
+    title,
     message: text,
     acceptance: 'Verify risks.'
   })
@@ -85,7 +84,7 @@ describe('coordinator responsibility recovery', () => {
   it('defers review only for the assignment with queued or in-flight parent help', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, reserve(2))
+    const b = await coordinateProject(origin, reserve('Verify risks.'))
     const owner = seedCoordinatorTurn(dbh.db, project)
     settle(owner.receive(a.deliveryId))
     const start = owner.receive(b.deliveryId)
@@ -319,8 +318,8 @@ describe('coordinator responsibility recovery', () => {
       const a = await coordinateProject(begin(), reserve())
       const owner = seedCoordinatorTurn(dbh.db, project)
       const start = owner.receive(a.deliveryId)
-      const first = await dispatchWork(start, { message: 'Prepare the report.', item: 1 })
-      const second = await dispatchWork(start, { message: 'Verify risks.', item: 2 })
+      const first = await dispatchWork(start, { message: 'Prepare the report.' })
+      const second = await dispatchWork(start, { message: 'Verify risks.' })
       settle(start)
 
       const unavailable = { code: 'TARGET_UNAVAILABLE' as const, message: 'Unavailable' }
@@ -447,7 +446,7 @@ describe('coordinator responsibility recovery', () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
-    const first = { message: 'Prepare the report.', item: 1 }
+    const first = { message: 'Prepare the report.' }
     const child = await dispatchWork(start, first)
     settle(start)
     const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
@@ -457,8 +456,8 @@ describe('coordinator responsibility recovery', () => {
     const next = owner.receive(receipt.id)
     const repeated = await dispatchWork(next, first)
     expect(repeated).toEqual(child)
-    await expect(dispatchWork(next, { ...first, message: 'Changed' })).rejects.toThrow()
-    const second = await dispatchWork(next, { message: 'Verify risks.', item: 2 })
+    expect(all().filter((work) => work.parentDeliveryId === a.deliveryId)).toHaveLength(1)
+    const second = await dispatchWork(next, { message: 'Verify risks.' })
     await expect(replyToParent(next, done)).rejects.toMatchObject({ code: 'CHILD_WORK_PENDING' })
     expect(all().filter((work) => work.parentDeliveryId === a.deliveryId)).toHaveLength(2)
     const items = listWorkTargets(next).visible.work
@@ -498,7 +497,7 @@ describe('coordinator responsibility recovery', () => {
     async (kind) => {
       const origin = begin()
       const a = await coordinateProject(origin, reserve())
-      const b = await coordinateProject(origin, reserve(2))
+      const b = await coordinateProject(origin, reserve('Verify risks.'))
       const owner = seedCoordinatorTurn(dbh.db, project)
       const initial = owner.receive(a.deliveryId)
       const worker = kind !== 'review' ? await dispatchWork(initial, { message: text }) : null

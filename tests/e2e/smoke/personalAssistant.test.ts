@@ -45,7 +45,7 @@ import {
   inspectRequest,
   isCompletion,
   modelInputId,
-  modelWorkVersion,
+  modelResultVersion,
   paTools,
   publicationShape,
   receiptResult,
@@ -224,7 +224,6 @@ test.describe('Worker tool approvals', () => {
     const dispatch = model.call(turn, 'assign the report', paTools.dispatch, {
       input_id: request,
       title,
-      item: 1,
       message: prompt
     })
     const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
@@ -267,7 +266,7 @@ test.describe('Worker tool approvals', () => {
     const answer = 'The reviewed report is ready.'
     const published = await callTool(model, receipt, 'publish the result', paTools.publish, {
       message: answer,
-      ...modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
+      ...modelResultVersion(inspectRequest(receipt).currentUserText)
     })
     toolJson(published.request, published.call, publicationShape)
     model.answer(published.request, 'finish receipt', privateText)
@@ -298,7 +297,6 @@ test.describe('Worker tool approvals', () => {
       const result = await callTool(model, request, 'assign ' + workTitle, paTools.dispatch, {
         input_id: inputId,
         title: workTitle,
-        item: 1,
         message: prompt
       })
       const work = toolJson(result.request, result.call, acceptedShape)
@@ -324,7 +322,7 @@ test.describe('Worker tool approvals', () => {
       const answer = job.workTitle + ' completed.'
       model.answer(result, 'finish ' + job.workTitle, answer)
       const receipt = await model.next('receive ' + job.workTitle + ' completion', isCompletion)
-      const version = modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
+      const version = modelResultVersion(inspectRequest(receipt).currentUserText)
       expect(version).toEqual({ work_id: job.work.work_id, expected_revision: job.work.revision })
       const published = await callTool(model, receipt, 'publish ' + job.workTitle, paTools.publish, {
         message: answer,

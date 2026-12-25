@@ -86,7 +86,6 @@ reviewTest('routes selected material via a project and approves the worker write
   expect(inputMaterialLabel(catalog.materials, template.name)).toBe(selected)
   const dispatch = model.call(list.request, 'project handoff', projectTools.coordinate, {
     title,
-    item: 1,
     acceptance: 'A single report based on the selected template.',
     workspace_id: slot.workspace_id,
     attachments: [selected]
@@ -110,7 +109,6 @@ reviewTest('routes selected material via a project and approves the worker write
   const workerTitle = 'Template totals'
   const dispatchChild = model.call(projectList.request, 'launch project worker', paTools.dispatch, {
     title: workerTitle,
-    item: 1,
     message: workerInstruction,
     attachments: [selected]
   })
@@ -215,7 +213,6 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   if (!slot) throw new Error('The fixture project was not discoverable')
   const dispatch = model.call(list.request, 'project handoff', projectTools.coordinate, {
     title,
-    item: 1,
     message: originalPrompt,
     acceptance: originalPrompt,
     workspace_id: slot.workspace_id,
@@ -442,7 +439,6 @@ test('keeps a direct handoff, another project question and out-of-order results 
     workspace_id: project.workspace_id,
     message: plan,
     acceptance,
-    item: 1,
     title
   })
   const projectInput = await workerRequest(model, plan)
@@ -462,8 +458,8 @@ test('keeps a direct handoff, another project question and out-of-order results 
 
   const dispatchBatch = model.call(inspection.request, 'assign both North deliverables', paTools.dispatch, {
     items: [
-      { message: migration, title: 'Migration', item: 1 },
-      { message: testing, title: 'Testing', item: 2 }
+      { message: migration, title: 'Migration' },
+      { message: testing, title: 'Testing' }
     ]
   })
 
@@ -643,7 +639,7 @@ for (const delivery of ['separate answers', 'one two-file answer'] as const) {
     await send(first.page, plan)
     const root = await model.user('receive the two requested reports', plan)
     const request = modelInputId(inspectRequest(root).currentUserText)
-    const args = { input_id: request, message: migration, item: 1, title }
+    const args = { input_id: request, message: migration, title }
     const firstItem = await callTool(model, root, 'assign the first of two promised items', paTools.dispatch, args)
     const firstReceipt = toolJson(firstItem.request, firstItem.call, acceptedShape)
     await expect(surface(first.page).getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
@@ -682,8 +678,7 @@ for (const delivery of ['separate answers', 'one two-file answer'] as const) {
     expect(revisions(accepted.workRef)).toEqual([before])
     const dispatch = model.call(replay.request, 'assign the second item from the original request', paTools.dispatch, {
       ...args,
-      message: testing,
-      item: 2
+      message: testing
     })
     const restoredMigration = await workerRequest(model, migration)
     const testingWorker = await workerRequest(model, testing)
@@ -799,7 +794,6 @@ test('opens a worktree with consent and revises its report without a separate re
     workspace_id: slot.workspace_id,
     new_worktree: true,
     title,
-    item: 1,
     message: prompt
   })
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })

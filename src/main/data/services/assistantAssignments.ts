@@ -62,23 +62,11 @@ function conflict(): never {
   throw DataApiErrorFactory.conflict('Refresh the original request and its accepted items.', 'Work')
 }
 
+export type WorkAdmission = Omit<InsertAssistantWorkRow, 'item'>
+
 /** Accepted rows are the budget. A replay or a rolled back delivery never spends a second slot. */
-export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
-  const { ownerSessionId, sourceId, parentDeliveryId, revision, item } = input
-  const duplicate = tx
-    .select({ item: works.item })
-    .from(works)
-    .where(
-      and(
-        eq(works.ownerSessionId, ownerSessionId),
-        eq(works.item, item),
-        parentDeliveryId && revision === 1
-          ? and(eq(works.parentDeliveryId, parentDeliveryId), eq(works.revision, 1))
-          : eq(works.sourceId, sourceId)
-      )
-    )
-    .get()
-  if (duplicate) conflict()
+export function admitItemTx(tx: DbOrTx, input: WorkAdmission): InsertAssistantWorkRow {
+  const { ownerSessionId, sourceId, parentDeliveryId, revision } = input
   let rootSource = input.sourceId
   let rootOwner = input.ownerSessionId
   if (input.parentDeliveryId) {
@@ -102,7 +90,13 @@ export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
     .from(root)
     .where(and(eq(root.ownerSessionId, rootOwner), eq(root.sourceId, rootSource)))
   const accepted = tx
-    .select({ id: works.deliveryId })
+    .select({
+      item: works.item,
+      owner: works.ownerSessionId,
+      source: works.sourceId,
+      parent: works.parentDeliveryId,
+      revision: works.revision
+    })
     .from(works)
     .where(
       or(
@@ -113,7 +107,17 @@ export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
     .limit(MAX_WORK_ITEMS)
     .all()
   if (accepted.length >= MAX_WORK_ITEMS) conflict()
-  return input
+
+  // New children share slots across project review turns. Every row also occupies its own source slot.
+  const occupied = new Set<number>()
+  for (const row of accepted) {
+    if (row.owner !== ownerSessionId) continue
+    const sibling = parentDeliveryId && revision === 1 && row.parent === parentDeliveryId && row.revision === 1
+    if (row.source === sourceId || sibling) occupied.add(row.item)
+  }
+  let item = 1
+  while (occupied.has(item)) item++
+  return { ...input, item }
 }
 
 /** Only the current holder can wait, acquire a new slot or protect a branch. */

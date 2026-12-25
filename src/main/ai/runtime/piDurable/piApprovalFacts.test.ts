@@ -753,7 +753,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         coordinatorTools,
         getPermissionMode: () => 'auto'
       })
-      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      const work = { title: 'Report', message: 'Prepare the report.' }
       await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
       await expect(
         handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
@@ -776,7 +776,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
       })
       context.canDispatchScheduledWork = (name) => coordinatorTools.has(name)
-      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      const work = { title: 'Report', message: 'Prepare the report.' }
       await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
       await expect(
         handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
@@ -785,6 +785,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         { agent_id: 'agent' },
         { session_id: 'session' },
         { environment_id: 'environment' },
+        { delivery_id: 'delivery' },
         { work_id: 'work', expected_revision: 1 },
         { new_worktree: true }
       ]
@@ -794,7 +795,18 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         })
       }
       await expect(
-        handler(toolEvent(dispatch, { items: [work, { ...work, item: 2, session_id: 'session' }] }), extCtx)
+        handler(toolEvent(dispatch, { items: [work, { ...work, session_id: 'session' }] }), extCtx)
+      ).resolves.toMatchObject({ block: true })
+      await expect(
+        handler(
+          toolEvent(coordinate, {
+            ...work,
+            workspace_id: 'project',
+            acceptance: 'Report ready',
+            delivery_id: 'delivery'
+          }),
+          extCtx
+        )
       ).resolves.toMatchObject({ block: true })
       expect(emitted).toHaveLength(0)
     })

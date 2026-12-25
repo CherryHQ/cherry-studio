@@ -12,12 +12,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import {
-  activeAssignmentDeliveryTx,
-  currentChildWorkTx,
-  MAX_WORK_ITEMS,
-  readAssignmentTx
-} from '@data/services/assistantAssignments'
+import { activeAssignmentDeliveryTx, currentChildWorkTx, readAssignmentTx } from '@data/services/assistantAssignments'
 import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import {
   assistantPublicationService as publications,
@@ -62,7 +57,6 @@ export type WorkInput = {
   message: string
   attachments?: readonly string[]
   title?: string
-  item?: number
   transfer?: boolean
   target_agent_id?: string
   target_session_id?: string
@@ -73,14 +67,14 @@ export type WorkInput = {
   expectedRevision?: number
 }
 
-export type WorkReceipt = Pick<AssistantWorkRow, 'workRef' | 'revision' | 'sessionId' | 'deliveryId'>
+export type WorkReceipt = Pick<AssistantWorkRow, 'workRef' | 'revision' | 'sessionId' | 'deliveryId' | 'item'>
 
 export function digest(parts: readonly unknown[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url')
 }
 
-function receipt({ workRef, revision, sessionId, deliveryId }: AssistantWorkRow): WorkReceipt {
-  return { workRef, revision, sessionId, deliveryId }
+export function workReceipt({ workRef, revision, sessionId, deliveryId, item }: AssistantWorkRow): WorkReceipt {
+  return { workRef, revision, sessionId, deliveryId, item }
 }
 
 function conflict(): never {
@@ -166,16 +160,12 @@ function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInp
 }
 
 function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
-  const item = input.item ?? 1
   const title = (input.title ?? input.message.slice(0, 140)).trim()
   const message = input.message.trim()
   if (
     !message ||
     !title ||
     title.length > 140 ||
-    !Number.isSafeInteger(item) ||
-    item < 1 ||
-    item > MAX_WORK_ITEMS ||
     (input.transfer && (!input.workRef || !input.target_session_id)) ||
     (input.new_worktree && (!input.workspace_id || input.workRef || input.environment || input.target_session_id)) ||
     (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
@@ -199,13 +189,12 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
   ])
   function existing(tx: DbOrTx) {
     const parentId = input.workRef ? undefined : projectHandoffTx(tx, origin)?.deliveryId
-    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item, parentId)
+    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, fingerprint, parentId)
     if (!row) return undefined
-    if (row.fingerprint !== fingerprint) conflict()
     works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
     return row
   }
-  return { item, title, selection: { message, attachments }, fingerprint, existing }
+  return { title, selection: { message, attachments }, fingerprint, existing }
 }
 
 /** Read the exact recipient and selected material using the original native input's authority. */
@@ -333,9 +322,9 @@ export async function dispatchWork(
   signal?.throwIfAborted()
   const db = application.get('DbService')
   const input = scopedInput(db.getDb(), origin, requested)
-  const { item, title, selection, fingerprint, existing } = dispatchIntent(origin, input)
+  const { title, selection, fingerprint, existing } = dispatchIntent(origin, input)
   const accepted = existing(db.getDb())
-  if (accepted) return receipt(accepted)
+  if (accepted) return workReceipt(accepted)
   if (input.workRef) currentWork(db.getDb(), origin.sessionId, input.workRef, input.expectedRevision)
   const selectionIdentity =
     input.target_session_id && (!input.workRef || input.transfer)
@@ -479,7 +468,6 @@ export async function dispatchWork(
         revision: (previous?.revision ?? 0) + 1,
         ownerSessionId: origin.sessionId,
         sourceId: origin.sourceRef,
-        item,
         fingerprint,
         title,
         sessionId,
@@ -496,7 +484,7 @@ export async function dispatchWork(
   const result =
     input.new_worktree && workspaceId
       ? await checkoutAdmissions.runExclusive(
-          digest([origin.sessionId, origin.sourceRef, item]),
+          digest([origin.sessionId, origin.sourceRef, fingerprint]),
           async (): Promise<ReturnType<typeof accept>> => {
             signal?.throwIfAborted()
             assertAvailable(origin)
@@ -518,7 +506,7 @@ export async function dispatchWork(
     messages.publishDeliveryChanges([result.request])
     publishCoordinatorDelivery('input', result.request)
   }
-  return receipt(result.row)
+  return workReceipt(result.row)
 }
 
 /** Stop only the original delivery while holding its recipient's topic lock. */
@@ -807,23 +795,36 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
   if (workId !== undefined && !work.length && !previousWork?.length) throw DataApiErrorFactory.notFound('Work')
   return {
     visible,
-    work: (id?: string, item?: number, expectedRevision?: number) => {
+    work: (id?: string, expectedRevision?: number) => {
       if (id === undefined) return
       const selected = current.get(id)
       if (!selected) throw DataApiErrorFactory.notFound('Work')
-      if (expectedRevision !== undefined && selected.revision !== expectedRevision) {
-        const replay = item && works.findIntentTx(db, origin.sessionId, origin.sourceRef, item)
+      if (expectedRevision !== undefined && selected.revision !== expectedRevision) conflict()
+      return selected
+    },
+    delivery: (id?: string) => {
+      if (id === undefined) return
+      const original = works.byDeliveryTx(db, id)
+      const selected = original && current.get(original.workRef)
+      if (
+        !original ||
+        !selected ||
+        original.ownerSessionId !== origin.sessionId ||
+        original.parentDeliveryId !== selected.parentDeliveryId
+      )
+        throw DataApiErrorFactory.notFound('Work')
+      if (original.deliveryId !== selected.deliveryId) {
+        // A retry still names the pre-edit delivery. Dispatch checks the exact fingerprint and holder.
+        const replay = works.byRevisionTx(db, original.workRef, original.revision + 1)
         if (
           !replay ||
-          replay.workRef !== id ||
-          replay.revision !== expectedRevision + 1 ||
+          replay.sourceId !== origin.sourceRef ||
+          replay.ownerSessionId !== origin.sessionId ||
           replay.parentDeliveryId !== selected.parentDeliveryId
         )
           conflict()
-        // Dispatch checks the exact fingerprint and original holder before returning the accepted receipt.
-        return replay
       }
-      return selected
+      return original
     },
     file: ({ delivery_id, file_entry_id }: { delivery_id: string; file_entry_id: string }) => {
       if (!files.get(delivery_id)?.has(file_entry_id)) throw DataApiErrorFactory.notFound('Work file')

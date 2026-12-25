@@ -27,9 +27,7 @@ export function declareUserText(origin: TrustedTurn, input: UserMessage) {
     throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
   if ((input.work_id === undefined) !== (input.expected_revision === undefined))
     throw DataApiErrorFactory.notFound('Work')
-  const work = input.work_id
-    ? listWorkTargets(origin).work(input.work_id, undefined, input.expected_revision)
-    : undefined
+  const work = input.work_id ? listWorkTargets(origin).work(input.work_id, input.expected_revision) : undefined
   const kind = input.kind ?? 'answer'
   const id = uuidv7()
   const target = publications.authorizeDeclarationTx(

@@ -75,7 +75,8 @@ arrives as a new input. An assigned project reports the blocker through
 Answering a worker does not start a coordinator turn or add a reminder.
 
 Each user message has an `input_id`. A card selection adds the stable
-`work_id` and its observed `revision`. A project selection adds the
+`work_id`, its observed `revision` and the `delivery_id` for that revision.
+Use this delivery ID to continue the selected work. A project selection adds the
 `workspace_id` and project revision recorded with that input. Editing
 project instructions leaves earlier reminders intact. Use `list_work` to
 read the current instructions. When several inputs share a turn, the
