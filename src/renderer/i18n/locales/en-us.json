@@ -5811,7 +5811,7 @@
   "settings.dependencies.localModels.machine.ram": "Memory",
   "settings.dependencies.localModels.machine.read": "Read",
   "settings.dependencies.localModels.machine.recent": "Recent requests",
-  "settings.dependencies.localModels.machine.runtimes": "Engine status",
+  "settings.dependencies.localModels.machine.runtimes": "Inference engines",
   "settings.dependencies.localModels.machine.serious": "High",
   "settings.dependencies.localModels.machine.storage": "Disk",
   "settings.dependencies.localModels.machine.system": "System",

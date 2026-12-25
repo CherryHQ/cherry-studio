@@ -358,18 +358,20 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText('Apple M5 GPU')).toBeInTheDocument()
     const toggle = screen.getByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
     await user.click(toggle)
-    const acceleration = await screen.findByRole('switch', {
-      name: /settings\.dependencies\.localModels\.acceleration\.label/
-    })
-    expect(acceleration).not.toBeChecked()
     expect(screen.getByText('ONNX Runtime').parentElement?.parentElement).toHaveTextContent(
       'settings.dependencies.localModels.machine.installed'
     )
     expect(screen.getByText('MLX').parentElement?.parentElement).toHaveTextContent(
       'settings.dependencies.localModels.machine.notInstalled'
     )
+    await user.click(await screen.findByRole('button', { name: 'ONNX Runtime · common.settings' }))
+    const acceleration = await screen.findByRole('switch', {
+      name: /settings\.dependencies\.localModels\.acceleration\.label/
+    })
+    expect(acceleration).not.toBeChecked()
     await user.click(acceleration)
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.hardware_acceleration.enabled')).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'common.close' }))
     await user.click(screen.getByRole('tab', { name: 'extensions.nav.discover' }))
     expect(screen.queryByText('ONNX Runtime')).not.toBeInTheDocument()
   })

@@ -8,6 +8,7 @@ import {
   Layers,
   MemoryStick,
   RefreshCw,
+  SlidersHorizontal,
   Thermometer,
   Timer,
   Trash2,
@@ -24,6 +25,7 @@ import {
   HelpTooltip,
   Input,
   Label,
+  PageSidePanel,
   Progress,
   Select,
   SelectContent,
@@ -156,6 +158,7 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
   const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
   const { data: info, error, mutate } = useLocalRuntimeInfo()
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [configuringId, setConfiguringId] = useState<RuntimeInfo['runtimes'][number]['id'] | null>(null)
   const updateRuntime = async (runtimeId: RuntimeInfo['runtimes'][number]['id']) => {
     setUpdatingId(runtimeId)
     try {
@@ -177,6 +180,10 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
       toast.error(t('library.skill_detail.open_folder_failed'))
     }
   }
+  const hasSettings = (runtimeId: RuntimeInfo['runtimes'][number]['id']) =>
+    runtimeId === 'onnxruntime-node' && info?.onnxProvider !== 'cpu'
+  const activeRuntime = configuringId ? info?.runtimes.find((r) => r.id === configuringId) : undefined
+
   return (
     <div className="text-sm">
       {!info && !error && <Skeleton className="h-24" />}
@@ -187,91 +194,153 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
       )}
       {info && info.runtimes.length > 0 && (
         <div>
-          {info.runtimes.map(({ id: runtimeId, installed, version, availableVersion }, index) => {
-            const hasOnnxAccel = runtimeId === 'onnxruntime-node' && info.onnxProvider !== 'cpu'
-            return (
-              <div key={runtimeId}>
-                {index > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
-                <SettingRow className="min-h-11 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="font-medium">{runtimeNames[runtimeId]}</span>
-                    <div className="flex items-center gap-1">
-                      {runtimeRoleTags[runtimeId].map((tagKey) => (
-                        <Badge
-                          key={tagKey}
-                          variant="secondary"
-                          className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
-                          {t(tagKey)}
-                        </Badge>
-                      ))}
-                    </div>
+          {info.runtimes.map(({ id: runtimeId, installed, version, availableVersion }, index) => (
+            <div key={runtimeId}>
+              {index > 0 && <SettingDivider className={settingsFlatDividerClassName} />}
+              <SettingRow className="min-h-11 py-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="font-medium">{runtimeNames[runtimeId]}</span>
+                  <div className="flex items-center gap-1">
+                    {runtimeRoleTags[runtimeId].map((tagKey) => (
+                      <Badge
+                        key={tagKey}
+                        variant="secondary"
+                        className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                        {t(tagKey)}
+                      </Badge>
+                    ))}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {installed && version && (
-                      <span className="text-muted-foreground text-xs tabular-nums">
-                        v{version}
-                        {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
-                      </span>
-                    )}
-                    {installed && runtimeId === 'onnxruntime-node' && (
-                      <span className="text-muted-foreground text-xs">
-                        {backends[enabled ? info.onnxProvider : 'cpu']}
-                      </span>
-                    )}
-                    {installed && session?.backend && runtimeId === session.engine && (
-                      <span className="text-muted-foreground text-xs">{backends[session.backend]}</span>
-                    )}
-                    {installed && availableVersion && (
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {installed && version && (
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      v{version}
+                      {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
+                    </span>
+                  )}
+                  {installed && runtimeId === 'onnxruntime-node' && (
+                    <span className="text-muted-foreground text-xs">
+                      {backends[enabled ? info.onnxProvider : 'cpu']}
+                    </span>
+                  )}
+                  {installed && session?.backend && runtimeId === session.engine && (
+                    <span className="text-muted-foreground text-xs">{backends[session.backend]}</span>
+                  )}
+                  {installed && availableVersion && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={updatingId !== null}
+                      onClick={() => void updateRuntime(runtimeId)}>
+                      <RefreshCw
+                        className={cn('size-3.5', updatingId === runtimeId && 'animate-spin')}
+                        aria-hidden="true"
+                      />
+                      {t('settings.dependencies.localModels.updateRuntime')}
+                    </Button>
+                  )}
+                  {(!installed || !availableVersion) && (
+                    <span className={cn('text-xs', !installed && 'text-muted-foreground')}>
+                      {installed
+                        ? t('settings.dependencies.localModels.machine.installed')
+                        : t('settings.dependencies.localModels.machine.notInstalled')}
+                    </span>
+                  )}
+                  {installed && (
+                    <Tooltip title={t('library.skill_detail.open_folder')} asChild>
                       <Button
                         type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7"
-                        disabled={updatingId !== null}
-                        onClick={() => void updateRuntime(runtimeId)}>
-                        <RefreshCw
-                          className={cn('size-3.5', updatingId === runtimeId && 'animate-spin')}
-                          aria-hidden="true"
-                        />
-                        {t('settings.dependencies.localModels.updateRuntime')}
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 text-muted-foreground"
+                        aria-label={`${runtimeNames[runtimeId]} · ${t('library.skill_detail.open_folder')}`}
+                        onClick={() => void openFolder(runtimeId)}>
+                        <FolderOpen className="size-3.5" aria-hidden="true" />
                       </Button>
-                    )}
-                    {(!installed || !availableVersion) && (
-                      <span className={cn('text-xs', !installed && 'text-muted-foreground')}>
-                        {installed
-                          ? t('settings.dependencies.localModels.machine.installed')
-                          : t('settings.dependencies.localModels.machine.notInstalled')}
-                      </span>
-                    )}
-                    {installed && (
-                      <Tooltip title={t('library.skill_detail.open_folder')} asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="size-7 text-muted-foreground"
-                          aria-label={`${runtimeNames[runtimeId]} · ${t('library.skill_detail.open_folder')}`}
-                          onClick={() => void openFolder(runtimeId)}>
-                          <FolderOpen className="size-3.5" aria-hidden="true" />
-                        </Button>
-                      </Tooltip>
-                    )}
-                  </div>
-                </SettingRow>
-                {hasOnnxAccel && (
-                  <div className="mb-2.5 rounded-lg border border-border-subtle bg-muted/30 px-3">
-                    <SettingRow className="min-h-10 py-2">
-                      <Label htmlFor={accelId} className="font-normal text-xs">
-                        {t('settings.dependencies.localModels.acceleration.label')} ({backends[info.onnxProvider]})
-                      </Label>
-                      <Switch id={accelId} checked={enabled} onCheckedChange={(value) => void setEnabled(value)} />
-                    </SettingRow>
-                  </div>
-                )}
-              </div>
-            )
-          })}
+                    </Tooltip>
+                  )}
+                  {hasSettings(runtimeId) && (
+                    <Tooltip title={t('common.settings')} asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 text-muted-foreground"
+                        aria-label={`${runtimeNames[runtimeId]} · ${t('common.settings')}`}
+                        onClick={() => setConfiguringId(runtimeId)}>
+                        <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </Tooltip>
+                  )}
+                </div>
+              </SettingRow>
+            </div>
+          ))}
         </div>
+      )}
+      {activeRuntime && info && (
+        <PageSidePanel
+          open
+          onClose={() => setConfiguringId(null)}
+          title={runtimeNames[activeRuntime.id]}
+          closeLabel={t('common.close')}>
+          <div className="space-y-4 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              {runtimeRoleTags[activeRuntime.id].map((tagKey) => (
+                <Badge
+                  key={tagKey}
+                  variant="secondary"
+                  className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                  {t(tagKey)}
+                </Badge>
+              ))}
+              {activeRuntime.installed && activeRuntime.version && (
+                <span className="text-muted-foreground text-xs tabular-nums">v{activeRuntime.version}</span>
+              )}
+              <span className={cn('ms-auto text-xs', !activeRuntime.installed && 'text-muted-foreground')}>
+                {activeRuntime.installed
+                  ? t('settings.dependencies.localModels.machine.installed')
+                  : t('settings.dependencies.localModels.machine.notInstalled')}
+              </span>
+            </div>
+            <SettingDivider className={settingsFlatDividerClassName} />
+            {activeRuntime.id === 'onnxruntime-node' && info.onnxProvider !== 'cpu' && (
+              <SettingRow className="min-h-11 py-2">
+                <Label htmlFor={accelId} className="font-normal">
+                  {t('settings.dependencies.localModels.acceleration.label')} ({backends[info.onnxProvider]})
+                </Label>
+                <Switch id={accelId} checked={enabled} onCheckedChange={(value) => void setEnabled(value)} />
+              </SettingRow>
+            )}
+            {activeRuntime.installed && (
+              <>
+                <SettingDivider className={settingsFlatDividerClassName} />
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {activeRuntime.availableVersion && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={updatingId !== null}
+                      onClick={() => void updateRuntime(activeRuntime.id)}>
+                      <RefreshCw
+                        className={cn('size-3.5', updatingId === activeRuntime.id && 'animate-spin')}
+                        aria-hidden="true"
+                      />
+                      {t('settings.dependencies.localModels.updateRuntime')}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" onClick={() => void openFolder(activeRuntime.id)}>
+                    <FolderOpen className="size-3.5" aria-hidden="true" />
+                    {t('library.skill_detail.open_folder')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </PageSidePanel>
       )}
     </div>
   )

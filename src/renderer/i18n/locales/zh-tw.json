@@ -5811,7 +5811,7 @@
   "settings.dependencies.localModels.machine.ram": "記憶體",
   "settings.dependencies.localModels.machine.read": "讀取",
   "settings.dependencies.localModels.machine.recent": "最近請求",
-  "settings.dependencies.localModels.machine.runtimes": "引擎狀態",
+  "settings.dependencies.localModels.machine.runtimes": "推理引擎",
   "settings.dependencies.localModels.machine.serious": "過熱",
   "settings.dependencies.localModels.machine.storage": "磁碟",
   "settings.dependencies.localModels.machine.system": "系統",
