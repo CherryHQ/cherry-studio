@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
-import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
+import {
+  collectAssistantFileAttachments,
+  coordinatorSourceFiles,
+  formatCoordinatorAttachments
+} from '@main/ai/messages/assistantFileAttachments'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -30,12 +34,16 @@ export function buildAgentUserContent(
   if (message.delivery?.coordinated || coordinatorRoot) {
     const parts = message.data.parts ?? []
     const text = extractAgentMessageText(parts)
-    const files = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts }])
-    const rows = files.map(({ handle, displayName }) => `- ${handle} ${JSON.stringify(displayName)}`)
-    const guidance = message.delivery?.coordinated
-      ? 'Use these handles as the filename for read_file or the path for to_markdown.'
-      : 'To read an upload, find read_file with tool_search and pass its handle as filename. For delegation use the attachment references from list_work.'
-    const body = rows.length ? [text, guidance, ...rows].join('\n') : text
+    const selectable = coordinatorRoot && !message.delivery?.inReplyTo && !message.delivery?.projectEvent
+    const files = selectable
+      ? formatCoordinatorAttachments(coordinatorSourceFiles(parts))
+      : collectAssistantFileAttachments([{ id: message.id, role: 'user', parts }]).map(
+          ({ handle, displayName }) => `${handle} ${JSON.stringify(displayName)}`
+        )
+    const guidance = selectable
+      ? 'Pass only needed references in attachments. To read a file_ handle, find read_file with tool_search and use the handle as filename.'
+      : 'Use these handles as the filename for read_file or the path for to_markdown.'
+    const body = files.length ? [text, guidance, ...files.map((file) => `- ${file}`)].join('\n') : text
     return wrapAgentSessionDeliveryContent(message, body)
   }
   message = withAgentContext(message, context)

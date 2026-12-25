@@ -35,6 +35,8 @@ import {
   readAgentDraftCache,
   writeAgentDraftCache
 } from '@renderer/components/composer/variants/agent/agentDraftCache'
+import { toAccessiblePaths } from '@renderer/components/composer/variants/agent/agentFileParts'
+import { useAgentResourceMentionSource } from '@renderer/components/composer/variants/agent/useAgentResourceMentionSource'
 import { ComposerToolbarControls } from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import {
@@ -54,6 +56,7 @@ import type { AssistantEntry } from '@shared/data/api/schemas/personalAssistant'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
+import type { AbsoluteFilePath } from '@shared/types/file'
 
 type PersonalAssistantSubmitInput = InputFor<'ai.personal_assistant.submit'>
 type PersonalAssistantParts = PersonalAssistantSubmitInput['userMessageParts']
@@ -145,6 +148,8 @@ export interface PersonalAssistantComposerProps {
   disabled?: boolean
   focusKey?: string
   workspaceId?: string
+  workspacePath?: string
+  projectRevision?: number
   canLinkWorkspaceFile?: boolean
 }
 
@@ -182,6 +187,8 @@ function PersonalAssistantComposerSurface({
   disabled = false,
   focusKey,
   canLinkWorkspaceFile,
+  workspacePath,
+  projectRevision,
   workspaceId
 }: PersonalAssistantComposerProps & {
   initialDraft: ComposerSerializedDraft
@@ -204,13 +211,28 @@ function PersonalAssistantComposerSurface({
   const [draftTokens, setDraftTokens] = useState(initialDraft.tokens)
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([])
   const linkWorkspaceId = canLinkWorkspaceFile ? workspaceId : undefined
-  const workspaceScope = useRef({})
+  const [{ scope, path: previousPath }, setWorkspace] = useState({
+    scope: { linkWorkspaceId, projectRevision },
+    path: workspacePath
+  })
+  if (
+    scope.linkWorkspaceId !== linkWorkspaceId ||
+    scope.projectRevision !== projectRevision ||
+    (previousPath !== undefined && previousPath !== workspacePath)
+  ) {
+    setWorkspace({ scope: { linkWorkspaceId, projectRevision }, path: workspacePath })
+  } else if (previousPath !== workspacePath) {
+    // The native picker already resolved this project in Main before the directory listing arrived.
+    setWorkspace({ scope, path: workspacePath })
+  }
+  const workspaceScope = useRef<typeof scope | undefined>(scope)
   useLayoutEffect(() => {
+    workspaceScope.current = scope
     setWorkspaceFiles([])
     return () => {
-      workspaceScope.current = {}
+      workspaceScope.current = undefined
     }
-  }, [linkWorkspaceId])
+  }, [scope])
   const [selectingWorkspaceFile, setSelecting] = useState(false)
   const selecting = selectingWorkspaceFile || attachment?.disabled
   const [submitting, setSubmitting] = useState(false)
@@ -267,14 +289,14 @@ function PersonalAssistantComposerSurface({
   const { isInputHistoryActive, navigateHistory, resetHistoryIndex } = useInputHistoryNavigation(history, {
     applyDraft(draft, { source }) {
       if (source === 'history') {
-        beforeHistory.current ??= { files, workspaceFiles, scope: workspaceScope.current }
+        beforeHistory.current ??= { files, workspaceFiles, scope }
         setFiles([])
         setWorkspaceFiles([])
       } else {
         const saved = beforeHistory.current
         beforeHistory.current = null
         setFiles(saved?.files ?? [])
-        setWorkspaceFiles(saved?.scope === workspaceScope.current ? saved.workspaceFiles : [])
+        setWorkspaceFiles(saved?.scope === scope ? saved.workspaceFiles : [])
       }
       actions.current?.replaceDraft(draft, { emitUpdate: false })
       setText(draft.text)
@@ -345,22 +367,54 @@ function PersonalAssistantComposerSurface({
     [reconcileTokens]
   )
 
-  const selectWorkspaceFile = async () => {
-    if (!linkWorkspaceId || !editable || selecting) return
-    const scope = workspaceScope.current
-    setSelecting(true)
-    try {
-      const selected = await ipcApi.request('ai.personal_assistant.workspace_file.select', {
-        workspaceId: linkWorkspaceId
-      })
-      if (selected && scope === workspaceScope.current) setWorkspaceFiles([selected])
-    } catch {
-      if (scope === workspaceScope.current) toast.error(t('personal_assistant.file_unavailable'))
-    } finally {
-      setSelecting(false)
-      focusTarget.current?.()
-    }
-  }
+  const selectWorkspaceFile = useCallback(
+    async (path?: AbsoluteFilePath) => {
+      if (!scope.linkWorkspaceId || scope !== workspaceScope.current || !editable || selecting) return
+      if (path && !scope.projectRevision) return
+      setSelecting(true)
+      try {
+        const selected = await ipcApi.request('ai.personal_assistant.workspace_file.select', {
+          workspaceId: scope.linkWorkspaceId,
+          ...(path && scope.projectRevision && { suggestion: { path, expectedRevision: scope.projectRevision } })
+        })
+        if (selected && scope === workspaceScope.current) {
+          if (path) actions.current?.insertToken(workspaceFileToken(selected))
+          setWorkspaceFiles([selected])
+        }
+      } catch {
+        if (scope === workspaceScope.current) toast.error(t('personal_assistant.file_unavailable'))
+      } finally {
+        setSelecting(false)
+        if (scope === workspaceScope.current) focusTarget.current?.()
+      }
+    },
+    [actions, editable, scope, selecting, t]
+  )
+  const accessiblePaths = useMemo(
+    () => toAccessiblePaths(linkWorkspaceId ? workspacePath : undefined),
+    [linkWorkspaceId, workspacePath]
+  )
+  const resourceMentionSources = useAgentResourceMentionSource({
+    accessiblePaths,
+    files,
+    setFiles,
+    enabled: editable && !selecting && !!projectRevision && accessiblePaths.length > 0,
+    onSelectFile: selectWorkspaceFile
+  })
+  const workspaceItems = useMemo(
+    () =>
+      linkWorkspaceId
+        ? [
+            {
+              id: 'personal-assistant:workspace-file',
+              label: workspaceFileLabel,
+              icon: <FileSymlink size={16} aria-hidden />,
+              action: () => void selectWorkspaceFile()
+            }
+          ]
+        : [],
+    [linkWorkspaceId, selectWorkspaceFile, workspaceFileLabel]
+  )
 
   const sendDraft = async (draft: ComposerSerializedDraft, options?: PersonalAssistantSubmitOptions) => {
     if (disabled || selecting || submittingRef.current) return
@@ -375,7 +429,6 @@ function PersonalAssistantComposerSurface({
       (!message && !attachments.length && !links.length)
     )
       return
-    const scope = workspaceScope.current
 
     // Refocus before disabling either send button so a later click elsewhere still wins.
     if (document.activeElement?.matches('button, [role="button"]')) focusTarget.current?.()
@@ -472,6 +525,8 @@ function PersonalAssistantComposerSurface({
         isExpanded={isExpanded}
         onExpandedChange={setIsExpanded}
         quickPanelEnabled={editable && !selecting}
+        suggestionSources={resourceMentionSources}
+        rootPanelLeadingItems={workspaceItems}
         getToolLaunchers={getLaunchers}
         toolLaunchersVersion={toolLaunchersVersion}
         onToolLauncherSelect={dispatchLauncher}
@@ -491,24 +546,13 @@ function PersonalAssistantComposerSurface({
             inputAdapter={inputAdapter}
             unifiedPanelControl={unifiedPanelControl}
             leading={
-              <>
-                <ComposerToolbarButton
-                  label={attachmentLabel}
-                  icon={attachment?.icon ?? ATTACHMENT_TOOLBAR_MANIFEST.toolbar.icon}
-                  haspopup="dialog"
-                  disabled={!editable || selecting || !attachment}
-                  select={() => attachment && dispatchLauncher(attachment, { source: 'popover', inputAdapter })}
-                />
-                {linkWorkspaceId && (
-                  <ComposerToolbarButton
-                    label={workspaceFileLabel}
-                    icon={<FileSymlink aria-hidden />}
-                    haspopup="dialog"
-                    disabled={!editable || selecting}
-                    select={selectWorkspaceFile}
-                  />
-                )}
-              </>
+              <ComposerToolbarButton
+                label={attachmentLabel}
+                icon={attachment?.icon ?? ATTACHMENT_TOOLBAR_MANIFEST.toolbar.icon}
+                haspopup="dialog"
+                disabled={!editable || selecting || !attachment}
+                select={() => attachment && dispatchLauncher(attachment, { source: 'popover', inputAdapter })}
+              />
             }
             renderContextControls={noop}
           />

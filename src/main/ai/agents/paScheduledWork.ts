@@ -111,9 +111,5 @@ export function scheduledReviewTx(tx: DbOrTx, run: AgentTaskRunRow): ScheduleRev
     const excerpt = text.slice(0, perItem)
     results.push({ item: work.item, status: excerpt.length < text.length ? 'partial' : status, text: excerpt })
   }
-  const manifest = rows.find((row) => row.work.jointItems)?.work.jointItems
-  manifest?.forEach((_title, index) => {
-    if (!results.some((item) => item.item === index + 1)) results.push({ item: index + 1, status: 'unassigned' })
-  })
   return { readyAt, results }
 }

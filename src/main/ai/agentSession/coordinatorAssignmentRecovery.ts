@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
@@ -26,6 +26,24 @@ function deliveryTx(tx: DbOrTx, sessionId: string, id: string) {
     .from(inputs)
     .where(and(eq(inputs.sessionId, sessionId), eq(inputs.id, id)))
     .get()
+}
+
+function hasPendingHelpTx(tx: DbOrTx, work: AssistantWorkRow) {
+  return tx
+    .select({ id: inputs.id })
+    .from(inputs)
+    .where(
+      and(
+        eq(inputs.sessionId, work.ownerSessionId),
+        eq(inputs.deliverySenderSessionId, work.sessionId),
+        sql`${inputs.deliveryStatus} IN ('accepted', 'delivering')`,
+        sql`json_extract(${inputs.delivery}, '$.projectEvent.kind') = 'progress'`,
+        sql`json_extract(${inputs.delivery}, '$.projectEvent.startId') = ${work.deliveryId}`,
+        sql`json_extract(${inputs.delivery}, '$.projectEvent.recordOnly') IS NULL`
+      )
+    )
+    .all()
+    .some(({ id }) => pa.verifyProjectProgressTx(tx, work, id))
 }
 
 function needsReview(tx: DbOrTx, deliveryId: string) {
@@ -77,6 +95,7 @@ function checkTx(tx: DbOrTx, work: AssistantWorkRow, now: number) {
     if (children === 'unverified') return 'unresolved' as const
     if (start.status === 'failed') return scheduled ? ('unresolved' as const) : ('failed-start' as const)
     if (start.envelope.outcome !== 'success') return 'unresolved' as const
+    if (!scheduled && hasPendingHelpTx(tx, work)) return
     if (assignment.reviewDeliveryId) {
       const prior = deliveryTx(tx, sessionId, assignment.reviewDeliveryId)
       if (prior?.status === 'accepted' || prior?.status === 'delivering') return

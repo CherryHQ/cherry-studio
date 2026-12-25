@@ -102,21 +102,23 @@ export async function declareCoordinatorArtifacts(
     const initial = targets?.visible.work.find((item) => item.delivery_id === results[0]?.delivery_id)
     const work = targets?.work(work_id ?? initial?.work_id, undefined, expected_revision ?? initial?.revision)
     if (results.length && (!work || !targets)) throw unavailableMaterial()
-    const attachments = work && targets ? results.map((result) => targets.file(result, work)) : []
-    const target = publications.authorizeDeclarationTx(tx, sessionId, sourceRef, { kind: 'answer', work, attachments })
+    let index = 0
+    const files = artifacts.map((file) =>
+      'path' in file
+        ? { fileEntryId: prepared[index++].fileEntryId }
+        : { deliveryId: targets!.file(file), fileEntryId: file.file_entry_id }
+    )
+    const { previous, ...target } = publications.authorizeDeclarationTx(tx, sessionId, sourceRef, {
+      kind: 'answer',
+      work,
+      files
+    })
     if (prepared.length)
       recordCoordinatorArtifactsTx(
         tx,
         artifactMessageTx(tx, sessionId, sourceRef),
         prepared.map((file) => ({ ...file, path: id + '/' + file.path }))
       )
-    let index = 0
-    const files = artifacts.map((file) =>
-      'path' in file
-        ? { fileEntryId: prepared[index++].fileEntryId }
-        : { deliveryId: file.delivery_id, fileEntryId: file.file_entry_id }
-    )
-    const previous = own.length ? undefined : publications.findDeclaredFilesTx(tx, sessionId, sourceRef, files, target)
     if (previous && previous.text !== (input.summary ?? '')) throw unavailableMaterial()
     return {
       pa: {

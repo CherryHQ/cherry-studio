@@ -60,7 +60,7 @@ const saved: PlanCardData = {
   condition: 'Only when figures change',
   instruction: 'Check the figures on Mondays',
   nextRun: '2027-01-18T14:00:00.000Z',
-  firstObservedAt: Date.parse('2027-01-11T14:00:00.000Z'),
+  initialCheckFinishedAt: Date.parse('2027-01-11T14:00:00.000Z'),
   queuedCount: 1,
   runningCount: 0,
   missedCount: 2,
@@ -130,7 +130,7 @@ it('reads scoped plans on request and displays only the projected target, source
   expect(card).toHaveTextContent('On the next relevant turn')
   expect(within(card).getByRole('definition', { name: 'Queued runs' })).toHaveTextContent(/^1$/)
   expect(within(card).getByRole('definition', { name: 'Missed runs' })).toHaveTextContent(/^2$/)
-  expect(within(card).getByRole('definition', { name: 'First successful check' })).toHaveTextContent(
+  expect(within(card).getByRole('definition', { name: 'Initial check finished' })).toHaveTextContent(
     /Jan 11, 2027.*9:00 AM/i
   )
   expect(commandRequest).not.toHaveBeenCalled()

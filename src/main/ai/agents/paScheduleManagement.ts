@@ -19,7 +19,6 @@ import {
 } from '@shared/data/api/schemas/paSchedules'
 
 import { notifyPaPlanCards } from './paScheduleNotifications'
-import { firstPaObservedAtTx } from './paScheduleObservation'
 import { paPlanActions, paPlanMetadata, rearmPaPlanTx, toPlanCard } from './paSchedulePlans'
 import { scopeAllowsPlanTx, verifyPaPlanTx } from './paSchedulePolicy'
 import { cancelSupersededPaRunsTx, changePaScheduleTx } from './paScheduleRecovery'
@@ -51,7 +50,6 @@ function replacePendingInitializationTx(tx: DbOrTx, id: string, previous: PaPlan
     .where(and(eq(runs.taskId, id), eq(runs.planRevision, previous.revision), eq(runs.operationKind, 'initialize')))
     .get()
   if (!pending || !isActiveAgentTaskRunStatus(pending.status)) return
-  if (firstPaObservedAtTx(tx, id, current) !== undefined) return
   // A queued turn can already have prepared the old instructions. Never reuse its run ID.
   const operationId = current.operationKey + ':initialize:' + current.revision
   if (!registerRunTx(tx, id, current.revision, { kind: 'initialize', operationId }))

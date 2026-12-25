@@ -337,6 +337,10 @@ describe('scheduled coordinator work delivery', () => {
     const head = getAgentSessionHead(db, sessionId)
     const first = await dispatchWork(origin, { message: 'Prepare the report.', item: 1 })
     const second = await dispatchWork(origin, { message: 'Verify risks.', item: 2 })
+    db.update(assistantWorkTable)
+      .set({ jointItems: ['Report', 'Risks', 'Extra'] })
+      .where(eq(assistantWorkTable.deliveryId, first.deliveryId))
+      .run()
     expect(listWorkTargets(origin).work(first.workRef)).toMatchObject(first)
     const saved = () => agentTaskRunService.getManagedRunTx(db, runId)!
     const due = () => eligibleScheduledRunTx(db, sessionId)
@@ -451,7 +455,8 @@ describe('scheduled coordinator work delivery', () => {
     const { origin, selected, uploadSourceId } = await scheduled({ uploads: true })
     const db = fixture.db
     const hints = listWorkTargets(origin).visible
-    expect(hints.materials).toEqual(['f2 "selected.csv"'])
+    const handle = createAssistantFileAttachmentHandle(selected!.id)
+    expect(hints.materials).toEqual([`${handle} "selected.csv"`])
     expect(hints.workspaces).toEqual([])
     expect(hints.sessions).toEqual([])
     expect(hints.agents).toEqual([])
@@ -465,7 +470,7 @@ describe('scheduled coordinator work delivery', () => {
       coordinateProject(origin, { project: workspaceId, message: instruction, acceptance: 'Verify risks.' })
     ).rejects.toThrow()
     expect(mayDispatchScheduledWork(db, origin, 'coordinate_project')).toBe(false)
-    const args = { message: 'Assess the risks and report blocking findings.', attachments: ['f2'] }
+    const args = { message: 'Assess the risks and report blocking findings.', attachments: [handle] }
     const { identity, preview } = describeDispatchWork(origin, args)
     expect(preview).toMatchObject({ instructions: [args.message] })
     const result = await dispatchWork(origin, args, undefined, identity)
@@ -560,9 +565,10 @@ describe('scheduled coordinator work delivery', () => {
     expect(persistedAnchor(assignment.deliveryId)).toBe(origin.turnRef)
     const handoff = project.receive(assignment.deliveryId)
     expect(mayDispatchScheduledWork(db, handoff, 'coordinate_project')).toBe(false)
-    expect(listWorkTargets(handoff).visible.materials).toEqual(['f1 "selected.csv"'])
+    const handle = createAssistantFileAttachmentHandle(selected!.id)
+    expect(listWorkTargets(handoff).visible.materials).toEqual([`${handle} "selected.csv"`])
     const childMessage = 'Independently review the key risks.'
-    const child = await dispatchWork(handoff, { message: childMessage, attachments: ['f1'] })
+    const child = await dispatchWork(handoff, { message: childMessage, attachments: [handle] })
     expect(assistantWorkService.byDeliveryTx(db, child.deliveryId)).toMatchObject({
       parentDeliveryId: assignment.deliveryId
     })

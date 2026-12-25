@@ -123,6 +123,17 @@ export function CoordinatorConversation({
         : unavailable
           ? t('personal_assistant.project.scope_blocked')
           : undefined
+  const canLinkWorkspaceFile = !!workspaceId && !isProject && data?.schedulingEnabled === true && !selected && !blocked
+  // The shared workspace list can still predate a newly created project.
+  const { data: linkWorkspace, refetch: refetchLinkWorkspace } = useQuery('/agent-workspaces/:workspaceId', {
+    params: { workspaceId: workspaceId ?? '' },
+    enabled: canLinkWorkspaceFile,
+    swrOptions: { keepPreviousData: false }
+  })
+  useDataChange(
+    canLinkWorkspaceFile ? ['/agent-workspaces', '/agent-workspaces/:workspaceId'] : [],
+    () => void refetchLinkWorkspace()
+  )
   const approvals = usePersonalAssistantApprovals(coordinatorWorkspaceId)
   const empty = data && !data.entries.length && !data.work.length && !approvals.pending?.length && !approvals.error
   const preview = (ref: string) => {
@@ -322,7 +333,9 @@ export function CoordinatorConversation({
         disabled={continuationPending || !modelId || !!blocked}
         focusKey={selected ? JSON.stringify([selected.workRef, selected.revision]) : undefined}
         workspaceId={effectiveWorkspaceId}
-        canLinkWorkspaceFile={!isProject && data.schedulingEnabled === true && !selected && !blocked}
+        workspacePath={linkWorkspace?.path}
+        projectRevision={project?.revision}
+        canLinkWorkspaceFile={canLinkWorkspaceFile}
         topContent={
           <>
             {!modelId ? (

@@ -31,9 +31,11 @@ import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMe
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { coordinatorResultFilePartsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { readWorkProcess } from '@data/services/assistantWorkProcess'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
+import { declareCoordinatorArtifacts } from '@main/ai/agentSession/coordinatorDeliverables'
 import {
   cancelWork,
   describeDispatchWork,
@@ -42,7 +44,7 @@ import {
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
-import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { createTrustedTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
@@ -586,17 +588,45 @@ describe('coordinator attachment delivery', () => {
         [readCherryMeta(second)!.fileEntryId!, ...(originalId ? [originalId] : [])]
       )
       publications.recordInputTx(db.db, global.sessionId, global.sourceRef)
-      const assignment = await coordinateProject(global, {
-        project: 'target',
+      const request = { project: 'target', message: wording, acceptance: wording }
+      const ref = originalId ? createAssistantFileAttachmentHandle(originalId) : 'f2'
+      const prompt = buildAgentUserContent(
+        messages.getSessionMessage(global.sessionId, global.sourceRef),
+        undefined,
+        true
+      )
+      expect(prompt).toContain(`${ref} "figures.csv"`)
+      expect(prompt).not.toContain(sourcePath)
+      const tool = createCoordinatorTools().find(({ name }) => name === 'coordinate_project')!
+      const projectItem = {
+        workspace_id: request.project,
         message: wording,
+        title: wording,
         acceptance: wording,
-        attachments: ['f2']
-      })
+        item: 1,
+        attachments: [ref]
+      }
+      const signal = new AbortController().signal
+      const accepted = await tool.execute(global, projectItem, signal)
+      expect(accepted.isError).toBeFalsy()
+      const batch = await tool.execute(global, { items: [projectItem] }, signal)
+      expect(JSON.parse(batch.output).items).toEqual([JSON.parse(accepted.output)])
+      const assignment = await coordinateProject(global, { ...request, attachments: ['f2'] })
+      expect(assignment.deliveryId).toBe(JSON.parse(accepted.output).delivery_id)
       const owner = seedCoordinatorTurn(db.db, 'target')
       const start = owner.receive(assignment.deliveryId)
-      expect(listWorkTargets(start).visible.materials).toEqual(['f1 "figures.csv"'])
-      await expect(dispatchWork(start, { message: wording, attachments: ['f2'] })).rejects.toThrow()
-      const child = await dispatchWork(start, { message: wording, attachments: ['f1'] })
+      const forwarded = messages.getSessionMessage(start.sessionId, assignment.deliveryId)
+      const forwardedPart = forwarded.data.parts!.find((part) => part.type === 'file')!
+      const handle = createAssistantFileAttachmentHandle(readCherryMeta(forwardedPart)!.fileEntryId!)
+      if (originalId) expect(handle).toBe(ref)
+      expect(listWorkTargets(start).visible.materials).toEqual([`${handle} "figures.csv"`])
+      expect(buildAgentUserContent(forwarded, undefined, true)).toContain(`${handle} "figures.csv"`)
+      const omitted = createAssistantFileAttachmentHandle(readCherryMeta(second)!.fileEntryId!)
+      for (const invalid of ['f2', omitted]) {
+        await expect(dispatchWork(start, { message: wording, attachments: [invalid] })).rejects.toThrow()
+      }
+      const child = await dispatchWork(start, { message: wording, attachments: [handle] })
+      expect(await dispatchWork(start, { message: wording, attachments: ['f1'] })).toEqual(child)
       targetId = child.sessionId
       const turnRef = claim(child.deliveryId, [{ type: 'text', text: 'Verified.' }])
       owner.setWorkerTurn(turnRef)
@@ -737,40 +767,128 @@ describe('coordinator attachment delivery', () => {
     }
   })
 
-  it('publishes artifacts from all current joint members once and never includes an unrelated result', async () => {
-    const complete = async (origin: TrustedTurn, item: number, name: string, group?: { items: string[] }) => {
-      const receipt = await dispatchWork(origin, {
-        item,
-        message: 'Combine these reports.',
-        workspace_id: 'target',
-        title: name,
-        group
+  async function completeWithFile(origin: TrustedTurn, item: number, name: string) {
+    const receipt = await dispatchWork(origin, {
+      item,
+      message: 'Combine these reports.',
+      workspace_id: 'target',
+      title: name
+    })
+    targetId = receipt.sessionId
+    const turnRef = claim(receipt.deliveryId, [{ type: 'text', text: 'Report ready.' }])
+    const file = path.join(target, name)
+    await writeFile(file, name)
+    const registered = await registerCoordinatorArtifacts(
+      { sessionId: targetId, agentId: 'worker-agent' },
+      { artifacts: [{ path: file }] },
+      new AbortController().signal,
+      { deliveryId: receipt.deliveryId, isCurrent: () => true }
+    )
+    const result = messages.finalizeSessionDelivery({
+      requestSessionId: targetId,
+      requestMessageId: receipt.deliveryId,
+      assistantMessageId: turnRef,
+      outcome: 'success'
+    })!
+    return { receipt, id: registered![0], result }
+  }
+
+  it('keeps a coordinator file linked to the work separate from the worker result', async () => {
+    const origin = host.next('original', 'Prepare the report.')
+    publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
+    const { receipt: work, result } = await completeWithFile(origin, 1, 'report.csv')
+    await writeFile(path.join(source, 'notes.txt'), 'Introductory notes')
+    const input = { work_id: work.workRef, expected_revision: work.revision, artifacts: [{ path: 'notes.txt' }] }
+    const output = await declareCoordinatorArtifacts(origin, input, new AbortController().signal)
+    replaceAgentSessionMessagePartsTx(db.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.turnRef,
+      timestampMs: Date.now(),
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp__files__report_artifacts',
+          toolCallId: 'own',
+          state: 'output-available',
+          input,
+          output
+        }
+      ]
+    })
+    expect(publications.conversation().entries.at(-1)?.attachments).toMatchObject([{ name: 'notes.txt' }])
+    const delivered = () => readWorkProcess(work.workRef, { expectedRevision: work.revision }).delivered
+    expect.soft(delivered()).toBe(false)
+    await publishToUser(host.receive(result.id), { message: 'Report ready.' })
+    expect(delivered()).toBe(true)
+  })
+
+  it('counts only the registered result sent on a later user input', async () => {
+    const origin = host.next('original', 'Prepare the report.')
+    publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
+    const { receipt: work, id, result } = await completeWithFile(origin, 1, 'report.csv')
+    const sibling = await completeWithFile(origin, 2, 'translation.csv')
+    const turn = host.receive(result.id)
+    const followUp = host.next('follow-up', 'Send me the report.')
+    messages.finalizeSessionDelivery({
+      requestSessionId: turn.sessionId,
+      requestMessageId: result.id,
+      assistantMessageId: turn.turnRef,
+      outcome: 'success'
+    })
+    publications.recordInputTx(db.db, followUp.sessionId, followUp.sourceRef)
+    const delivered = () => readWorkProcess(work.workRef, { expectedRevision: work.revision }).delivered
+    expect(delivered()).toBe(false)
+    expect(publications.work(work.workRef).blocker).toBe('needs_review')
+    await expect(
+      publishToUser(followUp, {
+        message: 'Other files',
+        work_id: work.workRef,
+        expected_revision: work.revision,
+        attachments: [
+          { delivery_id: work.deliveryId, file_entry_id: id },
+          { delivery_id: sibling.receipt.deliveryId, file_entry_id: sibling.id }
+        ]
       })
-      targetId = receipt.sessionId
-      const turnRef = claim(receipt.deliveryId, [{ type: 'text', text: 'Report ready.' }])
-      const file = path.join(target, name)
-      await writeFile(file, name)
-      const registered = await registerCoordinatorArtifacts(
-        { sessionId: targetId, agentId: 'worker-agent' },
-        { artifacts: [{ path: file }] },
-        new AbortController().signal,
-        { deliveryId: receipt.deliveryId, isCurrent: () => true }
-      )
-      const result = messages.finalizeSessionDelivery({
-        requestSessionId: targetId,
-        requestMessageId: receipt.deliveryId,
-        assistantMessageId: turnRef,
-        outcome: 'success'
-      })!
-      return { receipt, id: registered![0], result }
-    }
+    ).rejects.toThrow()
+    await publishToUser(followUp, {
+      message: 'Report attached.',
+      work_id: work.workRef,
+      expected_revision: work.revision,
+      attachments: [{ delivery_id: work.deliveryId, file_entry_id: id }]
+    })
+    expect(publications.conversation().entries.at(-1)?.attachments).toMatchObject([{ fileEntryId: id }])
+    expect(delivered()).toBe(true)
+    expect(publications.work(work.workRef).blocker).toBeUndefined()
+    expect(readWorkProcess(sibling.receipt.workRef, { expectedRevision: sibling.receipt.revision }).delivered).toBe(
+      false
+    )
+  })
+
+  it('keeps an earlier single file out of a later summary and still allows the new result', async () => {
+    const origin = host.next('reports', 'Report and translation')
+    publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
+    const a = await completeWithFile(origin, 1, 'report.csv')
+    const b = await completeWithFile(origin, 2, 'translation.csv')
+    const report = { delivery_id: a.receipt.deliveryId, file_entry_id: a.id }
+    const translation = { delivery_id: b.receipt.deliveryId, file_entry_id: b.id }
+    const first = host.receive(a.result.id)
+    await publishToUser(first, { message: 'Report', attachments: [report] })
+    const second = host.receive(b.result.id)
+    await expect(publishToUser(second, { message: 'Both', attachments: [translation, report] })).rejects.toThrow()
+    await publishToUser(second, { message: 'Translation', attachments: [translation] })
+    expect(
+      publications.conversation().entries.flatMap((entry) => entry.attachments.map((file) => file.fileEntryId))
+    ).toEqual([a.id, b.id])
+  })
+
+  it('publishes only selected files from the same request while another item is pending', async () => {
     const other = host.next('different', 'Combine these reports.')
-    await complete(other, 1, 'private.csv')
+    await completeWithFile(other, 1, 'private.csv')
     const origin = host.next('joint-files', 'Combine these reports.')
     publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
-    const group = { items: ['Alpha', 'Beta'] }
-    const a = await complete(origin, 1, 'alpha.csv', group)
-    const b = await complete(origin, 2, 'beta.csv', group)
+    const a = await completeWithFile(origin, 1, 'alpha.csv')
+    const b = await completeWithFile(origin, 2, 'beta.csv')
+    const pending = await dispatchWork(origin, { item: 3, message: 'Postscript', title: 'Postscript' })
     const event = host.receive(b.result.id)
     const listed = listWorkTargets(event).visible.work
     const find = (name: string) => listed.find((row) => row.results?.some((result) => result.name === name))!
@@ -787,8 +905,18 @@ describe('coordinator attachment delivery', () => {
     await expect(
       publishToUser(event, { ...message, attachments: [{ delivery_id: b.receipt.deliveryId, file_entry_id: a.id }] })
     ).rejects.toThrow()
+    await expect(
+      publishToUser(event, { message: 'Missing current result', attachments: [artifact('alpha.csv')] })
+    ).rejects.toThrow()
+    await publishToUser(event, { message: 'Reports are ready.' })
     const sent = await publishToUser(event, message)
+    expect(readWorkProcess(a.receipt.workRef, { expectedRevision: a.receipt.revision }).delivered).toBe(true)
+    expect(readWorkProcess(b.receipt.workRef, { expectedRevision: b.receipt.revision }).delivered).toBe(true)
+    expect(readWorkProcess(pending.workRef, { expectedRevision: pending.revision }).delivered).toBe(false)
     expect(await publishToUser(event, message)).toEqual(sent)
+    await expect(
+      publishToUser(event, { ...message, attachments: [...message.attachments].reverse() })
+    ).rejects.toThrow()
     const visible = () =>
       publications
         .conversation()
@@ -1180,6 +1308,44 @@ describe('coordinator attachment delivery', () => {
     }
   })
 
+  it('uses positions for ambiguous handles and restricts a batch to the selected input of a shared turn', async () => {
+    const repeated = await managed('weekly', 'repeated')
+    const other = await managed('weekly', 'different input')
+    const [id, otherId] = [repeated, other].map((part) => readCherryMeta(part)!.fileEntryId!)
+    const first = host.next('repeated')
+    setSource(first, [repeated, repeated], [id])
+    const next = host.next('other')
+    setSource(next, [other], [otherId])
+    messages.linkReply(host.sessionId, [first.sourceRef], next.turnRef)
+    const origin = createTrustedTurn({
+      ...next,
+      sourceRef: first.sourceRef,
+      sourceRefs: [first.sourceRef, next.sourceRef],
+      headless: false,
+      permission: {}
+    })!
+    const labels = ['f1 "weekly.csv"', 'f2 "weekly.csv"']
+    expect(listWorkTargets(origin).visible.materials).toEqual(labels)
+    const prompt = buildAgentUserContent(
+      messages.getSessionMessage(origin.sessionId, origin.sourceRef),
+      undefined,
+      true
+    )
+    for (const label of labels) expect(prompt).toContain(label)
+    expect(prompt).not.toContain(createAssistantFileAttachmentHandle(id))
+    const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
+    const items = [createAssistantFileAttachmentHandle(id), createAssistantFileAttachmentHandle(otherId), 'f2'].map(
+      (ref, index) => ({ item: index + 1, title: 'Check', message: 'Check quote', attachments: [ref] })
+    )
+    const result = await tool.execute(origin, { input_id: first.sourceRef, items }, new AbortController().signal)
+    expect(JSON.parse(result.output).items).toMatchObject([
+      { accepted: false },
+      { accepted: false },
+      { accepted: true }
+    ])
+    expect(db.db.select().from(assistantWorkTable).all()).toMatchObject([{ sourceId: first.sourceRef, item: 3 }])
+  })
+
   it('dispatches and replays only the selected same-name source through the coordinator tools', async () => {
     const first = await managed('weekly', 'private first')
     const second = await managed('weekly', 'chosen second')
@@ -1196,14 +1362,18 @@ describe('coordinator attachment delivery', () => {
     const dispatch = tools.find(({ name }) => name === 'dispatch_work')!
     const signal = new AbortController().signal
     const visible = await list.execute(turn, {}, signal)
-    expect(JSON.parse(visible.output).materials).toEqual(['f1 "weekly.csv"', 'f2 "weekly.csv"'])
+    const handles = [firstId, secondId].map(createAssistantFileAttachmentHandle)
+    expect(JSON.parse(visible.output).materials).toEqual(handles.map((handle) => `${handle} "weekly.csv"`))
     const args = {
       title: 'Weekly',
       message: 'Prepare a weekly report.',
       item: 1,
-      attachments: ['f2']
+      attachments: [handles[1]]
     }
     publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
+    expect(dispatch.describeApproval!(turn, args)).toEqual(
+      dispatch.describeApproval!(turn, { ...args, attachments: ['f2'] })
+    )
     const display = (label: string) => dispatch.describeApproval!(turn, { ...args, attachments: [label] }).preview
     expect(display('f1')).toMatchObject({ attachments: [{ name: 'weekly.csv', position: 1 }] })
     expect(display('f2')).toMatchObject({
@@ -1216,7 +1386,9 @@ describe('coordinator attachment delivery', () => {
     ])
     const accepted = await dispatch.execute(turn, args, signal)
     expect(accepted.isError).toBeFalsy()
-    expect(await dispatch.execute(turn, args, signal)).toEqual(accepted)
+    expect(await dispatch.execute(turn, { ...args, attachments: ['f2'] }, signal)).toEqual(accepted)
+    const batch = await dispatch.execute(turn, { items: [args] }, signal)
+    expect(JSON.parse(batch.output).items).toEqual([JSON.parse(accepted.output)])
     const replay = await dispatchWork(turn, args, signal)
     expect((await dispatch.execute(turn, { ...args, attachments: ['f1'] }, signal)).isError).toBe(true)
     expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)

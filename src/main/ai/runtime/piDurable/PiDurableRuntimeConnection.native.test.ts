@@ -1502,7 +1502,7 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(3)
     })
 
-    it('continues until every declared joint item is accepted, then waits for results outside the loop', async () => {
+    it('rejects an obsolete group before admitting a corrected batch through the native tools', async () => {
       await selectCoordinator()
       const onDelivery = await installActualProjectTools()
       const user = message('Deliver both reports together')
@@ -1510,11 +1510,11 @@ describe('desktop Pi Durable connection', () => {
       const jobs = group.items.map((title, index) => ({
         item: index + 1,
         title,
-        message: 'Write the ' + title + ' report',
-        group
+        message: 'Write the ' + title + ' report'
       }))
       setScript([
-        ...jobs.map((job) => assistantReply([toolCallPart('joint-' + job.item, dispatch, job)], 'toolUse')),
+        assistantReply([toolCallPart('obsolete', dispatch, { group, items: jobs })], 'toolUse'),
+        assistantReply([toolCallPart('corrected', dispatch, { items: jobs })], 'toolUse'),
         assistantReply('')
       ])
       const { settled } = await mainTurn(user, 'default')
@@ -1522,6 +1522,13 @@ describe('desktop Pi Durable connection', () => {
       expect(result.threw).toBeUndefined()
       expect(script.calls).toHaveLength(3)
       expect(onDelivery).toHaveBeenCalledTimes(2)
+      expect(findToolOutput('obsolete')).toMatchObject({ isError: true })
+      expect(JSON.parse(messageText(findToolOutput('corrected')!))).toMatchObject({
+        items: [
+          { item: 1, accepted: true },
+          { item: 2, accepted: true }
+        ]
+      })
       expect(dbh.db.select().from(assistantWorkTable).all()).toHaveLength(2)
     })
 
@@ -1975,7 +1982,9 @@ describe('desktop Pi Durable connection', () => {
           const listed = findToolOutput('batch-list')
           if (listed?.role !== 'toolResult' || listed.isError) throw new Error('Expected the current material labels')
           const { materials } = JSON.parse(messageText(listed)) as { materials: string[] }
-          expect(materials).toEqual(['f1 "quotes.csv"', 'f2 "checkout.csv"'])
+          expect(materials).toEqual(
+            uploads.map(({ id }, i) => `${createAssistantFileAttachmentHandle(id)} "${filenames[i]}"`)
+          )
           for (const [id, guidance] of [
             ['bad-label', /list_work.*f[0-9]+/i],
             ['bad-schema', /arguments.*fields/i]
@@ -3093,16 +3102,15 @@ console.log(JSON.stringify({ visible, denied }));`
       return observeCoordinatorDeliveries()
     }
 
-    it('returns both admissions to the model when project and direct calls jointly fill the group', async () => {
+    it('returns both admissions for project and direct calls on the same request', async () => {
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
       const onDelivery = await installActualProjectTools()
-      const group = { items: ['Report', 'Resume'] }
       script = respondingModel((_request, index) => {
-        if (index === 1) return assistantReply([toolCallPart('group-targets', 'mcp__workspace__list_work')], 'toolUse')
+        if (index === 1) return assistantReply([toolCallPart('work-targets', 'mcp__workspace__list_work')], 'toolUse')
         if (index === 2) {
-          const listed = findToolOutput('group-targets')!
+          const listed = findToolOutput('work-targets')!
           const { workspaces } = JSON.parse(messageText(listed)) as {
             workspaces: Array<{ name: string; workspace_id: string }>
           }
@@ -3111,13 +3119,11 @@ console.log(JSON.stringify({ visible, denied }));`
             [
               toolCallPart('project-member', coordinateProjectTool, {
                 workspace_id: project,
-                group,
                 item: 1,
                 title: 'Report',
                 acceptance: 'Report the risks'
               }),
               toolCallPart('direct-member', dispatch, {
-                group,
                 item: 2,
                 title: 'Resume',
                 message: 'Translate the resume'
@@ -3132,6 +3138,8 @@ console.log(JSON.stringify({ visible, denied }));`
       expect((await settled).threw).toBeUndefined()
       expect(onDelivery).toHaveBeenCalledTimes(2)
       expect(script.calls).toHaveLength(3)
+      expect(JSON.parse(messageText(findToolOutput('project-member')!))).toMatchObject({ item: 1, accepted: true })
+      expect(JSON.parse(messageText(findToolOutput('direct-member')!))).toMatchObject({ item: 2, accepted: true })
     })
 
     it('admits a fixed project from the global native coordinator using its discovered project reference', async () => {
@@ -3581,12 +3589,13 @@ console.log(JSON.stringify({ visible, denied }));`
     )
 
     it.each([
-      { delivery: 'always', upload: false },
-      { delivery: 'silent', upload: false },
-      { delivery: 'always', upload: true }
+      { delivery: 'always', upload: false, observeOnCreate: false },
+      { delivery: 'silent', upload: false, observeOnCreate: false },
+      { delivery: 'always', upload: true, observeOnCreate: false },
+      { delivery: 'always', upload: true, observeOnCreate: true }
     ])(
-      'limits scheduled tools to the private coordinator’s plan ($delivery, upload=$upload)',
-      async ({ delivery, upload }) => {
+      'limits scheduled tools to the private coordinator’s plan ($delivery, upload=$upload, observeOnCreate=$observeOnCreate)',
+      async ({ delivery, upload, observeOnCreate }) => {
         await selectCoordinator()
         mocks.useActualCoordinatorTools = true
         const { sessionId, agentId } = input
@@ -3645,7 +3654,7 @@ console.log(JSON.stringify({ visible, denied }));`
               instruction,
               timezone: 'UTC',
               sources,
-              observeOnCreate: false
+              observeOnCreate
             }
           }
         })
@@ -3697,7 +3706,9 @@ console.log(JSON.stringify({ visible, denied }));`
           setScript([
             assistantReply(
               [
-                toolCallPart('read-approved', 'schedule_read_source', { ref: 'f1' }),
+                toolCallPart('read-approved', 'schedule_read_source', {
+                  ref: createAssistantFileAttachmentHandle(sources[0].fileEntryId!)
+                }),
                 toolCallPart('read-other', 'schedule_read_source', { ref: 'f2' }),
                 toolCallPart('forge-record', 'schedule_record_observation', { observation: 'risk,41' }),
                 toolCallPart('read-history', 'schedule_previous_observation', {})

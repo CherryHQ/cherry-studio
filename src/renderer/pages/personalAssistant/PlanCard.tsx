@@ -85,8 +85,7 @@ const awareness = {
 
 const blockers = {
   unavailable: 'personal_assistant.plan.unavailable',
-  binding: 'personal_assistant.plan.binding_unavailable',
-  observation: 'personal_assistant.plan.observation_pending'
+  binding: 'personal_assistant.plan.binding_unavailable'
 } as const satisfies Record<NonNullable<PlanCardData['blocker']>, string>
 
 function planTime(value: string | number, timezone: string, language: string) {
@@ -366,10 +365,10 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
           label={t('agent.tasks.nextRun')}
           value={plan.state === 'active' && plan.nextRun ? (when(plan.nextRun) ?? t('common.none')) : t('common.none')}
         />
-        {plan.firstObservedAt !== undefined ? (
+        {plan.initialCheckFinishedAt !== undefined ? (
           <RunDetail
-            label={t('personal_assistant.plan.first_observed')}
-            value={when(plan.firstObservedAt) ?? t('common.none')}
+            label={t('personal_assistant.plan.initial_check_finished')}
+            value={when(plan.initialCheckFinishedAt) ?? t('common.none')}
           />
         ) : null}
         <RunDetail label={t('agent.tasks.runSummary.running')} value={numbers.format(plan.runningCount)} />

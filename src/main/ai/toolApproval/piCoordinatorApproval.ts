@@ -20,7 +20,7 @@ import { durableToolPolicySnapshot } from '../runtime/piDurable/durableRootToolA
 import { PI_SHELL_TIMEOUT_SECONDS } from '../runtime/piDurable/piShellTimeout'
 import { unavailableMcpTool } from './mcpAccess'
 import type { PiApprovalContext, PiInteractionOptions } from './piToolGate'
-import { isPaScheduledObservationTool, isAllowedInPaObservation } from './readonlyEventPolicy'
+import { PA_OBSERVATION_READ_TOOL } from './readonlyEventPolicy'
 import { toolApprovalRegistry } from './ToolApprovalRegistry'
 import type { McpAccess } from './toolDecision'
 import type { ToolGuardInteractionState } from './toolGuards'
@@ -271,15 +271,14 @@ export function coordinatorAccess(
 ): McpAccess | undefined {
   const name = call.tool
   const root = !child && !call.nested
-  if (isPaScheduledObservationTool(name)) {
+  if (name === PA_OBSERVATION_READ_TOOL) {
     const enabled =
       root &&
       !ctx.managedScheduleWake &&
-      (ctx.managedScheduleInitialization
-        ? isAllowedInPaObservation(name)
-        : !interaction.readonlyEventTurn &&
+      (ctx.managedScheduleInitialization === true ||
+        (!interaction.readonlyEventTurn &&
           interaction.currentTurn === 'headless' &&
-          ctx.canUseScheduleObservation?.() === true)
+          ctx.canUseScheduleObservation?.() === true))
     return { enabled, approval: 'auto', readOnly: true }
   }
   if (name === 'schedule_request_delivery') {

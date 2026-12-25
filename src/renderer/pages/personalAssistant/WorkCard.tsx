@@ -144,27 +144,10 @@ function Status({ work }: { work: WorkCardData }) {
   )
 }
 
-function WorkNotices({ work }: Pick<WorkProps, 'work'>) {
+function WorkBlocker({ work }: Pick<WorkProps, 'work'>) {
   const { t } = useTranslation()
-  return (
-    <>
-      {work.blocker ? <p className="text-sm text-muted-foreground">{t(blockerKeys[work.blocker])}</p> : null}
-      {work.missingItems?.length ? (
-        <div className="space-y-1 text-sm">
-          <p className="text-muted-foreground">{t('personal_assistant.work.missing_items')}</p>
-          <ul
-            className="list-disc ps-5 [overflow-wrap:anywhere]"
-            aria-label={t('personal_assistant.work.missing_items')}>
-            {work.missingItems.map((name, index) => (
-              <li key={`${index}:${name}`} dir="auto">
-                {name}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </>
-  )
+  if (!work.blocker) return null
+  return <p className="text-sm text-muted-foreground">{t(blockerKeys[work.blocker])}</p>
 }
 
 function ContinueWork({ work, onContinue, compact }: Pick<WorkProps, 'work' | 'onContinue'> & { compact?: boolean }) {
@@ -218,7 +201,7 @@ export function WorkContent({
           </>
         ) : null}
       </div>
-      <WorkNotices work={work} />
+      <WorkBlocker work={work} />
       {children}
       <div className="flex flex-wrap items-center justify-between gap-2 empty:hidden">
         {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
@@ -253,7 +236,7 @@ export function WorkRow({ work, selected, workspaceLabel, artifactScope, onConti
         />
         <ContinueWork work={work} onContinue={onContinue} compact />
       </div>
-      <WorkNotices work={work} />
+      <WorkBlocker work={work} />
       {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
     </article>
   )

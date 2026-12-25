@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, notExists, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -58,40 +58,27 @@ export function verifyAssignmentHolderTx(tx: DbOrTx, work: AssistantWorkRow) {
   return project
 }
 
-function itemsTx(tx: DbOrTx, { ownerSessionId, sourceId, parentDeliveryId, revision }: InsertAssistantWorkRow) {
-  return tx
-    .select()
-    .from(works)
-    .where(
-      and(
-        eq(works.ownerSessionId, ownerSessionId),
-        parentDeliveryId && revision === 1
-          ? and(eq(works.parentDeliveryId, parentDeliveryId), eq(works.revision, 1))
-          : eq(works.sourceId, sourceId)
-      )
-    )
-    .all()
-}
-
 function conflict(): never {
   throw DataApiErrorFactory.conflict('Refresh the original request and its accepted items.', 'Work')
 }
 
 /** Accepted rows are the budget. A replay or a rolled back delivery never spends a second slot. */
 export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
-  const siblings = itemsTx(tx, input)
-  if (siblings.some((row) => row.item === input.item)) conflict()
-  const manifest = siblings.find((row) => row.jointItems)?.jointItems
-  const items = input.jointItems
-  if (
-    items &&
-    (items.length < 2 ||
-      items.length > MAX_WORK_ITEMS ||
-      input.item > items.length ||
-      items.some((s) => !s.trim() || s.length > 140))
-  )
-    conflict()
-  if (siblings.length && JSON.stringify(manifest ?? null) !== JSON.stringify(items ?? null)) conflict()
+  const { ownerSessionId, sourceId, parentDeliveryId, revision, item } = input
+  const duplicate = tx
+    .select({ item: works.item })
+    .from(works)
+    .where(
+      and(
+        eq(works.ownerSessionId, ownerSessionId),
+        eq(works.item, item),
+        parentDeliveryId && revision === 1
+          ? and(eq(works.parentDeliveryId, parentDeliveryId), eq(works.revision, 1))
+          : eq(works.sourceId, sourceId)
+      )
+    )
+    .get()
+  if (duplicate) conflict()
   let rootSource = input.sourceId
   let rootOwner = input.ownerSessionId
   if (input.parentDeliveryId) {
@@ -126,70 +113,7 @@ export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
     .limit(MAX_WORK_ITEMS)
     .all()
   if (accepted.length >= MAX_WORK_ITEMS) conflict()
-  return manifest ? { ...input, jointItems: null } : input
-}
-
-/** A revision inherits the last declared group unless its request declares a new one. */
-export function readJointWorkTx(tx: DbOrTx, deliveryId: string) {
-  const match = tx.select().from(works).where(eq(works.deliveryId, deliveryId)).get()
-  if (!match) return
-  const declared = tx
-    .select({ source: works.sourceId })
-    .from(works)
-    .where(and(eq(works.ownerSessionId, match.ownerSessionId), isNotNull(works.jointItems)))
-  const original =
-    match.revision === 1
-      ? match
-      : tx
-          .select()
-          .from(works)
-          .where(
-            and(
-              eq(works.workRef, match.workRef),
-              lte(works.revision, match.revision),
-              or(eq(works.revision, 1), inArray(works.sourceId, declared))
-            )
-          )
-          .orderBy(desc(works.revision))
-          .get()
-  if (!original) return
-  const accepted = itemsTx(tx, original)
-  const manifest = accepted.find((row) => row.jointItems)?.jointItems
-  if (!manifest) return
-  const missing: string[] = []
-  const members = manifest.map((title, i) => {
-    const member = accepted.find((row) => row.item === i + 1)
-    if (!member) {
-      missing.push(title)
-      return { title, item: i + 1 }
-    }
-    const current = tx
-      .select({
-        id: works.deliveryId,
-        ref: works.workRef,
-        revision: works.revision,
-        assignment: assignments.deliveryId,
-        final: assignments.outcome,
-        status: messages.deliveryStatus,
-        outcome: messages.delivery
-      })
-      .from(works)
-      .leftJoin(assignments, eq(assignments.deliveryId, works.deliveryId))
-      .leftJoin(messages, eq(messages.id, works.deliveryId))
-      .where(eq(works.workRef, member.workRef))
-      .orderBy(desc(works.revision))
-      .limit(1)
-      .get()!
-    const outcome = current.assignment
-      ? current.final
-      : current.status === 'failed'
-        ? 'failed'
-        : current.status === 'consumed'
-          ? current.outcome?.outcome
-          : undefined
-    return { title, item: i + 1, workRef: current.ref, revision: current.revision, deliveryId: current.id, outcome }
-  })
-  return { sourceId: original.sourceId, missing, members, ready: members.every((row) => !!row.outcome) }
+  return input
 }
 
 /** Only the current holder can wait, acquire a new slot or protect a branch. */

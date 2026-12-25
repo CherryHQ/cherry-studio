@@ -13,7 +13,8 @@ import {
   bindMaterialsTx,
   coordinatorMaterialPayload,
   describeSelectedMaterials,
-  prepareMaterials
+  prepareMaterials,
+  resolveMaterialSelections
 } from '@main/ai/messages/coordinatorAttachments'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
@@ -24,11 +25,9 @@ import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
 import { assertCoordinatorTurn, assertScheduledDispatchTx, type TrustedTurn } from './paAccess'
 
-export { readJointWorkTx } from '@data/services/assistantAssignments'
-
 export type CoordinateProjectInput = Pick<
   WorkInput,
-  'attachments' | 'title' | 'item' | 'group' | 'workRef' | 'expectedRevision'
+  'attachments' | 'title' | 'item' | 'workRef' | 'expectedRevision'
 > & {
   project: string
   message?: string
@@ -71,16 +70,9 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     (workRef === undefined) !== (expectedRevision === undefined)
   )
     conflict()
-  const selection = { message, acceptance, attachments: input.attachments }
-  const fingerprint = digest([
-    'coordinate_project',
-    project,
-    title,
-    workRef,
-    expectedRevision,
-    selection,
-    input.group?.items
-  ])
+  const selection = { message, acceptance, attachments: resolveMaterialSelections(origin, input.attachments) }
+  // Keep the trailing null in fingerprints of previously accepted project assignments.
+  const fingerprint = digest(['coordinate_project', project, title, workRef, expectedRevision, selection, null])
   function assertScope(tx: DbOrTx) {
     if (pa.getGlobalBindingTx(tx)?.mainSessionId !== origin.sessionId) conflict()
     if (origin.scheduledRun) {
@@ -225,8 +217,7 @@ export async function coordinateProject(
       title: entry.title,
       sessionId: mainSessionId,
       agentId,
-      workspaceId: record.workspaceId,
-      jointItems: input.group?.items
+      workspaceId: record.workspaceId
     })
     tx.insert(assignments)
       .values({

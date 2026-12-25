@@ -364,7 +364,7 @@ describe('Personal Assistant command and approval boundaries', () => {
         { id: foreignId, name: 'Other', path: outside, orderKey: 'a2' }
       ])
       .run()
-    personalAssistantService.enableProject({ workspaceId })
+    const { revision } = personalAssistantService.enableProject({ workspaceId })
     personalAssistantService.enableProject({ workspaceId: foreignId })
     const chosen = join(project, 'register.txt')
     const foreign = join(outside, 'register.txt')
@@ -379,8 +379,20 @@ describe('Personal Assistant command and approval boundaries', () => {
         filename: string
       }>
     await expect(pick({ workspaceId, path: chosen })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    const mention = (path: string, expectedRevision = revision) =>
+      pick({ workspaceId, suggestion: { path, expectedRevision } })
+    await expect(mention(foreign)).rejects.toMatchObject({ code: 'INTERNAL' })
+    await expect(mention(escape)).rejects.toMatchObject({ code: 'INTERNAL' })
+    await expect(mention(chosen, revision + 1)).rejects.toMatchObject({ code: 'INTERNAL' })
+    expect(picker).not.toHaveBeenCalled()
+    picker.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    await expect(mention(chosen)).resolves.toBeNull()
+    expect(picker).toHaveBeenLastCalledWith(expect.objectContaining({ webContents }), {
+      defaultPath: chosen,
+      properties: ['openFile']
+    })
     picker.mockResolvedValueOnce({ canceled: false, filePaths: [foreign] })
-    await expect(pick()).rejects.toMatchObject({ code: 'INTERNAL' })
+    await expect(mention(chosen)).rejects.toMatchObject({ code: 'INTERNAL' })
     picker.mockResolvedValueOnce({ canceled: false, filePaths: [escape] })
     await expect(pick()).rejects.toMatchObject({ code: 'INTERNAL' })
     picker.mockResolvedValueOnce({ canceled: false, filePaths: [chosen] })

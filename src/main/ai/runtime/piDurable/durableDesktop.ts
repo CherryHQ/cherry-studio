@@ -421,10 +421,7 @@ export async function prepareDurableDesktop(
       registry.install(createToolSearchExtension())
       registry.install(mcp.extension)
       if (durableRoot && plan) {
-        if (plan.sources.length)
-          registry.install(
-            createPaObservationTools(native, durableRoot, approval, plan.observeOnCreate ? 'compare' : 'read')
-          )
+        if (plan.sources.length) registry.install(createPaObservationTools(native, durableRoot, approval, 'read'))
         if (plan.delivery !== 'silent')
           registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
       }

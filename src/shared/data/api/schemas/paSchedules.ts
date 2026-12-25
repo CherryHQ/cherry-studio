@@ -197,11 +197,11 @@ export type PlanCardData = Pick<
   sources: PlanReference[]
   trigger: z.infer<typeof TimeTriggerSchema>
   nextRun: string | null
-  firstObservedAt?: number
+  initialCheckFinishedAt?: number
   actions: PlanChangeAction[]
   queuedCount: number
   runningCount: number
   missedCount: number
   state: 'active' | 'paused' | 'completed' | 'blocked' | 'missed'
-  blocker?: 'unavailable' | 'binding' | 'observation'
+  blocker?: 'unavailable' | 'binding'
 }

@@ -80,6 +80,7 @@ export const workListShape = z.object({
   materials: z.array(z.string()),
   work: z.array(
     workIdentity.extend({
+      item: z.int().positive(),
       title: z.string(),
       status: z.string(),
       results: z
@@ -95,11 +96,20 @@ export const artifactShape = z.strictObject({ message_id: z.uuid(), delivered: z
 
 export function inputMaterialLabel(materials: string[], filename: string): string {
   const matches = materials.flatMap((material) => {
-    const match = /^(f[1-9][0-9]*) (.+)$/.exec(material)
+    const match = /^(file_[0-9a-f]{16}|f[1-9][0-9]*) (.+)$/.exec(material)
     return match && match[2] === JSON.stringify(filename) ? [match[1]] : []
   })
   if (matches.length !== 1) throw new Error('Expected one selected input label for the fixture filename')
   return matches[0]
+}
+
+export function uploadedFileHandle(request: MockChatRequest, filename: string): string {
+  const lines = inspectRequest(request)
+    .currentUserText.split('\n')
+    .map((line) => line.replace(/^- /, ''))
+  const handle = inputMaterialLabel(lines, filename)
+  assert.ok(handle.startsWith('file_'), 'Expected the file handle in the current model input')
+  return handle
 }
 
 export function completedArtifact(work: z.output<typeof workListShape>['work'], ref: string, filename: string) {

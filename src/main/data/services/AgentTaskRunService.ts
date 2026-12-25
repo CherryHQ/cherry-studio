@@ -555,9 +555,7 @@ export class AgentTaskRunService {
           assistantMessageId: refs.assistantMessageId,
           reasonCode: 'reviewing-work',
           executionStartedAt: null,
-          requestedDelivery: null,
-          observedAt: null,
-          observationRef: null
+          requestedDelivery: null
         })
         .where(
           and(
@@ -642,8 +640,6 @@ export class AgentTaskRunService {
       | 'requestedDelivery'
       | 'report'
       | 'reportSessionId'
-      | 'observedAt'
-      | 'observationRef'
     >
   ): boolean {
     if (run.planRevision === null) return false

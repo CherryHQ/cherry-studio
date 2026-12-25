@@ -21,7 +21,7 @@ import {
   acceptedShape,
   artifactShape,
   callTool,
-  inputMaterialLabel,
+  uploadedFileHandle,
   inspectRequest,
   modelInputId,
   modelWorkVersion,
@@ -505,22 +505,22 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
   const turn = await model.user('receive user work request', prompt)
   const text = inspectRequest(turn).currentUserText
   const request = modelInputId(text)
-  const list = await callTool(model, turn, 'inspect authorized work and inputs', paTools.list, { input_id: request })
-  const options = toolJson(list.request, list.call, workListShape)
   const args = {
     input_id: request,
     title,
     item: 1,
     message: prompt,
-    ...(file && { attachments: [inputMaterialLabel(options.materials, file)] }),
+    ...(file && { attachments: [uploadedFileHandle(turn, file)] }),
     ...(revise && modelWorkVersion(text, 'work'))
   }
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
-  let next = list.request
+  let next = turn
   if (revise) {
+    const list = await callTool(model, turn, 'inspect authorized work and inputs', paTools.list, { input_id: request })
+    const options = toolJson(list.request, list.call, workListShape)
     const wrong = options.work.find((work) => work.title === title && work.work_id !== args.work_id)
     if (!wrong) throw new Error('Expected an independent work item with the same title')
-    const denied = model.call(next, 'attempt wrong same-title revision', paTools.dispatch, {
+    const denied = model.call(list.request, 'attempt wrong same-title revision', paTools.dispatch, {
       ...args,
       work_id: wrong.work_id,
       expected_revision: wrong.revision

@@ -357,9 +357,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw error
     }
   },
-  'ai.personal_assistant.workspace_file.select': async ({ workspaceId }, { senderId }) => {
+  'ai.personal_assistant.workspace_file.select': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
-    return selectPersonalAssistantWorkspaceFile(workspaceId, senderId).catch(() => {
+    return selectPersonalAssistantWorkspaceFile(input, senderId).catch(() => {
       throw new IpcError(IpcErrorCode.INTERNAL)
     })
   },

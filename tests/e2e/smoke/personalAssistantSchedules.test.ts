@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rename, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { Dialog, ElectronApplication, Locator, Page } from '@playwright/test'
@@ -40,8 +40,6 @@ import { uiLocator } from './utils/uiLocator'
 const tools = {
   cron: paTools.cron,
   read: 'schedule_read_source',
-  previous: 'schedule_previous_observation',
-  record: 'schedule_record_observation',
   delivery: 'schedule_request_delivery'
 }
 
@@ -66,13 +64,15 @@ const modelRun = z.object({
 const storedPlan = scheduleCard.extend({
   id: z.uuid(),
   trigger: z.object({ kind: z.literal('cron'), timezone: z.string(), expr: z.string() }),
+  initialCheckFinishedAt: z.int().positive().optional(),
   nextRun: z.iso.datetime().nullable().optional()
 })
 const sessionTargets = workListShape.extend({
   sessions: z.array(z.object({ name: z.string(), session_id: z.string(), workspace_id: z.string() }))
 })
 const sourceList = z.array(z.object({ name: z.string(), ref: z.string() }))
-const previousObservation = z.object({ text: z.string(), observedAt: z.number() }).nullable()
+const registerText = z.string().regex(/^(?:[A-Z]\n)+$/)
+const registerRead = z.object({ role: z.literal('tool'), content: registerText })
 const declaredTools = z.array(z.object({ function: z.object({ name: z.string() }) }))
 const sourceName = 'weekly-register.txt'
 const monitor = 'Check the linked weekly register.'
@@ -87,7 +87,8 @@ type Run = {
   status: 'queued' | 'running' | 'completed' | 'failed' | 'skipped'
   kind: 'initialize' | 'manual' | null
   target: string
-  observedAt: number | null
+  reasonCode: string | null
+  decision: string | null
   notice: string | null
   finishedAt: number | null
   inputMessageId: string | null
@@ -99,7 +100,8 @@ type Run = {
 function runs(planId: string) {
   return profileRows<Run>(
     `SELECT id, status, operation_kind AS kind, target_session_id AS target,
-            observed_at AS observedAt, local_publication_id AS notice, finished_at AS finishedAt,
+            reason_code AS reasonCode, json_extract(requested_delivery, '$.kind') AS decision,
+            local_publication_id AS notice, finished_at AS finishedAt,
             input_message_id AS inputMessageId, assistant_message_id AS assistantMessageId,
             result_ref AS resultRef, json_extract(requested_delivery, '$.callId') AS deliveryCallId
        FROM agent_task_run WHERE task_id = ? ORDER BY created_at, id`,
@@ -449,12 +451,22 @@ async function linkFile(app: ElectronApplication, page: Page, filePath: string) 
   try {
     await app.evaluate(
       ({ dialog }, filePath) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] })
+        dialog.showOpenDialog = async (
+          ...args: [Electron.OpenDialogOptions] | [Electron.BaseWindow, Electron.OpenDialogOptions]
+        ) => {
+          const options = args.length === 1 ? args[0] : args[1]
+          if (options.defaultPath !== filePath) throw new Error('Expected the selected project file in the picker')
+          return { canceled: false, filePaths: [filePath] }
+        }
       },
       await realpath(filePath)
     )
-    await assistantSurface(page).getByRole('button', { name: 'Link workspace file', exact: true }).click()
-    await expect(assistantSurface(page).getByText(sourceName, { exact: true })).toBeVisible()
+    const editor = assistantSurface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
+    await editor.pressSequentially(' @weekly-register')
+    const panel = page.getByTestId('quick-panel').filter({ visible: true })
+    await expect(panel.getByRole('button', { name: /weekly-register\.txt/ })).toBeVisible()
+    await editor.press('Enter')
+    await expect(editor.getByText(sourceName, { exact: true })).toBeVisible()
   } finally {
     await app.evaluate(({ dialog }, handler) => {
       dialog.showOpenDialog = handler
@@ -526,41 +538,33 @@ async function askProgress(page: Page, model: PersonalAssistantModel) {
   return entry.createdAt
 }
 
-async function recordObservation(model: PersonalAssistantModel, turn: MockChatRequest, text: string) {
-  const recorded = await callTool(model, turn, 'record the content actually read by the worker', tools.record, {
-    observation: text
-  })
-  expect(toolText(recorded.request, recorded.call)).toBe('Observation recorded internally.')
-  return recorded.request
-}
-
 async function checkRegister(
   model: PersonalAssistantModel,
   turn: MockChatRequest,
   ref: string,
-  prior: { text: string; observedAt: number | null },
-  current: string | null
+  expectedPrior: string,
+  expectedCurrent: string | null
 ) {
-  const comparison = await callTool(
-    model,
-    turn,
-    'load the previous successful comparable observation',
-    tools.previous,
-    {}
-  )
-  expect(toolJson(comparison.request, comparison.call, previousObservation)).toEqual(prior)
-  const read = await callTool(model, comparison.request, 'read the same authorized source again', tools.read, { ref })
+  // Only a successfully read register has one letter per line in this worker's Pi history.
+  const history = turn.body.messages.flatMap((message) => {
+    const result = registerRead.safeParse(message)
+    return result.success ? [result.data.content] : []
+  })
+  const prior = history.at(-1)
+  if (!prior) throw new Error('Pi did not preserve a successful register read in the scheduled conversation')
+  expect(prior).toBe(expectedPrior)
+  const read = await callTool(model, turn, 'read the same authorized source again', tools.read, { ref })
   const text = toolText(read.request, read.call)
-  let request = read.request
+  const current = registerText.safeParse(text)
+  expect(current.success ? current.data : null).toBe(expectedCurrent)
   let decision: { outcome: 'unable' } | { outcome: 'no-change' } | { outcome: 'notify'; message: string }
-  if (current === null) {
+  if (!current.success) {
     expect(text).toMatch(/schedule observation source or run/i)
+    expect(inspectRequest(read.request).containsText(unrelatedMarker)).toBe(false)
     decision = { outcome: 'unable' }
   } else {
-    expect(text).toBe(current)
-    request = await recordObservation(model, request, text)
-    const previous = new Set(prior.text.trim().split('\n'))
-    const additions = text
+    const previous = new Set(prior.trim().split('\n'))
+    const additions = current.data
       .trim()
       .split('\n')
       .filter((entry) => !previous.has(entry))
@@ -569,7 +573,7 @@ async function checkRegister(
   }
   const staged = await callTool(
     model,
-    request,
+    read.request,
     'stage the worker’s own conditional delivery decision',
     tools.delivery,
     decision
@@ -605,7 +609,8 @@ test('checks the live project source and only delivers new register entries afte
     await rename(temporary, register)
   }
   await setRegister('A\n')
-  await writeFile(join(directory, 'unselected.txt'), unrelatedMarker)
+  const unselected = join(directory, 'unselected.txt')
+  await writeFile(unselected, unrelatedMarker)
   const project = await prepareProjectSession(page, model, directory)
   const { trigger, day, nextRun } = nextWeeklyTrigger()
   const prompt = `Every ${day} at 09:00 UTC, use my existing ${project.session} conversation. ${monitor} ${monitorCondition}`
@@ -648,23 +653,20 @@ test('checks the live project source and only delivers new register entries afte
   }
 
   const baseline = await scheduledWorker(model, 'observe the register read-only on creation')
-  expect(
-    declaredTools
-      .parse(baseline.body.tools)
-      .map(({ function: tool }) => tool.name)
-      .toSorted()
-  ).toEqual([tools.read, tools.record].toSorted())
-  const sources = await callTool(model, baseline, 'list only approved observation sources', tools.read, {})
+  expect(declaredTools.parse(baseline.body.tools).map(({ function: tool }) => tool.name)).toEqual([tools.read])
+  const [initializing] = await readPlans(page, project.workspaceId)
+  expect(initializing).toMatchObject({ instruction: monitor, nextRun, runningCount: 1 })
+  expect(initializing.initialCheckFinishedAt).toBeUndefined()
+  const sources = await callTool(model, baseline, 'list only approved schedule sources', tools.read, {})
   const selected = toolJson(sources.request, sources.call, sourceList)
   expect(selected.map(({ name }) => name)).toEqual([sourceName])
   const [source] = selected
   const read = await callTool(model, sources.request, 'read the initial A register', tools.read, { ref: source.ref })
   expect(toolText(read.request, read.call)).toBe('A\n')
-  const observed = await recordObservation(model, read.request, 'A\n')
-  model.answer(observed, 'finish baseline with no report', privateAnswer)
+  model.answer(read.request, 'finish baseline with no report', privateAnswer)
   await openPlans(page)
   const card = planCard(page, monitor)
-  await expect(card.getByText('First successful check', { exact: true })).toBeVisible()
+  await expect(card.getByText('Initial check finished', { exact: true })).toBeVisible()
   await expect(card.getByText(sourceName, { exact: true })).toBeVisible()
   await expect(card.getByText(project.session, { exact: true })).toBeVisible()
   const [plan] = await readPlans(page, project.workspaceId)
@@ -675,7 +677,14 @@ test('checks the live project source and only delivers new register entries afte
     status: Run['status']
   }[]
   const [initial] = await expectRuns(plan.id, completed)
-  expect(initial).toMatchObject({ target: project.targetId, notice: null, observedAt: expect.any(Number) })
+  expect(initial).toMatchObject({
+    target: project.targetId,
+    notice: null,
+    decision: null,
+    finishedAt: expect.any(Number)
+  })
+  expect(plan.initialCheckFinishedAt).toBe(initial.finishedAt)
+  expect(await readFile(register, 'utf8')).toBe('A\n')
   await exactNotices(page, project.workspaceId, [])
 
   await setRegister('A\nB\n')
@@ -683,13 +692,7 @@ test('checks the live project source and only delivers new register entries afte
   const progressAt = await askProgress(page, model)
   const held = runs(plan.id).at(-1)
   expect(held).toMatchObject({ kind: 'manual', status: 'running', target: project.targetId, finishedAt: null })
-  const pending = await checkRegister(
-    model,
-    firstCheck,
-    source.ref,
-    { text: 'A\n', observedAt: initial.observedAt },
-    'A\nB\n'
-  )
+  const pending = await checkRegister(model, firstCheck, source.ref, 'A\n', 'A\nB\n')
   // Even a successful notification tool reply cannot publish before the worker settles.
   await exactNotices(page, project.workspaceId, [])
   model.answer(pending, 'settle the report containing B', privateAnswer)
@@ -706,46 +709,50 @@ test('checks the live project source and only delivers new register entries afte
   await exactNotices(reopened, project.workspaceId, notices)
   await expect(timeline(reopened).getByText(notices[0], { exact: true })).toHaveCount(1)
 
-  const prior = { text: 'A\nB\n', observedAt: firstCheckRun.observedAt }
+  const prior = 'A\nB\n'
   const broken = await requestCheck(reopened, model, 'hold the worker before a source read failure')
   await setRegister(Buffer.from([0xff, 0xfe, 0xfd]))
   const failure = await checkRegister(model, broken, source.ref, prior, null)
   model.answer(failure, 'settle the unavailable check without a public report', privateAnswer)
   const brokenRun = (await expectRuns(plan.id, [...outcomes, normal])).at(-1)
-  expect(brokenRun).toMatchObject({ observedAt: null, notice: null })
+  expect(brokenRun).toMatchObject({ reasonCode: 'condition-unavailable', decision: 'unable', notice: null })
   await exactNotices(reopened, project.workspaceId, notices)
 
   await setRegister('A\nB\nC\n')
   const third = await requestCheck(reopened, model, 'compare C with the last successful B')
   const changed = await checkRegister(model, third, source.ref, prior, 'A\nB\nC\n')
   model.answer(changed, 'settle the report containing C', privateAnswer)
-  const reportC = (await expectRuns(plan.id, [...outcomes, normal, normal])).at(-1)
-  if (!reportC) throw new Error('The check for C never settled')
+  await expectRuns(plan.id, [...outcomes, normal, normal])
   notices.push(monitorNotice('C'))
   await exactNotices(reopened, project.workspaceId, notices)
 
   const unchanged = await requestCheck(reopened, model, 'recheck the unchanged register')
-  const last = await checkRegister(
-    model,
-    unchanged,
-    source.ref,
-    {
-      text: 'A\nB\nC\n',
-      observedAt: reportC.observedAt
-    },
-    'A\nB\nC\n'
-  )
+  const last = await checkRegister(model, unchanged, source.ref, 'A\nB\nC\n', 'A\nB\nC\n')
   model.answer(last, 'settle a successful run with no new entries', privateAnswer)
-  const ledger = await expectRuns(plan.id, [...outcomes, normal, normal, normal])
+  const checked = [...outcomes, normal, normal, normal]
+  const same = (await expectRuns(plan.id, checked)).at(-1)
+  expect(same).toMatchObject({ reasonCode: 'condition-no-change', decision: 'no-change', notice: null })
+  await exactNotices(reopened, project.workspaceId, notices)
+
+  // Swap the authorized path after admission. Its new target was never selected in the picker.
+  const replaced = await requestCheck(reopened, model, 'hold the worker before replacing the authorized file')
+  await link(unselected, temporary)
+  await rename(temporary, register)
+  const refused = await checkRegister(model, replaced, source.ref, 'A\nB\nC\n', null)
+  model.answer(refused, 'settle the denied source read without a notification', privateAnswer)
+  const ledger = await expectRuns(plan.id, [...checked, normal])
+  expect(ledger.at(-1)).toMatchObject({ reasonCode: 'condition-unavailable', decision: 'unable', notice: null })
   await exactNotices(reopened, project.workspaceId, notices)
   const receipts = (await readAssistantConversation(reopened)).entries.filter(({ kind }) => kind === 'notice')
-  expect(runs(plan.id).map(({ notice }) => notice)).toEqual([null, receipts[0].id, null, receipts[1].id, null])
-  expect(ledger.map(({ target }) => target)).toEqual(Array.from({ length: 5 }, () => project.targetId))
+  expect(ledger.map(({ notice }) => notice)).toEqual([null, receipts[0].id, null, receipts[1].id, null, null])
+  expect(ledger.map(({ target }) => target)).toEqual(Array.from({ length: 6 }, () => project.targetId))
   for (const notice of notices) await expect(timeline(reopened).getByText(notice, { exact: true })).toHaveCount(1)
   const publicText = (await readAssistantConversation(reopened)).entries.map(({ text }) => text).join('\n')
   expect(publicText).not.toContain(unrelatedMarker)
   expect(publicText).not.toContain(privateAnswer)
-  expect((await readPlans(reopened, project.workspaceId)).map(({ nextRun }) => nextRun)).toEqual([nextRun])
+  expect(await readPlans(reopened, project.workspaceId)).toMatchObject([
+    { id: plan.id, nextRun, initialCheckFinishedAt: initial.finishedAt }
+  ])
 
   await openPlans(reopened)
   const paused = planCard(reopened, monitor)

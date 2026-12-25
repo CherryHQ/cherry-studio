@@ -554,7 +554,10 @@ export const aiRequestSchemas = {
     output: z.custom<ProjectScope>()
   }),
   'ai.personal_assistant.workspace_file.select': defineRoute({
-    input: z.strictObject({ workspaceId: z.string().min(1) }),
+    input: z.strictObject({
+      workspaceId: z.string().min(1),
+      suggestion: z.strictObject({ path: AbsoluteFilePathSchema, expectedRevision: z.int().positive() }).optional()
+    }),
     output: z.strictObject({ id: z.uuid(), filename: z.string().min(1) }).nullable()
   }),
   'ai.personal_assistant.submit': defineRoute({

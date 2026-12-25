@@ -258,49 +258,39 @@ describe('Personal Assistant public conversation', () => {
       { status: 'consumed', outcome: 'success', blocker: 'needs_review' }
     ])
   })
-  it.each([1, 2])(
-    'isolates an inherited joint revision from independent item %i on the same new request',
-    async (item) => {
-      const original = input('original')
-      const group = { items: ['A', 'B'] }
-      const a = await dispatchWork(original, { item: 1, message: 'A', group })
-      await dispatchWork(original, { item: 2, message: 'B', group })
-      settle(host.receive(finish(a).id))
-      const turn = input('revise')
-      const c = await dispatchWork(turn, { item, message: 'C' })
-      const revised = await dispatchWork(turn, {
-        item: 3 - item,
-        workRef: a.workRef,
-        expectedRevision: a.revision,
-        message: 'Revise A'
+  it('can publish one result while a sibling runs and settle the sibling independently', async () => {
+    const turn = input('original')
+    const a = await dispatchWork(turn, { item: 1, message: 'Report' })
+    const b = await dispatchWork(turn, { item: 2, message: 'Translation' })
+    const first = host.receive(finish(a).id)
+    await publishToUser(first, { message: 'Report ready' })
+    settle(first)
+    expect(publications.work(b.workRef).status).toBe('accepted')
+    const second = host.receive(finish(b).id)
+    await expect(
+      publishToUser(second, {
+        message: 'Both ready',
+        covered_delivery_ids: [a.deliveryId, b.deliveryId]
       })
-      const receipt = finish(c)
-      finish(revised)
-      const mixed = { message: 'A and C', covered_delivery_ids: [c.deliveryId, revised.deliveryId] }
-      expect.soft(() => declareUserText(turn, mixed)).toThrow()
-      expect
-        .soft(() => declareUserText(turn, { message: 'A', work_id: a.workRef, expected_revision: revised.revision }))
-        .toThrow()
-      expect
-        .soft(() => declareUserText(turn, { message: 'C', work_id: c.workRef, expected_revision: c.revision }))
-        .not.toThrow()
-      expect(() => declareUserText(turn, { message: 'C', covered_delivery_ids: [c.deliveryId] })).not.toThrow()
-      const completion = host.receive(receipt.id)
-      expect.soft(() => declareUserText(completion, mixed)).toThrow()
-      await publishToUser(completion, { message: 'C' })
-      expect(publications.conversation().entries.at(-1)).toMatchObject({ text: 'C', workRef: c.workRef })
-    }
-  )
+    ).rejects.toThrow()
+    await publishToUser(second, { message: 'Translation ready' })
+    expect(
+      publications
+        .conversation()
+        .entries.filter((row) => row.kind === 'answer')
+        .map((row) => row.text)
+    ).toEqual(['Report ready', 'Translation ready'])
+  })
   it.each([true, false])(
-    'keeps a follow-up on the selected member of an earlier group (published = %s)',
+    'keeps a follow-up on the selected result of an earlier request (published = %s)',
     async (published) => {
       const turn = input('original')
-      const group = { items: ['A', 'B'] }
-      const a = await dispatchWork(turn, { item: 1, message: 'A', group })
-      const b = await dispatchWork(turn, { item: 2, message: 'B', group })
+      const a = await dispatchWork(turn, { item: 1, message: 'A' })
+      const b = await dispatchWork(turn, { item: 2, message: 'B' })
       settle(host.receive(finish(a).id))
       const last = host.receive(finish(b).id)
-      if (published) await publishToUser(last, { message: 'A and B' })
+      if (published)
+        await publishToUser(last, { message: 'A and B', covered_delivery_ids: [a.deliveryId, b.deliveryId] })
       settle(last)
 
       const followUp = input('explain', 'Explain B', { workRef: b.workRef, expectedRevision: b.revision })
@@ -318,20 +308,29 @@ describe('Personal Assistant public conversation', () => {
       expect(publications.work(a.workRef).blocker).toBe(published ? undefined : 'needs_review')
     }
   )
-  it('recovers a joint answer published on a revision input before its receipt arrives', async () => {
+  it('can summarize a revision and a new result from the same request without consuming earlier work', async () => {
     const original = input('original')
-    const group = { items: ['A', 'B'] }
-    const a = await dispatchWork(original, { item: 1, message: 'A', group })
-    const b = await dispatchWork(original, { item: 2, message: 'B', group })
+    const a = await dispatchWork(original, { item: 1, message: 'A' })
+    const b = await dispatchWork(original, { item: 2, message: 'B' })
     settle(host.receive(finish(a).id))
     settle(host.receive(finish(b).id))
     const turn = input('revision')
-    const revision = await dispatchWork(turn, { workRef: a.workRef, expectedRevision: a.revision, message: 'Revise A' })
+    const revision = await dispatchWork(turn, {
+      item: 1,
+      workRef: a.workRef,
+      expectedRevision: a.revision,
+      message: 'Revise A'
+    })
+    const c = await dispatchWork(turn, { item: 2, message: 'C' })
     const receipt = finish(revision)
-    await publishToUser(turn, { message: 'A2 and B', work_id: revision.workRef, expected_revision: revision.revision })
-    expect(publications.work(b.workRef).blocker).toBeUndefined()
+    finish(c)
+    expect(() =>
+      declareUserText(turn, { message: 'Old request', covered_delivery_ids: [revision.deliveryId, b.deliveryId] })
+    ).toThrow()
+    await publishToUser(turn, { message: 'A2 and C', covered_delivery_ids: [revision.deliveryId, c.deliveryId] })
+    expect(publications.work(b.workRef).blocker).toBe('needs_review')
     const delayed = host.receive(receipt.id)
-    await expect(publishToUser(delayed, { message: 'A2 and B again' })).rejects.toThrow()
+    await expect(publishToUser(delayed, { message: 'A2 and C again' })).rejects.toThrow()
     settle(delayed)
     expect(publications.work(revision.workRef).blocker).toBeUndefined()
   })

@@ -87,6 +87,10 @@ function installFileBridge(
       file: {
         ...window.api.file,
         select,
+        listDirectoryEntries: async () => [
+          { path: '/tmp/template/archive', isDirectory: true },
+          { path: template, isDirectory: false }
+        ],
         getPathForFile: () => discard,
         createTempFile: async () => pastedText,
         write
@@ -107,11 +111,21 @@ async function getRichInput(user: ReturnType<typeof userEvent.setup>) {
   return screen.getByRole('textbox', { name: inputLabel })
 }
 
+async function linkFromMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Input Quick Panel' }))
+  await user.click(await screen.findByRole('button', { name: 'Link workspace file' }))
+}
+
 const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
+  // Give the real QuickPanel virtual list a viewport in jsdom.
+  const getRect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 600, 300) : getRect.call(this)
+  })
   MockCacheUtils.resetMocks()
   mockUseQuery.mockImplementation((path) => ({
     data: path === '/models/p::chat' ? { id: 'p::chat', name: 'Chat', providerId: 'p', capabilities: [] } : undefined,
@@ -131,6 +145,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   window.api = originalApi
   for (const [key, descriptor] of [
     ['getClientRects', rangeRects],
@@ -308,6 +323,86 @@ describe('PersonalAssistantComposer', () => {
     ])
   })
 
+  it('links a project suggestion with Enter after the global editor mounts and drops it when its scope changes', async () => {
+    const user = userEvent.setup()
+    const live = { id: crypto.randomUUID(), filename: 'report.txt' }
+    const { request } = installFileBridge([unrelated], async () => live)
+    const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    const composer = (workspaceId?: string) => (
+      <PersonalAssistantComposer
+        {...context}
+        onSubmit={onSubmit}
+        workspaceId={workspaceId}
+        workspacePath={workspaceId && '/tmp/template'}
+        projectRevision={7}
+      />
+    )
+    const view = render(<PersonalAssistantComposer {...context} disabled onSubmit={onSubmit} />, {
+      wrapper: QuickPanelProvider
+    })
+    await user.click(screen.getByRole('textbox'))
+    await act(() => vi.dynamicImportSettled())
+    const input = screen.getByRole('textbox', { name: inputLabel })
+    expect(input).toHaveAttribute('contenteditable', 'false')
+    view.rerender(composer('first'))
+    act(() => input.focus())
+    await user.keyboard('@')
+    await screen.findByRole('button', { name: /report.txt/ })
+    expect(screen.queryByRole('button', { name: /archive/ })).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    await within(input).findByText(live.filename)
+    expect(input).not.toHaveTextContent('@')
+    expect(request).toHaveBeenCalledWith('ai.personal_assistant.workspace_file.select', {
+      workspaceId: 'first',
+      suggestion: { path: template, expectedRevision: 7 }
+    })
+    expect(onSubmit).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith([{ type: 'workspace-file', id: live.id }]))
+    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await waitFor(() => expect(within(input).getAllByText(live.filename)).toHaveLength(2))
+    view.rerender(composer('second'))
+    await waitFor(() => expect(within(input).getAllByText(live.filename)).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenNthCalledWith(2, [{ type: 'file', fileEntryId: unrelatedId }]))
+  })
+
+  it('keeps a native selection through initial directory loading, then drops it on relocation or revision change', async () => {
+    const user = userEvent.setup()
+    const chosen = { id: crypto.randomUUID(), filename: 'pending.txt' }
+    const pending = Promise.withResolvers<typeof chosen>()
+    installFileBridge([], () => pending.promise)
+    const onSubmit = vi.fn().mockResolvedValue(false)
+    const composer = (workspacePath?: string, projectRevision = 1) => (
+      <PersonalAssistantComposer
+        {...context}
+        workspaceId="project"
+        workspacePath={workspacePath}
+        projectRevision={projectRevision}
+        onSubmit={onSubmit}
+      />
+    )
+    const view = render(composer(), { wrapper: QuickPanelProvider })
+    const input = await getRichInput(user)
+    await linkFromMenu(user)
+    view.rerender(composer('/tmp/project'))
+    await act(async () => pending.resolve(chosen))
+    await within(input).findByText(chosen.filename)
+    const send = screen.getByRole('button', { name: 'Send' })
+    await user.click(send)
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith([{ type: 'workspace-file', id: chosen.id }]))
+    view.rerender(composer('/tmp/moved'))
+    await waitFor(() => expect(within(input).queryByText(chosen.filename)).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    await linkFromMenu(user)
+    await within(input).findByText(chosen.filename)
+    view.rerender(composer('/tmp/moved', 2))
+    await waitFor(() => expect(within(input).queryByText(chosen.filename)).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
   it('discards the picker result after switching projects and sends only an active linked file token', async () => {
     const user = userEvent.setup()
     const late = Promise.withResolvers<{ id: string; filename: string }>()
@@ -324,13 +419,14 @@ describe('PersonalAssistantComposer', () => {
       wrapper: QuickPanelProvider
     })
     await getRichInput(user)
-    const link = () => user.click(screen.getByRole('button', { name: 'Link workspace file' }))
+    const link = () => linkFromMenu(user)
     await link()
     view.rerender(<PersonalAssistantComposer {...context} onSubmit={onSubmit} workspaceId="second" />)
     await act(async () => late.resolve({ id: crypto.randomUUID(), filename: 'stale.txt' }))
     expect(screen.queryByText('stale.txt')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await user.click(screen.getByRole('button', { name: 'Input Quick Panel' }))
+    await user.click(within(screen.getByTestId('quick-panel')).getByRole('button', { name: 'Upload attachment' }))
     await screen.findByText('report.txt')
     await link()
     const chip = (await screen.findByText(live.filename)).closest<HTMLElement>('[data-composer-token-kind="file"]')!
@@ -371,7 +467,7 @@ describe('PersonalAssistantComposer', () => {
     await user.paste('Keep my  wording')
     await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
     await screen.findByText('report.txt')
-    await user.click(screen.getByRole('button', { name: 'Link workspace file' }))
+    await linkFromMenu(user)
     await screen.findByText(workspaceFile.filename)
 
     const parts = [
@@ -379,7 +475,7 @@ describe('PersonalAssistantComposer', () => {
       { type: 'file', fileEntryId: templateId },
       { type: 'workspace-file', id: workspaceFile.id }
     ]
-    act(() => screen.getByRole('button', { name: 'Link workspace file' }).focus())
+    act(() => screen.getByRole('button', { name: 'Input Quick Panel' }).focus())
     for (let step = 0; step < 5 && document.activeElement !== followUp; step++) await user.tab()
     expect(followUp).toHaveFocus()
     await user.keyboard('{Enter}')

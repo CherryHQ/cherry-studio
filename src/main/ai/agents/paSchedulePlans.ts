@@ -11,7 +11,7 @@ import { jobScheduleService as schedules } from '@data/services/JobScheduleServi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { selectedProjectTx } from '@main/ai/agentSession/coordinatorProjects'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
-import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
+import { readPaPlanSourceTx, resolveMaterialSelections } from '@main/ai/messages/coordinatorAttachments'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
@@ -25,7 +25,7 @@ import {
 } from '@shared/data/api/schemas/paSchedules'
 
 import { notifyPaPlanCards } from './paScheduleNotifications'
-import { firstPaObservedAtTx } from './paScheduleObservation'
+import { paScheduleSourceReferences } from './paScheduleObservation'
 import {
   assertPaPlanScopeTx,
   planTargetTx,
@@ -50,10 +50,13 @@ function hash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-function readPaPlanCountsTx(tx: DbOrTx, id: string, revision: number) {
+function readPaRunSummaryTx(tx: DbOrTx, id: string, revision: number) {
   const run = agentTaskRunTable
   const totals = tx
     .select({
+      initialCheckFinishedAt: sql<
+        number | null
+      >`min(case when ${run.operationKind} = 'initialize' and ${run.status} = 'completed' then ${run.finishedAt} end)`,
       queuedCount: sql<number>`coalesce(sum(case when ${run.status} = 'queued' and ${run.planRevision} = ${revision} then 1 else 0 end), 0)`,
       runningCount: sql<number>`coalesce(sum(case when ${run.status} = 'running' then 1 else 0 end), 0)`,
       missedCount: sql<number>`coalesce(sum(case when ${run.status} = 'missed' then coalesce(${run.missedCount}, 1) else 0 end), 0)`
@@ -61,7 +64,7 @@ function readPaPlanCountsTx(tx: DbOrTx, id: string, revision: number) {
     .from(run)
     .where(and(eq(run.taskId, id), isNotNull(run.planRevision)))
     .get()
-  return totals ?? { queuedCount: 0, runningCount: 0, missedCount: 0 }
+  return totals ?? { initialCheckFinishedAt: null, queuedCount: 0, runningCount: 0, missedCount: 0 }
 }
 
 function calendarStateTx(tx: DbOrTx, schedule: JobScheduleSnapshot, revision: number): PlanCardData['state'] {
@@ -97,7 +100,7 @@ export function paPlanActions(schedule: JobScheduleSnapshot, available: boolean)
 export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPlan): PlanCardData {
   if (schedule.trigger.kind === 'external') return unavailable()
   const available = verifyPaPlanTx(tx, schedule, plan)
-  const firstObservedAt = available ? firstPaObservedAtTx(tx, schedule.id, plan) : undefined
+  const { initialCheckFinishedAt, ...counts } = readPaRunSummaryTx(tx, schedule.id, plan.revision)
   const { revision, owner, workspaceId, execution, timezone, awareness, delivery, condition, instruction } = plan
   const calendar = calendarStateTx(tx, schedule, revision)
   const paused = !schedule.enabled || Boolean(readPaPlanProjectSuspension(tx, plan))
@@ -114,22 +117,14 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     condition,
     instruction,
     target: available ? planTargetNameTx(tx, plan) : undefined,
-    sources: available ? plan.sources.map(({ ref, name }) => ({ ref, name })) : [],
+    sources: available ? paScheduleSourceReferences(plan) : [],
     trigger: schedule.trigger,
     nextRun: schedule.nextRun,
-    firstObservedAt,
+    initialCheckFinishedAt: available && plan.observeOnCreate ? (initialCheckFinishedAt ?? undefined) : undefined,
     actions: paPlanActions(schedule, available),
-    ...readPaPlanCountsTx(tx, schedule.id, revision),
+    ...counts,
     state: calendar === 'missed' ? 'missed' : paused ? 'paused' : available ? calendar : 'blocked',
-    blocker: paused
-      ? undefined
-      : !available
-        ? 'binding'
-        : calendar === 'blocked'
-          ? 'unavailable'
-          : plan.observeOnCreate && firstObservedAt === undefined
-            ? 'observation'
-            : undefined
+    blocker: paused ? undefined : !available ? 'binding' : calendar === 'blocked' ? 'unavailable' : undefined
   }
 }
 
@@ -177,6 +172,7 @@ export function rearmPaPlanTx(tx: DbOrTx, schedule: JobScheduleSnapshot, now: nu
 export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardData {
   assertCoordinatorTurn(origin, { interactiveOnly: true })
   const input = PlanInputSchema.parse(request)
+  const attachments = resolveMaterialSelections(origin, input.attachments)
   const trigger = scheduleTrigger(input)
   const operationKey = hash([origin.sessionId, origin.sourceRef, input.item ?? 1])
   const scheduleName = 'pa-plan-' + operationKey
@@ -191,7 +187,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     input.delivery,
     input.condition,
     input.instruction,
-    input.attachments,
+    attachments,
     input.timezone,
     trigger,
     input.observeOnCreate,
@@ -233,7 +229,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
 
     // A retry checks the original selection above. Only a new plan binds the current work revision.
     if (input.ownerWorkRevision !== undefined && input.ownerWorkRevision !== ownerWorkRevision) conflict()
-    const sources = [...new Set(input.attachments)].map((ref) =>
+    const sources = [...new Set(attachments)].map((ref) =>
       readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
     )
     const target = planTargetTx(tx, origin, input, owners)

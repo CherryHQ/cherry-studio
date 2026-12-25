@@ -51,9 +51,14 @@ import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/typ
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
-import { createAssistantFileAttachmentHandle } from './assistantFileAttachments'
+import {
+  coordinatorFileReferences,
+  coordinatorSourceFiles as sourceFiles,
+  createAssistantFileAttachmentHandle,
+  formatCoordinatorAttachments,
+  type SourceFile
+} from './assistantFileAttachments'
 import type { FileAttachmentRef } from './attachmentTypes'
-import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 
 const logger = loggerService.withContext('CoordinatorMaterials')
 
@@ -67,11 +72,6 @@ export class InvalidWorkMaterialError extends DataApiError<ErrorCode.NOT_FOUND> 
     const error = unavailableMaterial()
     super(error.code, error.message, error.status, error.details)
   }
-}
-
-interface SourceFile {
-  id: string
-  filePart: FileUIPart
 }
 
 type PreparedSource =
@@ -93,18 +93,8 @@ export interface PreparedMaterials {
   files: PreparedFile[]
 }
 
-/** Labels are local to this input. Parts removed from its composer snapshot remain unselectable. */
-function sourceFiles(body: readonly CherryMessagePart[]): SourceFile[] {
-  const active = collectComposerFileTokenIds({ id: '', role: 'user', parts: [...body] })
-  return body
-    .filter((part): part is FileUIPart => part.type === 'file')
-    .flatMap((filePart, index) =>
-      isActiveManagedFilePart(filePart, active) ? [{ id: `f${index + 1}`, filePart }] : []
-    )
-}
-
 export function coordinatorAttachmentLabels(body: readonly CherryMessagePart[] = []): string[] {
-  return sourceFiles(body).map(({ id, filePart }) => `${id} ${JSON.stringify(filePart.filename ?? 'file')}`)
+  return formatCoordinatorAttachments(sourceFiles(body))
 }
 
 function deliveryInstructions(
@@ -419,7 +409,23 @@ function dispatchMaterialsTx(tx: DbOrTx, origin: TrustedTurn) {
 
 export function scheduledDispatchAttachmentLabels(tx: DbOrTx, origin: TrustedTurn): string[] {
   const { plan } = readScheduledCoordinateTx(tx, origin)
-  return scheduledUploadsTx(tx, plan).map(({ id, filePart }) => `${id} ${JSON.stringify(filePart.filename ?? 'file')}`)
+  return formatCoordinatorAttachments(scheduledUploadsTx(tx, plan))
+}
+
+/** Preserve source-local positions for persisted plans, approval identities and dispatch retries. */
+export function resolveMaterialSelections(origin: TrustedTurn, attachments?: readonly string[]) {
+  if (!attachments?.length) return attachments
+  const { files } = dispatchMaterialsTx(application.get('DbService').getDb(), origin)
+  const choices = new Map<string, string>()
+  for (const { source, ref } of coordinatorFileReferences(files)) {
+    choices.set(source.ref, source.ref)
+    choices.set(ref, source.ref)
+  }
+  return attachments.map((ref) => {
+    const id = choices.get(ref)
+    if (!id) throw new InvalidWorkMaterialError()
+    return id
+  })
 }
 
 export async function prepareMaterials(origin: TrustedTurn, selection: MaterialSelection): Promise<PreparedMaterials> {

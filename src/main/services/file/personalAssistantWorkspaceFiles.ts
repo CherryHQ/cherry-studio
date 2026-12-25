@@ -15,7 +15,7 @@ import { isOutsidePath, openReadableFileSnapshot } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
-import type { WindowId } from '@shared/ipc/types'
+import type { InputFor, WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
 import { requirePersonalAssistantSender } from './personalAssistantUploads'
@@ -46,7 +46,10 @@ export function resolveWorkspaceFileProjectTx(tx: DbOrTx, workspaceId: string) {
   }
 }
 
-function inspectWorkspaceFile(workspacePath: AbsoluteFilePath, source: AssistantWorkspaceFile) {
+function inspectWorkspaceFile(
+  workspacePath: AbsoluteFilePath,
+  source: Pick<AssistantWorkspaceFile, 'canonicalRoot' | 'relativePath'>
+) {
   const root = realpathSync.native(workspacePath)
   const file = AbsoluteFilePathSchema.parse(path.resolve(root, source.relativePath))
   const relative = path.relative(root, file)
@@ -65,15 +68,26 @@ export function personalAssistantWorkspaceFilePath(workspacePath: AbsoluteFilePa
   }
 }
 
-export async function selectPersonalAssistantWorkspaceFile(workspaceId: string, windowId: WindowId | null) {
+export async function selectPersonalAssistantWorkspaceFile(
+  { workspaceId, suggestion }: InputFor<'ai.personal_assistant.workspace_file.select'>,
+  windowId: WindowId | null
+) {
   const owner = requirePersonalAssistantSender(windowId)
   const db = application.get('DbService').getDb()
   const { revision, workspacePath } = resolveWorkspaceFileProjectTx(db, workspaceId)
   const canonicalRoot = realpathSync.native(workspacePath)
   const browserWindow = application.get('WindowManager').getWindow(owner.windowId)
   if (!browserWindow) unavailable()
+  // A renderer suggestion can position the picker. Only the native selection can grant access.
+  if (suggestion && suggestion.expectedRevision !== revision) unavailable()
+  const defaultPath = suggestion
+    ? inspectWorkspaceFile(workspacePath, {
+        canonicalRoot,
+        relativePath: path.relative(workspacePath, suggestion.path)
+      }).file
+    : canonicalRoot
   const { canceled, filePaths } = await dialog.showOpenDialog(browserWindow, {
-    defaultPath: canonicalRoot,
+    defaultPath,
     properties: ['openFile']
   })
   if (canceled) return null

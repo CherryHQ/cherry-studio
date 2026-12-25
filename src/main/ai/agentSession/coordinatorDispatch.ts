@@ -16,8 +16,7 @@ import {
   activeAssignmentDeliveryTx,
   currentChildWorkTx,
   MAX_WORK_ITEMS,
-  readAssignmentTx,
-  readJointWorkTx
+  readAssignmentTx
 } from '@data/services/assistantAssignments'
 import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import {
@@ -36,6 +35,7 @@ import {
   coordinatorMaterialPayload,
   describeSelectedMaterials,
   prepareMaterials,
+  resolveMaterialSelections,
   scheduledDispatchAttachmentLabels
 } from '@main/ai/messages/coordinatorAttachments'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -63,7 +63,6 @@ export type WorkInput = {
   attachments?: readonly string[]
   title?: string
   item?: number
-  group?: { items: string[] }
   transfer?: boolean
   target_agent_id?: string
   target_session_id?: string
@@ -183,6 +182,7 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
   )
     conflict()
+  const attachments = resolveMaterialSelections(origin, input.attachments)
   const fingerprint = digest([
     message,
     title,
@@ -192,9 +192,9 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     input.environment,
     input.workRef,
     input.expectedRevision,
-    input.attachments ?? [],
+    attachments ?? [],
     [], // Preserve the fingerprint of previously accepted message-only dispatches.
-    ...(input.group || input.transfer ? [input.group?.items, input.transfer] : []),
+    ...(input.transfer ? [null, input.transfer] : []), // Preserve the original transfer fingerprint.
     ...(input.new_worktree ? ['new-worktree'] : [])
   ])
   function existing(tx: DbOrTx) {
@@ -205,7 +205,7 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
     return row
   }
-  return { item, title, selection: { message, attachments: input.attachments }, fingerprint, existing }
+  return { item, title, selection: { message, attachments }, fingerprint, existing }
 }
 
 /** Read the exact recipient and selected material using the original native input's authority. */
@@ -307,7 +307,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
         : preview.workingDirectory && directoryIdentity(preview.workingDirectory),
       origin.sourceRef,
       origin.turnRef,
-      input,
+      { ...input, attachments: entry.selection.attachments },
       prior?.deliveryId,
       target?.sessionId,
       target?.workspaceId,
@@ -486,8 +486,7 @@ export async function dispatchWork(
         agentId: target.agentId,
         workspaceId: target.workspaceId,
         environmentId: target.environmentId,
-        parentDeliveryId: parent?.deliveryId,
-        jointItems: input.group?.items
+        parentDeliveryId: parent?.deliveryId
       })
       bindMaterialsTx(tx, request.id, materials)
       return { row, request, seeded }
@@ -682,6 +681,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
     : projectTurn && !works.isPublicTx(db, projectTurn.parent)
       ? { sourceId: projectTurn.parent.sourceId, parentDeliveryId: projectTurn.parent.deliveryId }
       : undefined
+  const reader = publications.workReaderTx(db)
   const work = works
     .listCurrent(origin.sessionId, db, scope, privateSource, workId)
     .flatMap(({ work, status, delivery }) => {
@@ -690,7 +690,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
       let card: ReturnType<typeof publications.work> | undefined
       try {
         if (!privateSource) {
-          card = publications.work(work.workRef, scope)
+          card = reader.resolve(work.workRef, scope).card
           if (card.revision !== work.revision || card.blocker === 'unavailable') return []
         } else {
           works.verifyTx(db, work, origin.sessionId, work.sessionId)
@@ -699,7 +699,6 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
         if (isDataApiError(error)) return []
         throw error
       }
-      const joint = readJointWorkTx(db, work.deliveryId)
       current.set(work.workRef, work)
       const results = card?.artifacts.map(({ fileEntryId, name }) => ({
         delivery_id: work.deliveryId,
@@ -725,7 +724,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
           outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,
           ...(card?.blocker && { blocker: card.blocker }),
           ...(assignment && { project_assignment: true }),
-          ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
+          item: work.item,
           ...(results?.length ? { results } : {})
         }
       ]
@@ -749,7 +748,7 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
       ? works.listCurrent(global.mainSessionId, db, scope, undefined, workId).flatMap(({ work }) => {
           if (readAssignmentTx(db, work.deliveryId)) return []
           try {
-            const card = publications.work(work.workRef, scope)
+            const card = reader.resolve(work.workRef, scope).card
             return [{ ...workIdentity(work), title: card.title, status: card.status }]
           } catch (error) {
             if (isDataApiError(error)) return []
@@ -826,14 +825,9 @@ export function listWorkTargets(origin: TrustedTurn, workId?: string) {
       }
       return selected
     },
-    file: ({ delivery_id, file_entry_id }: { delivery_id: string; file_entry_id: string }, work: AssistantWorkRow) => {
+    file: ({ delivery_id, file_entry_id }: { delivery_id: string; file_entry_id: string }) => {
       if (!files.get(delivery_id)?.has(file_entry_id)) throw DataApiErrorFactory.notFound('Work file')
-      if (delivery_id !== work.deliveryId) {
-        const joint = readJointWorkTx(db, work.deliveryId)
-        if (!joint?.ready || !joint.members.some((member) => member.deliveryId === delivery_id))
-          throw DataApiErrorFactory.notFound('Work file')
-      }
-      return file_entry_id
+      return delivery_id
     },
     agent: (id?: string) => choice(agents, id),
     session: (id?: string) => {

@@ -26,6 +26,7 @@ import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatc
 import { listParentAssignments, replyToParent } from '../coordinatorReply'
 import { coordinatorService } from '../CoordinatorService'
 import { assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
 
 describe('coordinator responsibility recovery', () => {
   const dbh = setupTestDatabase()
@@ -80,6 +81,71 @@ describe('coordinator responsibility recovery', () => {
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     return origin
   }
+
+  it('defers review only for the assignment with queued or in-flight parent help', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, reserve(2))
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    settle(owner.receive(a.deliveryId))
+    const start = owner.receive(b.deliveryId)
+    messages.selectBranch(host.sessionId, origin.turnRef)
+    const progress = { final: false, message: 'Please confirm the recipient.' }
+    const alert = await replyToParent(start, { ...progress, assignment_id: a.deliveryId, needs_attention: true })
+    await replyToParent(start, { ...progress, assignment_id: b.deliveryId })
+    settle(start)
+
+    recoverSessionDeliveries()
+    await Promise.all([reconcileAssignments(owner.sessionId), reconcileAssignments()])
+    expect(state(a.deliveryId)).toMatchObject({ reviewDeliveryId: null, needsReview: false })
+    expect(messages.listAcceptedSessionDeliveries(owner.sessionId).map((row) => row.id)).toEqual([
+      state(b.deliveryId)?.reviewDeliveryId
+    ])
+    const queued = messages.listAcceptedSessionDeliveries(host.sessionId)
+    expect(coordinatorService.nextReceiptTx(dbh.db, host.sessionId, queued)?.id).toBe(alert.deliveryId)
+    const handling = host.receive(alert.deliveryId)
+    recoverSessionDeliveries()
+    expect(messages.getSessionMessage(host.sessionId, alert.deliveryId).delivery?.status).toBe('delivering')
+    await reconcileAssignments()
+    expect(state(a.deliveryId)).toMatchObject({ reviewDeliveryId: null, needsReview: false })
+
+    settle(handling)
+    await Promise.all([reconcileAssignments(), reconcileAssignments(owner.sessionId)])
+    const review = state(a.deliveryId)?.reviewDeliveryId
+    expect(review).toBeTruthy()
+    expect(messages.listAcceptedSessionDeliveries(owner.sessionId).map((row) => row.id)).toEqual([
+      state(b.deliveryId)?.reviewDeliveryId,
+      review
+    ])
+  })
+
+  it.each(['failed', 'cancelled'] as const)(
+    'reconciles %s parent help without leaving a stalled assignment',
+    async (end) => {
+      const origin = begin()
+      const a = await coordinateProject(origin, reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const start = owner.receive(a.deliveryId)
+      const alert = await replyToParent(start, { final: false, needs_attention: true, message: 'Confirm recipient.' })
+      settle(start)
+      await reconcileAssignments()
+      expect(state(a.deliveryId)?.reviewDeliveryId).toBeNull()
+
+      if (end === 'cancelled') {
+        await cancelWork(origin, a.deliveryId)
+        await reconcileAssignments()
+        expect(state(a.deliveryId)).toMatchObject({ outcome: 'cancelled', reviewDeliveryId: null })
+        expect(messages.getSessionMessage(host.sessionId, alert.deliveryId).delivery?.status).toBe('consumed')
+      } else {
+        messages.failSessionDelivery(messages.getSessionMessage(host.sessionId, alert.deliveryId), {
+          code: 'TARGET_UNAVAILABLE',
+          message: 'Unavailable'
+        })
+        await reconcileAssignments()
+        expect(state(a.deliveryId)?.reviewDeliveryId).toBeTruthy()
+      }
+    }
+  )
 
   it('rechecks a consumed start once despite concurrent startup and a later sweep, then exposes missing evidence', async () => {
     const a = await coordinateProject(begin(), reserve())
@@ -339,17 +405,21 @@ describe('coordinator responsibility recovery', () => {
     expect(all()).toHaveLength(2)
   })
 
-  it('retains missing joint items and refuses to run an old project plan after the instructions change', async () => {
-    const a = await coordinateProject(begin(), { ...reserve(), group: { items: ['Report', 'Resume'] } })
+  it('keeps only the accepted assignment on hold when project instructions change', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    dbh.db
+      .update(works)
+      .set({ jointItems: ['Report', 'Resume'] })
+      .run()
     const owner = seedCoordinatorTurn(dbh.db, project)
     pa.updateProject(project, { expectedRevision: 1, instructions: 'Use a different source.' })
     await reconcileAssignments()
     expect(() => assertCoordinatorReceipt(owner.sessionId, a.deliveryId)).toThrow()
     expect(publications.work(a.workRef)).toMatchObject({
       status: 'blocked',
-      blocker: 'needs_review',
-      missingItems: ['Resume']
+      blocker: 'needs_review'
     })
+    expect(publications.work(a.workRef)).not.toHaveProperty('missingItems')
     expect(messages.listAcceptedSessionDeliveries(owner.sessionId).map((row) => row.id)).toEqual([a.deliveryId])
     expect(all()).toHaveLength(1)
   })
@@ -377,8 +447,7 @@ describe('coordinator responsibility recovery', () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
-    const group = { items: ['Report', 'Risks'] }
-    const first = { message: 'Prepare the report.', group, item: 1 }
+    const first = { message: 'Prepare the report.', item: 1 }
     const child = await dispatchWork(start, first)
     settle(start)
     const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
@@ -388,12 +457,14 @@ describe('coordinator responsibility recovery', () => {
     const next = owner.receive(receipt.id)
     const repeated = await dispatchWork(next, first)
     expect(repeated).toEqual(child)
-    await expect(replyToParent(next, done)).rejects.toThrow()
-    const second = await dispatchWork(next, { message: 'Verify risks.', group, item: 2 })
+    await expect(dispatchWork(next, { ...first, message: 'Changed' })).rejects.toThrow()
+    const second = await dispatchWork(next, { message: 'Verify risks.', item: 2 })
+    await expect(replyToParent(next, done)).rejects.toMatchObject({ code: 'CHILD_WORK_PENDING' })
     expect(all().filter((work) => work.parentDeliveryId === a.deliveryId)).toHaveLength(2)
     const items = listWorkTargets(next).visible.work
-    expect(items.map((item) => item.joint?.missing)).toEqual([[], []])
-    expect(items.every((item) => item.joint?.ready === false)).toBe(true)
+    expect(items.map((row) => row.item).sort()).toEqual([1, 2])
+    expect(items.find((row) => row.item === 1)?.delivery_id).toBe(child.deliveryId)
+    expect(items.find((row) => row.item === 2)?.delivery_id).toBe(second.deliveryId)
     expect(messages.listAcceptedSessionDeliveries(second.sessionId)).toHaveLength(1)
   })
 

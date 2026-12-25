@@ -28,17 +28,10 @@ export const READONLY_EVENT_TURN_BLOCK_REASON =
   'This MCP event watch is restricted to read-only inspection and notifications (readonly_notify).'
 
 export const PA_OBSERVATION_READ_TOOL = 'schedule_read_source'
-export const PA_OBSERVATION_RECORD_TOOL = 'schedule_record_observation'
-export const PA_OBSERVATION_PREVIOUS_TOOL = 'schedule_previous_observation'
-export const PA_OBSERVATION_BLOCK_REASON =
-  'Scheduled initialization only permits approved source reads and internal observations.'
+export const PA_OBSERVATION_BLOCK_REASON = 'Scheduled initialization only permits approved source reads.'
 
 export function isAllowedInPaObservation(toolName: string): boolean {
-  return toolName === PA_OBSERVATION_READ_TOOL || toolName === PA_OBSERVATION_RECORD_TOOL
-}
-
-export function isPaScheduledObservationTool(toolName: string): boolean {
-  return isAllowedInPaObservation(toolName) || toolName === PA_OBSERVATION_PREVIOUS_TOOL
+  return toolName === PA_OBSERVATION_READ_TOOL
 }
 
 const ALLOWED_CHERRY_SERVERS = new Set<string>([

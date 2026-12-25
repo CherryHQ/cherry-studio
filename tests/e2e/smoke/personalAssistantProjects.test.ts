@@ -39,6 +39,7 @@ import {
   callTool,
   completedArtifact,
   inputMaterialLabel,
+  uploadedFileHandle,
   inspectRequest,
   modelInputId,
   modelAssignmentId,
@@ -72,8 +73,8 @@ reviewTest('routes selected material via a project and approves the worker write
     )
   )
   expect(project).toMatchObject({ ok: true, data: { binding: 'unbound' } })
-  const globalText = 'Coordinate this project. ' + originalPrompt + ' Leave the second file out.'
-  const inputs = await Promise.all([desktop.csv(template), desktop.csv(independent)])
+  const globalText = 'Coordinate this project. ' + originalPrompt + ' Leave the first file out.'
+  const inputs = await Promise.all([desktop.csv(independent), desktop.csv(template)])
   await send(page, globalText, inputs)
   const turn = await model.user('global decision', globalText)
   const list = await callTool(model, turn, 'discover project', paTools.list, {})
@@ -81,12 +82,14 @@ reviewTest('routes selected material via a project and approves the worker write
   const slot = catalog.workspaces.find((p) => p.project === 'active' && p.name === 'Project figures')
   expect(slot).toBeDefined()
   if (!slot) throw new Error('The fixture project was not discoverable')
+  const selected = uploadedFileHandle(turn, template.name)
+  expect(inputMaterialLabel(catalog.materials, template.name)).toBe(selected)
   const dispatch = model.call(list.request, 'project handoff', projectTools.coordinate, {
     title,
     item: 1,
     acceptance: 'A single report based on the selected template.',
     workspace_id: slot.workspace_id,
-    attachments: [inputMaterialLabel(catalog.materials, template.name)]
+    attachments: [selected]
   })
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
   const start = await workerRequest(model, originalPrompt)
@@ -99,6 +102,8 @@ reviewTest('routes selected material via a project and approves the worker write
   expect(projectUser.containsUserText(globalText)).toBe(true)
   const projectList = await callTool(model, start, 'inspect project assignment', paTools.list, {})
   const relevant = JSON.parse(toolText(projectList.request, projectList.call))
+  expect(uploadedFileHandle(start, template.name)).toBe(selected)
+  expect(inputMaterialLabel(relevant.materials, template.name)).toBe(selected)
   expect(relevant.assignments).toHaveLength(1)
   expect(relevant.sessions).toHaveLength(0)
   const workerInstruction = 'Compile this week’s report using the attached template.'
@@ -107,12 +112,13 @@ reviewTest('routes selected material via a project and approves the worker write
     title: workerTitle,
     item: 1,
     message: workerInstruction,
-    attachments: [inputMaterialLabel(relevant.materials, template.name)]
+    attachments: [selected]
   })
   const child = await workerRequest(model, workerInstruction)
   await finishDelegation(model, dispatchChild)
+  expect(uploadedFileHandle(child, template.name)).toBe(selected)
   expect(inspectRequest(child).containsText(originalPrompt)).toBe(false)
-  expect(inspectRequest(child).containsText('Leave the second file out.')).toBe(false)
+  expect(inspectRequest(child).containsText('Leave the first file out.')).toBe(false)
   expect(inspectRequest(child).containsText(independent.name)).toBe(false)
   const root = () =>
     profileRows<{ upstream: string; project: string; delivery: string; transport: string; outcome: string | null }>(
@@ -236,7 +242,8 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   const seen = JSON.parse(toolText(listReview.request, listReview.call))
   expect(seen.assignments).toHaveLength(1)
   expect(seen.assignments[0].acceptance).toBe(originalPrompt)
-  expect(seen.materials).toEqual(['f1 "' + template.name + '"'])
+  expect(seen.materials).toHaveLength(1)
+  expect(inputMaterialLabel(seen.materials, template.name)).toBe(uploadedFileHandle(turn, template.name))
   model.answer(listReview.request, 'project returns with no evidence', privateText)
   const closed = () =>
     profileRows(
@@ -281,13 +288,8 @@ const projectTools = {
   reply: 'mcp__workspace__reply'
 }
 const projectCatalog = workListShape.extend({
-  work: z.array(
-    workListShape.shape.work.element.extend({
-      joint: z.object({ ready: z.boolean(), missing: z.array(z.string()) }).optional()
-    })
-  ),
   workspaces: z.array(z.object({ name: z.string(), workspace_id: z.string(), project: z.string().optional() })),
-  previousWork: z.array(workListShape.shape.work.element).optional()
+  previousWork: z.array(workListShape.shape.work.element.omit({ item: true })).optional()
 })
 const reportedShape = z.object({
   reported: z.literal(true),
@@ -341,7 +343,7 @@ function projectStarts(workspaceId: string) {
   )
 }
 
-async function showJointFiles(
+async function checkPublishedFiles(
   page: Page,
   publicId: string,
   summary: string,
@@ -369,7 +371,32 @@ async function showJointFiles(
   }
 }
 
-test('keeps a direct handoff, another project question and out-of-order joint work separate', async ({ desktop }) => {
+test('offers files from a newly created project on its first selection', async ({ desktop }) => {
+  const { page } = desktop.first
+  await openAssistant(page)
+  const project = await createProject(page, 'New project')
+  const [workspace] = profileRows<{ path: string }>('SELECT path FROM agent_workspace WHERE id=?', project.workspaceId)
+  const profile = process.env.CS_DEV_PROFILE_ROOT
+  if (!profile || !(await realpath(workspace.path)).startsWith((await realpath(profile)) + sep)) {
+    throw new Error('Expected a managed project inside the isolated test profile')
+  }
+  await writeFile(join(workspace.path, 'risk.md'), 'Test project risks', { flag: 'wx' })
+
+  await selectProject(page, project.name)
+  const composer = surface(page)
+  await composer.getByRole('button', { name: 'Input Quick Panel' }).click()
+  const link = page.getByRole('button', { name: 'Link workspace file', exact: true })
+  await expect(link).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(link).toBeHidden()
+
+  await composer.getByRole('textbox', { name: 'Ask a question or give me a task' }).pressSequentially('Review @risk')
+  const suggestions = page.getByTestId('quick-panel').filter({ visible: true })
+  await expect(suggestions.getByRole('button', { name: /risk\.md/ })).toBeVisible()
+  expect(desktop.model.unexpectedRequests()).toBe(0)
+})
+
+test('keeps a direct handoff, another project question and out-of-order results separate', async ({ desktop }) => {
   const { first, model, evidence, record } = desktop
   const page = first.page
   await openAssistant(page)
@@ -404,7 +431,6 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const testing = 'Run the North testing for the Weekly report.'
   const acceptance = 'Deliver both North results together.'
   const plan = [migration, testing, acceptance].join(' ')
-  const group = { items: ['Migration', 'Testing'] }
   await send(page, plan)
   const global = await model.user('receive North project coordination request', plan)
   const request = modelInputId(inspectRequest(global).currentUserText)
@@ -435,10 +461,9 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   await publish(page, model, await receiptResult(model, southBaseline.name, southAnswer))
 
   const dispatchBatch = model.call(inspection.request, 'assign both North deliverables', paTools.dispatch, {
-    group,
     items: [
-      { message: migration, title: group.items[0], item: 1 },
-      { message: testing, title: group.items[1], item: 2 }
+      { message: migration, title: 'Migration', item: 1 },
+      { message: testing, title: 'Testing', item: 2 }
     ]
   })
 
@@ -462,10 +487,12 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const progressText = 'North testing finished and migration is still running.'
   const testingReceipt = await receiptResult(model, testReport.name, progressText)
   const waiting = toolJson(testingReceipt.request, testingReceipt.call, projectCatalog)
-  expect(waiting.work.map(({ joint }) => joint)).toEqual([
-    { ready: false, missing: [] },
-    { ready: false, missing: [] }
-  ])
+  expect(waiting.work).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ item: 1, delivery_id: items[0].delivery_id, status: 'delivering' }),
+      expect.objectContaining({ item: 2, delivery_id: items[1].delivery_id, status: 'consumed' })
+    ])
+  )
   const premature = await callTool(model, testingReceipt.request, 'reject a premature final', projectTools.reply, {
     assignment_id,
     message: 'North is already finished.',
@@ -549,20 +576,21 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const summary = 'North migration and testing are both complete.'
   const feedback = await receiptResult(model, migrationReport.name, summary)
   const completed = toolJson(feedback.request, feedback.call, projectCatalog)
-  expect(completed.work.map(({ joint }) => joint)).toEqual([
-    { ready: true, missing: [] },
-    { ready: true, missing: [] }
-  ])
-  const testWork = completed.work.find((row) => row.results?.some(({ name }) => name === testReport.name))
-  if (!testWork) throw new Error('The earlier testing result was not retained in North')
+  expect(completed.work.map(({ status }) => status)).toEqual(['consumed', 'consumed'])
   const finalArgs = {
     assignment_id,
     message: summary,
     final: true,
     outcome: 'success',
-    attachments: [...feedback.args.artifacts, completedArtifact(completed.work, testWork.work_id, testReport.name)]
+    attachments: [...feedback.args.artifacts, completedArtifact(completed.work, items[1].work_id, testReport.name)]
   }
-  const final = await callTool(model, feedback.request, 'send one joint terminal reply', projectTools.reply, finalArgs)
+  const final = await callTool(
+    model,
+    feedback.request,
+    'return both selected files to the parent',
+    projectTools.reply,
+    finalArgs
+  )
   const again = await callTool(
     model,
     final.request,
@@ -584,7 +612,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
       artifacts: [...pending.args.artifacts, completedArtifact(listing.work, pending.args.work_id, testReport.name)]
     }
   })
-  await showJointFiles(page, publicId, summary, [
+  await checkPublishedFiles(page, publicId, summary, [
     { file: migrationReport, workRef: assignment.workRef },
     { file: testReport, workRef: assignment.workRef }
   ])
@@ -596,106 +624,128 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   evidence.south = { work: southWork.workRef, answer }
 })
 
-test('recovers a promised joint item after crashing immediately after the first admission', async ({ desktop }) => {
-  const { first, model, evidence, record } = desktop
-  await openAssistant(first.page)
-  const project = await createProject(first.page, 'Resume Release')
-  await selectProject(first.page, project.name)
-  const migration = 'Write the Weekly report Migration evidence.'
-  const testing = 'Write the Weekly report Testing evidence.'
-  const plan = [migration, testing, 'Publish these two items together.'].join(' ')
-  const group = { items: ['Migration', 'Testing'] }
-  await send(first.page, plan)
-  const root = await model.user('receive the joint user request', plan)
-  const request = modelInputId(inspectRequest(root).currentUserText)
-  const args = { input_id: request, message: migration, item: 1, title, group }
-  const firstItem = await callTool(model, root, 'assign the first of two promised items', paTools.dispatch, args)
-  const firstReceipt = toolJson(firstItem.request, firstItem.call, acceptedShape)
-  await expect(surface(first.page).getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
-  const accepted = await newlyAcceptedWork(first.page, project.workspaceId)
-  const [before] = revisions(accepted.workRef)
-  expect(firstReceipt).toEqual({
-    accepted: true,
-    item: 1,
-    work_id: before.workRef,
-    revision: before.revision,
-    delivery_id: before.deliveryId,
-    session_id: before.sessionId
-  })
-  await workerRequest(model, migration)
-  const originalNative = await expectWorkerInput(before, 'placed')
-  expect(accepted.missingItems).toEqual(['Testing'])
-  expect(await publicIds(first.page, accepted.workRef)).toEqual([])
-  await expect(card(first.page, accepted.workRef).getByText(/Testing/)).toBeVisible({ timeout })
-  record('Crash after durable item 1 and before asking to admit item 2')
+for (const delivery of ['separate answers', 'one two-file answer'] as const) {
+  test(`replays the first admission after a crash and dispatches the second item for ${delivery}`, async ({
+    desktop
+  }) => {
+    const { first, model, evidence, record } = desktop
+    await openAssistant(first.page)
+    const project = await createProject(first.page, 'Resume Release')
+    await selectProject(first.page, project.name)
+    const migration = 'Write the Weekly report Migration evidence.'
+    const testing = 'Write the Weekly report Testing evidence.'
+    const separate = delivery === 'separate answers'
+    const plan = [
+      migration,
+      testing,
+      separate ? 'Send each file when ready.' : 'Publish these two items together.'
+    ].join(' ')
+    await send(first.page, plan)
+    const root = await model.user('receive the two requested reports', plan)
+    const request = modelInputId(inspectRequest(root).currentUserText)
+    const args = { input_id: request, message: migration, item: 1, title }
+    const firstItem = await callTool(model, root, 'assign the first of two promised items', paTools.dispatch, args)
+    const firstReceipt = toolJson(firstItem.request, firstItem.call, acceptedShape)
+    await expect(surface(first.page).getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
+    const accepted = await newlyAcceptedWork(first.page, project.workspaceId)
+    const [before] = revisions(accepted.workRef)
+    expect(firstReceipt).toEqual({
+      accepted: true,
+      item: 1,
+      work_id: before.workRef,
+      revision: before.revision,
+      delivery_id: before.deliveryId,
+      session_id: before.sessionId
+    })
+    await workerRequest(model, migration)
+    const originalNative = await expectWorkerInput(before, 'placed')
+    expect(await publicIds(first.page, accepted.workRef)).toEqual([])
+    record('Crash after durable item 1 and before asking to admit item 2')
 
-  const page = await desktop.restart(firstItem.request)
-  await selectProject(page, project.name)
-  const same = await newlyAcceptedWork(page, project.workspaceId)
-  expect(same.workRef).toBe(accepted.workRef)
-  expect(same.missingItems).toEqual(['Testing'])
-  await expect(card(page, same.workRef).getByText(/Testing/)).toBeVisible({ timeout })
-  const resumed = await model.follow('recover the first committed tool result', firstItem.call)
-  const recovered = await currentProjectWork(model, resumed, request)
-  expect(recovered.catalog.work.map(({ joint }) => joint)).toEqual([{ ready: false, missing: ['Testing'] }])
-  const replay = await callTool(model, recovered.request, 'replay the first item after restart', paTools.dispatch, args)
-  expect(toolJson(replay.request, replay.call, acceptedShape)).toEqual(firstReceipt)
-  expect(revisions(accepted.workRef)).toEqual([before])
-  const dispatch = model.call(replay.request, 'assign the missing second item', paTools.dispatch, {
-    ...args,
-    message: testing,
-    item: 2
-  })
-  const restoredMigration = await workerRequest(model, migration)
-  const testingWorker = await workerRequest(model, testing)
-  const other = await newlyAcceptedWork(page, project.workspaceId, [same.workRef])
-  await expectDelegationSettled(surface(page), model, other, dispatch)
+    const page = await desktop.restart(firstItem.request)
+    await selectProject(page, project.name)
+    const same = await newlyAcceptedWork(page, project.workspaceId)
+    expect(same.workRef).toBe(accepted.workRef)
+    const resumed = await model.follow('recover the first committed tool result', firstItem.call)
+    expect(inspectRequest(resumed).containsUserText(plan)).toBe(true)
+    const recovered = await currentProjectWork(model, resumed, request)
+    const admitted = recovered.catalog.work
+    expect(admitted).toMatchObject([{ item: 1, work_id: same.workRef, delivery_id: before.deliveryId }])
+    const replay = await callTool(
+      model,
+      recovered.request,
+      'replay the first item after restart',
+      paTools.dispatch,
+      args
+    )
+    expect(toolJson(replay.request, replay.call, acceptedShape)).toEqual(firstReceipt)
+    expect(revisions(accepted.workRef)).toEqual([before])
+    const dispatch = model.call(replay.request, 'assign the second item from the original request', paTools.dispatch, {
+      ...args,
+      message: testing,
+      item: 2
+    })
+    const restoredMigration = await workerRequest(model, migration)
+    const testingWorker = await workerRequest(model, testing)
+    const other = await newlyAcceptedWork(page, project.workspaceId, [same.workRef])
+    await expectDelegationSettled(surface(page), model, other, dispatch)
 
-  const migrationFile = { name: 'recovered-migration.md', visible: 'Recovered migration result.' }
-  const testingFile = { name: 'recovered-testing.md', visible: 'Recovered testing result.' }
-  const summary = 'Both recovered release results are ready.'
-  await writeResult(model, restoredMigration, migrationFile)
-  const premature = await receiptResult(model, migrationFile.name, summary)
-  const prematureOutput = await reportFiles(
-    model,
-    premature.request,
-    'prevent premature joint publication',
-    premature.args
-  )
-  expect(toolText(prematureOutput.request, prematureOutput.call)).toMatch(/could not be confirmed|unavailable/i)
-  model.answer(prematureOutput.request, 'keep the joint answer open', privateText)
-  await expect(surface(page).getByRole('log').getByText(summary, { exact: true })).toHaveCount(0)
-
-  await writeResult(model, testingWorker, testingFile)
-  const complete = await receiptResult(model, testingFile.name, summary)
-  const catalog = toolJson(complete.request, complete.call, projectCatalog)
-  const previous = catalog.work.find((work) => work.results?.some(({ name }) => name === migrationFile.name))
-  if (!previous) throw new Error('The original work result was not available after recovery')
-  const publicId = await publish(page, model, {
-    ...complete,
-    args: {
-      ...complete.args,
-      artifacts: [...complete.args.artifacts, completedArtifact(catalog.work, previous.work_id, migrationFile.name)]
+    const migrationFile = { name: 'recovered-migration.md', visible: 'Recovered migration result.' }
+    const testingFile = { name: 'recovered-testing.md', visible: 'Recovered testing result.' }
+    await writeResult(model, restoredMigration, migrationFile)
+    const migrationAnswer = 'The migration evidence is ready.'
+    const migrationResult = await receiptResult(model, migrationFile.name, migrationAnswer)
+    let firstPublicId: string | undefined
+    if (separate) {
+      firstPublicId = await publish(page, model, migrationResult)
+      await checkResult(page, same.workRef, 1, firstPublicId, migrationAnswer, migrationFile)
+    } else {
+      model.answer(migrationResult.request, 'wait for testing as requested', privateText)
     }
+    expect(await publicIds(page, other.workRef)).toEqual([])
+
+    await writeResult(model, testingWorker, testingFile)
+    const summary = separate ? 'The testing evidence is ready.' : 'Both recovered release results are ready.'
+    const complete = await receiptResult(model, testingFile.name, summary)
+    const catalog = toolJson(complete.request, complete.call, projectCatalog)
+    const original = completedArtifact(catalog.work, same.workRef, migrationFile.name)
+    const omitted = await reportFiles(model, complete.request, 'reject files that omit the current receipt', {
+      ...complete.args,
+      artifacts: [original]
+    })
+    expect(toolText(omitted.request, omitted.call)).toMatch(/could not be confirmed|unavailable/i)
+    await expect(surface(page).getByRole('log').getByText(summary, { exact: true })).toHaveCount(0)
+    const publicId = await publish(page, model, {
+      ...complete,
+      request: omitted.request,
+      args: {
+        ...complete.args,
+        artifacts: separate ? complete.args.artifacts : [...complete.args.artifacts, original]
+      }
+    })
+    if (separate) {
+      await checkResult(page, other.workRef, 1, publicId, summary, testingFile)
+    } else {
+      await checkPublishedFiles(page, publicId, summary, [
+        { file: migrationFile, workRef: same.workRef },
+        { file: testingFile, workRef: other.workRef }
+      ])
+    }
+    const recoveredNative = await expectWorkerInput(before, 'done')
+    expect(recoveredNative.binding).toEqual(originalNative.binding)
+    expect(recoveredNative.submission).toMatchObject({
+      id: originalNative.submission.id,
+      requestId: originalNative.submission.requestId,
+      entryId: originalNative.submission.entryId
+    })
+    expect(revisions(same.workRef)).toEqual([before])
+    expect(await publicIds(page, same.workRef)).toEqual(firstPublicId ? [firstPublicId] : [])
+    expect(await publicIds(page, other.workRef)).toEqual([publicId])
+    expect(projectStarts(project.workspaceId)).toEqual([])
+    expect(model.unexpectedRequests()).toBe(0)
+    evidence.recovery = { admittedAtRestart: admitted, firstPublicId, publicId }
   })
-  await showJointFiles(page, publicId, summary, [
-    { file: migrationFile, workRef: same.workRef },
-    { file: testingFile, workRef: other.workRef }
-  ])
-  const recoveredNative = await expectWorkerInput(before, 'done')
-  expect(recoveredNative.binding).toEqual(originalNative.binding)
-  expect(recoveredNative.submission).toMatchObject({
-    id: originalNative.submission.id,
-    requestId: originalNative.submission.requestId,
-    entryId: originalNative.submission.entryId
-  })
-  expect(revisions(same.workRef)).toEqual([before])
-  expect(await publicIds(page, same.workRef)).toEqual([publicId])
-  expect(await publicIds(page, other.workRef)).toEqual([])
-  expect(projectStarts(project.workspaceId)).toEqual([])
-  expect(model.unexpectedRequests()).toBe(0)
-  evidence.recovery = { workRef: same.workRef, missingAtRestart: same.missingItems, publicId }
-})
+}
 
 test('opens a worktree with consent and preserves an intervening edit at its original path', async ({ desktop }) => {
   const { first, model, record } = desktop

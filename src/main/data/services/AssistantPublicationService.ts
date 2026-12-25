@@ -1,5 +1,6 @@
 import { and, desc, eq, sql, isNotNull } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
+import { memoize, once } from 'es-toolkit'
 import mime from 'mime'
 import { v7 as uuidv7 } from 'uuid'
 
@@ -26,7 +27,7 @@ import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
+import { readAssignmentTx } from './assistantAssignments'
 import {
   declarationsTx,
   type AssistantDeclaration,
@@ -49,7 +50,7 @@ const replies = alias(messages, 'pa_reply')
 type Response = {
   kind: 'answer' | 'progress' | 'notice'
   work?: AssistantWorkRow
-  attachments?: readonly string[]
+  files?: AssistantDeclaration['files']
   covered?: string[]
 }
 
@@ -76,18 +77,22 @@ export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
   return part?.type === 'text' ? part.text.trim().slice(0, 140) : ''
 }
 
-function originalResultTx(tx: DbOrTx, work: AssistantWorkRow) {
-  return declarationsTx(tx, work.ownerSessionId, [work.sourceId]).find(
+function publishedResult(rows: ReturnType<typeof declarationsTx>, work: AssistantWorkRow, artifacts: WorkArtifact[]) {
+  const ids = new Set(artifacts.map((file) => file.fileEntryId))
+  return rows.find(
     (row) =>
-      row.workRef === work.workRef && row.revision === work.revision && row.kind === 'answer' && row.files?.length
+      row.kind === 'answer' &&
+      row.workRef === work.workRef &&
+      row.revision === work.revision &&
+      row.files?.some((file) => file.deliveryId === work.deliveryId && ids.has(file.fileEntryId))
   )
 }
 
 // A result can be published on its original request or a sibling receipt in another turn.
-function coveredAnswerTx(tx: DbOrTx, work: AssistantWorkRow, ids = [work.deliveryId]) {
+function coveredAnswersTx(tx: DbOrTx, work: AssistantWorkRow, ids = [work.deliveryId]) {
   const { ownerSessionId, sourceId } = work
   const receipts = tx
-    .select({ id: messages.id })
+    .select({ id: messages.id, deliveryId: assignments.deliveryId })
     .from(assignments)
     .innerJoin(
       messages,
@@ -95,9 +100,14 @@ function coveredAnswerTx(tx: DbOrTx, work: AssistantWorkRow, ids = [work.deliver
     )
     .where(and(eq(assignments.ownerSessionId, ownerSessionId), eq(assignments.sourceId, sourceId)))
     .all()
-  if (!receipts.length) return
-  return declarationsTx(tx, ownerSessionId, [sourceId, ...receipts.map((r) => r.id)]).find(
-    (row) => row.kind === 'answer' && row.members?.some((id) => ids.includes(id))
+  if (!receipts.length) return []
+  const direct = new Set(receipts.filter((r) => ids.includes(r.deliveryId)).map((r) => r.id))
+  return declarationsTx(tx, ownerSessionId, [sourceId, ...receipts.map((r) => r.id)]).filter(
+    (row) =>
+      row.kind === 'answer' &&
+      (direct.has(row.sourceId) ||
+        row.members?.some((id) => ids.includes(id)) ||
+        row.files?.some((file) => file.deliveryId && ids.includes(file.deliveryId)))
   )
 }
 
@@ -113,33 +123,18 @@ function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
-function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, selectedId?: string) {
-  const deliveryId =
-    selectedId ??
-    tx
-      .select({ id: assignments.deliveryId })
-      .from(assignments)
-      .where(and(eq(assignments.ownerSessionId, sessionId), eq(assignments.sourceId, sourceId)))
-      .get()?.id
-  if (!deliveryId) return
-  const group = readJointWorkTx(tx, deliveryId)
-  if (!group) return
-  const ids = group.members.flatMap((m) => (m.deliveryId ? [m.deliveryId] : []))
-  const sources = new Set([group.sourceId])
-  for (const id of ids) {
-    const work = works.byDeliveryTx(tx, id)
-    if (!work) continue
-    sources.add(work.sourceId)
-    const receipt = receiptTx(tx, work)
-    if (receipt) sources.add(receipt.id)
-  }
-  const prior = group.ready
-    ? declarationsTx(tx, sessionId, [...sources]).find(
-        (row) =>
-          row.kind !== 'progress' && row.members?.length === ids.length && row.members.every((id, i) => id === ids[i])
-      )
-    : undefined
-  return { ...group, sent: !!prior, prior, ids }
+function verifiedReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
+  const receipt = receiptTx(tx, work)
+  if (!receipt) return
+  const verified = pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)
+  if (
+    !verified ||
+    verified.requestId !== work.deliveryId ||
+    verified.workRef !== work.workRef ||
+    verified.revision !== work.revision
+  )
+    return
+  return { ...receipt, outcome: verified.outcome }
 }
 
 function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
@@ -184,22 +179,47 @@ function childApprovalUnavailableTx(tx: DbOrTx, parent: AssistantWorkRow) {
   })
 }
 
-function workCard(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
-  const card = currentCardTx(tx, work, projectId)
+function workFactsTx(
+  tx: DbOrTx,
+  work: AssistantWorkRow,
+  declarations: (owner: string) => ReturnType<typeof declarationsTx>
+) {
+  const receipt = once(() => verifiedReceiptTx(tx, work))
+  const artifacts = once(() => {
+    const result = receipt()
+    return result ? resultsTx(tx, work, result.id) : []
+  })
+  const delivered = once(() => {
+    if (work.parentDeliveryId) return false
+    const result = receipt()
+    if (!result) return false
+    if (answeredTx(tx, work.ownerSessionId, result.id)) return true
+    if (coveredAnswersTx(tx, work).length) return true
+    // An original or later input can select an actual result. A work link alone only identifies the subject.
+    const files = artifacts()
+    return files.length > 0 && !!publishedResult(declarations(work.ownerSessionId), work, files)
+  })
+  return { work, receipt, artifacts, delivered }
+}
+
+type WorkFacts = ReturnType<typeof workFactsTx>
+
+function workCard(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): WorkCardData {
+  const { work } = facts
+  const card = currentCardTx(tx, facts, projectId)
   if (card.status !== 'running') return card
   const pending = application.getExisting('AgentSessionRuntimeService')?.pendingWorkInteraction?.(work.deliveryId)
   if (!pending) return card.blocker === 'approval' ? { ...card, status: 'blocked' } : card
   return { ...card, status: 'blocked', blocker: pending === 'question' ? 'awaiting_answer' : 'awaiting_approval' }
 }
 
-function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
+function currentCardTx(tx: DbOrTx, facts: WorkFacts, projectId?: string | null): WorkCardData {
+  const { work } = facts
   const { workRef, revision, title, createdAt } = work
   const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
     if (projectId) card.workspaceId = projectId
-    const missing = readJointWorkTx(tx, work.deliveryId)?.missing
-    if (missing?.length) card.missingItems = missing
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
     const assignment = readAssignmentTx(tx, work.deliveryId)
     if (assignment) {
@@ -228,22 +248,17 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
     if (!assignment && (request.status === 'failed' || request.envelope.outcome === 'failed')) {
       return { ...card, status: 'failed', blocker: code === 'APPROVAL_EXPIRED' ? 'approval' : 'execution_failed' }
     }
-    const receipt = receiptTx(tx, work)
-    const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work.deliveryId)
-    const outcome = receipt && pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)?.outcome
-    if (receipt && outcome === 'partial')
-      return { ...card, blocker: 'needs_review', artifacts: resultsTx(tx, work, receipt.id) }
-    if (!receipt || outcome !== 'success') return { ...card, blocker: 'needs_review' }
+    const receipt = facts.receipt()
+    if (receipt?.outcome === 'partial') return { ...card, blocker: 'needs_review', artifacts: facts.artifacts() }
+    if (receipt?.outcome !== 'success') return { ...card, blocker: 'needs_review' }
     return {
       ...card,
       status: 'completed',
-      artifacts: resultsTx(tx, work, receipt.id),
+      artifacts: facts.artifacts(),
       ...(request.envelope.approvalUnavailable && { blocker: 'approval' as const }),
       ...(!work.parentDeliveryId &&
         receipt.status === 'consumed' &&
-        !answeredTx(tx, work.ownerSessionId, receipt.id) &&
-        !originalResultTx(tx, work) &&
-        (joint ? joint.ready && !joint.sent : !coveredAnswerTx(tx, work)) && { blocker: 'needs_review' as const })
+        !facts.delivered() && { blocker: 'needs_review' as const })
     }
   } catch (error) {
     if (!isDataApiError(error)) throw error
@@ -251,12 +266,13 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   }
 }
 
-function scopedCardTx(tx: DbOrTx, work: AssistantWorkRow, project: ReturnType<typeof readProjectTx>): WorkCardData {
+function scopedCardTx(tx: DbOrTx, facts: WorkFacts, project: ReturnType<typeof readProjectTx>): WorkCardData {
+  const { work } = facts
   const { workspaceId } = project
   const binding = pa.getCoordinatorBindingTx(tx, work.ownerSessionId)
   if (work.workspaceId !== workspaceId || !binding || (binding.workspaceId && binding.workspaceId !== workspaceId))
     unavailable()
-  const card = workCard(tx, work, workspaceId)
+  const card = workCard(tx, facts, workspaceId)
   if (card.blocker === 'unavailable') unavailable()
   const canContinue =
     project.state === 'active' &&
@@ -267,7 +283,6 @@ function scopedCardTx(tx: DbOrTx, work: AssistantWorkRow, project: ReturnType<ty
     ...card,
     workspaceId,
     title: projectWorkTitleTx(tx, work),
-    missingItems: undefined,
     ...(canContinue && {
       continuation: binding.workspaceId === undefined ? {} : { coordinatorWorkspaceId: workspaceId }
     })
@@ -420,86 +435,63 @@ class AssistantPublicationService {
     sessionId: string,
     sourceId: string,
     response: Response
-  ): Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'> {
+  ): Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'> & {
+    previous?: Pick<AssistantDeclaration, 'id' | 'createdAt'> & { text: string }
+  } {
     const target = this.recipientTx(tx, sessionId, sourceId, response.kind)
     if (!target || (target.progress && response.kind !== 'progress')) unavailable()
-    const { covered } = response
+    const { covered, files } = response
     if (covered && (response.kind !== 'answer' || !covered.length || new Set(covered).size !== covered.length))
       unavailable()
+    // A file selection names its producers. A text summary explicitly names the results it covers.
+    const fileDeliveries = new Set(files?.flatMap((f) => (f.deliveryId ? [f.deliveryId] : [])))
+    const ids = covered ?? (fileDeliveries.size ? [...fileDeliveries] : undefined)
     const selected = target.work ?? response.work
-    // A follow-up can reference a previous result without reopening its joint delivery.
-    const selectedId =
-      target.work?.deliveryId ?? (response.work?.sourceId === sourceId ? response.work.deliveryId : covered?.[0])
-    const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, selectedId)
-    if (joint && !joint.ready) unavailable()
-    if (joint && covered && (covered.length !== joint.ids.length || covered.some((id) => !joint.ids.includes(id))))
-      unavailable()
-    const memberIds = joint?.ids ?? covered
-    const members = memberIds?.map((id) => works.byDeliveryTx(tx, id) ?? unavailable()) ?? (selected ? [selected] : [])
-    const allowed = (row: AssistantWorkRow) => members.some((member) => member.deliveryId === row.deliveryId)
-    if ((response.work && !allowed(response.work)) || (target.work && !allowed(target.work))) unavailable()
-    if (selected && !target.work && target.input.workRef) {
+    const members = ids?.map((id) => works.byDeliveryTx(tx, id) ?? unavailable()) ?? (selected ? [selected] : [])
+    const work = selected ?? members[0]
+    if (work && !target.work && target.input.workRef) {
       const { workRef, revision } = target.input
-      const ownRevision = selected.sourceId === sourceId && revision !== undefined && selected.revision === revision + 1
-      if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
+      const ownRevision = work.sourceId === sourceId && revision !== undefined && work.revision === revision + 1
+      if (workRef !== work.workRef || (revision !== work.revision && !ownRevision)) unavailable()
     }
+    const included = (row: AssistantWorkRow) => members.some((member) => member.deliveryId === row.deliveryId)
+    if ((response.work && !included(response.work)) || (target.work && !included(target.work))) unavailable()
     for (const row of members) {
       if (row.parentDeliveryId || !works.isPublicTx(tx, row)) unavailable()
       works.verifyTx(tx, row, sessionId, row.sessionId)
-      if (covered) {
-        if (row.sourceId !== (target.work?.sourceId ?? sourceId)) unavailable()
-        // Revisions on the same input can inherit different joint commitments.
-        if (row.deliveryId !== selectedId && readJointWorkTx(tx, row.deliveryId)?.sourceId !== joint?.sourceId)
-          unavailable()
-        const receipt = receiptTx(tx, row)
-        if (!receipt || pa.readCoordinatorReceipt(sessionId, receipt.id, tx)?.outcome !== 'success') unavailable()
-      }
+      // A follow-up can request one earlier file. Combining results stays within the original request.
+      if ((covered || members.length > 1) && row.sourceId !== (target.work?.sourceId ?? sourceId)) unavailable()
+      if (covered && verifiedReceiptTx(tx, row)?.outcome !== 'success') unavailable()
     }
-    const work = covered ? (selected ?? members[0]) : members[0]
-    if (!joint && work && response.kind !== 'progress' && (covered || target.work)) {
-      const prior = coveredAnswerTx(tx, work, covered)
-      if (prior && (covered || prior.sourceId !== sourceId)) unavailable()
+    const result = {
+      ...(work && { workRef: work.workRef, revision: work.revision }),
+      ...(ids && (covered || ids.length > 1) && { members: ids })
     }
-    if (response.attachments?.length) {
-      if (!work) unavailable()
-      const ids = new Set(members.flatMap((row) => currentCardTx(tx, row).artifacts.map((f) => f.fileEntryId)))
-      if (
-        new Set(response.attachments).size !== response.attachments.length ||
-        response.attachments.some((id) => !ids.has(id))
-      )
-        unavailable()
-    }
-    if (joint?.prior && (covered || joint.prior.sourceId !== sourceId)) unavailable()
-    // A later receipt may replay the same selected files, but cannot publish a second outcome.
-    if (
-      target.work &&
-      response.kind !== 'progress' &&
-      !response.attachments?.length &&
-      originalResultTx(tx, target.work)
+    if (!work || response.kind === 'progress') return result
+    // A new user request can resend an earlier file. Retries within that request still share one declaration.
+    const prior =
+      target.work || covered || (ids && work.sourceId === sourceId)
+        ? coveredAnswersTx(tx, work, ids)
+        : files
+          ? declarationsTx(tx, sessionId, [sourceId])
+          : []
+    const selectedFiles = new Set(files?.map((file) => file.fileEntryId))
+    const overlaps = prior.filter(
+      (row) => covered || row.sourceId !== sourceId || row.files?.some((file) => selectedFiles.has(file.fileEntryId))
     )
-      unavailable()
-    return { ...(work && { workRef: work.workRef, revision: work.revision }), ...(memberIds && { members: memberIds }) }
-  }
-
-  findDeclaredFilesTx(
-    tx: DbOrTx,
-    sessionId: string,
-    sourceId: string,
-    files: NonNullable<AssistantDeclaration['files']>,
-    target: Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'>
-  ) {
-    const recipient = this.recipientTx(tx, sessionId, sourceId)
-    if (!recipient) unavailable()
-    const previous = recipient.work && originalResultTx(tx, recipient.work)
-    const same = (result: AssistantDeclaration) =>
-      result.workRef === target.workRef &&
-      result.revision === target.revision &&
-      result.files?.length === files.length &&
-      result.files.every(
+    if (!overlaps.length) return result
+    const [previous] = overlaps
+    if (
+      overlaps.length === 1 &&
+      files &&
+      fileDeliveries.size &&
+      previous.files?.length === files.length &&
+      previous.files.every(
         (file, i) => file.fileEntryId === files[i].fileEntryId && file.deliveryId === files[i].deliveryId
       )
-    if (previous && !same(previous)) unavailable()
-    return previous ?? declarationsTx(tx, sessionId, [sourceId]).find(same)
+    )
+      return { ...result, previous }
+    unavailable()
   }
 
   /** The schedule run owns the notice. A reminder can have no associated model turn. */
@@ -524,10 +516,11 @@ class AssistantPublicationService {
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) unavailable()
     const sessionId = binding.mainSessionId
+    const reader = this.workReaderTx(tx)
     const work =
       coordinatorWorkspaceId === undefined
-        ? this.works()
-        : this.projectWorksTx(tx, readProjectTx(tx, coordinatorWorkspaceId), [sessionId], true)
+        ? this.globalWorksTx(tx, reader)
+        : this.projectWorksTx(tx, readProjectTx(tx, coordinatorWorkspaceId), [sessionId], reader, true)
     const inputs = tx
       .select({
         id: messages.id,
@@ -547,7 +540,7 @@ class AssistantPublicationService {
       )
       .orderBy(messages.createdAt, messages.id)
       .all()
-    const declared = declarationsTx(tx, sessionId)
+    const declared = reader.declarations(sessionId)
     const covered = new Set(declared.filter((row) => row.kind !== 'progress').map((row) => row.sourceId))
     for (const row of tx
       .select({ source: assignments.sourceId })
@@ -690,18 +683,25 @@ class AssistantPublicationService {
 
   works(workspaceId?: string): WorkCardData[] {
     const tx = application.get('DbService').getDb()
-    if (workspaceId === undefined)
-      return works.listCurrent(globalSession(tx), tx).map(({ work, projectId }) => workCard(tx, work, projectId))
+    const reader = this.workReaderTx(tx)
+    if (workspaceId === undefined) return this.globalWorksTx(tx, reader)
     const project = readProjectTx(tx, workspaceId)
     const global = pa.getGlobalBindingTx(tx, 'empty')
     const owners = [global?.mainSessionId, project.scope.binding === 'bound' ? project.mainSessionId : undefined]
-    return this.projectWorksTx(tx, project, owners)
+    return this.projectWorksTx(tx, project, owners, reader)
+  }
+
+  private globalWorksTx(tx: DbOrTx, reader: ReturnType<typeof this.workReaderTx>) {
+    return works
+      .listCurrent(globalSession(tx), tx)
+      .map(({ work, projectId }) => workCard(tx, reader.facts(work), projectId))
   }
 
   private projectWorksTx(
     tx: DbOrTx,
     project: ReturnType<typeof readProjectTx>,
     owners: readonly (string | null | undefined)[],
+    reader: ReturnType<typeof this.workReaderTx>,
     publicOnly = false
   ): WorkCardData[] {
     return owners
@@ -710,7 +710,7 @@ class AssistantPublicationService {
           ? works.listCurrent(owner, tx, project.workspaceId).flatMap(({ work }) => {
               if (publicOnly && work.parentDeliveryId) return []
               try {
-                return [scopedCardTx(tx, work, project)]
+                return [scopedCardTx(tx, reader.facts(work), project)]
               } catch (error) {
                 if (isDataApiError(error)) return []
                 throw error
@@ -722,30 +722,34 @@ class AssistantPublicationService {
   }
 
   work(workRef: string, workspaceId?: string, tx: DbOrTx = application.get('DbService').getDb()) {
-    const work = works.currentTx(tx, workRef)
-    if (!work || !works.isPublicTx(tx, work)) unavailable()
-    if (workspaceId === undefined) {
-      if (work.ownerSessionId !== globalSession(tx)) unavailable()
-      return workCard(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)
+    return this.workReaderTx(tx).resolve(workRef, workspaceId).card
+  }
+
+  /** Share published files across cards in this synchronous read only. */
+  workReaderTx(tx: DbOrTx) {
+    const declarations = memoize((sessionId: string) => declarationsTx(tx, sessionId))
+    const facts = (work: AssistantWorkRow) => workFactsTx(tx, work, declarations)
+    function resolve(workRef: string, workspaceId?: string) {
+      const work = works.currentTx(tx, workRef)
+      if (!work || !works.isPublicTx(tx, work)) unavailable()
+      if (workspaceId === undefined && work.ownerSessionId !== globalSession(tx)) unavailable()
+      const current = facts(work)
+      const card =
+        workspaceId === undefined
+          ? workCard(tx, current, findProjectTx(tx, work.workspaceId)?.workspaceId)
+          : scopedCardTx(tx, current, readProjectTx(tx, workspaceId))
+      return { work, card, delivered: current.delivered }
     }
-    return scopedCardTx(tx, work, readProjectTx(tx, workspaceId))
+    return { resolve, declarations, facts }
   }
 
   workReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
-    const receipt = receiptTx(tx, work)
+    const receipt = verifiedReceiptTx(tx, work)
     if (!receipt) return
-    const verified = pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)
-    if (
-      !verified ||
-      verified.requestId !== work.deliveryId ||
-      verified.workRef !== work.workRef ||
-      verified.revision !== work.revision
-    )
-      return
     const message = readMaterialPartsTx(tx, work.ownerSessionId, receipt.id)
       .flatMap((part) => (part.type === 'text' ? [part.text] : []))
       .join('\n')
-    return { messageId: receipt.id, outcome: verified.outcome, message }
+    return { messageId: receipt.id, outcome: receipt.outcome, message }
   }
 
   destination(sessionId: string): AssistantDestination {

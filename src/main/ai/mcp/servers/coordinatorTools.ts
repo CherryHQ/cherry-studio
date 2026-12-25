@@ -109,6 +109,9 @@ const workVersion = {
   work_id: id.optional().describe('Stable work ID. Supply expected_revision with this field.'),
   expected_revision: z.int().positive().optional().describe('The work revision you observed.')
 }
+const attachmentReference = z.string().regex(/^(?:file_[a-f0-9]{16}|f[1-9][0-9]*)$/)
+const attachmentHint =
+  'Select only needed references from the current input or list_work materials. Use file_ handles or local positions such as f2.'
 const dispatch = z.strictObject({
   input_id,
   message: z
@@ -118,11 +121,7 @@ const dispatch = z.strictObject({
     .describe(
       'Instructions for this deliverable, formulated from the current request. Include the context this recipient needs.'
     ),
-  attachments: z
-    .array(z.string().regex(/^f[1-9][0-9]*$/))
-    .min(1)
-    .optional()
-    .describe('Selected current input labels from list_work, such as f2. Do not use paths or file names.'),
+  attachments: z.array(attachmentReference).min(1).optional().describe(attachmentHint),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
   item: z
     .number()
@@ -130,12 +129,6 @@ const dispatch = z.strictObject({
     .positive()
     .max(MAX_WORK_ITEMS)
     .describe('Stable position of this deliverable in the request, starting at 1. Reuse the same position on retry.'),
-  group: z
-    .strictObject({ items: z.array(z.string().trim().min(1).max(140)).min(2).max(MAX_WORK_ITEMS) })
-    .optional()
-    .describe(
-      'Only when the user requires a joint result. Give the same complete ordered list of deliverables on every item.'
-    ),
   transfer: z
     .literal(true)
     .optional()
@@ -165,7 +158,6 @@ function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispat
     message: args.message,
     title: args.title,
     item: args.item,
-    group: args.group,
     transfer: args.transfer,
     attachments: args.attachments,
     target_agent_id: targets.agent(args.agent_id),
@@ -207,7 +199,6 @@ function resolveProject(targets: WorkTargets, args: z.output<typeof projectReque
     message: args.message,
     title: args.title,
     item: args.item,
-    group: args.group,
     acceptance: args.acceptance,
     attachments: args.attachments,
     workRef: work?.workRef,
@@ -226,16 +217,13 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
 ): CoordinatorTool {
   const batch = z.strictObject({
     input_id,
-    group: dispatch.shape.group,
     items: z.array(member).min(1).max(MAX_WORK_ITEMS)
   })
   // Keep the provider schema a plain object. Main validates the two mutually exclusive forms.
   const parameters = schema.partial().extend({
     items: batch.shape.items
       .optional()
-      .describe(
-        'Instead of a single assignment, submit independent items with distinct item numbers. Only input_id and group may be shared.'
-      )
+      .describe('Submit multiple assignments with distinct item numbers. Only input_id may be shared.')
   })
   function parse(row: Record<string, unknown>): z.output<S> {
     const parsed = schema.safeParse(row)
@@ -255,8 +243,8 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       throw new DispatchInputCorrection(
         'Invalid batch. Give each item its own fields and submit new worktrees separately.'
       )
-    const { input_id, group, items } = parsed.data
-    const inputs = items.map((row) => parse({ ...row, input_id, group }))
+    const { input_id, items } = parsed.data
+    const inputs = items.map((row) => parse({ ...row, input_id }))
     if (new Set(inputs.map((row) => row.item)).size !== inputs.length)
       throw new DispatchInputCorrection('Use a distinct item number for each deliverable.')
     return inputs
@@ -280,7 +268,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     } catch (error) {
       if (!(error instanceof InvalidWorkMaterialError)) throw error
       throw new DispatchInputCorrection(
-        'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
+        'Attachment selection is unavailable. Use list_work for this input and pass its file_ handles or local positions such as f1.'
       )
     }
   }
@@ -377,11 +365,11 @@ const createSchedule = z.strictObject({
   condition: scheduleFields.condition.describe(
     'For conditional delivery, specify exactly when to notify the user. Keep their thresholds and exceptions.'
   ),
-  attachments: scheduleFields.attachments.describe('Authorized attachment references from this input, such as f1.'),
+  attachments: z.array(attachmentReference).max(32).optional().describe(attachmentHint),
   timezone: scheduleFields.timezone,
   trigger: scheduleFields.trigger,
   observeOnCreate: scheduleFields.observeOnCreate.describe(
-    'Enable only when selected sources require an initial read for later comparison. Ordinary checks need no initialization.'
+    'Optionally inspect selected attachments in a private read-only turn at creation. This does not change the schedule or notify the user.'
   ),
   hasDependencies: scheduleFields.hasDependencies,
   deadline: scheduleFields.deadline
@@ -439,7 +427,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',
-      'Find authorized work, selected-input attachment labels, result files and available targets. Reuse known IDs. Specify work_id to inspect one item and its latest progress. Never guess a recipient.',
+      'Find authorized work with its original item numbers, selected-input attachment references, result files and available targets. Reuse known IDs. Specify work_id to inspect one item and its latest progress. Never guess a recipient.',
       z.strictObject({ input_id, work_id: id.optional() }),
       (origin, args) =>
         !args.input_id && (origin.sourceRefs?.length ?? 0) > 1
@@ -448,9 +436,9 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     delegationTool(
       'dispatch_work',
-      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For uncertain targets or attachment labels use list_work. Use its f labels and write instructions for each recipient with the relevant context. Request a new Git worktree separately. Acceptance does not mean completion.',
+      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For uncertain targets or attachment references use list_work. Include the relevant context for each recipient. Request a new Git worktree separately. Acceptance does not mean completion.',
       dispatch,
-      dispatch.omit({ input_id: true, group: true, new_worktree: true }),
+      dispatch.omit({ input_id: true, new_worktree: true }),
       resolveDispatchInput,
       describeDispatchWork,
       dispatchWork
@@ -459,7 +447,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
       'coordinate_project',
       'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires item, title, workspace_id and acceptance. Include message for specific instructions.',
       projectRequest,
-      projectRequest.omit({ input_id: true, group: true }),
+      projectRequest.omit({ input_id: true }),
       resolveProject,
       describeProjectAssignment,
       coordinateProject

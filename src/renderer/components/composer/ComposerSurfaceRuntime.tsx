@@ -1667,8 +1667,11 @@ export default function ComposerSurfaceRuntime({
   )
 
   const activeSuggestionSources = useMemo(
-    // Tiptap installs plugins at editor creation, including when the composer starts hidden.
-    () => (enableQuickPanel ? [...rootSuggestionSources, ...quickPanelSuggestionSources] : []),
+    // Tiptap installs plugins only at creation. Keep dynamically gated sources even for a read-only first render.
+    () =>
+      enableQuickPanel
+        ? [...rootSuggestionSources, ...quickPanelSuggestionSources]
+        : quickPanelSuggestionSources.filter((source) => source.isEnabled),
     [enableQuickPanel, rootSuggestionSources, quickPanelSuggestionSources]
   )
 

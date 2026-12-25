@@ -15,12 +15,7 @@ import {
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import {
-  confirmedStartFailureTx,
-  currentChildWorkTx,
-  readAssignmentTx,
-  readJointWorkTx
-} from '@data/services/assistantAssignments'
+import { confirmedStartFailureTx, currentChildWorkTx, readAssignmentTx } from '@data/services/assistantAssignments'
 import {
   artifactMessageTx,
   assignmentDraftTx,
@@ -289,11 +284,6 @@ function reportTx(
     if (children === 'pending') throw new AssignmentNotReady('CHILD_WORK_PENDING')
     if (children === 'unverified' && input.outcome === 'success')
       throw new AssignmentNotReady('CHILD_RESULT_UNVERIFIED')
-  }
-  if (input.outcome === 'success') {
-    for (const child of tx.select().from(works).where(eq(works.parentDeliveryId, startId)).all()) {
-      if (readJointWorkTx(tx, child.deliveryId)?.ready === false) unavailable()
-    }
   }
   const files = origin && input.attachments ? returnFilesTx(tx, origin, work, input.attachments) : []
   const parentId = messages.coordinatorReceiptParentTx(

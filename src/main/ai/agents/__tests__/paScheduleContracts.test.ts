@@ -9,8 +9,11 @@ import { personalAssistantHandlers } from '@data/api/handlers/personalAssistant'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
+import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -19,6 +22,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import {
   coordinatorToolRuntimeName,
   createDurableCoordinatorTools
@@ -30,6 +34,7 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import type { CreateJobScheduleDto, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
 import { PlanChangeInputSchema, type PlanEditPatch, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { withCherryMeta } from '@shared/data/types/uiParts'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { listPaPlans } from '../paScheduleManagement'
@@ -95,6 +100,49 @@ describe('PA schedule contracts', () => {
   afterEach(() => {
     MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
+  })
+
+  it('binds cron uploads by handle and replays the same plan by its original local position', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('plan-upload', instruction)
+    const fileEntryId = crypto.randomUUID()
+    fixture.db
+      .insert(fileEntryTable)
+      .values({ id: fileEntryId, origin: 'internal', name: 'quote', ext: 'csv', size: 6 })
+      .run()
+    replaceAgentSessionMessagePartsTx(fixture.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.sourceRef,
+      timestampMs: Date.now(),
+      parts: [
+        { type: 'text', text: instruction },
+        withCherryMeta(
+          { type: 'file', url: 'file:///quote.csv', mediaType: 'text/csv', filename: 'quote.csv' },
+          { fileEntryId }
+        )
+      ]
+    })
+    fixture.db
+      .insert(agentSessionMessageFileRefTable)
+      .values({ sourceId: origin.sourceRef, fileEntryId, role: 'attachment' })
+      .run()
+    const request = {
+      ...input,
+      execution: 'coordinate',
+      attachments: [createAssistantFileAttachmentHandle(fileEntryId)]
+    }
+    const result = await create(origin, request)
+    expect(result.isError).toBeFalsy()
+    expect(await create(origin, { ...request, attachments: ['f1'] })).toEqual(result)
+    const { plan_id, sources } = JSON.parse(result.output)
+    expect(sources).toEqual([{ ref: request.attachments[0], name: 'quote.csv' }])
+    expect(readPaPlan(jobScheduleService.getById(plan_id)!.metadata)?.sources).toMatchObject([
+      { ref: 'f1', fileEntryId }
+    ])
+    fixture.db
+      .delete(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, origin.sourceRef))
+      .run()
+    expect((await create(origin, request)).isError).toBe(true)
   })
 
   it('declares a single cron with only run lookup in projects', () => {

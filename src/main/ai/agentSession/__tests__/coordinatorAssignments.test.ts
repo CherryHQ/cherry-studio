@@ -6,6 +6,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -24,7 +25,7 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
-import { coordinateProject, describeProjectAssignment, readJointWorkTx } from '../coordinatorAssignments'
+import { coordinateProject, describeProjectAssignment } from '../coordinatorAssignments'
 import { dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses } from '../coordinatorPublication'
 
@@ -35,7 +36,6 @@ describe('project assignment admission', () => {
   let project: string
   const text = 'Prepare the report. Verify risks.'
   const reserve = (item = 1) => ({ project, item, title: 'Report', acceptance: 'Include a risk matrix.' })
-  const group = { items: ['Report', 'Resume'] }
   const all = () => dbh.db.select().from(works).all()
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'pa-assign-'))
@@ -152,15 +152,49 @@ describe('project assignment admission', () => {
     expect(all()).toHaveLength(2)
   })
 
-  it('accepts project items independently without turning a batch into a joint publication', async () => {
+  it.each(['dispatch_work', 'coordinate_project'])(
+    'rejects obsolete group arguments before any %s delivery',
+    async (name) => {
+      const origin = host.next('invalid-group', text)
+      const tool = createCoordinatorTools().find((t) => t.name === name)!
+      const workspace = listWorkTargets(origin).visible.workspaces.find((row) => row.project === 'active')!
+      const fields =
+        name === 'coordinate_project'
+          ? { workspace_id: workspace.workspace_id, acceptance: reserve().acceptance }
+          : { message: text }
+      const first = { item: 1, title: 'Report', ...fields }
+      const second = { item: 2, title: 'Resume', ...fields }
+      const group = { items: ['Report', 'Resume'] }
+      for (const args of [
+        { ...first, group },
+        { group, items: [first, second] },
+        { items: [first, { ...second, group }] },
+        { items: [first, { ...second, item: first.item }] }
+      ]) {
+        expect(() => tool.describeApproval!(origin, args)).toThrow()
+        expect(await tool.execute(origin, args, new AbortController().signal)).toMatchObject({ isError: true })
+        expect(all()).toEqual([])
+        expect(dbh.db.select().from(assignments).all()).toEqual([])
+        expect(host.kick).not.toHaveBeenCalled()
+      }
+
+      const retry = { items: [second] }
+      const view = tool.describeApproval!(origin, retry)
+      const result = await tool.execute(origin, retry, new AbortController().signal, view.identity)
+      expect(JSON.parse(result.output)).toMatchObject({ items: [{ item: 2, accepted: true }] })
+      expect(all().map((row) => row.item)).toEqual([2])
+    }
+  )
+
+  it('lists only accepted project items with their original nonconsecutive numbers', async () => {
     const origin = host.next('separate', text)
     const tool = createCoordinatorTools().find((t) => t.name === 'coordinate_project')!
     const location = listWorkTargets(origin).visible.workspaces.find((row) => row.project === 'active')!
     const { title, acceptance } = reserve()
     const args = {
       items: [
-        { item: 1, title, acceptance, workspace_id: location.workspace_id },
-        { item: 2, acceptance, title: 'Risks', workspace_id: location.workspace_id }
+        { item: 3, title, acceptance, workspace_id: location.workspace_id },
+        { item: 1, acceptance, title: 'Risks', workspace_id: location.workspace_id }
       ]
     }
     const invalid = { items: [args.items[0], { ...args.items[1], work_id: 'missing-revision' }] }
@@ -178,29 +212,34 @@ describe('project assignment admission', () => {
         delivery_id: row.deliveryId
       }))
     })
-    expect(all().map((row) => row.jointItems)).toEqual([null, null])
+    expect(
+      all()
+        .map((row) => row.item)
+        .sort()
+    ).toEqual([1, 3])
+    expect(
+      listWorkTargets(origin)
+        .visible.work.map((row) => row.item)
+        .sort()
+    ).toEqual([1, 3])
     expect(messages.listAcceptedSessionDeliveries(pa.ensureProjectCoordinator(project).mainSessionId)).toHaveLength(2)
   })
 
-  it('keeps a newly declared group open when its first member revises an independent draft', async () => {
+  it('accepts a new item after a revision and replays only that revision on retry', async () => {
     const first = host.next('independent', text)
     const draft = await dispatchWork(first, { item: 1, message: text })
     finish(draft)
     const origin = host.next('combined', 'Revise the report and deliver it together with the resume.')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
-    const partial = await tool.execute(
-      origin,
-      {
-        work_id: draft.workRef,
-        expected_revision: draft.revision,
-        group,
-        item: 1,
-        title: 'Report',
-        message: 'Revise the report'
-      },
-      signal
-    )
+    const update = {
+      work_id: draft.workRef,
+      expected_revision: draft.revision,
+      item: 1,
+      title: 'Report',
+      message: 'Revise the report'
+    }
+    const partial = await tool.execute(origin, update, signal)
     expect(JSON.parse(partial.output)).toEqual({
       accepted: true,
       item: 1,
@@ -209,82 +248,84 @@ describe('project assignment admission', () => {
       revision: 2,
       delivery_id: expect.any(String)
     })
-    expect(readJointWorkTx(dbh.db, JSON.parse(partial.output).delivery_id)).toMatchObject({
-      missing: ['Resume'],
-      ready: false
-    })
-    const second = await tool.execute(
-      origin,
-      { group, item: 2, title: 'Resume', message: 'Translate the resume' },
-      signal
-    )
+    const second = await tool.execute(origin, { item: 2, title: 'Resume', message: 'Translate the resume' }, signal)
     expect(JSON.parse(second.output)).toMatchObject({ accepted: true, item: 2 })
-    const revised = all().find((row) => row.revision === 2)!
-    expect(readJointWorkTx(dbh.db, revised.deliveryId)).toMatchObject({ missing: [], ready: false })
+    expect(await tool.execute(origin, update, signal)).toEqual(partial)
+    expect(all()).toHaveLength(3)
   })
 
-  it('rolls back a rejected assignment, its delivery and first joint manifest together', async () => {
+  it('rolls back the delivery with a rejected assignment and frees its item number', async () => {
     const origin = host.next('rollback', text)
     const owner = pa.ensureProjectCoordinator(project)
     dbh.sqlite.exec(
       "CREATE TEMP TRIGGER refuse_assignment BEFORE INSERT ON assistant_assignment BEGIN SELECT RAISE(ABORT,'failed to save assignment'); END;"
     )
     try {
-      await expect(coordinateProject(origin, { ...reserve(), group })).rejects.toThrow()
+      await expect(coordinateProject(origin, reserve())).rejects.toThrow()
       expect(messages.listAcceptedSessionDeliveries(owner.mainSessionId)).toEqual([])
       expect(host.kick).not.toHaveBeenCalled()
       expect(all()).toHaveLength(0)
     } finally {
       dbh.sqlite.exec('DROP TRIGGER refuse_assignment')
     }
-    const started = await coordinateProject(origin, { ...reserve(), group })
-    expect(readJointWorkTx(dbh.db, started.deliveryId)).toMatchObject({ missing: ['Resume'] })
-    await expect(coordinateProject(origin, { ...reserve(2), group: { items: ['Report', 'Other'] } })).rejects.toThrow()
-    expect(all()).toHaveLength(1)
-    await dispatchWork(origin, { title: 'Resume', item: 2, message: text, group })
-    expect(readJointWorkTx(dbh.db, started.deliveryId)).toMatchObject({ missing: [], ready: false })
+    const started = await coordinateProject(origin, reserve())
+    expect(await coordinateProject(origin, reserve())).toEqual(started)
+    await expect(dispatchWork(origin, { item: 1, message: text })).rejects.toThrow()
+    await dispatchWork(origin, { title: 'Resume', item: 2, message: text })
+    expect(
+      all()
+        .map((work) => work.item)
+        .sort()
+    ).toEqual([1, 2])
+    expect(host.kick).toHaveBeenCalledTimes(2)
   })
 
-  it('publishes one joint answer across separate receipt turns', async () => {
-    const origin = host.next('joint', text)
+  it('ignores a legacy manifest when filling another slot and explicitly covering both receipts', async () => {
+    const origin = host.next('combined', text)
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
-    const first = await dispatchWork(origin, { item: 1, message: text, group })
-    await expect(publishToUser(origin, { message: 'Done' })).rejects.toThrow()
-    await expect(publishToUser(origin, { message: 'Done', kind: 'notice' })).rejects.toThrow()
-    const second = await dispatchWork(origin, { item: 2, message: text, group })
+    const first = await dispatchWork(origin, { item: 1, message: text })
+    dbh.db
+      .update(works)
+      .set({ jointItems: ['Report', 'Resume', 'Extra'] })
+      .run()
+    const second = await dispatchWork(origin, { item: 2, message: text })
     const a = finish(first)!
     const b = finish(second)!
     const receivedA = host.receive(a.id)
-    const sent = await publishToUser(receivedA, { message: 'Report and resume' })
+    const sent = await publishToUser(receivedA, {
+      message: 'Report and resume',
+      covered_delivery_ids: [first.deliveryId, second.deliveryId]
+    })
     expect(publications.conversation().entries.at(-1)?.id).toBe(sent.messageId)
     const receivedB = host.receive(b.id)
     expect(claimMissingResponses([receivedB])).toEqual([])
-    await expect(publishToUser(receivedB, { message: 'Another joint answer' })).rejects.toThrow()
+    await expect(publishToUser(receivedB, { message: 'Another answer' })).rejects.toThrow()
     expect(publications.conversation().entries.filter((entry) => entry.kind === 'answer')).toHaveLength(1)
   })
 
-  it('holds a terminal response for the missing partner and lets a new revision replace only its own item', async () => {
-    const origin = host.next('joint-revise', text)
+  it('allows an independent answer while a sibling is pending and revises only the selected result', async () => {
+    const origin = host.next('independent-answers', text)
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
-    const one = await dispatchWork(origin, { item: 1, message: text, group })
-    const two = await dispatchWork(origin, { item: 2, message: text, group })
+    const one = await dispatchWork(origin, { item: 1, message: text })
+    const two = await dispatchWork(origin, { item: 2, message: text })
+    dbh.db
+      .update(works)
+      .set({ jointItems: ['Report', 'Resume'] })
+      .where(eq(works.deliveryId, one.deliveryId))
+      .run()
     const firstReceipt = host.receive(finish(one)!.id)
-    await publishToUser(firstReceipt, { message: 'One is done', kind: 'progress' })
-    expect(claimMissingResponses([firstReceipt])).toEqual([])
-    await expect(publishToUser(firstReceipt, { message: 'All done' })).rejects.toThrow()
+    await publishToUser(firstReceipt, { message: 'One is done' })
+    expect(publications.work(two.workRef).status).toBe('accepted')
     finish(two)
-    expect(readJointWorkTx(dbh.db, one.deliveryId)?.ready).toBe(true)
     const next = host.next('replacement', text)
     const revision = await dispatchWork(next, { workRef: one.workRef, expectedRevision: one.revision, message: text })
-    expect(readJointWorkTx(dbh.db, two.deliveryId)).toMatchObject({
-      ready: false,
-      members: [
-        { revision: 2, deliveryId: revision.deliveryId },
-        { revision: 1, deliveryId: two.deliveryId }
-      ]
-    })
-    finish(revision)
-    expect(readJointWorkTx(dbh.db, revision.deliveryId)?.ready).toBe(true)
+    expect(listWorkTargets(next).visible.work).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ work_id: one.workRef, revision: 2, delivery_id: revision.deliveryId }),
+        expect.objectContaining({ work_id: two.workRef, revision: 1, delivery_id: two.deliveryId })
+      ])
+    )
+    expect(publications.work(two.workRef).status).toBe('completed')
   })
 
   it('limits a root to 64 distinct accepted slots and charges neither replays nor rollbacks', async () => {

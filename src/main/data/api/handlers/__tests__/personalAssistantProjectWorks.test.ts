@@ -218,6 +218,29 @@ describe('Projects read models and work continuation', () => {
     return { reply, receipt }
   }
 
+  it('keeps a status answer separate from delivery even after the worker finishes', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const work = await dispatchWork(request(host, 'initial'), { message: instruction, title: 'A' })
+    const selection = { workRef: work.workRef, expectedRevision: work.revision }
+    expect((await process(work)).delivered).toBe(false)
+
+    const question = request(host, 'question', 'What is the status of A?', selection)
+    await publishToUser(question, {
+      kind: 'answer',
+      message: 'A is still queued.',
+      work_id: work.workRef,
+      expected_revision: work.revision
+    })
+    expect((await conversation()).entries.at(-1)).toMatchObject({ kind: 'answer', text: 'A is still queued.' })
+    expect((await detail(work.workRef)).status).toBe('accepted')
+    expect((await process(work)).delivered).toBe(false)
+
+    const { receipt } = finish(work)
+    expect((await process(work)).delivered).toBe(false)
+    await publishToUser(host.receive(receipt.id), { message: 'Report ready.' })
+    expect((await process(work)).delivered).toBe(true)
+  })
+
   it('isolates the selected revision in a reused worker and keeps large results scoped to their part', async () => {
     const host = seedCoordinatorTurn(dbh.db)
     const first = await dispatchWork(request(host, 'first'), { message: instruction })
@@ -442,20 +465,24 @@ describe('Projects read models and work continuation', () => {
     expect(live).toHaveBeenCalledTimes(1)
   })
 
-  it('counts public joint delivery for both members only after a terminal declaration', async () => {
+  it('counts just the results explicitly included in a multi-work summary', async () => {
     const host = seedCoordinatorTurn(dbh.db)
     const origin = request(host, 'joint')
-    const group = { items: ['Report', 'Translation'] }
-    const first = await dispatchWork(origin, { message: instruction, item: 1, group })
-    const second = await dispatchWork(origin, { message: 'Translate', item: 2, group })
+    const first = await dispatchWork(origin, { message: instruction, item: 1 })
+    const second = await dispatchWork(origin, { message: 'Translate', item: 2 })
+    const later = await dispatchWork(origin, { message: 'Check totals', item: 3 })
     const { receipt } = finish(first)
     finish(second)
     const turn = host.receive(receipt.id)
     await publishToUser(turn, { kind: 'progress', message: 'Almost ready' })
     expect((await process(first)).delivered).toBe(false)
-    await publishToUser(turn, { message: 'Both results are ready' })
+    await publishToUser(turn, {
+      message: 'Both results are ready',
+      covered_delivery_ids: [first.deliveryId, second.deliveryId]
+    })
     expect((await process(first)).delivered).toBe(true)
     expect((await process(second)).delivered).toBe(true)
+    expect((await process(later)).delivered).toBe(false)
   })
 
   it('reads only verified children for the current handoff and never publishes the coordinator turn', async () => {

@@ -18,7 +18,6 @@ import { readChildPage } from './agentSessionChildArchive'
 import { agentSessionMessageService } from './AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from './agentSessionMessageTree'
 import { currentChildWorkTx, readAssignmentTx } from './assistantAssignments'
-import { declarationsTx } from './assistantDeclarations'
 import { assistantPublicationService as publications } from './AssistantPublicationService'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { personalAssistantService as pa } from './PersonalAssistantService'
@@ -96,9 +95,8 @@ function workerRunTx(tx: DbOrTx, work: AssistantWorkRow, card: WorkCardData): Wo
 }
 
 function resolveWorkRunsTx(tx: DbOrTx, ref: string, query: WorkProcessQuery) {
-  const card = publications.work(ref, query.workspaceId, tx)
-  const root = works.currentTx(tx, ref)
-  if (!root || card.blocker === 'unavailable' || card.revision !== query.expectedRevision) unavailable()
+  const { work: root, card, delivered } = publications.workReaderTx(tx).resolve(ref, query.workspaceId)
+  if (card.blocker === 'unavailable' || card.revision !== query.expectedRevision) unavailable()
   // Project coordinator replies can serve several unrelated assignments in a single turn.
   const runs = readAssignmentTx(tx, root.deliveryId)
     ? currentChildWorkTx(tx, root.deliveryId).flatMap((work) => {
@@ -112,22 +110,7 @@ function resolveWorkRunsTx(tx: DbOrTx, ref: string, query: WorkProcessQuery) {
     : [workerRunTx(tx, root, card)]
   const selected = runs.filter(({ work }) => query.workerRef === undefined || query.workerRef === work.workRef)
   if (query.workerRef !== undefined && !selected.length) unavailable()
-  // Deferred reads only need the verified run. A later user input can explicitly publish this revision.
-  return {
-    runs: selected,
-    get delivered() {
-      return (
-        !root.parentDeliveryId &&
-        declarationsTx(tx, root.ownerSessionId).some(
-          (row) =>
-            row.kind !== 'progress' &&
-            (row.members
-              ? row.members.includes(root.deliveryId)
-              : row.workRef === root.workRef && row.revision === root.revision)
-        )
-      )
-    }
-  }
+  return { runs: selected, delivered }
 }
 
 function processMessagesTx(tx: DbOrTx, messageId: string, topicId: string, live?: CherryUIMessage): CherryUIMessage[] {
@@ -232,7 +215,7 @@ export function readWorkProcess(ref: string, query: WorkProcessQuery): WorkProce
     }
     return { ...base, messages: messageId ? processMessagesTx(tx, messageId, topicId, liveReply(run)) : [] }
   })
-  return { delivered, runs: visible, ...(olderCursor && { olderCursor }) }
+  return { delivered: delivered(), runs: visible, ...(olderCursor && { olderCursor }) }
 }
 
 // Recheck the assignment even for a cached preview URL or a later page of a large result.

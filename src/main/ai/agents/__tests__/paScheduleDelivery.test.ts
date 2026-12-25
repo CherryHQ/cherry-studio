@@ -18,15 +18,10 @@ import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { completePaObservationTx, priorPaObservationTx } from '../paScheduleObservation'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
 import { flushScheduledPublications, settleReadyPaReminder, settleRunTx } from '../paScheduleSettlement'
 
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
-vi.mock('../paScheduleObservation', () => ({
-  completePaObservationTx: vi.fn(),
-  priorPaObservationTx: vi.fn(() => null)
-}))
 
 const NOW = Date.parse('2026-12-18T01:00:00Z')
 type Result = 'completed' | 'failed' | 'cancelled'
@@ -41,7 +36,6 @@ describe('managed schedule settlement', () => {
   beforeEach(() => {
     sequence = 0
     vi.mocked(verifyPaPlanTx).mockReturnValue(true)
-    vi.mocked(completePaObservationTx).mockReturnValue(null)
     const owner = seedCoordinatorTurn(dbh.db)
     origin = owner.next('origin', 'Tell me when the report changes')
     plan = {
@@ -307,40 +301,36 @@ describe('managed schedule settlement', () => {
     ])
   })
 
-  it.each(['missing current read', 'missing baseline', 'complete evidence'] as const)(
-    'settles a no-change assertion with %s',
-    (evidence) => {
-      updatePlan({ observeOnCreate: true })
-      const run = seedRun('completed', {
-        parts: [
-          {
-            type: 'dynamic-tool',
-            toolName: 'schedule_request_delivery',
-            toolCallId: 'decision',
-            state: 'output-available',
-            input: { outcome: 'no-change' },
-            output: { queued: true }
-          }
-        ]
-      })
-      if (evidence !== 'missing current read')
-        vi.mocked(completePaObservationTx).mockReturnValueOnce({ observedAt: NOW, resultRef: run.assistantMessageId })
-      vi.mocked(priorPaObservationTx).mockReturnValue(
-        evidence === 'missing baseline' ? null : { runId: 'baseline', observedAt: NOW - 1000, resultRef: 'original' }
-      )
-      expect(runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, { kind: 'no-change', callId: 'decision' })).toBe(
-        true
-      )
-      expect(settle(run.id, 'completed')).toBe(true)
-      expect(record(run.id)).toMatchObject({
-        report: 'none',
-        reasonCode: evidence === 'complete evidence' ? 'condition-no-change' : 'condition-unavailable'
-      })
-      expect(notices()).toEqual([])
-    }
-  )
+  it.each([
+    ['no-change', 'completed', 'condition-no-change'],
+    ['unable', 'completed', 'condition-unavailable'],
+    ['no-change', 'failed', null]
+  ] as const)('settles %s on a %s run without requiring comparison records', (kind, status, reasonCode) => {
+    updatePlan({ observeOnCreate: true })
+    const run = seedRun(status, {
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'schedule_request_delivery',
+          toolCallId: 'decision',
+          state: 'output-available',
+          input: { outcome: kind },
+          output: { queued: true }
+        }
+      ]
+    })
+    expect(runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, { kind, callId: 'decision' })).toBe(true)
+    expect(settle(run.id, status)).toBe(true)
+    expect(record(run.id)).toMatchObject({
+      status,
+      report: 'none',
+      reasonCode,
+      requestedDelivery: status === 'completed' ? { kind } : null
+    })
+    expect(notices()).toEqual([])
+  })
 
-  it('never treats a requested change alert without a baseline as a confirmed finding', () => {
+  it('publishes a confirmed change alert without a prior observation or source read', () => {
     updatePlan({ observeOnCreate: true })
     const run = seedRun('completed', {
       parts: [
@@ -354,8 +344,6 @@ describe('managed schedule settlement', () => {
         }
       ]
     })
-    vi.mocked(completePaObservationTx).mockReturnValueOnce({ observedAt: NOW, resultRef: run.assistantMessageId })
-    vi.mocked(priorPaObservationTx).mockReturnValueOnce(null)
     expect(
       runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, {
         kind: 'requested',
@@ -365,24 +353,47 @@ describe('managed schedule settlement', () => {
       })
     ).toBe(true)
     expect(settle(run.id, 'completed')).toBe(true)
-    expect(record(run.id)).toMatchObject({ report: 'none', reasonCode: 'condition-unavailable' })
+    expect(record(run.id)).toMatchObject({ report: 'pending', reasonCode: null })
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(notices()).toMatchObject([{ text: 'New risk' }])
+  })
+
+  it('settles an initialization privately from its exact reply without requiring a tool call', () => {
+    updatePlan({ observeOnCreate: true, delivery: 'always', condition: undefined })
+    const initial = seedRun('completed', {
+      initialization: true,
+      parts: [{ type: 'text', text: 'Private initial findings.' }]
+    })
+    expect(settle(initial.id, 'completed', 'other-reply')).toBe(false)
+    expect(settle(initial.id, 'completed')).toBe(true)
+    expect(record(initial.id)).toMatchObject({
+      status: 'completed',
+      report: 'none',
+      resultRef: initial.assistantMessageId,
+      reasonCode: null,
+      observationRef: null,
+      observedAt: null
+    })
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
     expect(notices()).toEqual([])
   })
 
-  it('confirms observation evidence only with the exact successful native reply', () => {
-    updatePlan({ observeOnCreate: true })
+  it('never relays a stale pending initialization report after recovery', () => {
+    updatePlan({ observeOnCreate: true, delivery: 'always', condition: undefined })
     const initial = seedRun('completed', { initialization: true })
-    const provisional = { observedAt: NOW, observationRef: 'retained evidence' }
-    dbh.db.update(agentTaskRunTable).set(provisional).where(eq(agentTaskRunTable.id, initial.id)).run()
-    vi.mocked(completePaObservationTx).mockReturnValue({ observedAt: NOW, resultRef: initial.assistantMessageId })
     expect(settle(initial.id, 'completed')).toBe(true)
-    expect(record(initial.id)).toMatchObject({ ...provisional, report: 'none', resultRef: initial.assistantMessageId })
-    const failed = seedRun('failed')
-    dbh.db.update(agentTaskRunTable).set(provisional).where(eq(agentTaskRunTable.id, failed.id)).run()
-    expect(settle(failed.id, 'failed')).toBe(true)
-    expect(record(failed.id)).toMatchObject({ observationRef: null, observedAt: null })
-    expect(completePaObservationTx).toHaveBeenCalledTimes(1)
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({
+        requestedDelivery: { kind: 'automatic', text: 'Private check', attachments: [] },
+        report: 'pending',
+        reportSessionId: plan.reportSessionId
+      })
+      .where(eq(agentTaskRunTable.id, initial.id))
+      .run()
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(notices()).toEqual([])
   })
 
   it('publishes a pure reminder once without answering its still active user request', async ({ onTestFinished }) => {

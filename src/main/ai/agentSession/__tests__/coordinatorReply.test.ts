@@ -90,7 +90,7 @@ describe('scoped project replies', () => {
     return origin
   }
 
-  it('releases the start, receives a worker completion and reports only the accepted result upwards', async () => {
+  it('reports the completed child despite an unassigned item in a historical manifest', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
     const projectHost = seedCoordinatorTurn(dbh.db, project)
@@ -127,7 +127,13 @@ describe('scoped project replies', () => {
       assistantMessageId: answer.id,
       outcome: 'success'
     })!
+    dbh.db
+      .update(works)
+      .set({ jointItems: ['Report', 'Extra'] })
+      .where(eq(works.deliveryId, child.deliveryId))
+      .run()
     const feedback = projectHost.receive(returned.id)
+    expect(listWorkTargets(feedback).visible.work[0]).not.toHaveProperty('joint')
     expect(state(a.deliveryId)?.outcome).toBeNull()
     expect(claimMissingResponses([feedback])).toEqual([])
     const notice = await replyToParent(feedback, done)

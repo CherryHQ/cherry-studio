@@ -20,7 +20,6 @@ import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAcc
 import { publishSettledRun } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
 import { notifyPaPlanCards } from './paScheduleNotifications'
-import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { pausePaScheduleTx } from './paScheduleRecovery'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
@@ -196,30 +195,20 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
   }
   const completed = outcome.status === 'completed'
   const actualStatus = outcome.status === 'failed' && run.executionStartedAt === null ? 'skipped' : outcome.status
-  // A pause can arrive after the evidence was recorded. Recheck live access before publication.
-  const completedObservation = completed && current ? completePaObservationTx(tx, run, current.plan) : null
-  const observation = completedObservation?.resultRef === reply.id ? completedObservation : null
+  // A pause can arrive after the request. Recheck live access before publication.
   const keptOutlet = current && personalAssistantService.getCoordinatorBindingTx(tx, current.plan.reportSessionId)
-  const intent = completed && current && keptOutlet ? deliveryDecisionTx(tx, run, current.plan) : null
-  const missingComparison =
-    current?.plan.observeOnCreate &&
-    current.plan.delivery === 'conditional' &&
-    (intent?.kind === 'no-change' || intent?.kind === 'requested') &&
-    (!observation || !priorPaObservationTx(tx, run, current.plan))
-  const decision = missingComparison ? null : intent
+  const decision = completed && current && keptOutlet ? deliveryDecisionTx(tx, run, current.plan) : null
   const pending = decision && 'text' in decision
   const reasonCode =
-    run.operationKind === 'initialize' && completed && !observation
-      ? 'observation-unavailable'
-      : actualStatus === 'skipped'
-        ? 'execution-not-started'
-        : decision?.kind === 'no-change'
-          ? 'condition-no-change'
-          : missingComparison || decision?.kind === 'unable'
-            ? 'condition-unavailable'
-            : run.requestedDelivery && completed && !decision
-              ? 'delivery-unconfirmed'
-              : outcome.reasonCode
+    actualStatus === 'skipped'
+      ? 'execution-not-started'
+      : decision?.kind === 'no-change'
+        ? 'condition-no-change'
+        : decision?.kind === 'unable'
+          ? 'condition-unavailable'
+          : run.requestedDelivery && completed && !decision
+            ? 'delivery-unconfirmed'
+            : outcome.reasonCode
   const changed = runs.writeManagedOutcomeTx(tx, run, {
     status: actualStatus,
     reasonCode,
@@ -227,8 +216,6 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
     summary: outcome.summary,
     finishedAt: outcome.finishedAt ?? Date.now(),
     resultRef: completed ? reply.id : null,
-    observationRef: observation ? run.observationRef : null,
-    observedAt: observation?.observedAt ?? null,
     requestedDelivery: decision,
     report: pending ? 'pending' : 'none',
     reportSessionId: pending && current ? current.plan.reportSessionId : null
@@ -281,6 +268,7 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
         const current = planForRunTx(tx, run)
         const decision = run.requestedDelivery
         if (
+          run.operationKind === 'initialize' ||
           !current?.schedule.enabled ||
           current.plan.reportSessionId !== reportSessionId ||
           current.plan.delivery === 'silent' ||
@@ -291,12 +279,6 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
         )
           return false
         if (decision.kind === 'requested' && !provenDecisionTx(tx, run, decision)) return false
-        if (
-          current.plan.delivery === 'conditional' &&
-          current.plan.observeOnCreate &&
-          (!completePaObservationTx(tx, run, current.plan) || !priorPaObservationTx(tx, run, current.plan))
-        )
-          return false
         if (decision.kind === 'automatic' && current.plan.delivery !== 'always') return false
         if (
           decision.kind === 'reminder' &&
