@@ -286,6 +286,14 @@ describe('PluginRegistryService', () => {
     expect(ctxA.persistCache.get('entry:0')).toBe(0)
     expect(ctxA.persistCache.get('entry:599')).toBe(599)
     expect(ctxB.persistCache.get('entry:0')).toBeUndefined()
+
+    const unified = ctxA.cache.namespace<string>('unified')
+    expect(await unified.read('same-key', async () => 'loaded', { persistTtlMs: 60_000 })).toEqual({
+      value: 'loaded',
+      source: 'loader'
+    })
+    expect(await unified.read('same-key', async () => 'other')).toEqual({ value: 'loaded', source: 'memory' })
+    expect(ctxA.persistCache.get('unified\0same-key')).toBe('loaded')
   })
 
   it('enforces defineEvent token ownership on events.emit', async () => {

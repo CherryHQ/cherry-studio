@@ -22,6 +22,7 @@ import {
 import {
   type CallContext,
   type AnyRouter,
+  createPluginCache,
   isDefinedServerPlugin,
   type PluginCacheHandle,
   invokePluginRpc,
@@ -557,6 +558,9 @@ export class PluginRegistryService extends BaseService {
     const generation = session.generation
     const pluginLogger = loggerService.withContext(`plugin:${pluginId}`)
     const isStale = () => session.disposed || record.activeSession !== session || record.generation !== generation
+    const memoryCache = this.createMemoryCacheHandle(record, isStale)
+    const persistCache = this.createPersistCacheHandle(pluginId, isStale)
+    const cache = createPluginCache({ memoryCache, persistCache })
 
     return {
       pluginId,
@@ -578,8 +582,9 @@ export class PluginRegistryService extends BaseService {
           else pluginLogger.error(msg)
         }
       },
-      memoryCache: this.createMemoryCacheHandle(record, isStale),
-      persistCache: this.createPersistCacheHandle(pluginId, isStale),
+      memoryCache,
+      persistCache,
+      cache,
       storage: this.createStorageHandle(pluginId, isStale),
       secrets: this.createSecretsHandle(pluginId, isStale),
       paths: {
@@ -807,6 +812,12 @@ export class PluginRegistryService extends BaseService {
       clear: () => {
         if (isStale()) return
         record.memoryCache.clear()
+      },
+      deletePrefix: (prefix) => {
+        if (isStale()) return
+        for (const key of [...record.memoryCache.keys()]) {
+          if (key.startsWith(prefix)) record.memoryCache.delete(key)
+        }
       }
     }
   }
@@ -925,6 +936,19 @@ export class PluginRegistryService extends BaseService {
       clear: () => {
         if (isStale()) return
         this.clearPersistedPluginCache(pluginId)
+      },
+      deletePrefix: (prefix) => {
+        if (isStale()) return
+        const state = this.ensurePersistCacheState(pluginId)
+        let changed = false
+        for (const key of [...state.entries.keys()]) {
+          if (!key.startsWith(prefix)) continue
+          const entry = state.entries.get(key)
+          state.entries.delete(key)
+          if (entry) state.totalBytes -= entry.sizeBytes
+          changed = true
+        }
+        if (changed) this.writePersistedPluginCache(pluginId, state)
       }
     }
   }
