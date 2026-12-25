@@ -490,7 +490,7 @@ describe('cloneGitRepository', () => {
     const git = makeGit()
     vi.spyOn(git, 'getEnvironmentStatus').mockImplementation(async () => {
       await writeFile(outerLockPath, JSON.stringify({ pid: process.pid }))
-      return { installed: true, version: '2.40.0', binaryPath: gitPath, reason: null }
+      return { installed: true, version: '2.40.0', binaryPath: gitPath }
     })
 
     await expect(cloneGitRepository(git, { url, reposRoot })).rejects.toMatchObject({
