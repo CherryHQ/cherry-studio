@@ -55,6 +55,15 @@ function matchRecord(file: string, line: number, text: string) {
 
 const summaryRecord = JSON.stringify({ type: 'summary', data: {} })
 
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
+
 describe('grep MCP ripgrep integration', () => {
   const tempDirs: string[] = []
 
@@ -159,6 +168,19 @@ describe('grep MCP ripgrep integration', () => {
     expect(text).toContain(`${types.MAX_GREP_MATCHES}: needle`)
     expect(text).not.toContain(`${types.MAX_GREP_MATCHES + 1}: needle`)
     expect(text).toContain(`Results truncated to ${types.MAX_GREP_MATCHES} matches`)
+  })
+
+  it('does not split a surrogate pair when truncating a long matched line', async () => {
+    const workspaceRoot = await createTempDir('grep-surrogate-root-')
+    const matchedFile = path.join(workspaceRoot, 'match.txt')
+    await fs.writeFile(matchedFile, 'needle')
+    const prefix = `needle ${'a'.repeat(types.MAX_LINE_LENGTH - 'needle '.length - 1)}`
+    mockRipgrep([matchRecord(matchedFile, 1, `${prefix}😀tail`), summaryRecord])
+
+    const text = getTextContent(await grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot))
+
+    expect(text).toContain(`1: ${prefix}...`)
+    expect(loneSurrogateCount(text)).toBe(0)
   })
 
   it('returns partial matches with a notice when the search times out', async () => {
