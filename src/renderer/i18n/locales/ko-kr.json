@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "언어 모델",
   "settings.dependencies.localModels.group.ocr": "OCR 모델",
   "settings.dependencies.localModels.group.tts": "음성 합성 모델",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · 약 370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "이 기기의 메모리를 초과하는 모델 {{count}}개가 숨겨짐",
   "settings.dependencies.localModels.hideIncompatible": "숨기기",
   "settings.dependencies.localModels.idleUnloadMinutes": "유휴 모델 메모리 해제(분)",

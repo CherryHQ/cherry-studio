@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "Language models",
   "settings.dependencies.localModels.group.ocr": "OCR models",
   "settings.dependencies.localModels.group.tts": "Speech synthesis models",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} hidden because they exceed this machine's memory",
   "settings.dependencies.localModels.hideIncompatible": "Hide",
   "settings.dependencies.localModels.idleUnloadMinutes": "Unload idle model (minutes)",

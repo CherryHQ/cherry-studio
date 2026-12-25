@@ -1231,6 +1231,30 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText('settings.voice.model.funasr')).toBeInTheDocument()
   })
 
+  it('renders the Harrier card alongside Qwen when the registry lists both embedding bundles', async () => {
+    const user = userEvent.setup()
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list')
+        return {
+          models: [...LISTED_MODELS.models, { id: 'harrier-oss-v1-270m', task: 'embedding' }]
+        }
+      return undefined
+    })
+    render(<LocalModelsSection />)
+
+    await screen.findAllByRole('listitem')
+    expect(screen.getByText('settings.dependencies.localModels.harrier.name')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    await user.click(
+      within(cardNamed('settings.dependencies.localModels.harrier.name')).getByRole('button', {
+        name: /common\.more/
+      })
+    )
+    expect(await screen.findByRole('menuitem', { name: /onnx-community\/harrier-oss-v1-270m-ONNX/ })).toHaveAttribute(
+      'href',
+      'https://huggingface.co/onnx-community/harrier-oss-v1-270m-ONNX'
+    )
+  })
   it('lets a memory-constrained model resume a partial download', async () => {
     const id = 'qwen3.8-flash-next-iq4_nl'
     publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes: 1024 * 1024 })

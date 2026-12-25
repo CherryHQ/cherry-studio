@@ -81,6 +81,14 @@ export const LOCAL_MODEL_BUNDLES = {
     installDirKey: 'feature.tts.qwen3',
     runtime: { engine: 'mlx', architecture: 'qwen3-tts' }
   },
+  'harrier-oss-v1-270m': {
+    ...bundledModelAssets['harrier-oss-v1-270m'],
+    installDirKey: 'feature.embedding.harrier',
+    // transformers.js loads a model from the directory holding its config.json, and
+    // names that directory after the repo — mirroring the qwen3-embedding layout.
+    installSubdir: 'onnx-community/harrier-oss-v1-270m-ONNX',
+    runtime: { engine: 'transformers', dtype: 'q8' }
+  },
   'qwen3-embedding-0.6b': {
     ...bundledModelAssets['qwen3-embedding-0.6b'],
     installDirKey: 'feature.embedding.models',

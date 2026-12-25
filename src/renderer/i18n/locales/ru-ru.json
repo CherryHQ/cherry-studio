@@ -5861,6 +5861,8 @@
   "settings.dependencies.localModels.group.llm": "Языковые модели",
   "settings.dependencies.localModels.group.ocr": "Модели OCR",
   "settings.dependencies.localModels.group.tts": "Модели синтеза речи",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 МБ",
   "settings.dependencies.localModels.hiddenIncompatible": "Скрыто: {{count}} — не хватает памяти этого устройства",
   "settings.dependencies.localModels.hideIncompatible": "Скрыть",
   "settings.dependencies.localModels.idleUnloadMinutes": "Выгрузка при простое (минуты)",

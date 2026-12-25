@@ -1888,7 +1888,7 @@ describe('AgentPage', () => {
         }
       })
     )
-    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-composer-empty')
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-composer-empty'))
     await waitFor(() =>
       expect(EventEmitter.emit).toHaveBeenCalledWith('FOCUS_CHAT_COMPOSER', {
         topicId: 'agent-session:session-composer-empty'

@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "Mô hình ngôn ngữ",
   "settings.dependencies.localModels.group.ocr": "Mô hình OCR",
   "settings.dependencies.localModels.group.tts": "Mô hình tổng hợp giọng nói",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "Đã ẩn {{count}} mô hình vượt quá bộ nhớ của máy này",
   "settings.dependencies.localModels.hideIncompatible": "Ẩn",
   "settings.dependencies.localModels.idleUnloadMinutes": "Giải phóng mô hình khi rảnh (phút)",

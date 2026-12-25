@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "โมเดลภาษา",
   "settings.dependencies.localModels.group.ocr": "โมเดล OCR",
   "settings.dependencies.localModels.group.tts": "โมเดลการสังเคราะห์เสียงพูด",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "ซ่อน {{count}} โมเดลที่เกินหน่วยความจำของเครื่องนี้",
   "settings.dependencies.localModels.hideIncompatible": "ซ่อน",
   "settings.dependencies.localModels.idleUnloadMinutes": "นำโมเดลออกจากหน่วยความจำเมื่อว่าง (นาที)",

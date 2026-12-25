@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "Sprachmodelle",
   "settings.dependencies.localModels.group.ocr": "OCR-Modelle",
   "settings.dependencies.localModels.group.tts": "Sprachsynthesemodelle",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} ausgeblendet, da sie den Arbeitsspeicher dieses Geräts überschreiten",
   "settings.dependencies.localModels.hideIncompatible": "Ausblenden",
   "settings.dependencies.localModels.idleUnloadMinutes": "Inaktives Modell entladen (Minuten)",

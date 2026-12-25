@@ -5768,6 +5768,8 @@
   "settings.dependencies.localModels.group.llm": "Modele de limbaj",
   "settings.dependencies.localModels.group.ocr": "Modele OCR",
   "settings.dependencies.localModels.group.tts": "Modele de sinteză vocală",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} ascunse deoarece depășesc memoria acestui dispozitiv",
   "settings.dependencies.localModels.hideIncompatible": "Ascunde",
   "settings.dependencies.localModels.idleUnloadMinutes": "Eliberare model inactiv (minute)",

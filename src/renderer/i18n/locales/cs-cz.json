@@ -5768,6 +5768,8 @@
   "settings.dependencies.localModels.group.llm": "Jazykové modely",
   "settings.dependencies.localModels.group.ocr": "Modely OCR",
   "settings.dependencies.localModels.group.tts": "Modely syntézy řeči",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "Skryto: {{count}} — překračují paměť tohoto zařízení",
   "settings.dependencies.localModels.hideIncompatible": "Skrýt",
   "settings.dependencies.localModels.idleUnloadMinutes": "Uvolnit nečinný model (minuty)",

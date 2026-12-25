@@ -564,7 +564,9 @@ For other tasks, follow the desktop bundle checklist.
 1. Declare the model in `packages/provider-registry/src/localModelAssets.ts` and bind it in `installation/modelBundles.ts` — every file with a real `sha256`
    (see [Obtaining a checksum](#obtaining-a-checksum)) and a `minBytes` floor.
 2. Add its install directory to the path registry as a `feature.*` key
-   (see [paths/README](../../../../src/main/core/paths/README.md)).
+   (see [paths/README](../../../../src/main/core/paths/README.md)). Give every bundle
+   its own key: removal deletes the bundle's root directory, so two bundles sharing one
+   root would wipe each other's files.
 3. If it needs a native runtime that is not already a `SharedArtifact`, add one and list
    every platform it ships binaries for — omissions are what make a platform unsupported.
 4. Built-in IDs come from the keys of `bundledModelAssets`. Set the default for a new task in `src/shared/data/presets/localModel.ts`. Declare any new task in `MODEL_TASK` in `packages/provider-registry/src/schemas/enums.ts`.

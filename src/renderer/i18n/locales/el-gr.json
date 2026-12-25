@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "Γλωσσικά μοντέλα",
   "settings.dependencies.localModels.group.ocr": "Μοντέλα OCR",
   "settings.dependencies.localModels.group.tts": "Μοντέλα σύνθεσης ομιλίας",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · περίπου 370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "Κρύφτηκαν {{count}}: υπερβαίνουν τη μνήμη αυτής της συσκευής",
   "settings.dependencies.localModels.hideIncompatible": "Απόκρυψη",
   "settings.dependencies.localModels.idleUnloadMinutes": "Αποφόρτωση ανενεργού μοντέλου (λεπτά)",

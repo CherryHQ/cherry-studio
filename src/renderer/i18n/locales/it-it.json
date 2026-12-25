@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "Modelli linguistici",
   "settings.dependencies.localModels.group.ocr": "Modelli OCR",
   "settings.dependencies.localModels.group.tts": "Modelli di sintesi vocale",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · ~370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} nascosti perché superano la memoria di questo computer",
   "settings.dependencies.localModels.hideIncompatible": "Nascondi",
   "settings.dependencies.localModels.idleUnloadMinutes": "Scarica dalla memoria il modello inattivo (minuti)",

@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "言語モデル",
   "settings.dependencies.localModels.group.ocr": "OCR モデル",
   "settings.dependencies.localModels.group.tts": "音声合成モデル",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · 約370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} 件のモデルはこのマシンのメモリを超えるため非表示",
   "settings.dependencies.localModels.hideIncompatible": "隠す",
   "settings.dependencies.localModels.idleUnloadMinutes": "未使用モデルの自動アンロード（分）",

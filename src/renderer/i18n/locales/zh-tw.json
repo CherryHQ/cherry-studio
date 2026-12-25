@@ -5763,6 +5763,8 @@
   "settings.dependencies.localModels.group.llm": "語言模型",
   "settings.dependencies.localModels.group.ocr": "OCR 模型",
   "settings.dependencies.localModels.group.tts": "語音合成模型",
+  "settings.dependencies.localModels.harrier.name": "Harrier 270M",
+  "settings.dependencies.localModels.harrier.subtitle": "Harrier 270M · 約 370 MB",
   "settings.dependencies.localModels.hiddenIncompatible": "{{count}} 個模型超出本機記憶體，已隱藏",
   "settings.dependencies.localModels.hideIncompatible": "收起",
   "settings.dependencies.localModels.idleUnloadMinutes": "模型逾時卸載（分鐘）",
