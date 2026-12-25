@@ -714,15 +714,8 @@ export class TerminalService extends BaseService {
     command: Exclude<TerminalCommand, { kind: 'bind' | 'release-context' | 'start' }>
   ): Promise<TerminalReceipt> {
     const conversation = this.conversations.get(ref.host.conversationId)
-    const host = conversation?.host
-    if (
-      !conversation ||
-      !host ||
-      host.identity.generation !== ref.host.generation ||
-      host.phase !== 'ready' ||
-      command.id !== ref.id
-    )
-      return { kind: 'rejected', reason: 'stale_generation' }
+    const host = this.liveHost(ref)
+    if (!conversation || !host || command.id !== ref.id) return { kind: 'rejected', reason: 'stale_generation' }
     if (
       command.kind !== 'stop' &&
       (host.pending >= 8 || [...this.hosts].reduce((count, item) => count + item.pending, 0) >= 32)
@@ -1062,9 +1055,8 @@ export class TerminalService extends BaseService {
           snapshot: { ...frame.snapshot, cursorVisible: false }
         }
       }
-      const host = conversation?.host
-      if (!host || host.identity.generation !== view.ref.host.generation || host.phase !== 'ready')
-        throw new Error('Terminal Host is unavailable')
+      const host = this.liveHost(view.ref)
+      if (!host) throw new Error('Terminal Host is unavailable')
       const frame = await host.instance.request('view', {
         ...view.ref,
         viewId,
@@ -1159,13 +1151,21 @@ export class TerminalService extends BaseService {
     return this.viewCommand(viewId, owner, { ...action, ...common })
   }
 
+  private liveHost(ref: TerminalResourceRef): Host | null {
+    const host = this.conversations.get(ref.host.conversationId)?.host
+    if (
+      !host ||
+      host.phase !== 'ready' ||
+      host.identity.generation !== ref.host.generation ||
+      !host.resources.has(ref.id)
+    )
+      return null
+    return host
+  }
+
   private viewHost(viewId: string, owner: WindowId) {
     const view = this.ownedView(viewId, owner)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    return {
-      host: host?.phase === 'ready' && host.identity.generation === view.ref.host.generation ? host : null,
-      ref: { ...view.ref, viewId }
-    }
+    return { host: this.liveHost(view.ref), ref: { ...view.ref, viewId } }
   }
 
   async listBlocks(
@@ -1226,9 +1226,8 @@ export class TerminalService extends BaseService {
     const view = this.ownedView(viewId, owner)
     this.views.delete(viewId)
     if (this.controllingViews.get(view.ref.id) === viewId) this.controllingViews.delete(view.ref.id)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    if (host?.identity.generation === view.ref.host.generation && host.phase === 'ready')
-      await host.instance.request('detachView', { ...view.ref, viewId })
+    const host = this.liveHost(view.ref)
+    if (host) await host.instance.request('detachView', { ...view.ref, viewId })
     this.evictCompletedOutputs()
   }
 
@@ -1238,8 +1237,8 @@ export class TerminalService extends BaseService {
     input: { revision: number; geometryEpoch: number; x: number; y: number }
   ): Promise<string | null> {
     const view = this.ownedView(viewId, owner)
-    const host = this.conversations.get(view.ref.host.conversationId)?.host
-    if (!host || host.phase !== 'ready' || host.identity.generation !== view.ref.host.generation) return null
+    const host = this.liveHost(view.ref)
+    if (!host) return null
     return host.instance.request('link', { ...view.ref, viewId, ...input })
   }
 

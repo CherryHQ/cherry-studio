@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-terminal-host-idle-reuse.md
-2026-12-25-terminal-host-idle-reuse.md: 0014e18ce80b5f6b6281fe7d725c839090f30a4b
-2026-12-25-terminal-host-idle-reuse.zh.md: 66e69a94f4d9c1521262dbdf4c89558f8e1710b1
+2026-12-25-terminal-host-idle-reuse.md: e09539a620339714463c20cd7bcf1295d99bbed9
+2026-12-25-terminal-host-idle-reuse.zh.md: a177a29d9872f69c4dcd2434d673664024bf1a25

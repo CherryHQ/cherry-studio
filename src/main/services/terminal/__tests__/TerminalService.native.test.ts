@@ -1238,6 +1238,61 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     }
   })
 
+  it('returns unavailable semantic reads for a released PTY while its Host stays ready during grace', async () => {
+    await configureIdleService(60_000)
+    const conversationId = 'grace-released-read'
+    const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+    const receipt = await service.start({
+      lease,
+      replayKey: 'pty',
+      turnId: 'turn',
+      launch: {
+        kind: 'pty',
+        shell: 'other',
+        file: '/bin/bash',
+        args: ['--noprofile', '--norc', '-c', 'printf GRACE_SCREEN'],
+        cwd: root,
+        env: { PATH: '/usr/bin:/bin' },
+        cols: 80,
+        rows: 24
+      }
+    })
+    if (receipt.kind !== 'resource') throw new Error(`PTY launch rejected: ${JSON.stringify(receipt)}`)
+    const ref = { host: receipt.resource.host, id: receipt.resource.id }
+    await expect.poll(() => service.list(lease.conversationId)[0]?.cleanup).toBe('confirmed')
+    await expect.poll(() => service.list(lease.conversationId)[0]?.screenAvailable).toBe(true)
+    await expect.poll(() => releasedCount).toBe(1)
+    expect(created).toHaveLength(1)
+    expect(stopRequests).toBe(0)
+
+    const view = service.openView(ref, 'window')
+    const frame = await service.viewFrame(view, 'window', 0, 0, null)
+    expect(frame.snapshot.rowData.some((row) => row.text.includes('GRACE_SCREEN'))).toBe(true)
+    expect(
+      await service.listBlocks(view, 'window', { cursor: null, expectedIndexRevision: null, limit: 32 })
+    ).toMatchObject({ kind: 'blocks', blocks: [], cursor: null })
+    expect(
+      await service.readBlock(view, 'window', { blockId: 'old', part: 'output', consistency: { kind: 'latest' } })
+    ).toEqual({ kind: 'unavailable' })
+    expect(
+      await service.setSearch(view, 'window', { queryRevision: 1, scope: { kind: 'terminal' }, needle: 'GRACE' })
+    ).toMatchObject({ status: 'unavailable', count: 0, matches: [] })
+    expect(
+      await service.navigateSearch(view, 'window', { queryRevision: 1, resultRevision: 0, direction: 'next' })
+    ).toBeNull()
+    await service.closeSearch(view, 'window', 1)
+    expect(await service.viewLink(view, 'window', { revision: 0, geometryEpoch: 0, x: 0, y: 0 })).toBeNull()
+    expect(
+      await service.userAction(view, 'window', 1, receipt.resource.controlRevision, { kind: 'take-control' })
+    ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
+    expect(stopRequests).toBe(0)
+
+    const next = await runPipe(lease, 'next', 'printf REUSED')
+    expect(next.host).toEqual(ref.host)
+    expect(created).toHaveLength(1)
+    await service.closeView(view, 'window')
+  })
+
   it('retires immediately on close, reopen, Host loss, and service disposal', async () => {
     await configureIdleService(60_000)
     const lease = await service.attachRuntime({ conversationId: 'lifecycle', contextId: 'agent', bindingId: 'binding' })

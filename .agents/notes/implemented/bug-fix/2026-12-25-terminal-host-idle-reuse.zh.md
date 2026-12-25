@@ -23,11 +23,12 @@ Status: implemented
 
 ## Consequences
 
-同一会话中 15 秒内的连续命令会复用一个 utility 进程，减少顺序启动和销毁。空闲 Host 在最后一个资源结算后最多保留宽限期长度的 utility 进程与 VT 运行时。忙碌或丢失的 Host 仍按既有方式阻塞或替换准入；如果在准入新工作时宽限期到期，Host 会通过既有确认退出路径退役并被替换。定时器状态仅保存在内存中。
+同一会话中 15 秒内的连续命令会复用一个 utility 进程，减少顺序启动和销毁。空闲 Host 在最后一个资源结算后最多保留宽限期长度的 utility 进程与 VT 运行时。已释放资源在 Host 仍处于宽限期温存状态时继续返回既有的不可用语义读取结果，Ghostty 运行时初始化失败会被清除以便后续 PTY 启动重试。忙碌或丢失的 Host 仍按既有方式阻塞或替换准入；如果在准入新工作时宽限期到期，Host 会通过既有确认退出路径退役并被替换。定时器状态仅保存在内存中。
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/terminal/__tests__/TerminalService.native.test.ts`：50 项通过；覆盖宽限期复用、到期退役、新工作重置定时器、工作区准入进行中、宽限期到期后替换、关闭/重开/丢失/销毁立即退役以及不同会话隔离。
+- Regression — `pnpm test:main src/main/services/terminal/__tests__/TerminalService.native.test.ts`：51 项通过；覆盖宽限期复用、到期退役、新工作重置定时器、工作区准入进行中、宽限期到期后替换、关闭/重开/丢失/销毁立即退役、不同会话隔离以及宽限期内已释放资源的不可用语义读取。
+- Regression — `pnpm test:main src/main/services/terminal/utilityEntries/__tests__/TerminalHost.native.test.ts src/main/services/terminal/utilityEntries/__tests__/TerminalHost.test.ts src/main/services/terminal/utilityEntries/__tests__/TerminalHost.search.test.ts`：35 项通过；覆盖临时 Ghostty 初始化失败后的 PTY 恢复以及 Host 生命周期行为。
 - Regression — `pnpm test:main src/main/ai/runtime/terminal/__tests__/TerminalTools.native.test.ts src/main/ipc/handlers/__tests__/terminal.native.test.ts src/main/ai/agentSession/__tests__/ShellCompletionStateMachine.native.test.ts`：34 项通过；覆盖默认宽限期下的 Agent Bash 与 IPC 消费者。
 - Regression — `pnpm typecheck:node`：在 Node 26.15.1 下通过。
 - Regression — 对改动 TypeScript 文件运行 `pnpm exec oxlint --deny-warnings` 与 `pnpm exec oxfmt`：0 warning / 0 error。

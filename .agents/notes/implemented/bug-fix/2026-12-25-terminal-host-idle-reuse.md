@@ -23,11 +23,12 @@ Only an empty ready Host with no pending admissions, preparations, or resources 
 
 ## Consequences
 
-Consecutive commands within 15 seconds in one conversation reuse one utility process, reducing sequential spawn and teardown. Idle Hosts retain their utility process and VT runtime for up to the grace period after their last resource settles. A busy or lost Host still blocks or replaces admission as before; a Host whose grace expires while new work is admitted is retired and replaced through the existing confirmed-exit path. Timer state is in-memory only.
+Consecutive commands within 15 seconds in one conversation reuse one utility process, reducing sequential spawn and teardown. Idle Hosts retain their utility process and VT runtime for up to the grace period after their last resource settles. Released resources keep returning unavailable semantic read results while their Host remains warm, and failed Ghostty runtime initialization is cleared so a later PTY launch retries. A busy or lost Host still blocks or replaces admission as before; a Host whose grace expires while new work is admitted is retired and replaced through the existing confirmed-exit path. Timer state is in-memory only.
 
 ## Verification
 
-- Regression — `pnpm test:main src/main/services/terminal/__tests__/TerminalService.native.test.ts`: 50 passed; covers grace-period reuse, retirement after expiry, timer reset on new work, workspace admission in flight, expired-grace replacement, immediate close/reopen/loss/disposal, and separate conversations.
+- Regression — `pnpm test:main src/main/services/terminal/__tests__/TerminalService.native.test.ts`: 51 passed; covers grace-period reuse, retirement after expiry, timer reset on new work, workspace admission in flight, expired-grace replacement, immediate close/reopen/loss/disposal, separate conversations, and unavailable semantic reads for released resources during grace.
+- Regression — `pnpm test:main src/main/services/terminal/utilityEntries/__tests__/TerminalHost.native.test.ts src/main/services/terminal/utilityEntries/__tests__/TerminalHost.test.ts src/main/services/terminal/utilityEntries/__tests__/TerminalHost.search.test.ts`: 35 passed; covers PTY recovery after transient Ghostty initialization failure alongside Host lifecycle behavior.
 - Regression — `pnpm test:main src/main/ai/runtime/terminal/__tests__/TerminalTools.native.test.ts src/main/ipc/handlers/__tests__/terminal.native.test.ts src/main/ai/agentSession/__tests__/ShellCompletionStateMachine.native.test.ts`: 34 passed; covers the Agent Bash and IPC consumers with the default grace period.
 - Regression — `pnpm typecheck:node`: passed with Node 26.15.1.
 - Regression — `pnpm exec oxlint --deny-warnings` and `pnpm exec oxfmt` on changed TypeScript files: 0 warnings and 0 errors.
