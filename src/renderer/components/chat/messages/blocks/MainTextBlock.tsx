@@ -118,6 +118,7 @@ function ComposerMessageTokenChip({
         readOnlyFilePreview={readOnlyFilePreview}
         onReadOnlyFilePreviewActivate={onReadOnlyFilePreviewActivate}
         onOpenLink={actions?.openExternalUrl}
+        onLocateFileRange={actions?.openArtifactFile}
       />
     )
   }

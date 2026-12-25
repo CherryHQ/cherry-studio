@@ -82,6 +82,7 @@ import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloat
 import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import type { CommittedLineComment } from '@renderer/components/FileEditor'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
@@ -119,7 +120,7 @@ import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
-import { getFilePreviewExtension } from '@renderer/utils/filePreview'
+import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { cn } from '@renderer/utils/style'
@@ -391,6 +392,16 @@ function FileTabEditSessionBridge({
   return null
 }
 
+const EMPTY_COMMITTED_LINE_COMMENTS_BY_PATH: Readonly<Record<string, readonly CommittedLineComment[]>> = {}
+
+function toCommittedCommentPathKey(path: string): string {
+  try {
+    return normalizeFilePreviewPath(path)
+  } catch {
+    return path
+  }
+}
+
 interface AgentRightPaneFileState {
   editMode: AgentFileEditorMode
   getFileEditMode: (file: ArtifactPaneFileSelection | null) => AgentFileEditorMode
@@ -403,6 +414,7 @@ interface AgentRightPaneFileState {
   fileTreeExpandedIds: ReadonlySet<string>
   fileTreeSearchKeyword: string
   workspacePath?: string
+  committedLineCommentsByPath: Readonly<Record<string, readonly CommittedLineComment[]>>
 }
 
 type AgentFileEditorMode = 'preview' | 'edit'
@@ -440,6 +452,9 @@ interface AgentRightPaneActions {
   setSelectedFile: (file: string | null) => void
   setFileTreeExpandedIds: (ids: ReadonlySet<string>) => void
   setFileTreeSearchKeyword: (keyword: string) => void
+  addCommittedLineComment: (path: string, comment: CommittedLineComment) => void
+  removeCommittedLineComment: (path: string, id: string) => void
+  updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
 }
 
 interface AgentRightPanelScope {
@@ -557,6 +572,9 @@ interface AgentRightPaneActionsProviderProps {
   setFileEditModeFor: (file: ArtifactPaneFileSelection | null, mode: AgentFileEditorMode) => void
   setFileTreeExpandedIds: (ids: ReadonlySet<string>) => void
   setFileTreeSearchKeyword: (keyword: string) => void
+  addCommittedLineComment: (path: string, comment: CommittedLineComment) => void
+  removeCommittedLineComment: (path: string, id: string) => void
+  updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
   workspaceCurrent: boolean
   pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
@@ -582,6 +600,9 @@ function AgentRightPaneActionsProvider({
   setFileEditModeFor,
   setFileTreeExpandedIds,
   setFileTreeSearchKeyword,
+  addCommittedLineComment,
+  removeCommittedLineComment,
+  updateCommittedLineComments,
   workspaceCurrent,
   pluginSessionScope,
   requestDiffReviewTarget
@@ -831,7 +852,10 @@ function AgentRightPaneActionsProvider({
       setFileEditModeFor,
       setSelectedFile,
       setFileTreeExpandedIds,
-      setFileTreeSearchKeyword
+      setFileTreeSearchKeyword,
+      addCommittedLineComment,
+      removeCommittedLineComment,
+      updateCommittedLineComments
     }),
     [
       activateFileTab,
@@ -856,7 +880,10 @@ function AgentRightPaneActionsProvider({
       setFileEditMode,
       setFileEditModeFor,
       setFileTreeExpandedIds,
-      setFileTreeSearchKeyword
+      setFileTreeSearchKeyword,
+      addCommittedLineComment,
+      removeCommittedLineComment,
+      updateCommittedLineComments
     ]
   )
 
@@ -967,6 +994,55 @@ function AgentRightPaneStateProvider({
   }, [browserOwnerTabId, sessionId])
   const [fileTreeExpandedIds, setFileTreeExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [fileTreeSearchKeyword, setFileTreeSearchKeyword] = useState('')
+  const [committedLineCommentsState, setCommittedLineCommentsState] = useState<{
+    sessionId?: string
+    byPath: Record<string, CommittedLineComment[]>
+  }>(() => ({ sessionId, byPath: {} }))
+  const committedLineCommentsByPath =
+    committedLineCommentsState.sessionId === sessionId
+      ? committedLineCommentsState.byPath
+      : EMPTY_COMMITTED_LINE_COMMENTS_BY_PATH
+  const addCommittedLineComment = useCallback(
+    (path: string, comment: CommittedLineComment) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        const byPath = current.sessionId === sessionId ? current.byPath : {}
+        const existing = byPath[key] ?? []
+        return { sessionId, byPath: { ...byPath, [key]: [...existing, comment] } }
+      })
+    },
+    [sessionId]
+  )
+  const removeCommittedLineComment = useCallback(
+    (path: string, id: string) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        if (current.sessionId !== sessionId) return current
+        const existing = current.byPath[key]
+        if (!existing) return current
+        const next = existing.filter((item) => item.id !== id)
+        if (next.length === existing.length) return current
+        const nextByPath = { ...current.byPath }
+        if (next.length === 0) delete nextByPath[key]
+        else nextByPath[key] = next
+        return { sessionId, byPath: nextByPath }
+      })
+    },
+    [sessionId]
+  )
+  const updateCommittedLineComments = useCallback(
+    (path: string, comments: readonly CommittedLineComment[]) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        if (current.sessionId !== sessionId) return current
+        const nextByPath = { ...current.byPath }
+        if (comments.length === 0) delete nextByPath[key]
+        else nextByPath[key] = [...comments]
+        return { sessionId, byPath: nextByPath }
+      })
+    },
+    [sessionId]
+  )
   const previousSessionIdRef = useRef(sessionId)
   const artifactOpenRequestRef = useRef(0)
   const workspaceKey = buildAgentFileWorkspaceKey(workspaceId, workspacePath)
@@ -1446,7 +1522,8 @@ function AgentRightPaneStateProvider({
     setFileTabs([])
     setFileTreeExpandedIds(new Set())
     setFileTreeSearchKeyword('')
-  }, [fileWorkspace.key, workspaceKey, workspacePath, setFileTabs, setPendingLeave])
+    setCommittedLineCommentsState({ sessionId, byPath: {} })
+  }, [fileWorkspace.key, workspaceKey, workspacePath, sessionId, setFileTabs, setPendingLeave])
 
   const fileState = useMemo<AgentRightPaneFileState>(
     () => ({
@@ -1459,9 +1536,11 @@ function AgentRightPaneStateProvider({
       selectedFile,
       fileTreeExpandedIds,
       fileTreeSearchKeyword,
-      workspacePath: fileWorkspace.path
+      workspacePath: fileWorkspace.path,
+      committedLineCommentsByPath
     }),
     [
+      committedLineCommentsByPath,
       editMode,
       fileSession,
       fileTabs,
@@ -1616,6 +1695,9 @@ function AgentRightPaneStateProvider({
                       setFileEditModeFor={requestFileEditModeFor}
                       setFileTreeExpandedIds={setFileTreeExpandedIds}
                       setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                      addCommittedLineComment={addCommittedLineComment}
+                      removeCommittedLineComment={removeCommittedLineComment}
+                      updateCommittedLineComments={updateCommittedLineComments}
                       workspaceCurrent={fileWorkspace.key === workspaceKey}
                       pluginSessionScope={pluginSessionScope}
                       requestDiffReviewTarget={requestDiffReviewTarget}>
@@ -1908,12 +1990,20 @@ function AgentRightPaneFilesPanel({
   const insertSelectionReference = useCallback(
     (reference: ComposerFileReference) => {
       if (!sessionId) return
+      if ('startLine' in reference) {
+        actions.addCommittedLineComment(reference.path, {
+          id: `line-comment:${reference.path}:${crypto.randomUUID()}`,
+          startLine: reference.startLine,
+          endLine: reference.endLine,
+          comment: reference.comment
+        })
+      }
       void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, {
         topicId: buildAgentSessionTopicId(sessionId),
         reference
       })
     },
-    [sessionId]
+    [actions, sessionId]
   )
   const pane = (
     <ArtifactPaneView
@@ -1953,6 +2043,9 @@ function AgentRightPaneFilesPanel({
       searchKeyword={state.fileTreeSearchKeyword}
       onSearchKeywordChange={actions.setFileTreeSearchKeyword}
       onInsertSelectionReference={insertSelectionReference}
+      committedLineCommentsByPath={state.committedLineCommentsByPath}
+      onRemoveCommittedLineComment={actions.removeCommittedLineComment}
+      onUpdateCommittedLineComments={actions.updateCommittedLineComments}
     />
   )
   const workspacePath = AbsoluteFilePathSchema.safeParse(state.workspacePath)
