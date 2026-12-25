@@ -59,9 +59,14 @@ import {
   resolveProtectedMessageIndex,
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 import { isVisionModel } from '@shared/utils/model'
+
+import { tryInlineFileContent } from '../localContent'
+import type { AgentRuntimeCommand } from '../types'
 
 export const IMAGE_OFFLOAD_TASK_NAME = 'cherry.image_offload'
 const ACTIVE_MEDIA_TRACKER_LIMIT = 64
@@ -92,6 +97,46 @@ export function resolvePiDurableMediaPolicy(
     budget: outboundMediaBudgetFor(bodyLimit, model),
     supportsImage: isVisionModel(model)
   }
+}
+
+/** Local vision models often answer from the filename alone. Send bounded, managed images with the prompt. */
+export async function localVisionInput(message: AgentRuntimeCommand['message'], model: Model, provider: Provider) {
+  const parts = message.data.parts ?? []
+  const images: ImageContent[] = []
+  if (
+    model.providerId !== LOCAL_LLM_PROVIDER_ID ||
+    !isVisionModel(model) ||
+    !parts.some((part) => part.type === 'file')
+  ) {
+    return { message, images }
+  }
+  const { budget, bodyLimit } = resolvePiDurableMediaPolicy(provider, model)
+  const maxBytes = currentTurnMaxImageBytesFor(bodyLimit)
+  let remaining = budget.targetBytes
+  const retained: typeof parts = []
+  for (const part of parts) {
+    if (
+      part.type === 'file' &&
+      part.mediaType.startsWith('image/') &&
+      readCherryMeta(part)?.fileEntryId &&
+      remaining > 0 &&
+      images.length < budget.targetImages
+    ) {
+      // Only resolve the managed entry. Never read a path supplied in the message without tool authorization.
+      const media = await tryInlineFileContent({ ...part, url: '' })
+      if (media && /^image\/(png|jpeg|webp|gif)$/i.test(media.mimeType)) {
+        const compact = await compactOutboundImageBase64(media.data, media.mimeType, 'current-turn', maxBytes)
+        const data = compact?.base64 ?? media.data
+        if (data.length <= Math.min(remaining, maxBytes)) {
+          images.push({ type: 'image', data, mimeType: compact?.mimeType ?? media.mimeType })
+          remaining -= data.length
+          continue
+        }
+      }
+    }
+    retained.push(part)
+  }
+  return { message: { ...message, data: { ...message.data, parts: retained } }, images }
 }
 
 export const imageOffloadTask = defineTask<{ editsJson: string }, { phase: 'run' }, null>({

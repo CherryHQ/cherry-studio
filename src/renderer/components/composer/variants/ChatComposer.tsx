@@ -179,7 +179,7 @@ export interface ChatConversationControlsSnapshot {
 export type ChatConversationControlsChangeHandler = (snapshot: ChatConversationControlsSnapshot | null) => void
 
 export interface ChatContextUsageSource {
-  contextTokens: number
+  contextTokens: number | 'pending'
   modelId: UniqueModelId
 }
 
@@ -245,7 +245,18 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
   const { model } = useModelById(usage?.modelId)
   const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
   const maxTokens = model?.contextWindow
-  if (!usage || !model || typeof maxTokens !== 'number' || maxTokens <= 0) return null
+  if (!usage || !model || typeof maxTokens !== 'number' || !Number.isFinite(maxTokens) || maxTokens <= 0) return null
+
+  if (usage.contextTokens === 'pending') {
+    const hint = t('chat.input.context_usage_pending')
+    return (
+      <NormalTooltip side="top" content={hint}>
+        <span role="status" tabIndex={0} aria-label={hint} className="mx-1.25 text-xs text-muted-foreground">
+          {t('agent.right_pane.info.context_usage')}…
+        </span>
+      </NormalTooltip>
+    )
+  }
 
   const percentage = (usage.contextTokens / maxTokens) * 100
   const label = t('agent.right_pane.info.context_usage')
@@ -267,7 +278,7 @@ function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | 
           data={{ usedTokens: usage.contextTokens, maxTokens, percentage, modelName: model.name }}
         />
       }>
-      <ContextUsageMeter label={label} percentage={percentage} />
+      <ContextUsageMeter className="mx-1.25" label={label} percentage={percentage} />
     </NormalTooltip>
   )
 }

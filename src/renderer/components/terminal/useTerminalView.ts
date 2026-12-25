@@ -54,6 +54,7 @@ interface Selection {
 export interface TerminalViewProps {
   resource: TerminalResourceState
   active: boolean
+  agentAvatar?: string
   resizeSuspended?: boolean
   onResource: (state: TerminalResourceState) => void
   takeControlOnAttach?: boolean
@@ -1543,6 +1544,8 @@ export function useTerminalView({
     focused,
     canInput,
     controlled,
+    agentConnected,
+    controlPending,
     menuActions,
     contextMenuActions,
     contextScope: context.kind === 'terminal' ? ('terminal' as const) : ('content' as const),

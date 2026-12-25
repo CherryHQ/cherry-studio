@@ -13,7 +13,7 @@ import * as navigation from '@renderer/services/mainWindowNavigation'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { EventPayload } from '@shared/ipc/types'
 
-import type { ForkSource } from '../../contributions/forkSession'
+import { forkChoices, type ForkSource } from '../../contributions/forkSession'
 import { forkTargets, useForkTargets } from '../../contributions/forkTargets'
 import { ForkSessionForm } from '../ForkSessionDialog'
 
@@ -42,6 +42,20 @@ const provisioner = { pluginId: 'isolate', provisionerId: 'copy', labelKey: 'New
 afterEach(() => vi.restoreAllMocks())
 
 describe('Fork targets', () => {
+  it('offers only current checkout and provisioners, not existing environments', () => {
+    const data = {
+      workspacePath: '/project',
+      workspaceId: 'workspace',
+      loading: false,
+      environments: [source.environment!],
+      provisioners: [provisioner]
+    }
+    expect(forkChoices(i18n.t, source, data).map((choice) => choice.target)).toEqual([
+      { kind: 'inherit' },
+      { kind: 'provision', pluginId: 'isolate', provisionerId: 'copy', options: {} }
+    ])
+  })
+
   it('keeps the same subscription through menu state changes and releases it on workspace change', () => {
     const { result, rerender } = renderHook(
       ({ source, enabled }: { source: ForkSource; enabled: boolean }) =>
@@ -97,16 +111,17 @@ describe('Fork targets', () => {
     const targets = menuRegistryService.resolve('agent.message.footer', message.target, {}, message.contributions)
     expect(targets.items).toMatchObject([
       {
-        type: 'submenu',
-        submenu: 'agent.session.forkTargets',
-        children: [{ args: 'inherit' }, { args: 'workspace-root' }]
+        type: 'command',
+        label: i18n.t('agent_session_fork.label'),
+        command: 'agent.session.fork',
+        args: 'inherit'
       }
     ])
-    await message.run(message.target, 'workspace-root')
+    await message.run(message.target, 'inherit')
     expect(request).toHaveBeenLastCalledWith('ai.agent.session.fork', {
       sourceSessionId: 'session',
       messageId: 'selected',
-      targetEnvironment: { kind: 'workspace-root' }
+      targetEnvironment: { kind: 'inherit' }
     })
     expect(read).toHaveBeenCalledOnce()
     expect(open).toHaveBeenCalledTimes(2)

@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-codex",
-  "version": "0.1.2",
+  "version": "0.3.0",
   "description": "Codex App Server client and native chat sessions for Cherry Studio.",
   "license": "MIT",
   "repository": {

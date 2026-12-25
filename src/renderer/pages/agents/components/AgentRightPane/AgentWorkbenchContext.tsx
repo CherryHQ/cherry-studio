@@ -50,6 +50,7 @@ import {
 import type { AgentWorkbenchConfig, AgentWorkbenchHintsConfig } from '@shared/data/preference/preferenceTypes'
 import type { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
+import type { AgentRunTask } from './agentRightPaneProjection'
 import {
   computeToolbarPinOverflow,
   DEFAULT_AGENT_WORKBENCH_CONFIG,
@@ -149,6 +150,7 @@ function translatePluginTitleKey(
 export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
+  readonly status?: AgentRunTask['status']
 }
 
 export type WorkbenchOpenTab =
@@ -180,6 +182,7 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly toolCallId: string
       readonly label: string
+      readonly status?: AgentRunTask['status']
     }
   | {
       readonly kind: 'plugin'
@@ -215,6 +218,7 @@ export interface WorkbenchTabDragState {
 
 export interface AgentWorkbenchContextValue {
   readonly sessionId: string | null | undefined
+  readonly agentAvatar?: string
   readonly browserAvailable: boolean
   readonly config: AgentWorkbenchConfig
   readonly hints: AgentWorkbenchHintsConfig
@@ -413,6 +417,7 @@ const AgentWorkbenchContext = createContext<AgentWorkbenchContextValue | null>(n
 
 export interface AgentWorkbenchProviderProps {
   sessionId: string | null | undefined
+  agentAvatar?: string
   workspaceKey?: string
   filesReadiness?: 'ready' | 'pending' | 'unavailable'
   browserEnabled?: boolean
@@ -436,6 +441,7 @@ export interface AgentWorkbenchProviderProps {
 
 export function AgentWorkbenchProvider({
   sessionId,
+  agentAvatar,
   workspaceKey,
   filesReadiness = 'ready',
   browserEnabled = true,
@@ -924,7 +930,8 @@ export function AgentWorkbenchProvider({
         kind: 'flow',
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
-        label: flowTab.title
+        label: flowTab.title,
+        status: flowTab.status
       })
     }
 
@@ -2424,6 +2431,7 @@ export function AgentWorkbenchProvider({
   const value = useMemo<AgentWorkbenchContextValue>(
     () => ({
       sessionId,
+      agentAvatar,
       browserAvailable: Boolean(effectiveBrowserEnabled && browserControlEnabled),
       config,
       hints,
@@ -2485,6 +2493,7 @@ export function AgentWorkbenchProvider({
     [
       activateTabInGroup,
       activeHint,
+      agentAvatar,
       availableTabs,
       bottomHeight,
       browserControlEnabled,

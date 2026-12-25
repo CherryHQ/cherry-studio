@@ -58,9 +58,7 @@ export function OverviewSection({
             </AccordionTrigger>
             {action && <div className="absolute end-6 flex items-center">{action}</div>}
           </div>
-          <AccordionContent className="pt-0 pb-1 ps-5.5 text-xs font-normal text-foreground/80">
-            {children}
-          </AccordionContent>
+          <AccordionContent className="pt-0 pb-1 text-xs font-normal text-foreground/80">{children}</AccordionContent>
         </AccordionItem>
       </Accordion>
     </section>

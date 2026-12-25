@@ -1043,19 +1043,24 @@ else process.exit(1);
   )
 
   // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
-  it.skipIf(process.platform === 'win32').each([false, true])(
-    'removes only the verified standalone Kiro binary (symlink=%s)',
-    async (linked) => {
+  it.skipIf(process.platform === 'win32').each([
+    ['kiro', 'kiro-cli', false],
+    ['kiro', 'kiro-cli', true],
+    ['maki', 'maki', false],
+    ['maki', 'maki', true]
+  ] as const)(
+    'removes only the verified standalone %s binary (%s, symlink=%s)',
+    async (presetId, executable, linked) => {
       vi.mocked(application.getPath).mockImplementation((key, file) => {
         const directory = key === 'sys.home' || key === 'external.acp.bin' ? state.root : path.join(state.root, key)
         return file ? path.join(directory, file) : directory
       })
-      const binary = path.join(state.root, linked ? 'foreign-kiro' : 'kiro-cli')
-      await writeFile(binary, '#!/usr/bin/env node\nconsole.log("kiro-cli 3.0.0")\n')
+      const binary = path.join(state.root, linked ? `foreign-${presetId}` : executable)
+      await writeFile(binary, `#!/usr/bin/env node\nconsole.log("${executable} 3.0.0")\n`)
       await chmod(binary, 0o755)
-      const entry = path.join(state.root, 'kiro-cli')
+      const entry = path.join(state.root, executable)
       if (linked) await symlink(binary, entry)
-      expect(await new LocalAgentInstallService().uninstall('kiro', entry)).toEqual(
+      expect(await new LocalAgentInstallService().uninstall(presetId, entry)).toEqual(
         linked ? { ok: false, reason: 'unsupported' } : { ok: true }
       )
       expect(fs.existsSync(binary)).toBe(linked)

@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import type * as I18next from 'i18next'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,12 +26,8 @@ vi.mock('@renderer/components/Navbar', () => ({
   NavbarHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 
-vi.mock('@renderer/components/icons/SidebarToggleIcons', () => ({
-  SidebarCollapseIcon: () => <span data-testid="collapse-icon" />,
-  SidebarExpandIcon: () => <span data-testid="expand-icon" />
-}))
-
-vi.mock('i18next', () => ({
+vi.mock('i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof I18next>()),
   t: (key: string) => key
 }))
 

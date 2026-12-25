@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
+
 import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
 import { OverviewSection } from '../OverviewSection'
 import { useAgentSessionDetails } from '../useAgentSessionDetails'
@@ -9,7 +12,7 @@ import { useAgentSessionDetails } from '../useAgentSessionDetails'
 vi.mock('@cherrystudio/ui', async (original) => original())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
-function BackToDetails() {
+function BackToDetailsButton() {
   const { openDetails } = useAgentSessionDetails()
   return (
     <button type="button" onClick={openDetails}>
@@ -22,26 +25,32 @@ function Fixture({
   session = 'a',
   showProjectGuide,
   available = true,
-  width = 1200
+  width = 1200,
+  mode = 'efficiency'
 }: {
   session?: string
   showProjectGuide?: boolean
   available?: boolean
   width?: number
+  mode?: 'minimal' | 'efficiency'
 }) {
   return (
-    <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
-      <div style={{ width }}>
-        <BackToDetails />
-        <AgentSessionDetailsToggle>
-          <button type="button">Content {session}</button>
-          <OverviewSection id="running" title="Running" autoExpand>
-            Task
-          </OverviewSection>
-        </AgentSessionDetailsToggle>
-        <input aria-label="Composer" />
-      </div>
-    </AgentSessionDetailsProvider>
+    <TabIdContext value="session-details">
+      <MinimalModeContext value={{ enabled: mode === 'minimal', homeTabId: 'session-details' }}>
+        <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
+          <div style={{ width }}>
+            <BackToDetailsButton />
+            <AgentSessionDetailsToggle>
+              <button type="button">Content {session}</button>
+              <OverviewSection id="running" title="Running" autoExpand>
+                Task
+              </OverviewSection>
+            </AgentSessionDetailsToggle>
+            <input aria-label="Composer" />
+          </div>
+        </AgentSessionDetailsProvider>
+      </MinimalModeContext>
+    </TabIdContext>
   )
 }
 
@@ -54,6 +63,24 @@ describe('session details presentation', () => {
     view.rerender(<Fixture />)
     expect(toggle()).not.toHaveAttribute('data-onboarding-target')
   })
+
+  it.each(['efficiency', 'minimal'] as const)(
+    'preserves the draft when dismissing details in %s mode',
+    async (mode) => {
+      const user = userEvent.setup()
+      render(<Fixture mode={mode} />)
+      const composer = screen.getByRole('textbox', { name: 'Composer' })
+      await user.type(composer, 'Unsent message')
+
+      await user.click(toggle())
+      expect(screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeInTheDocument()
+
+      await user.click(composer)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(composer).toHaveFocus()
+      expect(composer).toHaveValue('Unsent message')
+    }
+  )
 
   it('opens floating details when returning from the task panel', () => {
     render(<Fixture />)
@@ -80,7 +107,15 @@ describe('session details presentation', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
 
     view.rerender(<Fixture session="b" available={false} />)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    view.rerender(<Fixture session="b" />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens the current session details when returning from a task', () => {
+    render(<Fixture session="b" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to details' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
   })
 
   it('opens by keyboard and returns focus on Escape', async () => {

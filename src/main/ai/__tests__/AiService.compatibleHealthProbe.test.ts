@@ -4,6 +4,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { setupTestDatabase } from '@test-helpers/db'
+import { net } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -180,4 +181,47 @@ it('keeps every seeded built-in associated with a preset after public projection
     expect(provider.presetProviderId, provider.id).toBeDefined()
     expect(providerRegistryService.isRegistryProvider(provider.presetProviderId!), provider.id).toBe(true)
   }
+})
+
+it.each([
+  ['the preset', undefined, 'https://ai-gateway.vercel.sh/v3/ai'],
+  ['the former preset', 'https://ai-gateway.vercel.sh/v1/ai', 'https://ai-gateway.vercel.sh/v3/ai'],
+  ['a custom proxy', 'https://gateway.test/v1/ai', 'https://gateway.test/v1/ai']
+])('checks a Vercel Gateway configured with %s', async (_scenario, baseUrl, expectedBaseUrl) => {
+  const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const modelId = 'openai/gpt-6-luna'
+  const uniqueModelId = `gateway::${modelId}` as const
+  new PresetProviderSeeder().run(dbh.db)
+  if (baseUrl) {
+    providerService.update('gateway', { endpointConfigs: { [endpoint]: { baseUrl } } })
+    expect(providerService.getByProviderId('gateway').endpointConfigs?.[endpoint]?.baseUrl).toBe(baseUrl)
+  }
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: uniqueModelId,
+      providerId: 'gateway',
+      modelId,
+      name: 'GPT-6 Luna',
+      orderKey: 'a0',
+      capabilities: [],
+      supportsStreaming: false
+    })
+    .run()
+
+  const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(
+    Response.json({
+      content: [{ type: 'text', text: 'ok' }],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }
+    })
+  )
+  const service = new (AiService as any)() as AiService
+  await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'fixture' })).resolves.toEqual({
+    latency: expect.any(Number)
+  })
+  const [url, init] = fetch.mock.lastCall ?? []
+  expect(url).toBe(`${expectedBaseUrl}/language-model`)
+  const headers = new Headers(init?.headers)
+  expect(headers.get('authorization')).toBe('Bearer fixture')
 })

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { Pluggable } from 'unified'
 
 import {
-  useOptionalMessageListActions,
+  useOptionalMarkdownActions,
   useOptionalMessageRenderConfig
 } from '@renderer/components/chat/messages/MessageListProvider'
 import { AppMarkdown, MarkdownHostProvider } from '@renderer/components/markdown'
@@ -36,7 +36,7 @@ const ChatMarkdownRuntime: FC<ChatMarkdownProps> = ({
 }) => {
   const { t } = useTranslation()
   const { mathEnableSingleDollar } = useOptionalMessageRenderConfig()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMarkdownActions()
   const isStreaming = block.status === 'streaming'
   const content =
     block.status === 'paused' && isEmpty(block.content) ? t('message.chat.completion.paused') : block.content

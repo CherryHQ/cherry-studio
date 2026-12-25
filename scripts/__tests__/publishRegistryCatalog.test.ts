@@ -77,6 +77,24 @@ const publishOptions = {
 }
 
 describe('publishRegistryCatalog', () => {
+  it('binds local releases to the current manifest without changing frozen catalogs', async () => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)
+    const local = stampAndSerialize({ models: [], officialProfiles: [] })
+    fs.writeFileSync(path.join(sourceDirectory, 'local-models.json'), local)
+    fs.writeFileSync(path.join(sourceDirectory, 'local-runtimes.json'), stampAndSerialize({ runtimes: {} }))
+    await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory })
+    const current = path.join(destinationDirectory, 'v2')
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files['local-models.json']).toBe(
+      JSON.parse(local).version
+    )
+    expect(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8')).toBe(local)
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files).toHaveProperty([
+      'local-runtimes.json'
+    ])
+    expect(fs.existsSync(path.join(current, 'local-runtimes.json'))).toBe(true)
+    expect(fs.existsSync(path.join(destinationDirectory, 'v1/local-models.json'))).toBe(false)
+  })
   it('keeps existing catalog streams available when the current schema advances', async () => {
     const { destinationDirectory } = makeDirectories()
     const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
@@ -102,7 +120,16 @@ describe('publishRegistryCatalog', () => {
       sourceAppVersion: REGISTRY_MIN_APP_VERSION
     })
 
-    expect(published).toEqual(expect.arrayContaining(['v2', 'v3']))
+    expect(published).toEqual(expect.arrayContaining(['v2', 'v3', `v${REGISTRY_SCHEMA_VERSION}`]))
+    const current = path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`)
+    const manifest = JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8'))
+    const local = JSON.parse(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8'))
+    expect(manifest.files['local-models.json']).toBe(local.version)
+    expect(local.officialProfiles).toContainEqual(
+      expect.objectContaining({
+        label: expect.objectContaining({ 'en-US': expect.any(String), 'zh-CN': expect.any(String) })
+      })
+    )
     const v2Directory = path.join(destinationDirectory, 'v2')
     const v2Manifest = JSON.parse(fs.readFileSync(path.join(v2Directory, 'manifest.json'), 'utf8'))
     expect(v2Manifest).toMatchObject({

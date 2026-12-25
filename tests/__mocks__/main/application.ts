@@ -147,9 +147,13 @@ export const defaultServiceInstances = {
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
     closeSessionForArchive: vi.fn(async () => {}),
-    resolveOriginatingReplyId: vi.fn(() => undefined)
+    resolveOriginatingReplyId: vi.fn(() => undefined),
+    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' }))
   },
-  ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
+  ComposerFollowupQueueService: {
+    hasQueuedItemsForSession: vi.fn(() => false),
+    hasRunnableItemsForSession: vi.fn(() => false)
+  },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
   AgentImportService: {
     pause: vi.fn(() => ({ dispose: vi.fn() })),

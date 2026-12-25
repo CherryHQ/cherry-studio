@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
 import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
@@ -45,6 +46,7 @@ export function AssistantGroupMoreMenu({
   onTogglePin: (assistantId: string) => void | Promise<void>
   onToggleSidebar: (assistantId: string) => void | Promise<void>
 }) {
+  const sidebarAvailable = useSidebarAvailable()
   const { t } = useTranslation()
   const actionContext: AssistantGroupActionContext = {
     assistantId,
@@ -61,7 +63,7 @@ export function AssistantGroupMoreMenu({
     onSetAssistantIconType,
     onToggleGrouping,
     onTogglePin,
-    onToggleSidebar,
+    onToggleSidebar: sidebarAvailable ? onToggleSidebar : undefined,
     pinned,
     sidebarPinned,
     t

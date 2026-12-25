@@ -18,6 +18,8 @@ import './KnowledgeItemList.css'
 export interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
   onSortChange?: (sortBy: KnowledgeItemSortBy) => void
+  /** False for BM25-only bases, which have no vectors to force re-embedding on. */
+  canForceReindex?: boolean
   items: KnowledgeItem[]
   isLoading: boolean
   hasMore: boolean
@@ -30,7 +32,7 @@ export interface KnowledgeItemListProps {
   onActivate: (item: KnowledgeItem) => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
-  onReindex: (item: KnowledgeItem) => void | Promise<unknown>
+  onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
   onViewChunks: (itemId: string) => void
 }
 
@@ -39,6 +41,7 @@ const ITEM_ESTIMATED_HEIGHT = 44
 const KnowledgeItemList = ({
   sort = null,
   onSortChange,
+  canForceReindex = true,
   items,
   isLoading,
   hasMore,
@@ -166,16 +169,17 @@ const KnowledgeItemList = ({
     (item: KnowledgeItem) => (
       <KnowledgeItemRow
         item={item}
+        canForceReindex={canForceReindex}
         selected={selectedIds.has(item.id)}
         onToggleSelect={(next) => onToggleOne(item.id, next)}
         onClick={() => onActivate(item)}
         onDelete={() => onDelete(item)}
         onPreviewSource={() => onPreviewSource(item)}
-        onReindex={() => onReindex(item)}
+        onReindex={(options) => onReindex(item, options)}
         onViewChunks={() => onViewChunks(item.id)}
       />
     ),
-    [onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
+    [canForceReindex, onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
   )
 
   if (items.length === 0 && !isLoading) {

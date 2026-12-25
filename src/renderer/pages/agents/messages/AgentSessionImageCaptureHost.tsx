@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 
 import { loggerService } from '@logger'
+import { MESSAGE_AVATAR_SIZE } from '@renderer/components/chat/messages/frame/MessageAvatar'
 import { useMessageImageCaptureMessages } from '@renderer/components/chat/messages/hooks/useMessageImageCaptureMessages'
 import MessageImageCaptureHost from '@renderer/components/chat/messages/MessageImageCaptureHost'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -69,7 +70,7 @@ const AgentSessionImageCaptureHost = ({ activeAgent, modelFallback, session }: A
           id: captureTarget.activeAgent.id,
           name: captureTarget.activeAgent.name,
           avatarIcon: captureTarget.activeAgent.localRuntime ? (
-            <LocalAgentIcon presetId={captureTarget.activeAgent.localRuntime.presetId} size={30} />
+            <LocalAgentIcon presetId={captureTarget.activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
           ) : undefined,
           avatar: getAgentAvatarFromConfiguration(
             captureTarget.activeAgent.configuration,

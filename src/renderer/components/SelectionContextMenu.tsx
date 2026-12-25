@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
-import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
@@ -15,6 +14,7 @@ import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSess
 import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isHttpUrl } from '@shared/utils/url'
 
+import { getSelectionContextMenuItems } from './selection/selectionContextMenuItems'
 import { TextSelectionToolbar } from './TextSelectionToolbar'
 
 const logger = loggerService.withContext('SelectionContextMenu')
@@ -241,6 +241,7 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
         })
       const sourceMessageId = canSaveSelection && range ? getSourceMessageId(range) : undefined
       const target = event.target instanceof Element ? event.target : null
+      const messageItems = selectedText ? [] : getSelectionContextMenuItems(target, event.currentTarget)
       const latex = target
         ?.closest('.katex')
         ?.querySelector('.katex-mathml annotation[encoding="application/x-tex"]')?.textContent
@@ -292,10 +293,17 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
           ...getMenuItems(selectedLinkText, quoteText, canSaveSelection, sourceMessageId),
           ...formulaItems
         ]
-        return contentItems.length > 0 ? [...contentItems, { type: 'separator' }, ...linkItems] : linkItems
+        const items =
+          contentItems.length > 0 ? [...contentItems, { type: 'separator' as const }, ...linkItems] : linkItems
+        return messageItems.length > 0 ? [...items, { type: 'separator' }, ...messageItems] : items
       }
 
-      return [...getMenuItems(selectedText, quoteText, canSaveSelection, sourceMessageId), ...formulaItems]
+      return [
+        ...getMenuItems(selectedText, quoteText, canSaveSelection, sourceMessageId),
+        ...formulaItems,
+        ...(formulaItems.length > 0 && messageItems.length > 0 ? [{ type: 'separator' as const }] : []),
+        ...messageItems
+      ]
     },
     [getMenuItems, handleCopy, mathEnableSingleDollar, openBrowserUrl, t]
   )
@@ -309,16 +317,17 @@ const SelectionContextMenu: React.FC<SelectionContextMenuProps> = ({
       onQuote={(selection) => handleQuote(getQuoteText(selection), getSourceMessageId(selection.getRangeAt(0)))}
       onSaveToNotes={(selection) => void handleSaveToNotes(getQuoteText(selection))}
       onStartReply={(selection) => {
-        const quote = getQuoteText(selection)
+        const selectedText = getQuoteText(selection)
+        if (!selectedText.trim()) return null
         const sourceMessageId = getSourceMessageId(selection.getRangeAt(0))
-        return quote.trim() ? createQuoteToken(quote, t('selection.action.builtin.quote'), sourceMessageId) : null
+        return { selectedText, ...(sourceMessageId && { sourceMessageId }) }
       }}
       onSaveReply={
         replyDestination && !replyDisabled
-          ? (text, token) =>
+          ? (text, quote) =>
               getReplyDestination()?.({
-                selectedText: token.description,
-                sourceMessageId: token.sourceMessageId,
+                selectedText: quote.selectedText,
+                sourceMessageId: quote.sourceMessageId,
                 text
               }) ?? false
           : undefined

@@ -6,6 +6,19 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.9
+
+### Patch Changes
+
+- [#29885](https://github.com/CherryHQ/cherry-studio/pull/29885) [`ae61882`](https://github.com/CherryHQ/cherry-studio/commit/ae6188232a0779d53f9be9996f39443ab137f517) Thanks [@1lck](https://github.com/1lck)! - Keep the complete trailing line when context truncation lands exactly on a line boundary.
+
+## 2.6.8
+
+### Patch Changes
+
+- Updated dependencies [[`73f78c7`](https://github.com/CherryHQ/cherry-studio/commit/73f78c7fe9559a229005028aeb5a81ce5bcb64f1)]:
+  - @cherrystudio/ai-sdk-provider@0.1.18
+
 ## 2.6.7
 
 ### Patch Changes

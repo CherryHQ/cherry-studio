@@ -1,7 +1,16 @@
 import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
-import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import {
+  Bot,
+  CircleCheck,
+  CircleDashed,
+  CircleMinus,
+  CircleStop,
+  CircleX,
+  type LucideIcon,
+  LoaderCircle
+} from 'lucide-react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,7 +23,13 @@ import {
   DialogTitle,
   Tooltip
 } from '@cherrystudio/ui'
-import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import {
+  type ScheduledTaskFormat,
+  localDay,
+  useScheduledTaskFormat
+} from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
@@ -30,27 +45,6 @@ const TONE_CLASS: Record<RunTone, string> = {
   success: 'text-success',
   error: 'text-error',
   muted: 'text-foreground-tertiary'
-}
-
-const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
-const dayOffset = (iso: string) => Math.round((startOfDay(new Date(iso)) - startOfDay(new Date())) / 86_400_000)
-const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-
-/** "Today 09:00", "Tomorrow 09:00" or a short date, for upcoming and next runs. */
-export function formatRunWhen(iso: string, t: TFunction): string {
-  const offset = dayOffset(iso)
-  if (offset === 0) return t('scheduledTasks.when.today', { time: clock(iso) })
-  if (offset === 1) return t('scheduledTasks.when.tomorrow', { time: clock(iso) })
-  if (offset === -1) return t('scheduledTasks.when.yesterday', { time: clock(iso) })
-  return formatTaskCardTime(iso)
-}
-
-function formatDay(iso: string, t: TFunction): string {
-  const offset = dayOffset(iso)
-  if (offset === 0) return t('scheduledTasks.day.today')
-  if (offset === -1) return t('scheduledTasks.day.yesterday')
-  return new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' })
 }
 
 function formatDuration(ms: number, t: TFunction): string {
@@ -75,7 +69,7 @@ function presentRun(
     }
   }
   if (run.status === 'completed') {
-    if (run.report === 'none') return { icon: CircleCheck, tone: 'muted', label: t('scheduledTasks.run.silent') }
+    if (run.report === 'none') return { icon: CircleMinus, tone: 'muted', label: t('scheduledTasks.run.silent') }
     if (run.report === 'undelivered')
       return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.undelivered') }
     if (run.report === 'relay-failed')
@@ -131,7 +125,7 @@ function TaskRunRow({
   task,
   agentLabel,
   showTask,
-  focused,
+  focusSequence,
   joinsPrevious,
   joinsNext,
   onViewConversation,
@@ -139,9 +133,9 @@ function TaskRunRow({
 }: {
   run: AgentTaskRunListItem
   task?: ScheduledTaskListItem
-  agentLabel?: ReactNode
+  agentLabel?: string
   showTask: boolean
-  focused: boolean
+  focusSequence?: number
   /** Draws the timeline line to the run above or below in the same day. */
   joinsPrevious: boolean
   joinsNext: boolean
@@ -149,6 +143,7 @@ function TaskRunRow({
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const running = run.status === 'running'
   useMinuteTick(running)
   const status = presentRun(run, t)
@@ -168,24 +163,31 @@ function TaskRunRow({
   )
   const conversationId = runConversationId(run, task)
   const ref = useRef<HTMLDivElement>(null)
-  const [flash, setFlash] = useState(focused)
+  const [flash, setFlash] = useState(focusSequence !== undefined)
   useEffect(() => {
-    if (!focused) return
+    if (focusSequence === undefined) return
     ref.current?.scrollIntoView({ block: 'center' })
     setFlash(true)
     const timer = setTimeout(() => setFlash(false), 1600)
     return () => clearTimeout(timer)
-  }, [focused])
+  }, [focusSequence])
 
   const open = conversationId
     ? { label: t('scheduledTasks.run.viewConversation'), run: () => onViewConversation(run, conversationId) }
     : run.sessionId
       ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
       : null
+  const resultFirst =
+    !showTask &&
+    !!detail?.trim() &&
+    (run.status === 'failed' || (run.status === 'completed' && status.tone !== 'warning'))
   const content = (
     <>
-      <span aria-hidden className="flex w-4 shrink-0 flex-col items-center self-stretch">
-        <span className={cn('-mt-2 mb-1 h-1.5 w-px', joinsPrevious && 'bg-border')} />
+      <span className="w-10 shrink-0 text-[13px] leading-5 text-muted-foreground tabular-nums">
+        {format.clock(run.startedAt)}
+      </span>
+      <span aria-hidden title={status.label} className="flex w-4 shrink-0 flex-col items-center self-stretch">
+        <span className={cn('-mt-3.5 mb-1 h-3 w-px', joinsPrevious && 'bg-border')} />
         <Icon
           className={cn(
             'lucide-custom size-4 shrink-0',
@@ -193,27 +195,65 @@ function TaskRunRow({
             status.spin && 'motion-safe:animate-spin'
           )}
         />
-        <span className={cn('mt-1 -mb-2 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
+        <span className={cn('mt-1 -mb-3.5 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
-          <span className="tabular-nums">{clock(run.startedAt)}</span>
-          {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
-          {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
-          <span className={TONE_CLASS[status.tone]}>{status.label}</span>
-          {status.elapsed && <span className="text-foreground-tertiary">{status.elapsed}</span>}
-          {run.durationMs !== null && !running && (
-            <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
+      <span
+        className={cn(
+          'min-w-0 flex-1',
+          showTask &&
+            joinsNext &&
+            'relative after:absolute after:inset-x-0 after:-bottom-3.5 after:border-b after:border-border-subtle'
+        )}>
+        <span
+          className={cn(
+            'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-xs leading-5 text-muted-foreground',
+            showTask && '@lg:grid-cols-[minmax(0,1fr)_5.5rem]',
+            showTask && status.elapsed && '@lg:grid-cols-[minmax(0,1fr)_5.5rem_auto]'
+          )}>
+          {showTask && (
+            <>
+              <OverflowTitle title={run.taskName}>
+                <span className="col-span-2 truncate text-sm font-medium text-foreground @lg:col-span-1">
+                  {run.taskName}
+                </span>
+              </OverflowTitle>
+              {agentLabel && (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Bot aria-hidden className="size-3.5" />
+                  <OverflowTitle title={agentLabel}>
+                    <span className="truncate">{agentLabel}</span>
+                  </OverflowTitle>
+                </span>
+              )}
+            </>
+          )}
+          <span
+            className={
+              resultFirst || (showTask && status.tone !== 'warning')
+                ? 'sr-only'
+                : cn('text-sm font-medium text-foreground', showTask && 'col-span-full')
+            }>
+            {status.label}
+          </span>
+          {resultFirst && (
+            <span ref={detailRef} className="line-clamp-2 self-start text-[13px] wrap-anywhere text-foreground">
+              {detail}
+            </span>
+          )}
+          {status.elapsed && (
+            <span className={cn('col-start-2 text-right tabular-nums', showTask && '@lg:col-start-3')}>
+              {status.elapsed}
+            </span>
           )}
         </span>
-        {detail && (
-          <span ref={detailRef} className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+        {!resultFirst && detail && (
+          <span ref={detailRef} className="mt-1 line-clamp-2 text-[13px] leading-5 wrap-anywhere text-muted-foreground">
             {detail}
           </span>
         )}
       </span>
       {run.unread && (
-        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
+        <span className="absolute -left-0.5 mt-2 size-1.5 rounded-full bg-primary">
           <span className="sr-only">{t('scheduledTasks.run.unread')}</span>
         </span>
       )}
@@ -221,27 +261,35 @@ function TaskRunRow({
     </>
   )
 
-  const showDetail = !!detail && truncated
+  const tooltip = truncated ? detail : null
+  const rowClass =
+    'relative flex items-start gap-2 rounded-lg px-2.5 py-3.5 focus-visible:bg-resource-list-row-hover @lg:gap-4'
   const row = open ? (
     <Button
       variant="ghost"
-      className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+      className={cn(
+        rowClass,
+        'h-auto w-full cursor-pointer justify-start whitespace-normal text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:text-foreground'
+      )}
       onClick={open.run}>
       {content}
     </Button>
   ) : (
-    <div className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 focus-visible:bg-resource-list-row-hover">
-      {content}
-    </div>
+    <div className={rowClass}>{content}</div>
   )
 
   return (
-    <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
-      {open || showDetail ? (
+    <div
+      ref={ref}
+      className={cn(
+        'flex flex-col rounded-lg transition-colors duration-700',
+        focusSequence !== undefined && flash && 'bg-primary/10'
+      )}>
+      {open || tooltip ? (
         <Tooltip
           asChild
-          content={detail}
-          isDisabled={!showDetail}
+          content={tooltip}
+          isDisabled={!tooltip}
           placement="bottom-start"
           className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
           <RovingFocusGroup.Item asChild focusable>
@@ -255,16 +303,12 @@ function TaskRunRow({
   )
 }
 
-function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction) {
-  const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
-  const days = Map.groupBy(entries, ({ timestamp }) =>
-    Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
+function groupRunsByDay(runs: AgentTaskRunListItem[], format: ScheduledTaskFormat) {
+  const newestFirst = runs.toSorted((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+  return Array.from(
+    Map.groupBy(newestFirst, (run) => localDay(run.startedAt).toString()),
+    ([date, dayRuns]) => ({ date, ...format.day(dayRuns[0].startedAt), runs: dayRuns })
   )
-  return Array.from(days, ([dayStart, items]) => ({
-    dayStart,
-    label: formatDay(items[0].run.startedAt, t),
-    runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
-  })).sort((a, b) => b.dayStart - a.dayStart)
 }
 
 /** Runs grouped by day, newest first. */
@@ -274,6 +318,7 @@ export function TaskRunList({
   tasks,
   agentLabels,
   focusRunId,
+  focusSequence = 0,
   hasMore,
   loading,
   error,
@@ -285,8 +330,9 @@ export function TaskRunList({
   runs: AgentTaskRunListItem[]
   showTask: boolean
   tasks: ReadonlyMap<string, ScheduledTaskListItem>
-  agentLabels: ReadonlyMap<string, ReactNode>
+  agentLabels: ReadonlyMap<string, string>
   focusRunId?: string
+  focusSequence?: number
   hasMore: boolean
   loading: boolean
   error?: unknown
@@ -296,6 +342,7 @@ export function TaskRunList({
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   if (error && !runs.length) {
     return (
       <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
@@ -308,19 +355,25 @@ export function TaskRunList({
   }
   if (!runs.length) {
     return (
-      <p className="px-2.5 py-3 text-sm text-muted-foreground" role="status">
+      <p
+        className={cn('px-2.5 py-3 text-muted-foreground', showTask || loading ? 'text-sm' : 'text-center text-xs')}
+        role="status">
         {t(loading ? 'common.loading' : 'scheduledTasks.recent.empty')}
       </p>
     )
   }
-  const days = groupRunsByDay(runs, t)
-  // One tab stop for the whole list: arrow keys move between the runs that open something.
+  const days = groupRunsByDay(runs, format)
+  // One tab stop for the whole list: arrow keys reach both actions and run details.
   return (
     <div className="flex flex-col gap-1">
-      <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
+      <RovingFocusGroup.Root orientation="vertical" className="@container -mx-2.5 flex flex-col gap-5 outline-none">
         {days.map((day) => (
-          <section key={day.dayStart} aria-label={day.label}>
-            <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
+          <section key={day.date} aria-label={day.label}>
+            <h3 className="flex items-center gap-3 px-2.5 pb-2 text-sm font-semibold">
+              {day.label}
+              {day.shortDate && <span className="text-xs font-normal text-muted-foreground">{day.shortDate}</span>}
+              <span className="h-px flex-1 bg-border-subtle" />
+            </h3>
             {day.runs.map((run, index) => (
               <TaskRunRow
                 key={run.id}
@@ -328,7 +381,7 @@ export function TaskRunList({
                 task={tasks.get(run.scheduleId)}
                 agentLabel={agentLabels.get(run.agentId)}
                 showTask={showTask}
-                focused={run.id === focusRunId}
+                focusSequence={run.id === focusRunId ? focusSequence : undefined}
                 joinsPrevious={index > 0}
                 joinsNext={index < day.runs.length - 1}
                 onViewConversation={onViewConversation}
@@ -390,6 +443,7 @@ function daysUntil(time: string): number {
 
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const running = run?.status === 'running'
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
@@ -459,7 +513,8 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
                   </span>
                 </Tooltip>{' '}
                 <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
-                  {formatRunWhen(run.startedAt, t)}
+                  {format.runWhen(run.startedAt)}
+                  {!running && run.durationMs != null && ` · ${formatDuration(run.durationMs, t)}`}
                 </span>
               </>
             )}
