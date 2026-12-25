@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-antigravity-acp
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30208](https://github.com/CherryHQ/cherry-studio/pull/30208) [`29e6c5d`](https://github.com/CherryHQ/cherry-studio/commit/29e6c5d8d90f9eb7ed4ef9c3dcbc7351d4629983) Thanks [@1lck](https://github.com/1lck)! - Keep Antigravity permission questions, option labels, and security warnings from emitting half a surrogate pair when truncated.
+
 ## 0.3.1
 
 ### Patch Changes
