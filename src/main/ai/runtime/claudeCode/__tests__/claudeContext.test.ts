@@ -12,7 +12,14 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 
-import { prepareClaudeBranch, rebuildClaudeBranch, reserveClaudeBranchTx } from '../claudeContext'
+import { prepareDurableBranch } from '../../piDurable/durableContext'
+import {
+  prepareClaudeBranch,
+  rebuildClaudeBranch,
+  reserveClaudeBranchTx,
+  resolveClaudeBranchNativeIdentity,
+  resolveClaudeBranchResumeToken
+} from '../claudeContext'
 
 const dbh = setupTestDatabase()
 let sessionId: string
@@ -71,6 +78,65 @@ it('rolls back an edit binding with its message metadata and then captures the s
     status: 'pending'
   })
   expect(contexts.context(original.id).nativeThreadId).toBe(original.nativeThreadId)
+})
+
+it('uses a fresh Claude identity when the latest native token belongs to a foreign branch', () => {
+  const initial = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Remember mango' }] } }
+  })
+  const foreign = prepareDurableBranch(sessionId, initial.id)
+  const foreignNativeId = randomUUID()
+  contexts.activateContext(foreign.id, foreignNativeId, { supersedeSession: false })
+  application.get('DbService').withWriteTx((tx) => {
+    messages.bindInputContextTx(tx, sessionId, initial.id, foreign.id)
+  })
+  const current = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Continue' }] } }
+  })
+
+  const resume = resolveClaudeBranchResumeToken(sessionId, '/test/claude', foreignNativeId, current.id)
+  const context = prepareClaudeBranch(sessionId, '/test/claude', resume, current.id)
+
+  expect(resume).toBeUndefined()
+  expect(context.id).not.toBe(foreign.id)
+  expect(context.runtimeKind).toBe('claude-code')
+  expect(context.nativeThreadId).not.toBe(foreignNativeId)
+  expect(context.handoffStatus).toBe('pending')
+  expect(context.projectionState?.referenceHistory).toBe(true)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', foreignNativeId, current.id)).toBeUndefined()
+})
+
+it('accepts a native identity only for the matching Claude branch reservation', () => {
+  prepareClaudeBranch(sessionId, '/test/claude')
+  const edited = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Edited request' }] } }
+  })
+  const pendingReply = messages.saveMessage({
+    sessionId,
+    parentId: edited.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const nativeId = randomUUID()
+  application.get('DbService').withWriteTx((tx) => {
+    const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, nativeId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id, pendingReply.id], reserved.id)
+  })
+
+  expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude', nativeId, pendingReply.id)).toBeUndefined()
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', nativeId, pendingReply.id)).toBe(nativeId)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/other-claude', nativeId, pendingReply.id)).toBeUndefined()
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', randomUUID(), pendingReply.id)).toBeUndefined()
+})
+
+it('resolves a resume token only from the active destination Claude branch', () => {
+  const context = prepareClaudeBranch(sessionId, '/test/claude')
+  contexts.activateContext(context.id, context.nativeThreadId!, { supersedeSession: false })
+
+  expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude')).toBe(context.nativeThreadId)
+  expect(resolveClaudeBranchResumeToken(sessionId, '/test/other-claude')).toBeUndefined()
 })
 
 // The first reply owns the native binding and is removed atomically when the user resends an edit.
@@ -167,6 +233,9 @@ it('selects the newly forked Claude context when an edit-and-resend turn has a p
     return { pendingReply, forkedBranch }
   })
 
+  expect(resolveClaudeBranchResumeToken(sessionId, '/test/claude', 'cc-old', pendingReply.id)).toBe(forkedId)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', forkedId, pendingReply.id)).toBe(forkedId)
+  expect(resolveClaudeBranchNativeIdentity(sessionId, '/test/claude', 'cc-old', pendingReply.id)).toBeUndefined()
   expect(prepareClaudeBranch(sessionId, '/test/claude', forkedId, pendingReply.id, true)).toMatchObject({
     id: forkedBranch.id,
     nativeThreadId: forkedId,

@@ -55,8 +55,9 @@ import { gatewayCredentialsFingerprint, resolveApiGatewayRuntime } from '../agen
 import { taskCompactionPercent } from '../taskCompaction'
 import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../types'
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
+import { resolveClaudeBranchResumeToken } from './claudeContext'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
-import { createClaudeCodeQueryOptions } from './queryOptions'
+import { createClaudeCodeQueryOptions, resolveClaudeConfigDirectory } from './queryOptions'
 import { withSandboxedEnvDenied } from './sandboxSettings'
 import {
   buildClaudeCodeSessionSettings,
@@ -551,7 +552,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
   headless = false,
   permissionModeOverride?: AgentPermissionMode,
-  useAgentDefaultModel = false
+  useAgentDefaultModel = false,
+  branchHead?: string
 ): Promise<ClaudeCodeAgentSessionQueryRequest | undefined> {
   const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
   if (!session?.agentId) return undefined
@@ -609,9 +611,9 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       icon: agent.configuration?.avatar ?? null
     }
   )
-  const resumeSessionId =
+  const requestedResume =
     (effectiveResume === undefined
-      ? agentSessionMessageService.getLastRuntimeResumeToken(session.id)
+      ? agentSessionMessageService.getLastRuntimeResumeToken(session.id, branchHead)
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
@@ -623,7 +625,6 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         contextWindow,
         compactionPercent,
         maxOutputTokens,
-        lastAgentSessionId: resumeSessionId,
         mcpServerSnapshots,
         linkedChannelSnapshot,
         notificationContext,
@@ -676,11 +677,18 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     headless,
     useAgentDefaultModel
   )
+  const resumeSessionId = resolveClaudeBranchResumeToken(
+    session.id,
+    resolveClaudeConfigDirectory(settings.env),
+    requestedResume,
+    branchHead
+  )
+  const querySettings = resumeSessionId ? { ...settings, resume: resumeSessionId } : settings
   const sdkModelId = route.modelIds.primary
   const options = createClaudeCodeQueryOptions({
     modelId: sdkModelId,
-    settings,
-    effectiveResume: resumeSessionId ?? settings.resume,
+    settings: querySettings,
+    effectiveResume: resumeSessionId,
     // A task run ends with a schema-checked result instead of free text.
     ...(agentTaskRunService.isRunSession(session.id)
       ? { responseFormat: { type: 'json', schema: TASK_RUN_RESULT_JSON_SCHEMA } as const }
@@ -698,7 +706,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     notificationContext,
     credentialsFingerprint: route.credentialsFingerprint,
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
-    settings,
+    settings: querySettings,
     sdkModelId,
     ...(route.branch === 'gateway' && contextWindow
       ? {
