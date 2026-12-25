@@ -52,6 +52,7 @@ import {
   getBaseUrl,
   getExtraHeaders,
   getProviderAppHeaders,
+  getXiuaiEndpointScope,
   headersWithoutCredentials
 } from '../utils/provider'
 import { refreshCodexClientVersion } from './codexClientVersion'
@@ -700,6 +701,50 @@ const newApiFetcher: ModelFetcher = {
     return listing(
       dedup(response.data, (m) => m.id).map((m: NewApiModelResponseItem) => {
         const endpointTypes = normalizeEndpointTypes(m.supported_endpoint_types)
+        const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
+
+        return toModel(m.id, provider, {
+          ownedBy: m.owned_by,
+          endpointTypes,
+          ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+        })
+      })
+    )
+  }
+}
+
+function xiuaiEndpointTypes(
+  provider: Provider,
+  accepts: (type: EndpointType) => boolean,
+  declared: string[] | undefined
+): EndpointType[] | undefined {
+  const endpoints = normalizeEndpointTypes(declared)?.filter(accepts)
+  if (!endpoints?.length) return undefined
+
+  // Keep catalog order for the built-in Chat default. Honor an alternate selection only when advertised.
+  const selected = provider.defaultChatEndpoint
+  if (selected && selected !== ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && endpoints.includes(selected)) {
+    return [selected, ...endpoints.filter((type) => type !== selected)]
+  }
+  return endpoints
+}
+
+// XiuAI uses the same OpenAI-compatible catalog even when Gemini is selected.
+const xiuaiFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.xiuai),
+  fetch: async (provider, signal) => {
+    const { baseUrl, accepts } = getXiuaiEndpointScope(provider)!
+    const rawBaseUrl = withoutTrailingSlash(baseUrl).replace(/\/v1beta$/i, '')
+    const catalogUrl = `${formatApiHost(rawBaseUrl)}/models`
+    const response = await getFromApi({
+      url: catalogUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: NewApiModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id).map((m: NewApiModelResponseItem) => {
+        const endpointTypes = xiuaiEndpointTypes(provider, accepts, m.supported_endpoint_types)
         const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
 
         return toModel(m.id, provider, {
@@ -1391,6 +1436,7 @@ const fetchers: ModelFetcher[] = [
   ollamaFetcher,
   lmStudioFetcher,
   omlxFetcher,
+  xiuaiFetcher,
   geminiFetcher,
   vertexFetcher,
   copilotFetcher,

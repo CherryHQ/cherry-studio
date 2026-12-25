@@ -72,6 +72,7 @@ export const SystemProviderIdSchema = z.enum([
   'vertexai',
   'voyageai',
   'xirang',
+  'xiuai',
   'zai',
   'zhipu'
 ])
@@ -149,6 +150,7 @@ export const SystemProviderIds = {
   vertexai: 'vertexai',
   voyageai: 'voyageai',
   xirang: 'xirang',
+  xiuai: 'xiuai',
   zai: 'zai',
   zhipu: 'zhipu'
 } as const satisfies Record<SystemProviderId, SystemProviderId>
