@@ -1,5 +1,5 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
+import { mockPreferenceService, mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -14,6 +14,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { LocalAgentConfiguration, LocalAgentDetection } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { CodeCli } from '@shared/types/codeCli'
 
 import { LocalAgentDirectory } from '../LocalAgentDirectory'
 import { clearLocalAgentAuthStatusCache } from '../LocalAgentLogin'
@@ -40,7 +41,10 @@ function publishAgent(agent: AgentEntity) {
   MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
 }
 
-const navigation = vi.hoisted(() => ({ search: { id: 'claude' }, navigate: vi.fn() }))
+const navigation = vi.hoisted(() => ({
+  search: { id: 'claude' } as { id?: string; tool?: CodeCli },
+  navigate: vi.fn()
+}))
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => navigation.search,
   useNavigate: () => navigation.navigate
@@ -56,6 +60,8 @@ vi.unmock('@cherrystudio/ui')
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
   mockPreferenceState.set('feature.code_cli.configs', {})
+  mockPreferenceState.set('feature.code_cli.agent_order', [])
+  mockPreferenceState.set('feature.code_cli.selected_agent', '')
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
   MockUseDataApiUtils.mockQueryData('/agents', { items: [], total: 0, page: 1 })
@@ -1289,6 +1295,95 @@ describe('local agent settings navigation', () => {
       expect(screen.getByRole('heading', { name: 'Codex' })).toBeVisible()
     }
   )
+
+  it('restores the last viewed entry on page re-entry (#27014)', async () => {
+    navigation.search = { id: 'codex' }
+    const first = render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('codex'))
+    first.unmount()
+
+    navigation.search = {}
+    render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+  })
+
+  it('restores a delayed choice without saving the provisional default', async () => {
+    navigation.search = {}
+    await mockPreferenceService.delete('feature.code_cli.selected_agent')
+    mockPreferenceService.set.mockClear()
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+  })
+
+  it('keeps a matching deep link when the saved choice arrives later', async () => {
+    navigation.search = {}
+    await mockPreferenceService.delete('feature.code_cli.selected_agent')
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+
+    navigation.search = { id: 'claude' }
+    rerender(<LocalAgentDirectory />)
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('claude'))
+  })
+
+  it('opens a valid deep link while a missing saved entry is waiting for detection', async () => {
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'deleted-agent')
+    mockPreferenceService.set.mockClear()
+    let resolveDetection!: (value: LocalAgentDetection[]) => void
+    const detection = new Promise<LocalAgentDetection[]>((resolve) => (resolveDetection = resolve))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'ai.local_agents.detect' ? await detection : { models: [] }
+    )
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+    expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('deleted-agent')
+
+    navigation.search = { id: 'codex' }
+    rerender(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    await act(async () => resolveDetection([]))
+    expect(mockPreferenceState.get('feature.code_cli.selected_agent')).toBe('codex')
+  })
+
+  it('does not enqueue a stale restore over an in-flight saved choice on remount', () => {
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'claude')
+    mockPreferenceService.set.mockClear()
+    const { rerender } = render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Claude Code')
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+  })
+
+  it('waits for executable detection before selecting and saving a fallback', async () => {
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'deleted-agent')
+    mockPreferenceState.set('feature.code_cli.agent_order', ['codex', 'cursor'])
+    mockPreferenceService.set.mockClear()
+    let resolveDetection!: (value: LocalAgentDetection[]) => void
+    const detection = new Promise<LocalAgentDetection[]>((resolve) => (resolveDetection = resolve))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'ai.local_agents.detect' ? await detection : { models: [] }
+    )
+    render(<LocalAgentDirectory />)
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', expect.anything())
+    await act(async () => resolveDetection([{ presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' }]))
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Codex')
+    expect(mockPreferenceService.set).toHaveBeenCalledWith('feature.code_cli.selected_agent', 'codex')
+    expect(mockPreferenceService.set).not.toHaveBeenCalledWith('feature.code_cli.selected_agent', 'cursor')
+  })
 
   it('keeps a dirty draft on cancellation and follows a retried link only after discard', async () => {
     const user = userEvent.setup()

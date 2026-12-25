@@ -35,6 +35,7 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
@@ -84,6 +85,12 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
+import {
+  DEFAULT_SELECTED_AGENT_ID,
+  fallbackSelectedId,
+  initialSelectedId,
+  selectionExists
+} from './localAgentDirectorySelection'
 import { LocalAgentLogin } from './LocalAgentLogin'
 import { LocalAgentTerminalDialog } from './LocalAgentTerminalDialog'
 import { LocalAgentWebUiActions } from './LocalAgentWebUiActions'
@@ -179,8 +186,13 @@ export function LocalAgentDirectory({
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
-  const { agents, refetch } = useAgents({ includeDisabledLocal: true })
-  const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
+  const [lastSelectedId, setLastSelectedId] = usePreference('feature.code_cli.selected_agent')
+  const { agents, refetch, isLoading: agentsLoading } = useAgents({ includeDisabledLocal: true })
+  const {
+    data: archivedAgents,
+    isLoading: archivedAgentsLoading,
+    refetch: refetchArchivedAgents
+  } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
   })
   useDataChange('/agents', () => void refetchArchivedAgents())
@@ -189,6 +201,7 @@ export function LocalAgentDirectory({
     confirmed: new Set<string>()
   }))
   const [detecting, setDetecting] = useState(false)
+  const [initialDetectionSettled, setInitialDetectionSettled] = useState(false)
   const [query, setQuery] = useState('')
   const search: { id?: string; tool?: CodeCli } = useSearch({ strict: false })
   const navigate = useNavigate()
@@ -197,7 +210,10 @@ export function LocalAgentDirectory({
     (search.tool &&
       (LOCAL_AGENT_PRESETS.find((preset) => getLocalAgentCliToolId(preset.id) === search.tool)?.id ??
         `cli:${search.tool}`))
-  const [selected, setSelected] = useState(requestedId ?? 'claude')
+  const [committedSelection, setSelected] = useState(requestedId)
+  const selected = initialSelectedId(committedSelection, lastSelectedId)
+  const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
+  const agentOrderReady = preferenceService.isCached('feature.code_cli.agent_order')
   const [pendingSelection, setPendingSelection] = useState<string>()
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
@@ -253,7 +269,10 @@ export function LocalAgentDirectory({
         if (manual) toast.error(getErrorMessage(error))
       }
     } finally {
-      if (request === detectionRequest.current) setDetecting(false)
+      if (request === detectionRequest.current) {
+        setDetecting(false)
+        setInitialDetectionSettled(true)
+      }
     }
   }, [])
   const invalidateDetections = useCallback(() => {
@@ -302,14 +321,70 @@ export function LocalAgentDirectory({
   const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
-    if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
+    if (id === selected || id === entry?.id || id === entry?.agent?.id) {
+      // This route is explicit even if it matches the provisional or restored row.
+      if (!committedSelection) setSelected(id)
+      return
+    }
+    setPendingSelection(id)
   })
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
   }, [requestedId])
+  // Restore from the live preference until the page commits a selection. Never write a
+  // restored (possibly stale) cache value back to the preference queue on mount.
+  const committedEntryId = committedSelection ? entry?.id : undefined
+  const persistSelection = useEffectEvent((id: string) => {
+    // The cache can still hold an older write while a different choice is queued.
+    void setLastSelectedId(id).catch((error) => logger.warn('Failed to save selected local agent', error as Error))
+  })
   useEffect(() => {
-    if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
-  }, [pendingSelection, entry?.id, navigateToSelection])
+    if (selectedAgentPrefReady && committedEntryId) persistSelection(committedEntryId)
+  }, [selectedAgentPrefReady, committedEntryId])
+  // The persisted selection can outlive its entry (e.g. a custom agent deleted outside
+  // this page); fall back to the user's top listed entry rather than render a blank
+  // detail pane. Archived agents still resolve here on purpose: the page shows their
+  // details when deep-linked, so they count as existing.
+  useEffect(() => {
+    // A route-requested entry may load late; the page waits for it, so never reset it.
+    // Archived agents resolve through their own query, so wait for both before concluding
+    // a selection is stale.
+    if (
+      requestedId ||
+      !selectedAgentPrefReady ||
+      !agentOrderReady ||
+      !initialDetectionSettled ||
+      agentsLoading ||
+      archivedAgentsLoading ||
+      selected === 'custom-new'
+    )
+      return
+    if (selectionExists(selected, entries)) return
+    const fallback = fallbackSelectedId(listedEntries)
+    if (fallback) setSelected(fallback)
+  }, [
+    requestedId,
+    selectedAgentPrefReady,
+    agentOrderReady,
+    initialDetectionSettled,
+    agentsLoading,
+    archivedAgentsLoading,
+    entries,
+    listedEntries,
+    selected
+  ])
+  const currentEntryId = entry?.id
+  const pendingEntryExists =
+    pendingSelection !== undefined && (pendingSelection === 'custom-new' || selectionExists(pendingSelection, entries))
+  useEffect(() => {
+    // When no details are mounted there is no draft or busy state to guard,
+    // and no child that can commit a valid row or route selection for us.
+    if (
+      pendingSelection &&
+      (currentEntryId?.startsWith('cli:') || (!currentEntryId && selected !== 'custom-new' && pendingEntryExists))
+    )
+      navigateToSelection()
+  }, [pendingSelection, currentEntryId, selected, pendingEntryExists, navigateToSelection])
 
   const archiveAgent = async (agent: AgentEntity) => {
     if (archivingAgent.current) return
@@ -327,9 +402,9 @@ export function LocalAgentDirectory({
       }
       closeConversationTabs('agents', result.deletedSessionIds ?? [])
       if (entry?.id === agent.id) {
-        setSelected('claude')
+        setSelected(DEFAULT_SELECTED_AGENT_ID)
         setPendingSelection(undefined)
-        void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
+        void navigate({ to: routePath, search: { id: DEFAULT_SELECTED_AGENT_ID }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
@@ -1264,7 +1339,7 @@ export function LocalAgentDetails({
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                          <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(splitIndex)}
                           </span>
                         </span>

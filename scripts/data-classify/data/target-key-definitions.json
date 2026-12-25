@@ -356,6 +356,13 @@
       "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
     },
     {
+      "targetKey": "feature.code_cli.selected_agent",
+      "type": "string",
+      "defaultValue": "",
+      "status": "classified",
+      "description": "Last viewed Agent Services directory entry, restored on page re-entry"
+    },
+    {
       "targetKey": "feature.code_cli.configs",
       "type": "PreferenceTypes.CodeCliConfigs",
       "defaultValue": "VALUE: {}",
