@@ -13,6 +13,7 @@ import {
 import {
   AbsoluteFilePathSchema,
   Base64StringSchema,
+  FileStatSchema,
   FileVersionSchema,
   PhysicalFileMetadataSchema,
   SafeExtSchema,
@@ -39,6 +40,10 @@ const fileEntryIdsInputSchema = z.strictObject({
 
 const batchGetMetadataInputSchema = z.strictObject({
   items: z.array(z.strictObject({ key: z.string().min(1), handle: FileHandleSchema })).max(FILE_IPC_MAX_BATCH_IDS)
+})
+
+const batchStatInputSchema = z.strictObject({
+  paths: z.array(AbsoluteFilePathSchema).max(FILE_IPC_MAX_BATCH_IDS)
 })
 
 const batchMutationResultSchema = z.strictObject({
@@ -198,6 +203,10 @@ export const fileRequestSchemas = {
   // Text of an office or PDF document; any other file is read as text in its detected encoding.
   'file.extract_text': defineRoute({ input: z.strictObject({ path: AbsoluteFilePathSchema }), output: z.string() }),
   'file.write_if_unchanged': defineRoute({ input: writeIfUnchangedInputSchema, output: FileVersionSchema }),
+  'file.batch_stat': defineRoute({
+    input: batchStatInputSchema,
+    output: z.record(z.string(), FileStatSchema.nullable())
+  }),
   'file.batch_get_metadata': defineRoute({
     input: batchGetMetadataInputSchema,
     output: z.record(z.string(), PhysicalFileMetadataSchema.nullable())
