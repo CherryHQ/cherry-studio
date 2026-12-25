@@ -409,9 +409,10 @@ describe('MainTextBlock', () => {
       const markdown = getRenderedMarkdown()!
       expect(markdown).toBeInTheDocument()
 
-      expect(markdown).toHaveTextContent('Quote')
+      expect(markdown).toHaveTextContent('quoted line')
       expect(markdown).toHaveTextContent('Reply')
       expect(markdown).not.toHaveTextContent('> quoted line')
+      expect(markdown).not.toHaveTextContent('Quote')
       expect(markdown.querySelector('[data-composer-token-kind="quote"]')).toBeInTheDocument()
     })
 
@@ -496,7 +497,12 @@ describe('MainTextBlock', () => {
         }
       })
 
-      expect(screen.getByText('Reply').closest('[data-composer-token-kind="reply"]')).toBeInTheDocument()
+      const chip = screen
+        .getByText('My reply', { selector: '[data-composer-token-preview="reply"]' })
+        .closest('[data-composer-token-kind="reply"]')
+      expect(chip).toBeInTheDocument()
+      expect(chip).toHaveTextContent('Selected message text')
+      expect(chip).not.toHaveTextContent('Reply')
       const tooltip = screen.getByTestId('composer-message-token-tooltip-content')
       expect(tooltip).toHaveTextContent('Selected message text')
       expect(tooltip).toHaveTextContent('My reply')

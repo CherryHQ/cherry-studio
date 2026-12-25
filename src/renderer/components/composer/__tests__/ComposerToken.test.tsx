@@ -1077,8 +1077,8 @@ describe('ComposerToken', () => {
     expect(screen.queryByTestId('composer-token-tooltip')).toBeNull()
   })
 
-  it('unwraps prompt text before showing a quote tooltip fallback', () => {
-    render(
+  it('shows the truncated quoted text inline and unwraps it for the tooltip fallback', () => {
+    const { container } = render(
       <ComposerToken
         token={{
           id: 'quote:1',
@@ -1089,6 +1089,10 @@ describe('ComposerToken', () => {
       />
     )
 
+    const preview = container.querySelector('[data-composer-token-preview="quote"]')
+    expect(preview).toHaveTextContent('Selected message text')
+    expect(preview).toHaveClass('truncate')
+    expect(container).not.toHaveTextContent('Quote')
     expect(screen.getByTestId('composer-token-tooltip-content')).toHaveTextContent('Selected message text')
     expect(screen.getByTestId('composer-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
   })
@@ -1554,7 +1558,11 @@ describe('ComposerToken', () => {
     })
 
     const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
-    expect(chip).toHaveTextContent('Reply')
+    expect(chip).not.toHaveTextContent('Reply')
+    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toHaveTextContent('Selected message text')
+    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toHaveClass('truncate')
+    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveTextContent('First reply')
+    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveClass('truncate')
     const preview = screen.getByTestId('composer-token-tooltip-content')
     expect(preview).toHaveTextContent('Selected message text')
     expect(preview).toHaveTextContent('First reply')

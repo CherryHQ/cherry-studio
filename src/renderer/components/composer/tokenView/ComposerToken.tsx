@@ -53,6 +53,11 @@ import { parseComposerLink } from '../linkToken'
 import { type FileTokenPresentation, getFileTokenPresentation } from './fileTokenPresentation'
 
 const tokenIconClassName = 'size-[1em] shrink-0 text-current opacity-80'
+
+function normalizeInlineTokenPreview(text: string | null | undefined): string | undefined {
+  const normalized = text?.replace(/\s+/g, ' ').trim()
+  return normalized || undefined
+}
 const tokenRemoveIconClassName = 'size-[0.95em] shrink-0 text-current'
 
 // Keep chip geometry em-based and baseline-aligned so tokens follow prose size.
@@ -1108,6 +1113,7 @@ export function ReferenceComposerToken(props: ComposerTokenProps) {
 
 export function QuoteComposerToken(props: ComposerTokenProps) {
   const quoteTooltipContent = getQuoteTooltipContent(props.token.description, props.token.promptText)
+  const quotePreview = normalizeInlineTokenPreview(quoteTooltipContent)
   const { t } = useTranslation()
   const sourceMessageId = props.token.sourceMessageId
   const locateQuote = () => void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
@@ -1115,6 +1121,11 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
     ...props,
     icon: tokenIconByKind.quote,
     className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
+    children: quotePreview ? (
+      <span className="min-w-0 truncate" data-composer-token-preview="quote">
+        {quotePreview}
+      </span>
+    ) : undefined,
     interactionProps: sourceMessageId
       ? {
           role: 'link',
@@ -1163,6 +1174,8 @@ function ReplyTokenPreviewContent({ quote, reply }: { quote: string; reply: stri
 
 export function ReplyComposerToken(props: ComposerTokenProps) {
   const preview = parseReplyTokenPromptText(props.token.description, props.token.promptText)
+  const quotePreview = normalizeInlineTokenPreview(preview?.quote)
+  const replyPreview = normalizeInlineTokenPreview(preview?.reply)
   const { t } = useTranslation()
   const sourceMessageId = props.token.sourceMessageId
   const editable = !props.readOnly && Boolean(props.onEdit)
@@ -1175,6 +1188,28 @@ export function ReplyComposerToken(props: ComposerTokenProps) {
         'cursor-pointer hover:underline focus-visible:underline',
       props.className
     ),
+    children:
+      quotePreview || replyPreview ? (
+        <span className="inline-flex min-w-0 items-baseline gap-1">
+          {quotePreview && (
+            <span
+              className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground"
+              data-composer-token-preview="quote">
+              {quotePreview}
+            </span>
+          )}
+          {quotePreview && replyPreview && (
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
+              ·
+            </span>
+          )}
+          {replyPreview && (
+            <span className="min-w-0 truncate" data-composer-token-preview="reply">
+              {replyPreview}
+            </span>
+          )}
+        </span>
+      ) : undefined,
     interactionProps: editable
       ? {
           role: 'button',
