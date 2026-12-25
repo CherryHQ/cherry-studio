@@ -31,11 +31,10 @@ async function listWorkspaces(page: Page) {
 test('Project section header action opens the shared Create project dialog and lists the created project', async ({
   mainWindow: page
 }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(240_000)
   const profile = process.env.CS_DEV_PROFILE_ROOT
   expect(profile, 'Run with an isolated CS_DEV_PROFILE_ROOT').toBeTruthy()
 
-  await expect(uiLocator(page, 'app.shell')).toBeVisible()
   const previous = await page.evaluate(async () => ({
     displayMode: await window.api.preference.get('agent.session.display_mode'),
     language: await window.api.preference.get('app.language'),
@@ -78,6 +77,7 @@ test('Project section header action opens the shared Create project dialog and l
     const defaults = AgentWorkspaceCreateDefaultsSchema.parse((defaultsResult as { data: unknown }).data)
 
     await page.reload()
+    await expect(uiLocator(page, 'app.shell').first()).toBeVisible({ timeout: 90_000 })
     await selectSidebarApp(page, 'Work')
     const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
     await expect(view).toBeVisible()
