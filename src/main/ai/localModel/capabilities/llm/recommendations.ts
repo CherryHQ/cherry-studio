@@ -59,9 +59,12 @@ export function matchOfficialProfile(
 const fitRank = { recommended: 3, runnable: 2, unverified: 1, not_recommended: 0 }
 
 export function resolveEffectiveChatFit(localFit: LocalChatModelFit, cloudFit?: LocalChatModelFit | null) {
-  return cloudFit && fitRank[cloudFit] <= fitRank[localFit]
-    ? { fit: cloudFit, fitSource: 'cloud' as const }
-    : { fit: localFit, fitSource: 'local' as const }
+  if (!cloudFit) return { fit: localFit, fitSource: 'local' as const }
+  // Honor official cloud recommendations once local checks confirm the model can run, while keeping unsafe local bounds.
+  if (fitRank[cloudFit] <= fitRank[localFit] || (localFit === 'runnable' && cloudFit === 'recommended')) {
+    return { fit: cloudFit, fitSource: 'cloud' as const }
+  }
+  return { fit: localFit, fitSource: 'local' as const }
 }
 
 export function profileSettings(profile: OfficialProfile | null, release: LocalModelRelease) {
@@ -93,7 +96,7 @@ export function recommendationsFor(
       priority: eligible ? release.priority : undefined
     })
     if (!profile || !eligible) return []
-    return [{ release, fit, bytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0) }]
+    return [{ release, local, bytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0) }]
   })
 
   for (const preference of profile?.models ?? []) {
@@ -106,7 +109,7 @@ export function recommendationsFor(
       .filter(({ release }) => release.modelId === modelId)
       .sort(
         (a, b) =>
-          fitRank[b.fit] - fitRank[a.fit] ||
+          fitRank[b.local] - fitRank[a.local] ||
           Number(b.release.id === preference.id) - Number(a.release.id === preference.id) ||
           a.bytes - b.bytes ||
           a.release.id.localeCompare(b.release.id)
