@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 
+import { assessChatMemory } from '../memoryFit'
 import {
   type RecommendationHost,
   type OfficialProfile,
@@ -173,40 +174,85 @@ describe('matchOfficialProfile', () => {
   })
 })
 
-describe('resolveEffectiveChatFit', () => {
-  it('prefers cloud fit unless raw weights hit physical memory limit, and falls back locally when cloud fit is absent', () => {
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'unverified',
-        weightBytes: 3_400_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'recommended', fitSource: 'cloud' })
-
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: 'recommended',
-        localFit: 'not_recommended',
-        weightBytes: 40_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'not_recommended', fitSource: 'cloud' })
-
-    expect(
-      resolveEffectiveChatFit({
-        cloudFit: null,
-        localFit: 'runnable',
-        weightBytes: 6_000_000_000,
-        totalMemoryPoolBytes: 34_000_000_000
-      })
-    ).toEqual({ fit: 'runnable', fitSource: 'local' })
+it('promotes runnable models with official cloud recommendations while keeping unsafe local bounds and cloud downgrades', () => {
+  for (const fit of ['unverified', 'not_recommended'] as const) {
+    expect(resolveEffectiveChatFit(fit, 'recommended')).toEqual({ fit, fitSource: 'local' })
+  }
+  expect(resolveEffectiveChatFit('runnable', 'recommended')).toEqual({ fit: 'recommended', fitSource: 'cloud' })
+  expect(resolveEffectiveChatFit('recommended', 'runnable')).toEqual({ fit: 'runnable', fitSource: 'cloud' })
+  expect(resolveEffectiveChatFit('unverified', 'not_recommended')).toEqual({
+    fit: 'not_recommended',
+    fitSource: 'cloud'
   })
+})
+
+const fits = new Map(bundledLocalModels.models.map((release) => [release.id, 'recommended' as const]))
+
+it('moves only family priority to a better fitting variant, including a supported engine release', () => {
+  const original = bundledLocalModels.models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')!
+  const engine = bundledLocalModels.engineModels!.find(
+    (m) => m.modelId === original.modelId && m.runtime.target === 'linux-x64'
+  )!
+  const preference = {
+    id: original.id,
+    modelId: original.modelId,
+    priority: 1,
+    contextSize: 8192,
+    fit: 'recommended' as const
+  }
+  const catalog = { ...bundledLocalModels, officialProfiles: [{ profileId: 'test', match: {}, models: [preference] }] }
+  const recs = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [original.id, 'runnable'],
+      [engine.id, 'recommended']
+    ])
+  )
+  expect(recs.get(original.id)?.priority).toBeUndefined()
+  expect(recs.get(engine.id)).toMatchObject({ priority: 1, contextSize: engine.contextSize })
+  expect(recs.get(engine.id)?.fit).toBeUndefined()
+  const exact = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [original.id, 'recommended'],
+      [engine.id, 'recommended']
+    ])
+  )
+  expect(exact.get(original.id)).toMatchObject({ priority: 1, contextSize: 8192 })
+  expect(exact.get(engine.id)?.priority).toBeUndefined()
+})
+
+it('uses the family after removal, skips unknown legacy IDs and never ranks an unusable variant', () => {
+  const profile = {
+    profileId: 'test',
+    match: {},
+    models: [
+      { id: 'removed', modelId: 'qwen3-5-4b', priority: 2 },
+      { id: 'unknown', priority: 1 }
+    ]
+  }
+  const catalog = { ...bundledLocalModels, officialProfiles: [profile] }
+  const id = 'qwen3.5-4b-q4_0'
+  const recs = recommendationsFor(BASE_HOST, catalog, new Map([[id, 'runnable']]))
+  expect(recs.get(id)?.priority).toBe(2)
+  expect(recs.has('removed')).toBe(false)
+  expect(recs.has('unknown')).toBe(false)
+  const blocked = recommendationsFor(
+    BASE_HOST,
+    catalog,
+    new Map([
+      [id, 'unverified'],
+      ['qwen3.5-9b-q4_0', 'recommended']
+    ])
+  )
+  expect([...blocked.values()].some((r) => r.priority !== undefined)).toBe(false)
 })
 
 it('recommends the text-only MiniCPM5 release on a matching offline host', () => {
   const host = { ...BASE_HOST, platform: 'win32', arch: 'x64', gpu: 'Radeon 880M' }
-  expect(recommendationsFor(host, bundledLocalModels).get('minicpm5-15b-a2.5b-q4_k_m')?.fit).toBe('recommended')
+  expect(recommendationsFor(host, bundledLocalModels, fits).get('minicpm5-15b-a2.5b-q4_k_m')?.fit).toBe('recommended')
 })
 
 it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', () => {
@@ -219,8 +265,83 @@ it('matches amd-890m-64g on linux x64 and prioritizes its top recommendations', 
     vramBytes: null
   }
   expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe('amd-890m-64g')
-  const recs = recommendationsFor(host, bundledLocalModels)
+  const recs = recommendationsFor(host, bundledLocalModels, fits)
   expect(recs.get('qwen3.6-35b-a3b-iq4_xs')).toMatchObject({ fit: 'recommended', priority: 1 })
   expect(recs.get('qwen3.5-4b-ud-q4_k_xl')).toMatchObject({ fit: 'recommended', priority: 2 })
   expect(recs.get('lfm2.5-1.2b-q4_k_m')?.priority).toBeUndefined()
+})
+
+it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple profile pick runnable on Metal', () => {
+  const appleProfiles = bundledLocalModels.officialProfiles.filter(
+    ({ match }) => match.platform === 'darwin' && match.arch === 'arm64'
+  )
+  expect(appleProfiles.length).toBeGreaterThan(1)
+
+  for (const profile of appleProfiles) {
+    const ramGB = profile.match.minRamGB ?? 8
+    const ramBytes = ramGB * GIB
+    const cpu = profile.match.cpuPattern ? 'Apple M5 Ultra' : 'Apple M5 Pro'
+    const host: RecommendationHost = { platform: 'darwin', arch: 'arm64', cpu, gpu: cpu, ramBytes, vramBytes: null }
+    expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe(profile.profileId)
+
+    const localFits = new Map(
+      bundledLocalModels.models.map((release) => {
+        const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
+        const { fit } = assessChatMemory(
+          undefined,
+          { totalBytes: ramBytes, cpu, backend: 'metal', engineVersion: 'test' },
+          weightBytes,
+          32768
+        )
+        return [release.id, fit] as const
+      })
+    )
+    const recs = recommendationsFor(host, bundledLocalModels, localFits)
+
+    for (const model of profile.models) {
+      const release = bundledLocalModels.models.find((r) => r.id === model.id)
+      expect(release).toBeDefined()
+      expect(release?.tunedFor == null || release.tunedFor === 'apple').toBe(true)
+      const rec = recs.get(model.id)
+      expect(rec?.priority).toBe(model.priority)
+      expect(resolveEffectiveChatFit(localFits.get(model.id)!, rec?.fit)).toEqual({
+        fit: 'recommended',
+        fitSource: 'cloud'
+      })
+    }
+  }
+
+  const m5Pro48: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Pro',
+    gpu: 'Apple M5 Pro',
+    ramBytes: 48 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Pro48, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-silicon-48g')
+  const m5ProFits = new Map(
+    bundledLocalModels.models.map((release) => {
+      const weightBytes = release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
+      const { fit } = assessChatMemory(
+        undefined,
+        { totalBytes: m5Pro48.ramBytes, cpu: m5Pro48.cpu, backend: 'metal', engineVersion: 'test' },
+        weightBytes,
+        32768
+      )
+      return [release.id, fit] as const
+    })
+  )
+  expect(recommendationsFor(m5Pro48, bundledLocalModels, m5ProFits).get('qwen4-35b-a3b-ud-iq4_xs')?.priority).toBe(1)
+
+  const m5Ultra256: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Ultra',
+    gpu: 'Apple M5 Ultra',
+    ramBytes: 256 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Ultra256, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-m5-ultra-256g')
+  expect(recommendationsFor(m5Ultra256, bundledLocalModels, fits).get('qwen4-35b-a3b-ud-q4_k_m')?.priority).toBe(1)
 })

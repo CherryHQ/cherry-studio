@@ -2888,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3141,5 +3141,5 @@
       "name": "Ainestra Cloud"
     }
   ],
-  "version": "3a6b0cbe8e4f19f5"
+  "version": "ac82cd8352e6a16b"
 }

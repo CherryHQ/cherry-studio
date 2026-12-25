@@ -2,31 +2,19 @@ import {
   APICallError,
   type LanguageModelV3,
   type LanguageModelV3CallOptions,
-  type LanguageModelV3Content,
-  type LanguageModelV3FinishReason,
+  type LanguageModelV3Prompt,
+  type LanguageModelV3FunctionTool,
   type LanguageModelV3GenerateResult,
   type LanguageModelV3StreamPart,
   type LanguageModelV3StreamResult,
-  type LanguageModelV3ToolResultOutput,
-  type LanguageModelV3Usage,
   type ProviderV3,
   type SharedV3Warning,
   UnsupportedFunctionalityError
 } from '@ai-sdk/provider'
-import { type FetchFunction, generateId } from '@ai-sdk/provider-utils'
+import type { FetchFunction } from '@ai-sdk/provider-utils'
 
 import { application } from '@application'
-import {
-  LLM_CONTEXT_OVERFLOW,
-  type LlmChatMessage,
-  type LlmGenerateEvent,
-  type LlmGenerateInput,
-  type LlmGenerateResult,
-  type LlmTool,
-  type LlmToolCall,
-  type LlmUserPart,
-  resolveLocalLlmModel
-} from '@main/ai/localModel'
+import { LLM_CONTEXT_OVERFLOW, resolveLocalLlmModel } from '@main/ai/localModel'
 import { LOCAL_LLM_PROVIDER_ID, type LocalLlmModel } from '@shared/data/presets/localLlm'
 
 /**
@@ -41,17 +29,7 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   constructor(readonly modelId: string) {}
 
   async doGenerate(options: LanguageModelV3CallOptions): Promise<LanguageModelV3GenerateResult> {
-    let text = ''
-    let reasoning = ''
-    const { result, warnings } = await this.generate(options, (event) => {
-      if (event.type === 'text') text += event.delta
-      else reasoning += event.delta
-    })
-    const content: LanguageModelV3Content[] = []
-    if (reasoning) content.push({ type: 'reasoning', text: reasoning })
-    if (text) content.push({ type: 'text', text })
-    content.push(...toToolCallParts(result.toolCalls))
-    return { content, finishReason: toFinishReason(result), usage: toUsage(result), warnings }
+    return this.generate(options)
   }
 
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
@@ -61,34 +39,11 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
       : readerCancellation.signal
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
       start: async (controller) => {
-        let open: { type: LlmGenerateEvent['type']; id: string } | undefined
-        let parts = 0
-        const closeOpenPart = () => {
-          if (open) controller.enqueue({ type: open.type === 'text' ? 'text-end' : 'reasoning-end', id: open.id })
-          open = undefined
-        }
         try {
-          const { result } = await this.generate(
-            { ...options, abortSignal },
-            (event) => {
-              if (readerCancellation.signal.aborted) return
-              if (open?.type !== event.type) {
-                closeOpenPart()
-                open = { type: event.type, id: String(parts++) }
-                controller.enqueue({ type: event.type === 'text' ? 'text-start' : 'reasoning-start', id: open.id })
-              }
-              controller.enqueue({
-                type: event.type === 'text' ? 'text-delta' : 'reasoning-delta',
-                id: open.id,
-                delta: event.delta
-              })
-            },
-            (warnings) => controller.enqueue({ type: 'stream-start', warnings })
-          )
+          await this.generate({ ...options, abortSignal }, (part) => {
+            if (!readerCancellation.signal.aborted) controller.enqueue(part)
+          })
           if (readerCancellation.signal.aborted) return
-          closeOpenPart()
-          for (const part of toToolCallParts(result.toolCalls)) controller.enqueue(part)
-          controller.enqueue({ type: 'finish', finishReason: toFinishReason(result), usage: toUsage(result) })
         } catch (error) {
           if (readerCancellation.signal.aborted) return
           controller.enqueue({ type: 'error', error })
@@ -102,28 +57,54 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
 
   private async generate(
     options: LanguageModelV3CallOptions,
-    onEvent: (event: LlmGenerateEvent) => void,
-    onStart?: (warnings: SharedV3Warning[]) => void
-  ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
-    const warnings = unsupportedOptionWarnings(options)
-    const input: LlmGenerateInput = {
-      messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
-      tools: options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings),
-      thinking: isThinkingRequested(options),
-      maxOutputTokens: options.maxOutputTokens,
-      sampling: definedOnly({
-        temperature: options.temperature,
-        topP: options.topP,
-        topK: options.topK,
-        presencePenalty: options.presencePenalty
+    onEvent?: (part: LanguageModelV3StreamPart) => void
+  ): Promise<LanguageModelV3GenerateResult> {
+    const model = resolveLocalLlmModel(this.modelId)
+    const warnings = unsupportedOptionWarnings(options, model)
+    const choice = options.toolChoice
+    const tools =
+      choice?.type === 'none'
+        ? undefined
+        : options.tools?.filter((tool): tool is LanguageModelV3FunctionTool => {
+            if (tool.type === 'function') return true
+            warnings.push({ type: 'unsupported', feature: `provider tool ${tool.name}` })
+            return false
+          })
+
+    const selected =
+      model?.supportsToolChoice && choice?.type === 'tool'
+        ? tools?.filter((tool) => tool.name === choice.toolName)
+        : tools
+    const requireTool = choice?.type === 'tool' || choice?.type === 'required'
+    const withoutToolSupport = model && !model.functionCall
+    if (requireTool && (withoutToolSupport || !selected?.length)) {
+      throw new UnsupportedFunctionalityError({
+        functionality: 'required tool calls for ' + (model?.name ?? this.modelId)
       })
     }
-    onStart?.(warnings)
+    if (withoutToolSupport && tools?.length) warnings.push({ type: 'unsupported', feature: 'tools' })
+    const { abortSignal, headers: _headers, ...call } = options
+    const localOptions = call.providerOptions?.[LOCAL_LLM_PROVIDER_ID]
+    const input = {
+      ...call,
+      providerOptions: localOptions && {
+        [LOCAL_LLM_PROVIDER_ID]: model?.supportsGenerationControls ? localOptions : { ...localOptions, minP: undefined }
+      },
+      ...(!model?.supportsGenerationControls && {
+        stopSequences: undefined,
+        frequencyPenalty: undefined,
+        seed: undefined
+      }),
+      prompt: inlinePrompt(call.prompt, model),
+      tools: !withoutToolSupport && selected?.length ? selected : undefined,
+      toolChoice: model?.supportsToolChoice ? choice : undefined
+    }
+    onEvent?.({ type: 'stream-start', warnings })
     try {
       const result = await application
         .get('LlmInferenceService')
-        .generate(this.modelId, input, { signal: options.abortSignal, onEvent })
-      return { result, warnings }
+        .generate(this.modelId, input, { signal: abortSignal, onEvent })
+      return warnings.length ? { ...result, warnings: [...warnings, ...result.warnings] } : result
     } catch (error) {
       if ((error as { code?: unknown }).code !== LLM_CONTEXT_OVERFLOW) throw error
       // A 400 the same prompt can never pass, so retry layers and the agent gateway give up at once.
@@ -139,132 +120,51 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   }
 }
 
-function toFilePart(data: string | Uint8Array | URL, mediaType: string, model?: LocalLlmModel): LlmUserPart {
-  const modality = mediaType.split('/')[0]
-  if (!model?.inputModalities.some((item) => item !== 'text' && item === modality)) {
-    throw new UnsupportedFunctionalityError({ functionality: `${mediaType} input for ${model?.name ?? 'local model'}` })
-  }
-  if (data instanceof Uint8Array) return { type: 'file', mediaType, base64: Buffer.from(data).toString('base64') }
-  const value = data.toString()
-  const base64 = value.startsWith('data:') ? /^data:[^,]*;base64,([\s\S]*)$/i.exec(value)?.[1] : value
-  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    throw new UnsupportedFunctionalityError({ functionality: 'local model attachments without inline bytes' })
-  }
-  return { type: 'file', mediaType, base64 }
-}
-
-function toLlmMessages(prompt: LanguageModelV3CallOptions['prompt'], model?: LocalLlmModel): LlmChatMessage[] {
-  const messages: LlmChatMessage[] = []
-  // Tool results arrive in a later message; they attach to the call that requested them.
-  const calls = new Map<string, LlmToolCall & { result: unknown }>()
-  for (const message of prompt) {
-    if (message.role === 'system') {
-      messages.push({ role: 'system', text: message.content })
-    } else if (message.role === 'tool') {
-      for (const part of message.content) {
-        if (part.type !== 'tool-result') continue
-        const call = calls.get(part.toolCallId)
-        if (!call) throw new UnsupportedFunctionalityError({ functionality: 'tool results without their call' })
-        call.result = toToolResult(part.output)
+// URL objects cannot cross the worker boundary. Keep SDK message parts and tool IDs intact.
+function inlinePrompt(prompt: LanguageModelV3Prompt, model?: LocalLlmModel): LanguageModelV3Prompt {
+  const calls = new Set<string>()
+  return prompt.map((message) => {
+    if (message.role === 'system') return message
+    if (message.role === 'user')
+      return {
+        ...message,
+        content: message.content.map((part) => {
+          if (part.type !== 'file') return part
+          const { mediaType, data } = part
+          if (!model?.inputModalities.some((item) => item !== 'text' && mediaType.startsWith(item + '/')))
+            throw new UnsupportedFunctionalityError({
+              functionality: `${mediaType} input for ${model?.name ?? 'local model'}`
+            })
+          const value = data instanceof Uint8Array ? Buffer.from(data).toString('base64') : data.toString()
+          const base64 = value.startsWith('data:') ? /^data:[^,]*;base64,([\s\S]*)$/i.exec(value)?.[1] : value
+          if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64))
+            throw new UnsupportedFunctionalityError({ functionality: 'local model attachments without inline bytes' })
+          return { ...part, data: base64 }
+        })
       }
-    } else if (message.role === 'user' && message.content.some((part) => part.type === 'file')) {
-      const parts = message.content.map((part) =>
-        part.type === 'file' ? toFilePart(part.data, part.mediaType, model) : { type: 'text' as const, text: part.text }
-      )
-      messages.push({ role: 'user', text: '', parts })
-    } else {
-      const texts: string[] = []
-      const toolCalls: Array<LlmToolCall & { result: unknown }> = []
-      for (const part of message.content) {
-        if (part.type === 'text') texts.push(part.text)
-        else if (part.type === 'tool-call' && message.role === 'assistant') {
-          const call = { name: part.toolName, params: part.input, result: null }
-          calls.set(part.toolCallId, call)
-          toolCalls.push(call)
-        }
-        // Earlier reasoning is not replayed; the chat template drops it from history too.
-        else if (part.type !== 'reasoning')
-          throw new UnsupportedFunctionalityError({ functionality: `${part.type} parts` })
-      }
-      messages.push(
-        message.role === 'assistant'
-          ? { role: 'assistant', text: texts.join('\n'), ...(toolCalls.length > 0 && { toolCalls }) }
-          : { role: 'user', text: texts.join('\n') }
-      )
+    for (const part of message.content) {
+      if (part.type === 'tool-call') calls.add(part.toolCallId)
+      if (part.type === 'tool-result' && !calls.has(part.toolCallId))
+        throw new UnsupportedFunctionalityError({ functionality: 'tool results without their call' })
+      if (message.role === 'assistant' && !['text', 'reasoning', 'tool-call'].includes(part.type))
+        throw new UnsupportedFunctionalityError({ functionality: part.type + ' parts' })
     }
-  }
-  return messages
+    return message
+  })
 }
 
-function toToolResult(output: LanguageModelV3ToolResultOutput): unknown {
-  switch (output.type) {
-    case 'text':
-    case 'json':
-      return output.value
-    case 'error-text':
-    case 'error-json':
-      return { error: output.value }
-    case 'execution-denied':
-      return { error: `The user denied this tool call${output.reason ? `: ${output.reason}` : ''}` }
-    case 'content':
-      return output.value.flatMap((item) => (item.type === 'text' ? [item.text] : [])).join('\n')
-  }
-}
-
-function toLlmTools(tools: LanguageModelV3CallOptions['tools'], warnings: SharedV3Warning[]): LlmTool[] | undefined {
-  const functionTools: LlmTool[] = []
-  for (const tool of tools ?? []) {
-    if (tool.type === 'function') {
-      functionTools.push({ name: tool.name, description: tool.description, parameters: tool.inputSchema })
-    } else warnings.push({ type: 'unsupported', feature: `provider tool ${tool.name}` })
-  }
-  return functionTools.length > 0 ? functionTools : undefined
-}
-
-function toToolCallParts(toolCalls: LlmToolCall[] | undefined) {
-  return (toolCalls ?? []).map((call) => ({
-    type: 'tool-call' as const,
-    toolCallId: generateId(),
-    toolName: call.name,
-    input: JSON.stringify(call.params ?? {})
-  }))
-}
-
-/** The reasoning toggle arrives as `reasoningEffort`; with no selection the model keeps its default, off. */
-function isThinkingRequested(options: LanguageModelV3CallOptions): boolean {
-  const effort = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.reasoningEffort
-  return effort !== undefined && effort !== 'none'
-}
-
-/** Options the local runtime does not implement; the request runs without them. */
-function unsupportedOptionWarnings(options: LanguageModelV3CallOptions): SharedV3Warning[] {
+function unsupportedOptionWarnings(options: LanguageModelV3CallOptions, model?: LocalLlmModel): SharedV3Warning[] {
   const used = {
-    toolChoice: options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool',
-    stopSequences: Boolean(options.stopSequences?.length),
-    frequencyPenalty: options.frequencyPenalty !== undefined,
-    seed: options.seed !== undefined,
+    toolChoice:
+      !model?.supportsToolChoice && (options.toolChoice?.type === 'required' || options.toolChoice?.type === 'tool'),
+    stopSequences: !model?.supportsGenerationControls && Boolean(options.stopSequences?.length),
+    frequencyPenalty: !model?.supportsGenerationControls && options.frequencyPenalty !== undefined,
+    seed: !model?.supportsGenerationControls && options.seed !== undefined,
     responseFormat: options.responseFormat?.type === 'json'
   }
   return Object.entries(used)
     .filter(([, isUsed]) => isUsed)
     .map(([feature]): SharedV3Warning => ({ type: 'unsupported', feature }))
-}
-
-function definedOnly<T extends Record<string, number | undefined>>(values: T): Partial<Record<keyof T, number>> {
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as Partial<
-    Record<keyof T, number>
-  >
-}
-
-function toFinishReason(result: LlmGenerateResult): LanguageModelV3FinishReason {
-  return { unified: result.finishReason, raw: undefined }
-}
-
-function toUsage({ usage }: LlmGenerateResult): LanguageModelV3Usage {
-  return {
-    inputTokens: { total: usage.inputTokens, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: usage.outputTokens, text: undefined, reasoning: undefined }
-  }
 }
 
 export interface LocalLlmProviderSettings {

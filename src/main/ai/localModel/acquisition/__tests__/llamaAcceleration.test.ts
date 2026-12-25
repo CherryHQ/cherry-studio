@@ -8,9 +8,9 @@ const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: 
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { hasWindowsCudaLibraries, readLlamaGpuMemory } = await import('../llamaAcceleration')
+const { hasWindowsCudaLibraries, readGpu } = await import('../llamaAcceleration')
 
-/** `readGpu` / `readMetalWorkingSetBytes` cache per-run results, so each case needs a fresh module. */
+/** `readMetalWorkingSetBytes` caches per-run results, so each case needs a fresh module. */
 async function freshModule() {
   vi.resetModules()
   return await import('../llamaAcceleration')
@@ -30,17 +30,17 @@ it('distinguishes free, total-only and shared GPU memory from the local graphics
   const gpu = { vendor: 'NVIDIA', model: 'GPU', bus: 'PCIe', vram: 8192, vramDynamic: false }
   const MiB = 1024 ** 2
   graphics.mockResolvedValueOnce({ controllers: [{ ...gpu, memoryUsed: 2048 }], displays: [] })
-  expect(await readLlamaGpuMemory('vulkan')).toEqual({
+  expect((await readGpu('vulkan'))?.memory).toEqual({
     kind: 'dedicated',
     totalBytes: 8192 * MiB,
     freeBytes: 6144 * MiB
   })
   graphics.mockResolvedValueOnce({ controllers: [gpu], displays: [] })
-  expect(await readLlamaGpuMemory('cuda')).toEqual({ kind: 'dedicated', totalBytes: 8192 * MiB, freeBytes: undefined })
+  expect((await readGpu('cuda'))?.memory).toEqual({ kind: 'dedicated', totalBytes: 8192 * MiB, freeBytes: undefined })
   graphics.mockResolvedValueOnce({ controllers: [{ ...gpu, vramDynamic: true }], displays: [] })
-  expect(await readLlamaGpuMemory('vulkan')).toEqual({ kind: 'shared' })
+  expect((await readGpu('vulkan'))?.memory).toEqual({ kind: 'shared' })
   graphics.mockResolvedValueOnce({ controllers: [gpu, gpu], displays: [] })
-  expect(await readLlamaGpuMemory('cuda')).toBeUndefined()
+  expect((await readGpu('cuda'))?.memory).toBeUndefined()
 })
 
 it.each([
@@ -73,7 +73,7 @@ it('does not mistake an Intel "Corporation" adapter for AMD under Vulkan', async
     controllers: [INTEL_IGPU, { ...ADAPTER, vendor: 'Advanced Micro Devices, Inc.', model: 'AMD Radeon 890M' }],
     displays: []
   })
-  expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd' })
+  expect(await readGpu('vulkan')).toEqual({ name: 'AMD Radeon 890M', vendor: 'amd', memory: { kind: 'shared' } })
 })
 
 it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', async () => {
@@ -110,7 +110,7 @@ it('reports the vendor and dedicated VRAM capacity of an adapter even without ll
   expect(await readGpu(undefined)).toEqual({
     name: 'Intel Arc Pro B60',
     vendor: 'intel',
-    dedicatedVramBytes: 24576 * 1024 ** 2
+    memory: { kind: 'dedicated', totalBytes: 24576 * 1024 ** 2 }
   })
 })
 
@@ -137,10 +137,14 @@ it('skips virtual display adapters and treats generic Windows AMD Radeon Graphic
   }
   const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({ controllers: [virtualAdapter, amdIgpu], displays: [] })
-  expect(await readGpu(undefined)).toEqual({ name: 'AMD Radeon(TM) Graphics', vendor: 'amd' })
+  expect(await readGpu(undefined)).toEqual({
+    name: 'AMD Radeon(TM) Graphics',
+    vendor: 'amd',
+    memory: { kind: 'shared' }
+  })
 
   graphics.mockResolvedValueOnce({ controllers: [virtualAdapter, amdIgpu], displays: [] })
-  expect(await readLlamaGpuMemory('vulkan')).toEqual({ kind: 'shared' })
+  expect((await readGpu('vulkan'))?.memory).toEqual({ kind: 'shared' })
 })
 
 it('reads macOS Metal recommendedMaxWorkingSetSize when positive and ignores invalid/non-darwin results', async () => {

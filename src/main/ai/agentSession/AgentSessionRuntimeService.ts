@@ -19,11 +19,17 @@ import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  replaceMessagePartsWithDeferredToolMedia,
+  saveCompletedMessagePartsWithDeferredToolMedia,
+  saveMessageWithDeferredToolMedia
+} from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
-  externalizePersistedAgentSessionToolMedia,
-  hasInlineToolOutputMedia
-} from '@main/ai/contextBuild/toolMediaStore'
+  createToolMediaBackfillJobHandler,
+  enqueueToolMediaBackfill,
+  TOOL_MEDIA_BACKFILL_JOB
+} from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -72,8 +78,7 @@ import { AGENT_SESSION_GOAL_CACHE_KEY, type AgentSessionGoal } from '@shared/ai/
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
   BUILTIN_AGENT_COMPACTION_SUMMARIES,
-  resolveAgentPromptSuggestionCapability,
-  type AgentSessionRuntimeControls
+  resolveAgentPromptSuggestionCapability
 } from '@shared/ai/agentSessionRuntimeControls'
 import {
   AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY,
@@ -665,6 +670,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return forking.finally(() => this.syncRuntimeActivity())
   }
 
+  canCompactDurableStore(ownEditOperationId?: string): boolean {
+    return (
+      !this.isShuttingDown &&
+      !this.isWriteQuiesced &&
+      !this.recovery &&
+      !this.replyRecoveries.size &&
+      !this.forks.pending.size &&
+      [...this.forks.edits.values()].every((edit) => edit.operationId === ownEditOperationId)
+    )
+  }
+
   cancelSessionFork(operationId: string): boolean {
     return this.forks.cancelOperation(operationId)
   }
@@ -720,6 +736,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   protected override onAllReady(): Promise<void> {
     this.recoveryDue = true
+    enqueueToolMediaBackfill()
     return this.resumeRecovery().finally(() => this.startupRecovery.resolve())
   }
 
@@ -777,6 +794,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Populate the AI runtime driver registry at a controlled lifecycle point (WhenReady, before
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
+    application.get('JobManager').registerHandler(TOOL_MEDIA_BACKFILL_JOB, createToolMediaBackfillJobHandler())
     this.blockedRecovery = await relocateSystemWorkspaces()
     this.registerDisposable(
       application.get('PluginRegistryService').onDidActivate((pluginId) => {
@@ -2170,7 +2188,7 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       void submit().catch((error: unknown) => {
         if (pending.has(inputId) && this.isCurrentGeneration(entry, generation))
-          this.publishInputDelivery(entry, inputId, 'unknown')
+          this.publishPendingSteer(entry, inputId, false)
         if (!connection.lookupInput) pending.delete(inputId)
         logger.warn('Native input delivery unknown', { sessionId, inputId, error })
       })
@@ -3474,7 +3492,7 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.pendingInputs?.delete(result.inputId)
     const current =
       this.isCurrentGeneration(entry, generation) && this.currentConnection(entry)?.contextId === contextId
-    if (current) this.publishInputDelivery(entry, result.inputId)
+    if (current) this.publishPendingSteer(entry, result.inputId, false)
     if (!current || entry.closing || entry.stopping || result.error.code === 'cancelled-before-dispatch') {
       agentSessionMessageService.markUserMessageUnsent(entry.sessionId, result.inputId)
       return
@@ -3562,8 +3580,7 @@ export class AgentSessionRuntimeService extends BaseService {
           (input.facts.includes('queued') || input.facts.includes('placed'))
         ) {
           pending.generation = generation
-          if (pending.nextTurn.steer && !input.facts.includes('placed'))
-            this.publishInputDelivery(entry, inputId, 'queued')
+          if (pending.nextTurn.steer && !input.facts.includes('placed')) this.publishPendingSteer(entry, inputId, true)
           continue
         }
         if (input.facts.includes('placed')) {
@@ -3734,7 +3751,7 @@ export class AgentSessionRuntimeService extends BaseService {
           paused: event.paused === true
         })
         for (const inputId of event.steerIds ?? []) {
-          this.publishInputDelivery(entry, inputId, 'queued', true)
+          this.publishPendingSteer(entry, inputId, true, true)
           agentSessionMessageService.publishStagedFollowup(entry.sessionId, inputId)
         }
         break
@@ -3744,7 +3761,7 @@ export class AgentSessionRuntimeService extends BaseService {
           event.input.facts.includes('locally-handled') ||
           event.input.facts.includes('placed')
         )
-          this.publishInputDelivery(entry, event.input.inputId)
+          this.publishPendingSteer(entry, event.input.inputId, false)
         if (event.input.facts.includes('locally-handled')) {
           markLocalInput(entry.sessionId, event.contextId, event.input.inputId)
           if (entry.agentType === 'pi-durable')
@@ -3775,11 +3792,11 @@ export class AgentSessionRuntimeService extends BaseService {
           connection?.acknowledgeFollowupProjection?.(event.contextId, event.input.inputId)
         break
       case 'steer-boundary':
-        for (const inputId of event.inputIds) this.publishInputDelivery(entry, inputId)
+        for (const inputId of event.inputIds) this.publishPendingSteer(entry, inputId, false)
         this.startPlacedInputs(entry, event.inputIds, connection)
         break
       case 'run-started':
-        for (const inputId of event.inputIds) this.publishInputDelivery(entry, inputId)
+        for (const inputId of event.inputIds) this.publishPendingSteer(entry, inputId, false)
         if (entry.deferredPlacements || this.placementWaits(entry))
           (entry.deferredPlacements ??= []).push(event.inputIds)
         else this.startPlacedInputs(entry, event.inputIds, connection, true)
@@ -4275,6 +4292,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
     }
     this.clearApiRetry(entry)
+    if (entry.agentType !== 'pi-durable') this.clearPendingSteers(entry)
     void this.refreshContextUsage(entry)
   }
 
@@ -4388,20 +4406,18 @@ export class AgentSessionRuntimeService extends BaseService {
   ): void {
     const { inputId } = result
     if (result.status === 'unknown') {
-      this.publishInputDelivery(entry, inputId, 'unknown')
+      this.publishPendingSteer(entry, inputId, false)
     } else if (result.facts.includes('placed') || result.facts.includes('locally-handled')) {
-      this.publishInputDelivery(entry, inputId)
-    } else if (result.facts.includes('queued')) {
-      this.publishInputDelivery(entry, inputId, 'queued')
-    } else if (result.facts.includes('accepted')) {
-      this.publishInputDelivery(entry, inputId, 'accepted')
+      this.publishPendingSteer(entry, inputId, false)
+    } else if (result.facts.includes('queued') || result.facts.includes('accepted')) {
+      this.publishPendingSteer(entry, inputId, true)
     }
   }
 
-  private publishInputDelivery(
+  private publishPendingSteer(
     entry: AgentSessionRuntimeEntry,
     inputId: string,
-    status?: NonNullable<AgentSessionRuntimeControls['delivery']>['status'],
+    pending: boolean,
     promoted = false
   ): void {
     if (entry.secondaryContextId) return
@@ -4410,26 +4426,23 @@ export class AgentSessionRuntimeService extends BaseService {
     const view = cache.getShared(key)
     if (!view || view.generation !== entry.connectionGeneration) return
     const pendingSteerIds = view.pendingSteerIds ?? []
-    if (
-      status &&
-      status !== 'unknown' &&
-      entry.agentType === 'pi-durable' &&
-      (promoted || pendingSteerIds.includes(inputId) || entry.pendingInputs?.get(inputId)?.nextTurn.steer)
-    ) {
+    if (pending) {
+      if (!promoted && !pendingSteerIds.includes(inputId) && !entry.pendingInputs?.get(inputId)?.nextTurn.steer) return
       if (!pendingSteerIds.includes(inputId))
-        cache.setShared(key, {
-          ...view,
-          delivery: view.delivery?.inputId === inputId ? undefined : view.delivery,
-          pendingSteerIds: [...pendingSteerIds, inputId]
-        })
+        cache.setShared(key, { ...view, pendingSteerIds: [...pendingSteerIds, inputId] })
       return
     }
-    if (!status && view.delivery?.inputId !== inputId && !pendingSteerIds.includes(inputId)) return
-    cache.setShared(key, {
-      ...view,
-      pendingSteerIds: status ? view.pendingSteerIds : pendingSteerIds.filter((id) => id !== inputId),
-      delivery: status ? { inputId, status } : view.delivery?.inputId === inputId ? undefined : view.delivery
-    })
+    if (!pendingSteerIds.includes(inputId)) return
+    cache.setShared(key, { ...view, pendingSteerIds: pendingSteerIds.filter((id) => id !== inputId) })
+  }
+
+  private clearPendingSteers(entry: AgentSessionRuntimeEntry): void {
+    if (entry.secondaryContextId) return
+    const key = AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(entry.sessionId)
+    const cache = application.get('CacheService')
+    const view = cache.getShared(key)
+    if (!view || view.generation !== entry.connectionGeneration || !view.pendingSteerIds?.length) return
+    cache.setShared(key, { ...view, pendingSteerIds: [] })
   }
 
   private handleCompactionStart(
@@ -4527,7 +4540,7 @@ export class AgentSessionRuntimeService extends BaseService {
           readAgentSessionAncestry(db, entry.sessionId, head).some(({ id }) => id === parentId)
         )
           markerParentId = head
-        agentSessionMessageService.saveMessage(
+        saveMessageWithDeferredToolMedia(
           {
             sessionId: entry.sessionId,
             parentId: markerParentId,
@@ -5022,7 +5035,7 @@ export class AgentSessionRuntimeService extends BaseService {
     } as CherryMessagePart
 
     try {
-      agentSessionMessageService.saveMessage(
+      saveMessageWithDeferredToolMedia(
         {
           sessionId: entry.sessionId,
           message: {
@@ -5084,6 +5097,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private handleRuntimeError(entry: AgentSessionRuntimeEntry, error: unknown): void {
     this.clearApiRetry(entry)
+    if (entry.agentType !== 'pi-durable') this.clearPendingSteers(entry)
     const compaction = application.get('CacheService').getShared(AGENT_SESSION_COMPACTION_CACHE_KEY(entry.sessionId))
     if (
       isAgentSessionRuntimeCompacting(entry.runtimeState) ||
@@ -5196,7 +5210,7 @@ export class AgentSessionRuntimeService extends BaseService {
       entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
       { sessionId: entry.sessionId, messageId }
     )
-    agentSessionMessageService.replaceMessageParts(
+    replaceMessagePartsWithDeferredToolMedia(
       entry.sessionId,
       messageId,
       body,
@@ -5240,17 +5254,8 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
+      if (saveCompletedMessagePartsWithDeferredToolMedia(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
-        if (hasInlineToolOutputMedia(completed.parts.values())) {
-          void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
-            logger.warn('Failed to externalize completed agent reply tool media', {
-              sessionId: entry.sessionId,
-              messageId: turn.runId,
-              error: error instanceof Error ? error.message : String(error)
-            })
-          })
-        }
       }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
@@ -5600,7 +5605,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const background = turn.origin?.kind === 'background-work'
     if (background) entry.persistedMessageIds?.delete(turn.runId)
     const partBody = turn.projection?.partBody(turn.runId) ?? MessagePartBody.fromFreshParts([])
-    agentSessionMessageService.saveMessage(
+    saveMessageWithDeferredToolMedia(
       {
         sessionId: entry.sessionId,
         partBody,

@@ -6,7 +6,12 @@ import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecut
 import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
 import { loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
-import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import {
+  SESSION_CREATE_TOOL_NAME,
+  SESSION_READ_TOOL_NAME,
+  SESSION_SEARCH_TOOL_NAME,
+  SESSION_SEND_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
   buildRawMcpToolName,
@@ -16,10 +21,11 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { isCodemodeToolName } from '../meta/metaToolNames'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -35,7 +41,10 @@ import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
+import { CodemodeTool } from './CodemodeTool'
 import { SessionCreateTool } from './SessionCreateTool'
+import { SessionReadTool } from './SessionReadTool'
+import { SessionSearchTool } from './SessionSearchTool'
 import { SessionSendTool } from './SessionSendTool'
 import { SubagentTaskRow } from './SubagentTaskRow'
 import { ToMarkdownTool } from './ToMarkdownTool'
@@ -228,18 +237,24 @@ export function AgentToolCallCard({
       ? SessionCreateTool({ input, output, hasError, isStreaming, status })
       : isCustomSessionSend || (isCherrySessionTool && toolName === SESSION_SEND_TOOL_NAME)
         ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isCherryToMarkdown
-          ? ToMarkdownTool({ input, output })
-          : canonicalTool
-            ? resolveCanonicalToolPresentation(canonicalTool, {
-                output,
-                hasError,
-                toolCallId,
-                status: displayStatus ?? status
-              })
-            : isValidAgentToolsType(toolName)
-              ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
-              : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+        : isCherrySessionTool && toolName === SESSION_SEARCH_TOOL_NAME
+          ? SessionSearchTool({ input, output, hasError, status })
+          : isCherrySessionTool && toolName === SESSION_READ_TOOL_NAME
+            ? SessionReadTool({ input, output, hasError, isStreaming, status })
+            : isCherryToMarkdown
+              ? ToMarkdownTool({ input, output })
+              : canonicalTool
+                ? resolveCanonicalToolPresentation(canonicalTool, {
+                    output,
+                    hasError,
+                    toolCallId,
+                    status: displayStatus ?? status
+                  })
+                : isCodemodeToolName(toolName)
+                  ? CodemodeTool({ input, output, hasError })
+                  : isValidAgentToolsType(toolName)
+                    ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
+                    : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const fileMutation =
     presentation.key === AgentToolsType.Edit ||
@@ -344,30 +359,28 @@ export function AgentToolCallCard({
       hidden={phase !== 'running'}
     />
   ) : null
-  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
   const combinedActions =
-    hasMultipleActions || shellExecutionAction ? (
+    actionItems.length > 1 ? (
       <div className="flex items-center gap-1">
         {presentation.actions}
         {openDiffAction}
         {shellExecutionAction}
       </div>
     ) : (
-      (presentation.actions ?? openDiffAction)
+      (actionItems[0] ?? null)
     )
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
   const statusIndicator =
     background && !hasError ? (
-      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
+      <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
       <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
-    ) : shell && status === 'done' && !hasError && !renderBody && !trailing ? (
-      <span className="text-xs text-muted-foreground">{t('message.tools.status.success')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
@@ -375,7 +388,7 @@ export function AgentToolCallCard({
   const compactPreview = use(CompactLivePreviewContext)
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
   const showPreview =
-    !compactPreview && !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+    !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
 
   return (
     <ToolRowFrame

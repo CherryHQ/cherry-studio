@@ -337,7 +337,7 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
   'minimax-global': 'minimax',
   'moonshot-global': 'moonshot',
   cherryai: 'cherryin',
-  // Cherry Cloud subscription models without their own artwork, such as Auto, show the official Cherry mark.
+  // Cherry Cloud subscription models without their own artwork show the official Cherry mark.
   'cherryai-subscription': 'cherry'
 }
 

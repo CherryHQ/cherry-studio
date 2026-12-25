@@ -3,7 +3,8 @@ import { FileDiff, GitBranch } from 'lucide-react'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
-  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
   agentSessionSidebarBadgeSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot,
@@ -14,10 +15,11 @@ import {
 import { gitProviderId, gitWorktreeId } from '../contract'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
+import { GitChangesSection } from './GitChangesSection'
 import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
-import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
 import { GitLogoIcon } from './GitLogoIcon'
 import { GitProjectSettings } from './GitProjectSettings'
+import { GitQuickActions } from './GitQuickActions'
 import { vcsDiffSource } from './vcsDiffSource'
 import { VcsSettingsCard } from './VcsSettingsCard'
 import { VcsWorktreeSidebarBadge } from './VcsWorktreeSidebarBadge'
@@ -107,6 +109,20 @@ export const vcsUiPlugin = defineUiPlugin({
     ]
   },
   setup(ctx) {
+    ctx.slots.register(agentSessionHeaderSlot, {
+      id: 'git-quick-actions',
+      order: 10,
+      labelKey: 'changes.quick.title',
+      icon: GitBranch,
+      component: GitQuickActions
+    })
+    ctx.slots.register(agentSessionDetailsSlot, {
+      id: 'git-changes',
+      order: 5,
+      labelKey: 'changes.title',
+      icon: FileDiff,
+      component: GitChangesSection
+    })
     ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
       id: 'worktree-options',
       provisionerId: gitWorktreeId,
@@ -127,23 +143,6 @@ export const vcsUiPlugin = defineUiPlugin({
       icon: GitLogoIcon,
       svgIcon: vcsPluginSvg,
       component: GitCloneWorkspaceSource
-    })
-    ctx.slots.register(agentRightPanelSlot, {
-      id: VCS_CHANGES_PANEL_ID,
-      overview: { order: 10 },
-      order: 10,
-      icon: FileDiff,
-      titleKey: 'panel.diff.title',
-      widthPreset: 'inspector',
-      resolve: (scope) => {
-        if (!scope.workspacePath) return null
-        return {
-          instanceKey: `vcs-changes:${scope.workspacePath}`,
-          readiness: 'ready',
-          canMaximize: true
-        }
-      },
-      component: GitDiffPanel
     })
     ctx.slots.register(agentSessionSidebarBadgeSlot, {
       id: 'worktree',
