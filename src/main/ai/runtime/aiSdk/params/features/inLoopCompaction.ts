@@ -20,7 +20,7 @@
  * replaces. Having both this hook and the old budget-stop active would
  * double-compact, so budgetStop is removed in the same change.
  */
-import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
+import type { LanguageModelV3Prompt, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelUsage, ModelMessage } from 'ai'
 
 import {
@@ -32,7 +32,9 @@ import {
   getContextTokens,
   groupIntoTurns,
   resolveCompressionOutputTokens,
-  toAISDK
+  type TruncateOptions,
+  toAISDK,
+  truncateToolResults
 } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
@@ -52,9 +54,11 @@ import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
+import { isValidCompressionWindow } from '@shared/utils/contextSettings'
 import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
+import { buildContextOptions } from './contextBuild'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
 
 const logger = loggerService.withContext('inLoopCompaction')
@@ -81,6 +85,23 @@ function estimateModelMessages(messages: ModelMessage[], dialect: TokenDialect):
 
 function estimateMessageTokens(message: ModelMessage, dialect: TokenDialect): number {
   return estimateModelMessages([message], dialect)
+}
+
+/**
+ * Estimate of the prompt after the request's tool-output truncation, which the
+ * model call applies before sending. Storage is dropped so the probe writes nothing.
+ */
+async function estimateTruncatedPrompt(
+  messages: ModelMessage[],
+  truncate: TruncateOptions,
+  dialect: TokenDialect
+): Promise<number> {
+  const truncated = await truncateToolResults(
+    messages as LanguageModelV3Prompt,
+    { ...truncate, storage: undefined },
+    logger
+  )
+  return estimateModelMessages(truncated, dialect)
 }
 
 /**
@@ -253,13 +274,15 @@ export const inLoopCompactionFeature: RequestFeature = {
     // this request declares as max_tokens is billed alongside the input.
     const inputRoom = resolveInputRoom(
       contextWindow,
-      resolveRequestedMaxOutputTokens(
-        scope.request.callOverrides?.maxOutputTokens,
-        undefined,
-        scope.assistant,
-        scope.model,
-        scope.endpointType
-      )
+      scope.outputReservation
+        ? scope.outputReservation.maxOutputTokens
+        : resolveRequestedMaxOutputTokens(
+            scope.request.callOverrides?.maxOutputTokens,
+            undefined,
+            scope.assistant,
+            scope.model,
+            scope.endpointType
+          )
     )
     const trigger = Math.floor((inputRoom * scope.contextSettings.compress.thresholdPercent) / 100)
     const keepBudget = Math.floor(trigger * CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER)
@@ -272,6 +295,7 @@ export const inLoopCompactionFeature: RequestFeature = {
     // Resolved once per request: it only selects the per-modality cost table (image/audio/
     // video constants), so it can't change between steps of the same request.
     const dialect = resolveModelTokenDialect(scope.provider, scope.model)
+    const truncate = buildContextOptions(scope)?.truncate
     // Per-request incremental-fold cache. The loop rebuilds `messages` each
     // step as [...initialMessages, ...responseMessages] — append-only, with
     // settled entries never changing — so "the first N messages" is a stable
@@ -302,6 +326,19 @@ export const inLoopCompactionFeature: RequestFeature = {
         const estimate = foldCache
           ? foldCache.prefixTokens + estimateModelMessages(messages.slice(foldCache.consumedCount), dialect)
           : estimatePromptTokens(messages, steps, dialect)
+        // The turn-start window already chose verbatim recent rounds or its recent-only fallback.
+        // Do not proactively fold that first request while it fits the input room once tool
+        // outputs are truncated, as the model call will send it.
+        const retainsFirstRequest =
+          (steps?.length ?? 0) === 0 &&
+          typeof scope.contextSettings.compressWindow === 'number' &&
+          isValidCompressionWindow(scope.contextSettings.maxMessages, scope.contextSettings.compressWindow)
+        if (
+          retainsFirstRequest &&
+          (estimate <= inputRoom ||
+            (truncate !== undefined && (await estimateTruncatedPrompt(messages, truncate, dialect)) <= inputRoom))
+        )
+          return undefined
         if (estimate <= trigger) {
           // A previously folded view that still fits is served as-is — zero LLM calls.
           return foldCache ? { messages: candidate } : undefined

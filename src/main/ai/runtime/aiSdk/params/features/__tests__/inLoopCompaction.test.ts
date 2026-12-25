@@ -69,8 +69,10 @@ const scope = (overrides: {
     provider: provider(overrides.adapterFamily),
     contextSettings: {
       enabled: overrides.enabled ?? true,
+      truncateThreshold: 100_000,
       compress: { enabled: overrides.compressEnabled ?? true, thresholdPercent: overrides.thresholdPercent ?? 80 }
     },
+    registry: { getAll: () => [] },
     compressionModel: 'compressionModel' in overrides ? overrides.compressionModel : COMPRESSION_MODEL
   }) as any
 
@@ -249,6 +251,47 @@ describe('inLoopCompactionFeature', () => {
     expect(hooks.prepareStep).toBeTypeOf('function')
     return hooks.prepareStep!
   }
+
+  it('retains a compression-window first request above the proactive trigger but within input room', async () => {
+    compactModelMessages.mockClear()
+    const custom = scope({ chatId: 'topic-1', contextWindow: CONTEXT_WINDOW, thresholdPercent: 30 })
+    custom.contextSettings.maxMessages = 3
+    custom.contextSettings.compressWindow = 4
+    const prepareStep = getPrepareStep(custom)
+    const messages = [userMessage(12_000), assistantMessage(12_000), userMessage(12_000)]
+    expect(await prepareStep({ messages, steps: [] } as any)).toBeUndefined()
+    expect(compactModelMessages).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [2000, false],
+    [12000, true]
+  ])('uses the request output reservation %s for first-step retention', async (reservation, compacts) => {
+    compactModelMessages.mockClear()
+    compactModelMessages.mockResolvedValue([userMessage(1)])
+    const custom = scope({ chatId: 'topic-1', contextWindow: 20000, thresholdPercent: 80 })
+    custom.contextSettings.maxMessages = 3
+    custom.contextSettings.compressWindow = 4
+    custom.assistant = { settings: { enableMaxTokens: true, maxTokens: reservation === 2000 ? 12000 : 2000 } }
+    custom.outputReservation = { maxOutputTokens: reservation }
+    await getPrepareStep(custom)({
+      messages: [userMessage(5000), assistantMessage(5000), userMessage(100)],
+      steps: []
+    } as any)
+    expect(compactModelMessages.mock.calls.length > 0).toBe(compacts)
+  })
+
+  it('retains a first request whose oversized tool output fits once truncated', async () => {
+    compactModelMessages.mockClear()
+    const custom = scope({ chatId: 'topic-1', contextWindow: 20_000, thresholdPercent: 80 })
+    custom.contextSettings.maxMessages = 3
+    custom.contextSettings.compressWindow = 4
+    custom.contextSettings.truncateThreshold = 4000
+    custom.outputReservation = { maxOutputTokens: 2000 }
+    const messages = [userMessage(100), assistantMessage(100), toolMessage(30_000)]
+    expect(await getPrepareStep(custom)({ messages, steps: [] } as any)).toBeUndefined()
+    expect(compactModelMessages).not.toHaveBeenCalled()
+  })
 
   // #17837: at step 0 there is no usage anchor, so the whole prompt is estimated locally.
   // Stringifying a file part fed its base64 payload to the tokenizer and scored a 13 MB MP3

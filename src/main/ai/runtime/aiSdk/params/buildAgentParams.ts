@@ -380,6 +380,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
 
   bindChatApprovals(requestContext, request.messages ?? [])
   const scope: RequestScope = {
+    outputReservation: { maxOutputTokens: requestedMaxOutputTokens },
     request,
     signal,
     registry,

@@ -86,7 +86,8 @@ export {
   PERSISTED_OUTPUT_TAG,
   resolveCompressionOutputTokens,
   summarizeModelMessages,
-  toAISDK
+  toAISDK,
+  truncateToolResults
 } from './core/context'
 
 // ==================== 错误处理 ====================
