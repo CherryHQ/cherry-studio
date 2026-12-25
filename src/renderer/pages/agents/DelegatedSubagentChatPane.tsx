@@ -8,6 +8,10 @@ import { ChatLayoutModeProvider, ChatSidePaddingProvider } from '@renderer/compo
 import type { MessageListActions } from '@renderer/components/chat/messages/types'
 import ConversationCenterState from '@renderer/components/chat/shell/ConversationCenterState'
 import ConversationComposerStage from '@renderer/components/composer/ConversationComposerStage'
+import {
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
 import PermissionRequestComposer, {
   type PermissionRequestComposerProps
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
@@ -199,26 +203,33 @@ export default function DelegatedSubagentChatPane({
 
   const composerContent = session ? (
     <div className="flex w-full flex-col">
-      <AgentComposerSlot
-        editBusy={runtime.editBusy}
-        agentId={resolvedAgentId ?? undefined}
-        activeAgent={activeAgent}
-        activeModel={activeModel}
-        workspaceWarning={workspaceWarning}
-        isMultiSelectMode={false}
-        session={session}
-        sessionId={runtime.sessionId}
-        sendMessage={runtime.sendMessage}
-        stop={runtime.stop}
-        isStreaming={runtime.isPending}
-        promptSuggestionMessages={runtime.promptSuggestionMessages}
-        sendDisabled={agentLoading || modelLoading}
-        composerContext={runtime.composerContext}
-        editing={runtime.editing}
-        cancelEditing={runtime.cancelEditing}
-        resendEditedMessage={runtime.resendEditedMessage}
-        providerQuotaExhausted={runtime.providerQuotaExhausted}
-      />
+      <AgentComposerStateProvider
+        value={{
+          session,
+          activeAgent,
+          activeModel,
+          workspaceWarning: workspaceWarning ?? null,
+          suggestSubscriptionModel: Boolean(runtime.suggestSubscriptionModel),
+          providerQuotaExhausted: Boolean(runtime.providerQuotaExhausted),
+          queuedSessionDeliveries: runtime.queuedSessionDeliveries ?? EMPTY_AGENT_COMPOSER_DELIVERIES,
+          promptSuggestionMessages: runtime.promptSuggestionMessages
+        }}>
+        <AgentComposerSlot
+          editBusy={runtime.editBusy}
+          agentId={resolvedAgentId ?? undefined}
+          agentType={activeAgent?.type}
+          isMultiSelectMode={false}
+          sessionId={runtime.sessionId}
+          sendMessage={runtime.sendMessage}
+          stop={runtime.stop}
+          isStreaming={runtime.isPending}
+          sendDisabled={agentLoading || modelLoading}
+          composerContext={runtime.composerContext}
+          editing={runtime.editing}
+          cancelEditing={runtime.cancelEditing}
+          resendEditedMessage={runtime.resendEditedMessage}
+        />
+      </AgentComposerStateProvider>
     </div>
   ) : null
 
