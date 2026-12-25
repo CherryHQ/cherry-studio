@@ -148,6 +148,21 @@ describe('LocalModelsSection', () => {
     ])
   })
 
+  it('offers discovery without an empty toolbar and keeps search editable when there are no matches', async () => {
+    mockRoutes(() => undefined)
+    const user = userEvent.setup()
+    renderSection()
+    await user.click(await screen.findByRole('tab', { name: 'settings.skills.source.local' }))
+    expect(screen.getByRole('status')).toHaveTextContent('settings.dependencies.localModels.emptyLocal')
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'extensions.nav.discover' }))
+    const search = screen.getByRole('searchbox')
+    await user.type(search, 'no-such-model')
+    expect(screen.getByRole('status')).toHaveTextContent('settings.dependencies.localModels.noMatches')
+    await user.clear(search)
+    expect(embeddingCard()).toBeVisible()
+  })
+
   it('shows the engine and files for an embedding model without a chat release', async () => {
     mockRoutes(() => undefined)
     renderSection()

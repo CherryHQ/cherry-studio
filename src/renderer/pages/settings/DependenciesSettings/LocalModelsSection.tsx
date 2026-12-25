@@ -653,6 +653,13 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   )
   const [tab, setTab] = useState<CategoryTab>(initialCategory)
   const [local, setLocal] = useState(false)
+  function changeView(value: string) {
+    setLocal(value === 'local')
+    setShowIncompatible(false)
+    setQuery('')
+    setTab(value === 'local' ? 'all' : 'llm')
+    select(undefined)
+  }
   const [selected, select] = useState<string | undefined>(
     initialId === 'voice-resources' ? 'funasr-nano-int8' : initialId
   )
@@ -760,13 +767,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
               <Tabs
                 variant="underline"
                 value={local ? 'local' : 'discover'}
-                onValueChange={(value) => {
-                  setLocal(value === 'local')
-                  setShowIncompatible(false)
-                  setQuery('')
-                  setTab(value === 'local' ? 'all' : 'llm')
-                  select(undefined)
-                }}
+                onValueChange={changeView}
                 className="shrink-0">
                 <TabsList>
                   <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
@@ -815,13 +816,18 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
           </SettingGroup>
         </div>
       ) : !data ? null : unsupported ? (
-        <SettingGroup variant="plain" className={standaloneGroupClassName}>
-          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-          <p role="status" className="py-8 text-center text-muted-foreground text-sm">
-            {t('settings.dependencies.localModels.unsupported')}
+        <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+          {t('settings.dependencies.localModels.unsupported')}
+        </p>
+      ) : local && !available.length ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <p role="status" className="text-muted-foreground text-sm">
+            {t('settings.dependencies.localModels.emptyLocal')}
           </p>
-          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-        </SettingGroup>
+          <Button variant="outline" onClick={() => changeView('discover')}>
+            {t('extensions.nav.discover')}
+          </Button>
+        </div>
       ) : (
         <>
           <LocalModelBrowser
@@ -840,24 +846,11 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             footer={revealRow}
             renderDetail={renderRow}
           />
-          {empty ? (
-            <SettingGroup variant="plain" className={standaloneGroupClassName}>
-              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-              <p className="py-10 text-center text-muted-foreground text-sm">
-                {local && !query && !available.length ? (
-                  <span className="flex flex-col items-center gap-3">
-                    {t('settings.dependencies.localModels.emptyLocal')}
-                    <Button variant="outline" onClick={() => setLocal(false)}>
-                      {t('extensions.nav.discover')}
-                    </Button>
-                  </span>
-                ) : (
-                  t('settings.dependencies.localModels.noMatches')
-                )}
-              </p>
-              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-            </SettingGroup>
-          ) : null}
+          {empty && (
+            <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+              {t('settings.dependencies.localModels.noMatches')}
+            </p>
+          )}
         </>
       )}
       {agentModel && (

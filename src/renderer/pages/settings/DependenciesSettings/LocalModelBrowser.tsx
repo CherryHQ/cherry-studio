@@ -21,6 +21,8 @@ import useSWR from 'swr'
 import * as z from 'zod'
 
 import {
+  MenuItem,
+  MenuList,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
@@ -149,7 +151,7 @@ function ModelIntroduction({ url, summary, pending }: { url?: string; summary?: 
   return (
     <Markdown
       id="local-model-readme"
-      className="min-w-0 text-sm wrap-anywhere [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_p:empty]:hidden [&_img]:max-w-full"
+      className="min-w-0 text-sm wrap-anywhere [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_p:empty]:hidden [&_p]:whitespace-normal! [&_img]:max-w-full [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:my-0.5! [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:align-middle"
       disallowedElements={['style', 'script', 'iframe', 'form', 'video', 'audio']}>
       {data}
     </Markdown>
@@ -425,7 +427,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
   const variants = visible.find((group) => group.some((m) => m.id === selected)) ?? visible[0]
   const current = variants?.find((m) => m.id === selected) ?? variants?.[0]
   return (
-    <div className="@container min-h-0 flex-1 px-4">
+    <div className={models.length ? '@container min-h-0 flex-1 px-4' : '@container px-4'}>
       <div className="grid gap-4 @2xl:h-full @2xl:grid-rows-[minmax(0,1fr)] @2xl:grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] @4xl:gap-7">
         <div className="min-w-0 @2xl:flex @2xl:min-h-0 @2xl:flex-col">
           <div className="mb-2 flex items-center gap-1">
@@ -484,49 +486,48 @@ export function LocalModelBrowser<T extends BrowserEntry>({
           </div>
           <ScrollArea
             className="max-h-48 @2xl:max-h-none @2xl:flex-1"
-            viewportProps={{ className: 'overscroll-contain' }}
-            contentProps={{ role: 'list', className: 'pe-2' }}>
-            {visible.map((group) => {
-              const model = group === variants && current ? current : group[0]
-              const installed = group.some((m) => statuses[m.id] === 'ready')
-              return (
-                <div role="listitem" key={model.display?.modelId ?? model.id}>
-                  <button
-                    type="button"
-                    aria-pressed={group === variants}
-                    onClick={() => select(model.id)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-start hover:bg-accent aria-pressed:bg-accent aria-pressed:font-semibold">
-                    <Logo model={model} size={30} />
-                    <span className="min-w-0 flex-1">
-                      <span title={model.name} className="block truncate text-sm leading-5">
-                        {model.name}
-                      </span>
-                      <span className="mt-0.5 flex justify-between gap-3 text-muted-foreground text-xs font-normal">
-                        <span className="truncate">
-                          {model.task === 'llm' ? publisher(model) : t(GROUP_TITLE_KEYS[model.task])}
-                        </span>
-
-                        <span className="shrink-0 tabular-nums">
-                          {group.length > 1 && group !== variants
-                            ? group.length + ' ' + t('settings.dependencies.localModels.variants')
-                            : model.weightBytes != null
-                              ? formatFileSize(model.weightBytes)
-                              : null}
-                        </span>
-                      </span>
-                    </span>
-                    {group.some((m) => m.id === loaded) ? (
-                      <span
-                        className="size-2 rounded-full bg-success"
-                        aria-label={t('settings.dependencies.localModels.loaded')}
-                      />
-                    ) : installed ? (
-                      <Check className="size-4 text-success" />
-                    ) : null}
-                  </button>
-                </div>
-              )
-            })}
+            viewportProps={{ className: 'overscroll-contain' }}>
+            <MenuList role="list" className="pe-2">
+              {visible.map((group) => {
+                const active = group === variants
+                const model = active && current ? current : group[0]
+                const installed = group.some((m) => statuses[m.id] === 'ready')
+                const size =
+                  group.length > 1 && !active
+                    ? group.length + ' ' + t('settings.dependencies.localModels.variants')
+                    : model.weightBytes != null
+                      ? formatFileSize(model.weightBytes)
+                      : null
+                return (
+                  <div role="listitem" key={model.display?.modelId ?? model.id}>
+                    <MenuItem
+                      active={active}
+                      aria-pressed={active}
+                      onClick={() => select(model.id)}
+                      icon={<Logo model={model} size={30} />}
+                      label={model.name}
+                      title={model.name}
+                      labelClassName={active ? 'font-semibold' : undefined}
+                      description={model.task === 'llm' ? publisher(model) : t(GROUP_TITLE_KEYS[model.task])}
+                      descriptionClassName="truncate text-xs"
+                      suffix={
+                        <>
+                          <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
+                          {group.some((m) => m.id === loaded) ? (
+                            <span
+                              className="ms-2 size-2 rounded-full bg-success"
+                              aria-label={t('settings.dependencies.localModels.loaded')}
+                            />
+                          ) : installed ? (
+                            <Check className="ms-2 size-4 text-success" />
+                          ) : null}
+                        </>
+                      }
+                    />
+                  </div>
+                )
+              })}
+            </MenuList>
           </ScrollArea>
           {footer}
         </div>
