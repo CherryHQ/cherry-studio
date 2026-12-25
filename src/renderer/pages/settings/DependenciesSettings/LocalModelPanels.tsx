@@ -4,6 +4,7 @@ import {
   Box,
   FolderOpen,
   Gauge,
+  Globe,
   HardDrive,
   Layers,
   MemoryStick,
@@ -12,6 +13,7 @@ import {
   Thermometer,
   Timer,
   Trash2,
+  Zap,
   CircuitBoard,
   type LucideIcon
 } from 'lucide-react'
@@ -36,6 +38,7 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
+import { providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import amd from '@renderer/assets/images/dependencies/amd.svg'
@@ -344,6 +347,67 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
   )
 }
 
+const HUGGINGFACE_ICON_REF = providerIconRef('huggingface')
+const MODELSCOPE_ICON_REF = providerIconRef('modelscope')
+
+export function DownloadSourceAvatar({ source, size = 18 }: { source: LocalModelDownloadSource; size?: number }) {
+  const HfIcon = useIcon(source === 'huggingface' || source === 'hf-mirror' ? HUGGINGFACE_ICON_REF : undefined)
+  const MsIcon = useIcon(source === 'modelscope' ? MODELSCOPE_ICON_REF : undefined)
+  if (source === 'auto') {
+    return (
+      <span
+        aria-hidden="true"
+        style={{ width: size, height: size }}
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+        <Globe className="size-3" />
+      </span>
+    )
+  }
+  if (source === 'modelscope') {
+    return MsIcon ? (
+      <MsIcon.Avatar size={size} shape="circle" className="shrink-0" />
+    ) : (
+      <span
+        aria-hidden="true"
+        style={{ width: size, height: size }}
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+        <Globe className="size-3" />
+      </span>
+    )
+  }
+  const avatar = HfIcon ? (
+    <HfIcon.Avatar size={size} shape="circle" className="shrink-0" />
+  ) : (
+    <span
+      aria-hidden="true"
+      style={{ width: size, height: size }}
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+      <Globe className="size-3" />
+    </span>
+  )
+  if (source === 'hf-mirror') {
+    return (
+      <span className="relative inline-flex shrink-0 items-center justify-center" aria-hidden="true">
+        {avatar}
+        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-warning text-warning-foreground ring-1 ring-background">
+          <Zap className="size-1.5 fill-current" />
+        </span>
+      </span>
+    )
+  }
+  return avatar
+}
+
+export function DownloadHostAvatar({ host, size = 14 }: { host: string; size?: number }) {
+  const lower = host.toLowerCase()
+  if (lower.includes('hf-mirror.com')) return <DownloadSourceAvatar source="hf-mirror" size={size} />
+  if (lower.includes('huggingface.co') || lower.includes('hf.co')) {
+    return <DownloadSourceAvatar source="huggingface" size={size} />
+  }
+  if (lower.includes('modelscope.cn')) return <DownloadSourceAvatar source="modelscope" size={size} />
+  return null
+}
+
 export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'session'> & { onUpdated?: () => void }) {
   const { t } = useTranslation()
   const sourceLabelId = useId()
@@ -428,16 +492,31 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
             </SelectTrigger>
             <SelectContent className={settingsSelectContentClassName} align="end">
               <SelectItem value="auto">
-                {t('settings.dependencies.localModels.advanced.downloadSource.auto')}
+                <span className="flex items-center gap-2">
+                  <DownloadSourceAvatar source="auto" />
+                  <span>{t('settings.dependencies.localModels.advanced.downloadSource.auto')}</span>
+                </span>
               </SelectItem>
               <SelectItem value="hf-mirror">
-                {t('settings.dependencies.localModels.advanced.downloadSource.hfMirror')}
+                <span className="flex items-center gap-2">
+                  <DownloadSourceAvatar source="hf-mirror" />
+                  <span>{t('settings.dependencies.localModels.advanced.downloadSource.hfMirror')}</span>
+                </span>
               </SelectItem>
               <SelectItem value="modelscope">
-                {t('settings.dependencies.localModels.advanced.downloadSource.modelscope')}
+                <span className="flex items-center gap-2">
+                  <DownloadSourceAvatar source="modelscope" />
+                  <span>{t('settings.dependencies.localModels.advanced.downloadSource.modelscope')}</span>
+                </span>
               </SelectItem>
               <SelectItem value="huggingface">
-                {t('settings.dependencies.localModels.advanced.downloadSource.huggingface')}
+                <span className="flex items-center gap-2">
+                  <DownloadSourceAvatar source="huggingface" />
+                  <span>{t('settings.dependencies.localModels.advanced.downloadSource.huggingface')}</span>
+                  <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] leading-none">
+                    Xet
+                  </Badge>
+                </span>
               </SelectItem>
             </SelectContent>
           </Select>

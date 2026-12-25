@@ -73,7 +73,7 @@ import {
   type CategoryTab,
   type ListedModel
 } from './localModelCatalog'
-import { AdvancedPanel, Monitor } from './LocalModelPanels'
+import { AdvancedPanel, DownloadHostAvatar, Monitor } from './LocalModelPanels'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -521,10 +521,16 @@ const ModelRow = memo(function ModelRow({
         <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
           <Progress value={downloadProgress} className="h-1.5" />
           <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
-            <span className="truncate">
-              {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
+            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+              <span className="truncate">
+                {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
+              </span>
               {(stage === 'weights' || (stage === 'runtime' && runtimePercent !== undefined)) && source && (
-                <span> · {source}</span>
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  {'·'}
+                  <DownloadHostAvatar host={source} size={14} />
+                  <span>{source}</span>
+                </span>
               )}
             </span>
             <span className="shrink-0">

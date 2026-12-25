@@ -11,6 +11,8 @@ import { loggerService } from '@logger'
 import { atomicWriteFile, createPreparedAtomicWriteStream, ensureDir } from '@main/utils/file'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
+import { downloadViaXet, isHuggingFaceResolveUrl } from './xetDownload'
+
 /** Maximum silence (headers or body chunks) before one mirror attempt times out. */
 export const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000
 
@@ -446,6 +448,20 @@ export async function streamToFileVerified(url: string, dest: string, options: S
   const maxChunkRetries = rangeOptions?.maxChunkRetries ?? RANGE_CHUNK_MAX_RETRIES
   const partPath = `${target}.part`
   const metaPath = `${target}.part.json`
+
+  if (isHuggingFaceResolveUrl(url) && !fs.existsSync(metaPath)) {
+    const xetDone = await downloadViaXet(url, target, {
+      sha256,
+      sizeBytes,
+      signal,
+      stallTimeoutMs,
+      concurrency,
+      onProgress,
+      onBytes,
+      onVerifying
+    })
+    if (xetDone) return
+  }
 
   const attemptDownload = async (allowFreshRetry: boolean): Promise<void> => {
     let resumeState = await loadResumeState(partPath, metaPath, sha256, chunkBytes)
