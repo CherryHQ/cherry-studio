@@ -78,6 +78,11 @@ export function modelSourceOrder(
     : ['huggingface', 'hf-mirror', 'modelscope']
 }
 
+/** Hostname for a catalog model source (e.g. `www.modelscope.cn`). */
+export function modelSourceHost(id: ModelSourceId): string {
+  return new URL(SOURCES[id].remoteHost).host
+}
+
 /**
  * Direct download URL for `<repo>/<file>` on a given mirror, e.g.
  * `https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/main/inference.onnx`.

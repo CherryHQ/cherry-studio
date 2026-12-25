@@ -104,3 +104,11 @@ it('clamps undersized cloud contextSize defaults up to 32k while allowing smalle
     setChatRecommendations(new Map())
   }
 })
+
+it('does not freeze global idleUnloadMinutes when editing unrelated per-model fields', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  await setLocalChatSettings(id, { temperature: 0.3 })
+  MockMainPreferenceServiceUtils.setMultiplePreferenceValues({ 'feature.local_model.idle_unload_minutes': 0 })
+  expect(getLocalChatSettings(id).settings.idleUnloadMinutes).toBe(0)
+  expect(getLocalChatSettings(id).settings.temperature).toBe(0.3)
+})

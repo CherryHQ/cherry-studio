@@ -764,7 +764,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     empty,
     firstDownloaded
   } = useMemo(
-    () => filterCatalog(available, statuses, tab, query, local || showIncompatible, host?.gpuVendor),
+    () => filterCatalog(available, statuses, tab, query, local || showIncompatible, host?.gpuVendor, local),
     [available, statuses, tab, query, local, showIncompatible, host?.gpuVendor]
   )
   const unsupported = !local && models.length > 0 && available.length === 0

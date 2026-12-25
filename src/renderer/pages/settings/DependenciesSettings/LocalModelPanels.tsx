@@ -854,6 +854,10 @@ export function Monitor({
   )
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
 
+  const activeModelMetrics =
+    data?.modelMetrics && (!data.modelMetrics.modelId || data.modelMetrics.modelId === residency?.id)
+      ? data.modelMetrics
+      : undefined
   const tpsSeries = recent.map(getGenerationTokensPerSecond).filter((v) => v !== undefined)
   const ttftSeries = recent.map((v) => v.timeFirstTokenMs).filter((v) => v !== null)
   const contextUsed =
@@ -1055,8 +1059,8 @@ export function Monitor({
             plot={data?.cpu !== undefined && plot('cpu', severityToneClass[cpuSeverity] ?? 'text-chart-1')}>
             <Facts
               items={[
-                ...(data?.modelMetrics?.cpu !== undefined
-                  ? [[t('common.model'), pct(data.modelMetrics.cpu)] as [string, string]]
+                ...(activeModelMetrics?.cpu !== undefined
+                  ? [[t('common.model'), pct(activeModelMetrics.cpu)] as [string, string]]
                   : []),
                 [t('settings.dependencies.localModels.machine.user'), pct(data?.cpuUser)],
                 [t('settings.dependencies.localModels.machine.system'), pct(data?.cpuSystem)],
@@ -1077,11 +1081,11 @@ export function Monitor({
               hintTone={tempTone(data?.gpuTemp)}
               value={pct(data?.gpu)}
               plot={data?.gpu !== undefined && plot('gpu', severityToneClass[gpuSeverity] ?? 'text-chart-5')}>
-              {(gpuValues.length > 0 || data?.modelMetrics?.gpu !== undefined) && (
+              {(gpuValues.length > 0 || activeModelMetrics?.gpu !== undefined) && (
                 <Facts
                   items={[
-                    ...(data?.modelMetrics?.gpu !== undefined
-                      ? [[t('common.model'), pct(data.modelMetrics.gpu)] as [string, string]]
+                    ...(activeModelMetrics?.gpu !== undefined
+                      ? [[t('common.model'), pct(activeModelMetrics.gpu)] as [string, string]]
                       : []),
                     ...(data?.gpuBytes !== undefined
                       ? [
@@ -1134,8 +1138,8 @@ export function Monitor({
               <>
                 <Facts
                   items={[
-                    ...(data?.modelMetrics?.memoryBytes !== undefined
-                      ? [[t('common.model'), formatFileSize(data.modelMetrics.memoryBytes)] as [string, string]]
+                    ...(activeModelMetrics?.memoryBytes !== undefined
+                      ? [[t('common.model'), formatFileSize(activeModelMetrics.memoryBytes)] as [string, string]]
                       : []),
                     [ramLabel, formatFileSize(free)]
                   ]}

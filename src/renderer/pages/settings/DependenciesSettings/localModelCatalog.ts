@@ -73,7 +73,8 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   tab: CategoryTab,
   query: string,
   showIncompatible: boolean,
-  gpuVendor: ListedModels['host']['gpuVendor']
+  gpuVendor: ListedModels['host']['gpuVendor'],
+  includeUnmatchedVendor = false
 ) {
   const isDownloaded = (model: ListedModel) => statuses[model.id] === 'ready'
   // Language models come first: they are what most people open this page for.
@@ -83,12 +84,13 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const rawQuery = query.trim().toLowerCase()
   const normalizedQuery = normalizeSearchText(rawQuery)
-  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
-  const scoped = rawQuery
-    ? available
-    : available.filter(
-        (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === gpuVendor || isDownloaded(model)
-      )
+  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded, already in Local, or searched explicitly.
+  const scoped =
+    rawQuery || includeUnmatchedVendor
+      ? available
+      : available.filter(
+          (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === gpuVendor || isDownloaded(model)
+        )
   const byCategory = groupBy(scoped, (model) => categoryOf(model.task))
   const inTab = activeTab === 'all' ? scoped : (byCategory[activeTab] ?? [])
   const incompatible = (model: ListedModel) =>

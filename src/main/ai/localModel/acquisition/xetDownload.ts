@@ -1,16 +1,17 @@
 import crypto from 'node:crypto'
-import type { Writable } from 'node:stream'
-import { finished } from 'node:stream/promises'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { net } from 'electron'
 
 import { loggerService } from '@logger'
-import { createPreparedAtomicWriteStream } from '@main/utils/file'
+import { atomicWriteFile, ensureDir } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('localModelXetDownload')
 
 const XET_WINDOW_BYTES = 64 * 1024 * 1024
+const XET_DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024
 const XET_DEFAULT_CONCURRENCY = 6
 const XET_MAX_RANGE_RETRIES = 2
 const XET_TOKEN_REFRESH_MARGIN_SEC = 60
@@ -48,18 +49,27 @@ interface XetReconstructionResponse {
   fetch_info: Record<string, XetFetchRange[]>
 }
 
+interface ResumeMeta {
+  sha256: string
+  total: number
+  chunkBytes: number
+  completed: number[]
+}
+
 type XetFetch = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface XetDownloadOptions {
   sha256: string
   sizeBytes: number
   signal: AbortSignal
+  chunkBytes?: number
   stallTimeoutMs?: number
   concurrency?: number
   windowBytes?: number
   onProgress?: (fraction: number) => void
-  onBytes?: (deltaBytes: number) => void
+  onBytes?: (deltaBytes: number, reusableDeltaBytes?: number) => void
   onVerifying?: () => void
+  onDiscardPartial?: () => Promise<void>
   /** Injectable hooks for unit testing. */
   probe?: (url: string, signal: AbortSignal, timeoutMs: number) => Promise<XetTarget | null>
   fetchImpl?: XetFetch
@@ -324,31 +334,66 @@ async function fetchXorbRangeWithRetry(
 }
 
 function isStorageError(error: unknown): boolean {
-  const { code, path } = (error ?? {}) as NodeJS.ErrnoException
+  const { code, path: errPath } = (error ?? {}) as NodeJS.ErrnoException
   return (
-    !!path || ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'EIO', 'EDQUOT', 'EBUSY', 'EMFILE', 'ENFILE'].includes(code ?? '')
+    !!errPath ||
+    ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'EIO', 'EDQUOT', 'EBUSY', 'EMFILE', 'ENFILE'].includes(code ?? '')
   )
 }
 
-async function writeChunk(stream: Writable, chunk: Buffer): Promise<void> {
-  if (!stream.write(chunk)) {
-    await new Promise<void>((resolve, reject) => {
-      const onDrain = () => {
-        stream.off('error', onError)
-        resolve()
+async function loadExistingResume(
+  partPath: string,
+  metaPath: string,
+  sha256: string,
+  sizeBytes: number,
+  chunkBytes: number
+): Promise<Set<number> | null> {
+  try {
+    const [rawMeta, stat] = await Promise.all([fs.promises.readFile(metaPath, 'utf8'), fs.promises.stat(partPath)])
+    const meta = JSON.parse(rawMeta) as Partial<ResumeMeta>
+    if (
+      meta.sha256 !== sha256 ||
+      meta.total !== sizeBytes ||
+      meta.chunkBytes !== chunkBytes ||
+      !stat.isFile() ||
+      stat.size !== sizeBytes ||
+      !Array.isArray(meta.completed)
+    ) {
+      return null
+    }
+    const chunkCount = Math.ceil(sizeBytes / chunkBytes)
+    const completed = new Set<number>()
+    for (const idx of meta.completed) {
+      if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < chunkCount) {
+        completed.add(idx)
       }
-      const onError = (err: Error) => {
-        stream.off('drain', onDrain)
-        reject(err)
-      }
-      stream.once('drain', onDrain)
-      stream.once('error', onError)
-    })
+    }
+    return completed
+  } catch {
+    return null
+  }
+}
+
+async function hashFileSha256(filePath: string, signal: AbortSignal): Promise<string> {
+  const hash = crypto.createHash('sha256')
+  const stream = fs.createReadStream(filePath)
+  const onAbort = () => stream.destroy(signal.reason as Error)
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    for await (const chunk of stream) {
+      hash.update(chunk as Buffer)
+    }
+    return hash.digest('hex')
+  } finally {
+    signal.removeEventListener('abort', onAbort)
   }
 }
 
 /**
- * Attempt to download a Hugging Face Hub file via Xet CAS reconstruction.
+ * Attempt to download a Hugging Face Hub file via Xet CAS reconstruction, persisting completed
+ * `chunkBytes`-aligned chunks into `${dest}.part` + `${dest}.part.json` so cancellation and
+ * fallback share the same resumable partial format as HTTP Range downloads.
+ *
  * Returns `true` when the file is fully downloaded, SHA-256 verified, and atomically landed at `dest`.
  * Returns `false` when the file is not backed by Xet or when a recoverable network/protocol failure occurs
  * so the caller can fall back transparently to standard HTTP range downloading.
@@ -358,12 +403,14 @@ export async function downloadViaXet(url: string, dest: string, options: XetDown
     sha256,
     sizeBytes,
     signal,
+    chunkBytes = XET_DEFAULT_CHUNK_BYTES,
     stallTimeoutMs = XET_DEFAULT_TIMEOUT_MS,
     concurrency = XET_DEFAULT_CONCURRENCY,
     windowBytes = XET_WINDOW_BYTES,
     onProgress,
     onBytes,
     onVerifying,
+    onDiscardPartial,
     probe = probeXetTarget,
     fetchImpl = net.fetch
   } = options
@@ -380,19 +427,35 @@ export async function downloadViaXet(url: string, dest: string, options: XetDown
   if (!target) return false
 
   const destPath = AbsoluteFilePathSchema.parse(dest)
-  const hasher = crypto.createHash('sha256')
-  const writer = createPreparedAtomicWriteStream(destPath, async (prepared) => {
-    onVerifying?.()
-    const digest = hasher.digest('hex')
-    if (digest !== sha256) {
-      throw new Error(`sha256 mismatch (xet): expected ${sha256}, got ${digest}`)
+  const partPath = `${destPath}.part`
+  const metaPath = `${destPath}.part.json`
+  await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(destPath)))
+
+  const chunkCount = Math.ceil(sizeBytes / chunkBytes)
+  const chunksPerWindow = Math.max(1, Math.floor(windowBytes / chunkBytes))
+  const existing = await loadExistingResume(partPath, metaPath, sha256, sizeBytes, chunkBytes)
+  const completed = new Set<number>(existing ?? [])
+
+  const persistMeta = async () => {
+    const snapshot: ResumeMeta = {
+      sha256,
+      total: sizeBytes,
+      chunkBytes,
+      completed: [...completed].sort((a, b) => a - b)
     }
-    await prepared.commit()
-  })
-  const writerDone = finished(writer)
-  void writerDone.catch(() => {})
+    await atomicWriteFile(AbsoluteFilePathSchema.parse(metaPath), JSON.stringify(snapshot))
+  }
+
+  let totalCompletedBytes = 0
+  for (const idx of completed) {
+    totalCompletedBytes += Math.min(chunkBytes, sizeBytes - idx * chunkBytes)
+  }
+  if (totalCompletedBytes > 0) {
+    onProgress?.(Math.min(0.99, totalCompletedBytes / sizeBytes))
+  }
+
+  let fh: fs.promises.FileHandle | null = null
   let token: XetTokenResponse | null = null
-  let totalWritten = 0
 
   const ensureToken = async (): Promise<string> => {
     const nowSec = Math.floor(Date.now() / 1000)
@@ -411,109 +474,162 @@ export async function downloadViaXet(url: string, dest: string, options: XetDown
   }
 
   try {
-    for (let windowStart = 0; windowStart < sizeBytes; windowStart += windowBytes) {
-      signal.throwIfAborted()
-      const windowEnd = Math.min(windowStart + windowBytes, sizeBytes) - 1
-      const expectedWindowLen = windowEnd - windowStart + 1
-      const accessToken = await ensureToken()
-      const reconRes = await fetchWithTimeout(
-        fetchImpl,
-        target.reconstructionUrl,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            Range: `bytes=${windowStart}-${windowEnd}`
+    if (completed.size < chunkCount) {
+      fh = await fs.promises.open(partPath, existing ? 'r+' : 'w+')
+      if (!existing) {
+        await fh.truncate(sizeBytes)
+        await persistMeta()
+      }
+
+      for (let firstChunk = 0; firstChunk < chunkCount; firstChunk += chunksPerWindow) {
+        signal.throwIfAborted()
+        const lastChunk = Math.min(firstChunk + chunksPerWindow - 1, chunkCount - 1)
+        let hasMissing = false
+        for (let ci = firstChunk; ci <= lastChunk; ci++) {
+          if (!completed.has(ci)) {
+            hasMissing = true
+            break
+          }
+        }
+        if (!hasMissing) continue
+
+        const windowStart = firstChunk * chunkBytes
+        const windowEnd = Math.min((lastChunk + 1) * chunkBytes, sizeBytes) - 1
+        const expectedWindowLen = windowEnd - windowStart + 1
+        const accessToken = await ensureToken()
+        const reconRes = await fetchWithTimeout(
+          fetchImpl,
+          target.reconstructionUrl,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              Range: `bytes=${windowStart}-${windowEnd}`
+            },
+            credentials: 'omit'
           },
-          credentials: 'omit'
-        },
-        signal,
-        stallTimeoutMs
-      )
-      if (!reconRes.ok) {
-        void reconRes.body?.cancel().catch(() => {})
-        throw new Error(`HTTP ${reconRes.status} fetching Xet reconstruction`)
-      }
-      const recon = (await reconRes.json()) as XetReconstructionResponse
-      if (!Array.isArray(recon.terms) || recon.terms.length === 0 || !recon.fetch_info) {
-        throw new Error('Empty Xet reconstruction response')
-      }
+          signal,
+          stallTimeoutMs
+        )
+        if (!reconRes.ok) {
+          void reconRes.body?.cancel().catch(() => {})
+          throw new Error(`HTTP ${reconRes.status} fetching Xet reconstruction`)
+        }
+        const recon = (await reconRes.json()) as XetReconstructionResponse
+        if (!Array.isArray(recon.terms) || recon.terms.length === 0 || !recon.fetch_info) {
+          throw new Error('Empty Xet reconstruction response')
+        }
 
-      // Collect unique xorb fetch ranges required by this window's terms.
-      const rangeKey = (hash: string, r: XetFetchRange) => `${hash}:${r.range.start}-${r.range.end}`
-      const needed = new Map<string, XetFetchRange>()
-      const termPlans: { term: XetTerm; info: XetFetchRange; key: string }[] = []
-      for (const term of recon.terms) {
-        const candidates = recon.fetch_info[term.hash]
-        const info = candidates?.find((f) => f.range.start <= term.range.start && f.range.end >= term.range.end)
-        if (!info) throw new Error(`Missing Xet fetch_info for ${term.hash}`)
-        const key = rangeKey(term.hash, info)
-        if (!needed.has(key)) needed.set(key, info)
-        termPlans.push({ term, info, key })
-      }
+        const rangeKey = (hash: string, r: XetFetchRange) => `${hash}:${r.range.start}-${r.range.end}`
+        const needed = new Map<string, XetFetchRange>()
+        const termPlans: { term: XetTerm; info: XetFetchRange; key: string }[] = []
+        for (const term of recon.terms) {
+          const candidates = recon.fetch_info[term.hash]
+          const info = candidates?.find((f) => f.range.start <= term.range.start && f.range.end >= term.range.end)
+          if (!info) throw new Error(`Missing Xet fetch_info for ${term.hash}`)
+          const key = rangeKey(term.hash, info)
+          if (!needed.has(key)) needed.set(key, info)
+          termPlans.push({ term, info, key })
+        }
 
-      // Fetch and decode unique xorb ranges concurrently with bounded concurrency.
-      const decodedRanges = new Map<string, Buffer[]>()
-      const entries = [...needed.entries()]
-      let nextIdx = 0
-      const workerCount = Math.min(Math.max(1, concurrency), entries.length)
-      await Promise.all(
-        Array.from({ length: workerCount }, async () => {
-          while (nextIdx < entries.length) {
-            signal.throwIfAborted()
-            const current = nextIdx++
-            const [key, info] = entries[current]
-            const chunks = await fetchXorbRangeWithRetry(fetchImpl, info, signal, stallTimeoutMs)
-            decodedRanges.set(key, chunks)
-          }
-        })
-      )
-
-      // Stream reassembled terms sequentially to disk and update SHA-256 + progress.
-      let skip = recon.offset_into_first_range ?? 0
-      let windowRemaining = expectedWindowLen
-      for (const { term, info, key } of termPlans) {
-        if (windowRemaining <= 0) break
-        const chunks = decodedRanges.get(key)
-        if (!chunks) throw new Error(`Missing decoded xorb range ${key}`)
-        const startIdx = term.range.start - info.range.start
-        const endIdx = term.range.end - info.range.start
-        for (let ci = startIdx; ci < endIdx && windowRemaining > 0; ci++) {
-          let chunk = chunks[ci]
-          if (!chunk) throw new Error(`Missing decoded chunk index ${ci}`)
-          if (skip > 0) {
-            if (skip >= chunk.length) {
-              skip -= chunk.length
-              continue
+        const decodedRanges = new Map<string, Buffer[]>()
+        const entries = [...needed.entries()]
+        let nextIdx = 0
+        const workerCount = Math.min(Math.max(1, concurrency), entries.length)
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIdx < entries.length) {
+              signal.throwIfAborted()
+              const current = nextIdx++
+              const [key, info] = entries[current]
+              const chunks = await fetchXorbRangeWithRetry(fetchImpl, info, signal, stallTimeoutMs)
+              decodedRanges.set(key, chunks)
             }
-            chunk = chunk.subarray(skip)
-            skip = 0
+          })
+        )
+
+        let skip = recon.offset_into_first_range ?? 0
+        let fileOffset = windowStart
+        let windowRemaining = expectedWindowLen
+        let newlyCompleted = false
+        for (const { term, info, key } of termPlans) {
+          if (windowRemaining <= 0) break
+          const chunks = decodedRanges.get(key)
+          if (!chunks) throw new Error(`Missing decoded xorb range ${key}`)
+          const startIdx = term.range.start - info.range.start
+          const endIdx = term.range.end - info.range.start
+          for (let ci = startIdx; ci < endIdx && windowRemaining > 0; ci++) {
+            signal.throwIfAborted()
+            let slice = chunks[ci]
+            if (!slice) throw new Error(`Missing decoded chunk index ${ci}`)
+            if (skip > 0) {
+              if (skip >= slice.length) {
+                skip -= slice.length
+                continue
+              }
+              slice = slice.subarray(skip)
+              skip = 0
+            }
+            if (slice.length > windowRemaining) {
+              slice = slice.subarray(0, windowRemaining)
+            }
+
+            // Write slice across chunk boundaries, skipping chunks already persisted on disk.
+            let slicePos = 0
+            while (slicePos < slice.length) {
+              const chunkIdx = Math.floor(fileOffset / chunkBytes)
+              const chunkEnd = Math.min((chunkIdx + 1) * chunkBytes, sizeBytes)
+              const take = Math.min(slice.length - slicePos, chunkEnd - fileOffset)
+              if (!completed.has(chunkIdx)) {
+                await fh.write(slice, slicePos, take, fileOffset)
+                totalCompletedBytes += take
+                onBytes?.(take, take)
+                onProgress?.(Math.min(0.99, totalCompletedBytes / sizeBytes))
+              }
+              fileOffset += take
+              slicePos += take
+              windowRemaining -= take
+              if (fileOffset === chunkEnd && !completed.has(chunkIdx)) {
+                completed.add(chunkIdx)
+                newlyCompleted = true
+              }
+            }
           }
-          if (chunk.length > windowRemaining) {
-            chunk = chunk.subarray(0, windowRemaining)
-          }
-          hasher.update(chunk)
-          await writeChunk(writer, chunk)
-          totalWritten += chunk.length
-          windowRemaining -= chunk.length
-          onBytes?.(chunk.length)
-          onProgress?.(Math.min(0.999, totalWritten / sizeBytes))
+        }
+        if (windowRemaining !== 0) {
+          throw new Error(`Short Xet window reconstruction: ${windowRemaining} bytes remaining`)
+        }
+        if (newlyCompleted) {
+          await persistMeta()
         }
       }
-      if (windowRemaining !== 0) {
-        throw new Error(`Short Xet window reconstruction: ${windowRemaining} bytes remaining`)
-      }
+
+      await fh.close()
+      fh = null
     }
 
-    writer.end()
-    await writerDone
+    onVerifying?.()
+    const digest = await hashFileSha256(partPath, signal)
+    if (digest !== sha256) {
+      await fs.promises.rm(partPath, { force: true }).catch(() => {})
+      await fs.promises.rm(metaPath, { force: true }).catch(() => {})
+      if (completed.size > 0) await onDiscardPartial?.()
+      logger.warn('Xet SHA-256 mismatch, falling back to HTTP', { url })
+      return false
+    }
+
+    await fs.promises.rename(partPath, destPath)
+    await fs.promises.rm(metaPath, { force: true }).catch(() => {})
     onProgress?.(1)
     logger.info('Downloaded local model file via Hugging Face Xet CAS', {
       hash: target.hash,
-      bytes: totalWritten
+      bytes: sizeBytes
     })
     return true
   } catch (error) {
-    await writer.abort().catch(() => {})
+    if (fh) {
+      await fh.close().catch(() => {})
+      fh = null
+    }
     if (signal.aborted || isStorageError(error)) throw error
     logger.warn('Xet CAS download failed, falling back to HTTP', {
       url,

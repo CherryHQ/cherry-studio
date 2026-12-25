@@ -649,15 +649,20 @@ export class LocalModelService extends BaseService {
 
   async sampleHardware() {
     const apple = process.platform === 'darwin'
-    const pids = application.get('LlmInferenceService')?.residency?.()?.session?.pids ?? []
-    const [load, native, graphics, disk, io, temperature] = await Promise.all([
+    const residency = application.get('LlmInferenceService')?.residency?.()
+    const pids = residency?.session?.pids ?? []
+    const sampledModelId = residency?.id
+    const [load, native, preferredBackend, disk, io, temperature] = await Promise.all([
       currentLoad().catch(() => undefined),
       inferenceMetricsService.sample(pids).catch(() => undefined),
-      sampleGpu().catch(() => undefined),
+      apple ? undefined : detectLlamaAcceleration().catch(() => undefined),
       modelVolume(),
       process.platform === 'win32' ? undefined : fsStats().catch(() => undefined),
       apple ? undefined : cpuTemperature().catch(() => undefined)
     ])
+    const needsFallbackGpu =
+      !apple || native?.gpu === undefined || native?.gpuTemp === undefined || native?.gpuBytes === undefined
+    const graphics = needsFallbackGpu ? await sampleGpu(preferredBackend).catch(() => undefined) : undefined
     const nonnegative = (value?: number | null) =>
       value != null && Number.isFinite(value) && value >= 0 ? value : undefined
     const percent = (value?: number) => (value !== undefined && value <= 100 ? nonnegative(value) : undefined)
@@ -678,7 +683,12 @@ export class LocalModelService extends BaseService {
       npuPowerWatts: nonnegative(native?.npuPowerWatts),
       npuReadBps: nonnegative(native?.npuReadBps),
       npuWriteBps: nonnegative(native?.npuWriteBps),
-      ...(native?.modelMetrics && { modelMetrics: native.modelMetrics }),
+      ...(native?.modelMetrics && {
+        modelMetrics: {
+          ...(sampledModelId && { modelId: sampledModelId }),
+          ...native.modelMetrics
+        }
+      }),
       availableBytes: process.availableMemory()
     }
   }

@@ -295,7 +295,7 @@
     {
       "targetKey": "feature.local_model.idle_unload_minutes",
       "type": "number",
-      "defaultValue": 10,
+      "defaultValue": 5,
       "status": "classified",
       "description": "Default idle unload timeout in minutes for local chat models when not overridden per model"
     },

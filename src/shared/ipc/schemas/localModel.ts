@@ -123,6 +123,7 @@ export const localModelRequestSchemas = {
       npuWriteBps: z.number().nonnegative().optional(),
       modelMetrics: z
         .object({
+          modelId: z.string().optional(),
           cpu: z.number().min(0).max(100).optional(),
           gpu: z.number().min(0).max(100).optional(),
           memoryBytes: z.number().nonnegative().optional()

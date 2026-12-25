@@ -210,4 +210,101 @@ describe('xetDownload', () => {
     expect(ok).toBe(false)
     expect(fs.existsSync(dest)).toBe(false)
   })
+
+  it('creates missing parent directories and resumes across cancellation without re-fetching completed chunks', async () => {
+    const dir = makeTempDir()
+    const dest = path.join(dir, '.weights', 'abc123', 'model.gguf')
+    const chunk0 = Buffer.alloc(16, 0x61)
+    const chunk1 = Buffer.alloc(16, 0x62)
+    const full = Buffer.concat([chunk0, chunk1])
+    const sha256 = crypto.createHash('sha256').update(full).digest('hex')
+    const xorb0 = makeXorbChunk(chunk0, 0)
+    const xorb1 = makeXorbChunk(chunk1, 0)
+
+    const requestedRanges: string[] = []
+    const firstAbort = new AbortController()
+    const makeFetch = (abortOnSecondWindow: boolean) =>
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('xet-read-token')) {
+          return Response.json({ accessToken: 'tok-123', exp: Math.floor(Date.now() / 1000) + 3600 })
+        }
+        if (url.includes('/v1/reconstructions/')) {
+          const range = new Headers(init?.headers).get('range') ?? ''
+          requestedRanges.push(range)
+          if (range === 'bytes=0-15') {
+            return Response.json({
+              offset_into_first_range: 0,
+              terms: [{ hash: 'xorb0', unpacked_length: 16, range: { start: 0, end: 1 } }],
+              fetch_info: {
+                xorb0: [
+                  {
+                    range: { start: 0, end: 1 },
+                    url: 'https://us.aws.cdn.hf.co/xorbs/default/xorb0',
+                    url_range: { start: 0, end: xorb0.length - 1 }
+                  }
+                ]
+              }
+            })
+          }
+          if (abortOnSecondWindow) {
+            firstAbort.abort(new Error('cancelled'))
+            throw firstAbort.signal.reason
+          }
+          return Response.json({
+            offset_into_first_range: 0,
+            terms: [{ hash: 'xorb1', unpacked_length: 16, range: { start: 0, end: 1 } }],
+            fetch_info: {
+              xorb1: [
+                {
+                  range: { start: 0, end: 1 },
+                  url: 'https://us.aws.cdn.hf.co/xorbs/default/xorb1',
+                  url_range: { start: 0, end: xorb1.length - 1 }
+                }
+              ]
+            }
+          })
+        }
+        return new Response(new Uint8Array(url.endsWith('xorb0') ? xorb0 : xorb1), { status: 206 })
+      }) as unknown as typeof fetch
+
+    const probe = async () => ({
+      hash: 'filehash',
+      authUrl: 'https://huggingface.co/api/models/org/repo/xet-read-token/main',
+      reconstructionUrl: 'https://cas-server.xethub.hf.co/v1/reconstructions/filehash'
+    })
+
+    await expect(
+      downloadViaXet('https://huggingface.co/org/repo/resolve/main/model.gguf', dest, {
+        sha256,
+        sizeBytes: full.length,
+        chunkBytes: 16,
+        windowBytes: 16,
+        signal: firstAbort.signal,
+        probe,
+        fetchImpl: makeFetch(true)
+      })
+    ).rejects.toThrow('cancelled')
+
+    expect(fs.existsSync(`${dest}.part`)).toBe(true)
+    expect(fs.existsSync(`${dest}.part.json`)).toBe(true)
+    expect(requestedRanges).toEqual(['bytes=0-15', 'bytes=16-31'])
+
+    requestedRanges.length = 0
+    const ok = await downloadViaXet('https://huggingface.co/org/repo/resolve/main/model.gguf', dest, {
+      sha256,
+      sizeBytes: full.length,
+      chunkBytes: 16,
+      windowBytes: 16,
+      signal: new AbortController().signal,
+      probe,
+      fetchImpl: makeFetch(false)
+    })
+
+    expect(ok).toBe(true)
+    expect(requestedRanges).toEqual(['bytes=16-31'])
+    expect(fs.readFileSync(dest).equals(full)).toBe(true)
+    expect(fs.existsSync(`${dest}.part`)).toBe(false)
+    expect(fs.existsSync(`${dest}.part.json`)).toBe(false)
+  })
 })

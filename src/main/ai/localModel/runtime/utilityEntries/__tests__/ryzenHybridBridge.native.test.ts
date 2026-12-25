@@ -184,7 +184,16 @@ lines.on('line',line=>{
       { type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}', toolCallId: expect.any(String) }
     ])
     expect(emit.mock.calls.flat()).toEqual([
-      { type: 'session_info', session: { engine: input.engine, backend: 'vulkan', placement: 'split' } }
+      {
+        type: 'session_info',
+        session: {
+          engine: input.engine,
+          backend: 'vulkan',
+          placement: 'split',
+          loadMs: expect.any(Number),
+          pids: [process.pid]
+        }
+      }
     ])
     const budgetRequest = {
       ...input,

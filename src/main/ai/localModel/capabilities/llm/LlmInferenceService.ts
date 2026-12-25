@@ -93,12 +93,13 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
   }
 
   protected onReady(): void {
-    this.registerDisposable(
-      application.get('PreferenceService').subscribeChange('feature.local_model.chat_settings', () => {
-        if (this.residentModelId)
-          this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
-      })
-    )
+    const syncIdleTimeout = () => {
+      if (this.residentModelId)
+        this.applyIdleTimeout(getLocalChatSettings(this.residentModelId).settings.idleUnloadMinutes)
+    }
+    const preferences = application.get('PreferenceService')
+    this.registerDisposable(preferences.subscribeChange('feature.local_model.chat_settings', syncIdleTimeout))
+    this.registerDisposable(preferences.subscribeChange('feature.local_model.idle_unload_minutes', syncIdleTimeout))
   }
 
   private applyIdleTimeout(minutes: number): void {

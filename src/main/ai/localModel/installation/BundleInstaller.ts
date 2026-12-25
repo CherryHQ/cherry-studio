@@ -10,6 +10,7 @@ import { detectLlamaAcceleration } from '../acquisition/llamaAcceleration'
 import {
   type DownloadSourcePreference,
   type ModelSourceId,
+  modelSourceHost,
   modelSourceOrder,
   readLocalModelDownloadSource
 } from '../acquisition/modelSource'
@@ -69,7 +70,13 @@ export async function installBundle(attempt: InstallationAttempt): Promise<Insta
           ? 'china-first'
           : await waitFor(Promise.resolve().then(resolvePreference), signal)
     signal.throwIfAborted()
-    await performDownload(attempt, modelSourceOrder(preference, downloadSource), artifactRegistryOrder(preference))
+    const preferredHost = downloadSource === 'auto' ? undefined : modelSourceHost(downloadSource)
+    await performDownload(
+      attempt,
+      modelSourceOrder(preference, downloadSource),
+      artifactRegistryOrder(preference),
+      preferredHost
+    )
   } catch (error) {
     failure = error
   }
@@ -127,7 +134,8 @@ async function checkChatDownloadSpace(
 async function performDownload(
   attempt: InstallationAttempt,
   sourceOrder: readonly [ModelSourceId, ...ModelSourceId[]],
-  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]]
+  registryOrder: readonly [ArtifactRegistryId, ...ArtifactRegistryId[]],
+  preferredHost?: string
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   let pending = localModelStorageService.pendingBundleFiles(bundle)
@@ -255,6 +263,7 @@ async function performDownload(
       signal,
       installDir,
       sourceOrder,
+      preferredHost,
       onProgress: (fraction) => advance(base + filesWeight * fraction),
       onFileVerified:
         bundle.task === 'llm' ? (file) => localModelStorageService.recordVerifiedFile(bundle, file) : undefined,

@@ -449,16 +449,18 @@ export async function streamToFileVerified(url: string, dest: string, options: S
   const partPath = `${target}.part`
   const metaPath = `${target}.part.json`
 
-  if (isHuggingFaceResolveUrl(url) && !fs.existsSync(metaPath)) {
+  if (isHuggingFaceResolveUrl(url)) {
     const xetDone = await downloadViaXet(url, target, {
       sha256,
       sizeBytes,
       signal,
+      chunkBytes,
       stallTimeoutMs,
       concurrency,
       onProgress,
       onBytes,
-      onVerifying
+      onVerifying,
+      onDiscardPartial
     })
     if (xetDone) return
   }
