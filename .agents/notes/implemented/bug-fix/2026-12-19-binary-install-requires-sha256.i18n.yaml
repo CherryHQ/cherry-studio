@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-binary-install-requires-sha256.md
+2026-12-19-binary-install-requires-sha256.md: fcf4123b7ddfd572ac4534414d86644c1817752e
+2026-12-19-binary-install-requires-sha256.zh.md: f39f3f28f5038203582c2b648ca36418a5d1c59b
