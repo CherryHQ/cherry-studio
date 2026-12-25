@@ -20,3 +20,10 @@ export function formatCompactNumber(value: number): string {
 
   return getCompactFormatter(i18n.resolvedLanguage ?? i18n.language).format(value)
 }
+
+export function formatCompactNumberWithTitle(value: number, locale?: string) {
+  const text = formatCompactNumber(value)
+  const exact = value.toLocaleString(locale)
+  const isExact = text === exact || text === value.toLocaleString(locale, { useGrouping: false })
+  return { text, title: Number.isFinite(value) && !isExact ? exact : undefined }
+}

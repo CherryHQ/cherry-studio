@@ -298,6 +298,14 @@ function normalizeProviderError(error: unknown): {
   if (name === 'AbortError' || name === 'ResponseAborted' || code === 'ABORT_ERR') {
     return { statusCode: 504, message: 'Upstream stream aborted', type }
   }
+  // Surface upstream malformed response payloads as 502 Bad Gateway instead of local 500.
+  if (errorSource !== 'local' && name === 'AI_InvalidResponseDataError') {
+    return {
+      statusCode: 502,
+      message: details && message ? message : 'Upstream provider returned malformed response data',
+      type
+    }
+  }
   if (errorSource !== 'local' && category === 'context_length') {
     return {
       statusCode: 400,

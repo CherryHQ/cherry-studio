@@ -34,7 +34,7 @@ export function classifyNetworkError(
     .map((e) => (e as { code?: unknown } | null)?.code)
     .find((code): code is string => typeof code === 'string')
   const message = chain.map((e) => (e instanceof Error ? e.message : String(e))).join(' ')
-  const chromiumCode = /(ERR_[A-Z_]+)/.exec(message)?.[1]
+  const chromiumCode = /(ERR_[A-Z0-9_]+)/.exec(message)?.[1]
   for (const code of [nodeCode, chromiumCode]) {
     if (!code) continue
     const kind = CODE_TO_KIND.get(code)

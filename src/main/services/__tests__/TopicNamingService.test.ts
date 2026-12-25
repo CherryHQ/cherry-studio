@@ -125,6 +125,27 @@ describe('TopicNamingService', () => {
     mockRenameInputs()
   })
 
+  it.each(['topic', 'agent'])('keeps %s auto naming on the local model that answered', async (kind) => {
+    const service = createService()
+    const answer = { role: 'assistant', parts: [{ type: 'text', text: 'Local response' }] } as never
+    const localModel = 'local-llm::qwen3.5-4b-q4_0' as const
+    if (kind === 'agent') {
+      mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', name: '', model: localModel })
+      await service.maybeRenameAgentSession('agent-1', 'session-1', 'User request', answer)
+    } else {
+      mocks.getMessageById.mockReturnValue({
+        id: 'message-1',
+        role: 'user',
+        modelId: localModel,
+        data: { parts: [{ type: 'text', text: 'Hello there' }] }
+      })
+      await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', answer)
+    }
+    expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ uniqueModelId: localModel, utilityTask: true, reasoningEffort: 'none' })
+    )
+  })
+
   it('uses the quick assistant model for normal chat summary naming', async () => {
     await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
       role: 'assistant',

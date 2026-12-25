@@ -1,11 +1,12 @@
 import { Copy, NotebookPen, Quote, Reply } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverAnchor, PopoverContent, Textarea } from '@cherrystudio/ui'
+import { Button, Popover, PopoverAnchor, PopoverContent } from '@cherrystudio/ui'
 import { CommandShortcut } from '@renderer/components/command'
-import type { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
+import { ReplyDraftForm } from '@renderer/components/ReplyDraftForm'
 import { useCommandHandler } from '@renderer/hooks/command'
+import type { ComposerReplyQuote } from '@renderer/services/ComposerReplyDraftService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 
 interface TextSelectionToolbarProps {
@@ -13,8 +14,8 @@ interface TextSelectionToolbarProps {
   onCopy: (selection: Selection) => void
   onQuote: (selection: Selection) => void
   onSaveToNotes: (selection: Selection) => void
-  onStartReply: (selection: Selection) => ReturnType<typeof createQuoteToken> | null
-  onSaveReply?: (text: string, quote: ReturnType<typeof createQuoteToken>) => boolean
+  onStartReply: (selection: Selection) => ComposerReplyQuote | null
+  onSaveReply?: (text: string, quote: ComposerReplyQuote) => boolean
   isSavingNote: boolean
 }
 
@@ -47,9 +48,8 @@ export function TextSelectionToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [reply, setReply] = useState<{
-    quote: NonNullable<ReturnType<TextSelectionToolbarProps['onStartReply']>>
+    quote: ComposerReplyQuote
     range: Range
-    text: string
   } | null>(null)
   const replyRange = reply?.range
   const isOpen = !!(replyRange || anchor)
@@ -174,17 +174,9 @@ export function TextSelectionToolbar({
     shouldHandleKeyEvent: (event) => !event.defaultPrevented && !event.repeat
   })
 
-  const focusReply = useCallback((element: HTMLTextAreaElement | null) => {
-    element?.focus({ preventScroll: true })
-  }, [])
-
   const close = () => {
     setAnchor(null)
     setReply(null)
-  }
-
-  const saveReply = () => {
-    if (reply?.text.trim() && onSaveReply?.(reply.text, reply.quote)) close()
   }
 
   return (
@@ -207,46 +199,19 @@ export function TextSelectionToolbar({
               if (!reply) event.preventDefault()
             }}>
             {reply ? (
-              <form
-                className="flex flex-col gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  saveReply()
-                }}>
-                <blockquote className="rounded-e-md border-primary border-s-2 bg-muted text-muted-foreground text-sm">
-                  {reply.quote.sourceMessageId ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      aria-label={t('chat.input.locate_editing_message')}
-                      className="block h-auto w-full rounded-s-none px-3 py-2 text-start whitespace-normal"
-                      onClick={() =>
-                        void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, reply.quote.sourceMessageId)
-                      }>
-                      <span className="line-clamp-3 whitespace-pre-wrap break-words">{reply.quote.description}</span>
-                    </Button>
-                  ) : (
-                    <div className="line-clamp-3 whitespace-pre-wrap break-words px-3 py-2">
-                      {reply.quote.description}
-                    </div>
-                  )}
-                </blockquote>
-                <Textarea.Input
-                  ref={focusReply}
-                  aria-label={t('chat.message.reply')}
-                  placeholder={t('chat.message.reply')}
-                  value={reply.text}
-                  onChange={(event) => setReply({ ...reply, text: event.target.value })}
-                />
-                <div className="flex justify-end gap-1">
-                  <Button type="button" variant="ghost" size="sm" onClick={close}>
-                    {t('common.cancel')}
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!onSaveReply || !reply.text.trim()}>
-                    {t('common.save')}
-                  </Button>
-                </div>
-              </form>
+              <ReplyDraftForm
+                quote={reply.quote}
+                saveDisabled={!onSaveReply}
+                onSave={(text) => {
+                  if (!onSaveReply?.(text, reply.quote)) return false
+                  close()
+                  return true
+                }}
+                onCancel={close}
+                onLocate={(sourceMessageId) =>
+                  void EventEmitter.emit(EVENT_NAMES.LOCATE_QUOTED_MESSAGE, sourceMessageId)
+                }
+              />
             ) : (
               <>
                 <Button type="button" variant="ghost" size="sm" onClick={() => runAction(onCopy)}>
@@ -267,7 +232,7 @@ export function TextSelectionToolbar({
                       runAction((selection) => {
                         const range = selection.getRangeAt(0).cloneRange()
                         const quote = onStartReply(selection)
-                        if (quote) setReply({ quote, range, text: '' })
+                        if (quote) setReply({ quote, range })
                       })
                     }>
                     <Reply aria-hidden="true" />

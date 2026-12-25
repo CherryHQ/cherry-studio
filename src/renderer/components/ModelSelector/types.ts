@@ -172,6 +172,12 @@ export interface UseModelSelectorDataResult {
   modelsError?: Error
   providersError?: Error
   isPinActionDisabled: boolean
+  canReorderPinned: boolean
+  reorderPinnedModel: (
+    activeModelId: UniqueModelId,
+    targetModelId: UniqueModelId,
+    side: 'before' | 'after'
+  ) => Promise<boolean>
   listItems: FlatListItem[]
   modelItems: ModelSelectorModelItem[]
   navigableItems: ModelSelectorNavigableItem[]

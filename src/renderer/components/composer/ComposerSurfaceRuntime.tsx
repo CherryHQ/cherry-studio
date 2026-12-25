@@ -47,6 +47,7 @@ import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useLatest } from '@renderer/hooks/useLatest'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
@@ -270,6 +271,7 @@ export interface ComposerSurfaceEditingState {
   description?: string
   sendLabel?: string
   cancelDisabled?: boolean
+  saveDisabled?: boolean
   messageId: string
   highlightKey?: number
   onCancel: () => void
@@ -418,6 +420,7 @@ export interface ComposerSurfaceProps {
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
   sendAccessory?: React.ReactNode | ComposerSurfaceSendAccessoryRenderer
+  renderPrimaryAction?: (defaultAction: React.ReactNode, inputAdapter?: QuickPanelInputAdapter) => React.ReactNode
   deferQuickPanel?: boolean
   initialTextSelection?: { start: number; end: number }
   deferredIntent?: ComposerDeferredIntent
@@ -738,10 +741,12 @@ export default function ComposerSurfaceRuntime({
   markdownLivePreview = false,
   renderCompactControls,
   sendAccessory,
+  renderPrimaryAction,
   deferQuickPanel = false,
   initialTextSelection,
   deferredIntent
 }: ComposerSurfaceProps) {
+  const minimalHome = useIsMinimalHome()
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
@@ -1007,6 +1012,7 @@ export default function ComposerSurfaceRuntime({
     draftTokens,
     fontSize,
     renderCompactControls,
+    renderPrimaryAction,
     sendAccessory,
     text,
     tokens
@@ -1018,6 +1024,7 @@ export default function ComposerSurfaceRuntime({
       previousInputs.draftTokens !== draftTokens ||
       previousInputs.fontSize !== fontSize ||
       previousInputs.renderCompactControls !== renderCompactControls ||
+      previousInputs.renderPrimaryAction !== renderPrimaryAction ||
       previousInputs.sendAccessory !== sendAccessory ||
       previousInputs.text !== text ||
       previousInputs.tokens !== tokens
@@ -1026,12 +1033,22 @@ export default function ComposerSurfaceRuntime({
       draftTokens,
       fontSize,
       renderCompactControls,
+      renderPrimaryAction,
       sendAccessory,
       text,
       tokens
     }
     if (inputsChanged) requestCompactMeasurement()
-  }, [draftTokens, fontSize, renderCompactControls, requestCompactMeasurement, sendAccessory, text, tokens])
+  }, [
+    draftTokens,
+    fontSize,
+    renderCompactControls,
+    renderPrimaryAction,
+    requestCompactMeasurement,
+    sendAccessory,
+    text,
+    tokens
+  ])
   const toggleEditorExpandedRef = useRef(toggleEditorExpanded)
 
   useLayoutEffect(() => {
@@ -2358,12 +2375,12 @@ export default function ComposerSurfaceRuntime({
   const onSaveEditing = editingState?.onSave
   const saveEditingDraft = useCallback(() => {
     if (!editor || !onSaveEditing) return
-    if (sendDisabled) {
+    if (editingState?.saveDisabled ?? sendDisabled) {
       showBlockedSendReason()
       return
     }
     void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, sendDisabled, showBlockedSendReason])
+  }, [editor, onSaveEditing, editingState?.saveDisabled, sendDisabled, showBlockedSendReason])
 
   const handleExpandControlClick = useCallback(() => {
     if (hasCustomHeight) {
@@ -2376,8 +2393,8 @@ export default function ComposerSurfaceRuntime({
 
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
-    void toolLaunchersVersion
-    if (!quickPanelReady || !quickPanelEnabled) return false
+    toolLaunchersVersion
+    if (!quickPanelEnabled || (!isCompact && !quickPanelReady)) return false
 
     return hasUnifiedQuickPanelRootContent(getToolLaunchers?.() ?? [], {
       leadingItems: rootPanelLeadingItems,
@@ -2385,6 +2402,7 @@ export default function ComposerSurfaceRuntime({
     })
   }, [
     getToolLaunchers,
+    isCompact,
     quickPanelReady,
     quickPanelEnabled,
     rootPanelAdditionalItems,
@@ -2500,7 +2518,10 @@ export default function ComposerSurfaceRuntime({
     )
   }, [deferredIntent, editor, setTimeoutTimer, unifiedPanelAvailable, unifiedPanelOpen])
 
-  const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
+  const quickPanelElement =
+    quickPanelEnabled && (quickPanelReady || (isCompact && quickPanel.isVisible)) ? (
+      <QuickPanelView inputAdapter={inputAdapter} />
+    ) : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
   const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
@@ -2510,16 +2531,14 @@ export default function ComposerSurfaceRuntime({
   const compactControls = renderCompactControls?.(inputAdapter, unifiedPanelControl)
   const ExpandIcon = hasCustomHeight ? Minimize2 : Maximize2
   const sendAction = showPauseButton ? (
-    <Tooltip content={t('chat.input.pause')} placement="top" asChild>
-      <button
-        data-ui="chat.composer.action.pause"
-        type="button"
-        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
-        aria-label={t('chat.input.pause')}
-        onClick={() => void onPause()}>
-        <CirclePause size={20} />
-      </button>
-    </Tooltip>
+    <button
+      data-ui="chat.composer.action.pause"
+      type="button"
+      className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+      aria-label={t('chat.input.pause')}
+      onClick={() => void onPause()}>
+      <CirclePause size={20} />
+    </button>
   ) : (
     <SendMessageButton
       sendMessage={sendDraft}
@@ -2529,6 +2548,7 @@ export default function ComposerSurfaceRuntime({
       label={editingState?.sendLabel}
     />
   )
+  const primaryAction = renderPrimaryAction ? renderPrimaryAction(sendAction, inputAdapter) : sendAction
   const editingModeHeader = editingState ? (
     <div
       role="status"
@@ -2555,30 +2575,26 @@ export default function ComposerSurfaceRuntime({
           </Tooltip>
         ) : null}
         {onSaveEditing ? (
-          <Tooltip content={t('common.save')}>
-            <Button
-              type="button"
-              onClick={saveEditingDraft}
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-              aria-label={t('common.save')}>
-              <Check size={14} />
-            </Button>
-          </Tooltip>
-        ) : null}
-        <Tooltip content={t('chat.input.cancel_editing')}>
           <Button
             type="button"
-            onClick={editingState.onCancel}
-            disabled={editingState.cancelDisabled}
+            onClick={saveEditingDraft}
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
-            aria-label={t('chat.input.cancel_editing')}>
-            <X size={14} />
+            aria-label={t('common.save')}>
+            <Check size={14} />
           </Button>
-        </Tooltip>
+        ) : null}
+        <Button
+          type="button"
+          onClick={editingState.onCancel}
+          disabled={editingState.cancelDisabled}
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+          aria-label={t('chat.input.cancel_editing')}>
+          <X size={14} />
+        </Button>
       </div>
     </div>
   ) : null
@@ -2591,6 +2607,9 @@ export default function ComposerSurfaceRuntime({
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
         'transition-all duration-200 ease-in-out',
+        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
+        minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
@@ -2642,14 +2661,20 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
-        {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
+        className={cn(
+          isCompact ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents',
+          isCompact && unifiedPanelControl.available && 'grid-cols-[auto_minmax(0,1fr)_auto]',
+          isCompact && minimalHome && 'gap-1.5 py-1.5'
+        )}>
+        {isCompact && unifiedPanelControl.available && (
+          <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+        )}
         <div
           ref={frameRef}
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}
@@ -2710,17 +2735,17 @@ export default function ComposerSurfaceRuntime({
                 {leftControls}
               </div>
             )}
-            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+            <div className={cn('flex flex-row items-center gap-0.5', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
               {isCompact ? compactControls : null}
               <div
                 data-composer-fit-group=""
                 className={cn(
-                  'flex items-center gap-1',
+                  'flex items-center',
                   isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
                 )}>
                 {sendAccessoryElement}
               </div>
-              <div className="flex shrink-0 items-center">{sendAction}</div>
+              <div className="flex shrink-0 items-center">{primaryAction}</div>
             </div>
           </ComposerTools>
         </div>
@@ -2762,20 +2787,22 @@ export default function ComposerSurfaceRuntime({
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {queueContent}
+              {aboveControls ? null : queueContent}
               {inputbarStack}
             </>
           )}

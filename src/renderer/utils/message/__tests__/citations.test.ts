@@ -110,7 +110,7 @@ describe('resolveMessageCitations', () => {
     expect(mc.byId.get('kzz-1')).toMatchObject({ number: 3, title: 'One.md', url: '', type: 'knowledge' })
   })
 
-  it.each(['mcp__cherry-tools__kb_search', 'mcp__cherry_tools__kb_search'])(
+  it.each(['mcp__knowledge__kb_search', 'mcp__cherry-tools__kb_search', 'mcp__cherry_tools__kb_search'])(
     'resolves MCP-wrapped citations from %s',
     (toolName) => {
       const mc = resolveMessageCitations([dynamicMcpPart(toolName, kbResults('qqq'))])
@@ -136,9 +136,11 @@ describe('resolveMessageCitations', () => {
     expect(mc.byId.get('t9k-2')).toMatchObject({ number: 2, url: 'https://b.com/y' })
   })
 
-  it('resolves pi tool_call parts by the cherry-tools target in its input', () => {
-    const mc = resolveMessageCitations([piToolCallPart('mcp__cherry-tools__web_search', webResults('bcef647b'))])
-    expect(mc.byId.get('bcef647b-1')).toMatchObject({ number: 1, url: 'https://a.com/x', type: 'websearch' })
+  it('resolves pi tool_call parts by domain and legacy cherry-tools target in its input', () => {
+    for (const toolName of ['mcp__web-search__web_search', 'mcp__cherry-tools__web_search']) {
+      const mc = resolveMessageCitations([piToolCallPart(toolName, webResults('bcef647b'))])
+      expect(mc.byId.get('bcef647b-1')).toMatchObject({ number: 1, url: 'https://a.com/x', type: 'websearch' })
+    }
   })
 
   it('ignores pi tool_call parts targeting a third-party MCP server', () => {
@@ -234,8 +236,10 @@ describe('resolveMessageCitations', () => {
   })
 
   it('resolves an MCP-wrapped kb_read slice from the agent path', () => {
-    const mc = resolveMessageCitations([dynamicMcpPart('mcp__cherry-tools__kb_read', kbReadOutput('rrr-1'))])
-    expect(mc.byId.get('rrr-1')).toMatchObject({ title: 'Two.md', content: 'read slice', type: 'knowledge' })
+    for (const toolName of ['mcp__knowledge__kb_read', 'mcp__cherry-tools__kb_read']) {
+      const mc = resolveMessageCitations([dynamicMcpPart(toolName, kbReadOutput('rrr-1'))])
+      expect(mc.byId.get('rrr-1')).toMatchObject({ title: 'Two.md', content: 'read slice', type: 'knowledge' })
+    }
   })
 
   it('joins grep match snippets into the citation preview', () => {

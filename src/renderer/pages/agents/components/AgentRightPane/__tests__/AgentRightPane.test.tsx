@@ -593,7 +593,12 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: stableT, i18n: { resolvedLanguage: 'en-US' } })
 }))
 
-import { AgentRightPane, AgentTaskProgressCapsule, useAgentRightPaneActions } from '../AgentRightPane'
+import {
+  AgentComposerStatusCapsule,
+  AgentRightPane,
+  AgentTaskProgressCapsule,
+  useAgentRightPaneActions
+} from '../AgentRightPane'
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) => void
@@ -1321,6 +1326,32 @@ describe('AgentRightPane', () => {
     ).toBeVisible()
   })
 
+  it('merges task plan progress and background tasks into one status capsule', async () => {
+    uiMockState.useRealHoverCard = true
+    const user = userEvent.setup()
+    const parts = [
+      planPart([{ id: '1', content: 'Inspect repo', status: 'in_progress', activeForm: 'Inspecting repo' }])
+    ]
+    const messages = createTaskMessages(parts, 'pending')
+    backgroundTasksState.value = [{ id: 'shell', type: 'local_bash', description: 'pnpm test', toolCallId: 'launch' }]
+
+    render(
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: parts }}>
+        <AgentComposerStatusCapsule sessionId="session-a" />
+      </TestAgentRightPane>
+    )
+
+    const capsule = screen.getByTestId('agent-composer-status-capsule')
+    expect(within(capsule).getByRole('progressbar')).toBeVisible()
+    expect(within(capsule).getByText('Step 1/1')).toBeVisible()
+    const backgroundLabel = within(capsule).getByText('agent.composer.background_running')
+    expect(backgroundLabel).toBeVisible()
+    expect(within(capsule).getAllByRole('button')).toHaveLength(2)
+
+    await user.hover(backgroundLabel)
+    expect(within(await screen.findByTestId('agent-background-task-details')).getByText('pnpm test')).toBeVisible()
+  })
+
   it('infers the first pending task as active only while the assistant turn is running', () => {
     const parts = [
       planPart([
@@ -1352,17 +1383,17 @@ describe('AgentRightPane', () => {
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
   })
 
-  it('requires opt-in and readiness for overview shortcuts regardless of workbench priority', () => {
+  it('only offers ready, opted-in shortcuts missing from the workbench in Overview', () => {
     const plugin = uiPluginRegistry.registerPlugin(
       defineUiPlugin({
         id: 'fixture.overview',
         setup(ctx) {
-          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless']) {
+          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless', 'overview-only']) {
             ctx.slots.register(agentRightPanelSlot, {
               id,
               order: id === 'implicit' ? 1 : 90,
               overview: id === 'implicit' ? undefined : {},
-              icon: id === 'plugin.iconless' ? undefined : () => <span />,
+              icon: id === 'explicit' ? () => <span /> : undefined,
               resolve: () => (id === 'unavailable' ? null : { instanceKey: id, readiness: 'ready' }),
               component: () => null
             })
@@ -1378,10 +1409,8 @@ describe('AgentRightPane', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       const nav = within(screen.getByRole('navigation', { name: 'agent.right_pane.tabs.details' }))
-      expect(nav.getByRole('button', { name: 'explicit' })).toBeVisible()
-      expect(nav.getByRole('button', { name: 'plugin.iconless' })).toBeVisible()
-      expect(nav.queryByText('implicit')).toBeNull()
-      expect(nav.queryByText('unavailable')).toBeNull()
+      expect(nav.getByRole('button', { name: 'overview-only' })).toBeVisible()
+      expect(nav.getAllByRole('button')).toHaveLength(1)
     } finally {
       act(() => plugin.dispose())
     }
@@ -3617,6 +3646,7 @@ describe('AgentRightPane', () => {
         workspacePath="/workspace"
         messages={[]}
         partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )

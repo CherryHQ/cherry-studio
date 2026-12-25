@@ -20,6 +20,7 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { getModelLogoRef } from '@renderer/utils/model'
 import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
   CHERRY_CLOUD_PROVIDER_ID,
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiProviderId
@@ -150,10 +151,13 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
         }
       }
       // A subscribed plan model ends its row with the plan's name, where a free model shows Free.
+      // Auto is in no plan's model list, so a paid Auto takes the plan's name whenever plan rows show it.
       if (
         activePaid &&
         model.providerId === CHERRY_CLOUD_PROVIDER_ID &&
-        activePlanModelIds.has(parseUniqueModelId(model.id).modelId) &&
+        (model.id === CHERRY_CLOUD_AUTO_MODEL_ID
+          ? activePlanModelIds.size > 0
+          : activePlanModelIds.has(parseUniqueModelId(model.id).modelId)) &&
         !presentation.tags.includes('free')
       ) {
         return {

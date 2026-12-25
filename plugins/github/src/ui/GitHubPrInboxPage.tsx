@@ -21,7 +21,6 @@ import {
   User,
   UserCheck,
   UserX,
-  X,
   XCircle
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -69,6 +68,8 @@ import type {
 } from '../server/rpcContract'
 import {
   authStatusCache,
+  getGitHubIdentityKey,
+  getLastGitHubIdentityKey,
   invalidatePrCaches,
   prDetailCache,
   prDetailCacheKey,
@@ -78,7 +79,8 @@ import {
   prInboxCacheKey,
   subscribeGitHubCacheCleared,
   syncGitHubIdentity,
-  useIntentPrefetch
+  useIntentPrefetch,
+  useLoadGitHubListOnEntry
 } from './githubDataCache'
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
@@ -97,11 +99,24 @@ import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderCon
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
 import { GitHubPrStackBar, type PrRefTarget } from './GitHubPrStackBar'
-import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, SmallAvatar } from './githubVisuals'
+import {
+  formatRelativeTime,
+  GitHubDetailTab,
+  GitHubLabelBadge,
+  MERGED_TEXT_CLASS,
+  PrStateIcon,
+  SmallAvatar
+} from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
-import { applyReactionToggle, summarizeChecks, toggleMarkdownTaskAtOffset } from './prReviewLogic'
+import {
+  applyReactionToggle,
+  canBypassMergeRequirements,
+  resolveMergeBlock,
+  summarizeChecks,
+  toggleMarkdownTaskAtOffset
+} from './prReviewLogic'
 import {
   prStackKey,
   buildPrStackIndex,
@@ -124,6 +139,11 @@ interface PrTabRef {
   readonly owner: string
   readonly repo: string
   readonly number: number
+}
+
+interface DisplayedInbox {
+  readonly key: string
+  readonly value: AccountPullRequestInbox
 }
 
 function prTabKey(identityKey: string, owner: string, repo: string, number: number): string {
@@ -193,10 +213,53 @@ function mergeKnownRepos(prev: readonly string[], data: AccountPullRequestInbox)
   return changed ? [...nextSet] : prev
 }
 
-const VIEW_LABEL_KEYS: Record<'grouped' | 'stack' | 'flat', string> = {
+type PrInboxViewMode = 'grouped' | 'stack' | 'flat'
+
+interface PrQueryPreferences {
+  readonly filter: AccountPrFilter
+  readonly stateFilter: AccountPrStateFilter
+  readonly sort: AccountPrSort
+  readonly clientFilters: PrClientFilters
+}
+
+const DEFAULT_PR_QUERY_PREFERENCES: PrQueryPreferences = {
+  filter: 'all',
+  stateFilter: 'OPEN',
+  sort: 'updated',
+  clientFilters: DEFAULT_PR_CLIENT_FILTERS
+}
+const EMPTY_PR_PREFERENCES_BY_ACCOUNT: Readonly<Record<string, PrQueryPreferences>> = {}
+
+const VIEW_LABEL_KEYS: Record<PrInboxViewMode, string> = {
   grouped: 'inbox.view.grouped',
   stack: 'inbox.view.stack',
   flat: 'inbox.view.flat'
+}
+
+function mergePrInboxPage(
+  inbox: AccountPullRequestInbox,
+  page: AccountPullRequestInbox,
+  identityKey: string
+): AccountPullRequestInbox {
+  const items = [...inbox.items]
+  const seen = new Set(items.map((item) => prTabKey(identityKey, item.owner, item.repo, item.number)))
+  for (const item of page.items) {
+    const key = prTabKey(identityKey, item.owner, item.repo, item.number)
+    if (!seen.has(key)) {
+      seen.add(key)
+      items.push(item)
+    }
+  }
+  const partialFailures = [...(inbox.partialFailures ?? []), ...(page.partialFailures ?? [])]
+  return {
+    ...inbox,
+    repositories: [...new Set([...inbox.repositories, ...page.repositories])],
+    items,
+    totalCount: page.totalCount ?? inbox.totalCount,
+    hasNextPage: page.hasNextPage,
+    endCursor: page.endCursor,
+    ...(partialFailures.length > 0 ? { partialFailures } : {})
+  }
 }
 
 const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
@@ -227,12 +290,16 @@ export function GitHubPrInboxPage() {
   const client = usePluginRpcClient<GitHubRpcContract>()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
-  const [inbox, setInbox] = useState<AccountPullRequestInbox | null>(null)
+  const accountKey = getGitHubIdentityKey(auth)
+  const [queryPreferencesReady, setQueryPreferencesReady] = useState(false)
+  const [displayedInbox, setDisplayedInbox] = useState<DisplayedInbox | null>(null)
+  const inbox = displayedInbox?.value ?? null
   const [loadingList, setLoadingList] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const activeCacheKeyRef = useRef('')
   const activeIdentityRef = useRef<string | null>(null)
+  const needsAccountCheck = useRef(true)
   const listLoadSeqRef = useRef(0)
   const latestBodyByKeyRef = useRef<Record<string, string>>({})
   const pendingBodyByKeyRef = useRef<Record<string, string>>({})
@@ -241,13 +308,26 @@ export function GitHubPrInboxPage() {
   // Left-pane filters
   const [searchInput, setSearchInput] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [filter, setFilter] = useState<AccountPrFilter>('all')
-  const [stateFilter, setStateFilter] = useState<AccountPrStateFilter>('OPEN')
-  const [sort, setSort] = useState<AccountPrSort>('updated')
-  const [clientFilters, setClientFilters] = useState<PrClientFilters>(DEFAULT_PR_CLIENT_FILTERS)
+  const [preferencesByAccount, setPreferencesByAccount] = usePersistCache(
+    'pr_query_preferences',
+    EMPTY_PR_PREFERENCES_BY_ACCOUNT
+  )
+  const [viewMode, setViewMode] = usePersistCache<PrInboxViewMode>('pr_list_view_mode', 'grouped')
+  const preferencesFor = useCallback(
+    (identityKey: string | null) =>
+      (identityKey ? preferencesByAccount[identityKey] : undefined) ?? DEFAULT_PR_QUERY_PREFERENCES,
+    [preferencesByAccount]
+  )
+  const { filter, stateFilter, sort, clientFilters } = preferencesFor(accountKey ?? getLastGitHubIdentityKey())
+  const setPreferences = (changes: Partial<PrQueryPreferences>) => {
+    if (!accountKey || !queryPreferencesReady) return
+    setPreferencesByAccount((prev) => ({
+      ...prev,
+      [accountKey]: { ...(prev[accountKey] ?? DEFAULT_PR_QUERY_PREFERENCES), ...changes }
+    }))
+  }
   const [appliedServerLabels, setAppliedServerLabels] = useState<readonly string[]>([])
   const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
-  const [viewMode, setViewMode] = useState<'grouped' | 'stack' | 'flat'>('grouped')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
   // Right-pane tabs + details
@@ -284,7 +364,7 @@ export function GitHubPrInboxPage() {
     latestBodyByKeyRef.current = {}
     pendingBodyByKeyRef.current = {}
     inFlightBodyWriteRef.current.clear()
-    setInbox(null)
+    setDisplayedInbox(null)
     setKnownRepos([])
     setAppliedServerLabels([])
     setOpenTabs([])
@@ -300,7 +380,9 @@ export function GitHubPrInboxPage() {
     return subscribeGitHubCacheCleared(() => {
       listLoadSeqRef.current += 1
       activeIdentityRef.current = null
+      needsAccountCheck.current = true
       setAuth(null)
+      setQueryPreferencesReady(false)
       setListError(null)
       setLoadingList(false)
       setLoadingMore(false)
@@ -328,14 +410,57 @@ export function GitHubPrInboxPage() {
     return () => window.clearTimeout(timer)
   }, [searchInput])
 
+  const getListQuery = useCallback(
+    (identityKey: string | null) => {
+      const { filter, stateFilter, sort, clientFilters } = preferencesFor(identityKey)
+      return { query: debouncedQuery, filter, state: stateFilter, sort, ...clientFilters, limit: 30 }
+    },
+    [debouncedQuery, preferencesFor]
+  )
+  const loadPage = useCallback(
+    (listQuery: ReturnType<typeof getListQuery>, cursor?: string, force?: boolean) =>
+      client.inbox.list({
+        ...listQuery,
+        query: listQuery.query || undefined,
+        labels: listQuery.labels.length > 0 ? [...listQuery.labels] : undefined,
+        cursor,
+        force
+      }),
+    [client]
+  )
+
+  const loadErrorMessage = t('toast.action_failed')
   const loadInbox = useCallback(
-    async (force = false) => {
+    async (force = false, revalidate = false, displayed?: DisplayedInbox | null) => {
       const seq = ++listLoadSeqRef.current
-      const requestedLabels = [...clientFilters.labels]
+      if (force || revalidate) needsAccountCheck.current = true
+      const confirmAccount = needsAccountCheck.current
+      const refresh = force || revalidate || confirmAccount
       setLoadingMore(false)
 
-      const authCached = force ? null : authStatusCache.get('default')
-      if (authCached && !authCached.isStale) {
+      const getCacheKey = (identityKey: string, query = getListQuery(identityKey)) =>
+        prInboxCacheKey({ ...query, identityKey })
+      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
+      if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
+        activeIdentityRef.current = null
+        setAuth(null)
+        resetPerAccountState()
+      }
+      const previewKey = cachedIdentity ? getCacheKey(cachedIdentity) : null
+      const activeSnapshot = previewKey && displayed?.key === previewKey ? displayed : null
+      if (cachedIdentity && previewKey && !activeSnapshot) {
+        const preview = prInboxCache.get(previewKey)
+        if (preview) {
+          activeIdentityRef.current = cachedIdentity
+          setDisplayedInbox({ key: previewKey, value: preview.value })
+          setAppliedServerLabels(getListQuery(cachedIdentity).labels)
+          setKnownRepos((prev) => mergeKnownRepos(prev, preview.value))
+        }
+      }
+
+      const authCached = confirmAccount ? null : authStatusCache.get('default')
+      const useWarmAuth = authCached && !authCached.isStale
+      if (useWarmAuth) {
         const cachedAuth = authCached.value
         const cachedIdentity = syncGitHubIdentity(cachedAuth)
         if (activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
@@ -346,31 +471,19 @@ export function GitHubPrInboxPage() {
 
         if (!cachedAuth.installed || !cachedAuth.authenticated || !cachedIdentity) {
           activeCacheKeyRef.current = ''
-          setInbox(null)
+          setDisplayedInbox(null)
           setListError(null)
           setLoadingList(false)
           return
         }
+        setQueryPreferencesReady(true)
 
-        const warmKey = prInboxCacheKey({
-          identityKey: cachedIdentity,
-          query: debouncedQuery,
-          filter,
-          state: stateFilter,
-          sort,
-          repo: clientFilters.repo,
-          author: clientFilters.author,
-          labels: requestedLabels,
-          draft: clientFilters.draft,
-          review: clientFilters.review,
-          checks: clientFilters.checks,
-          limit: 30
-        })
+        const warmKey = getCacheKey(cachedIdentity)
         activeCacheKeyRef.current = warmKey
         const warmInbox = prInboxCache.get(warmKey)
         if (warmInbox) {
-          setInbox(warmInbox.value)
-          setAppliedServerLabels(requestedLabels)
+          setDisplayedInbox({ key: warmKey, value: warmInbox.value })
+          setAppliedServerLabels(getListQuery(cachedIdentity).labels)
           setKnownRepos((prev) => mergeKnownRepos(prev, warmInbox.value))
           setOpenTabs((prevTabs) => {
             if (prevTabs.length > 0 || warmInbox.value.items.length === 0) return prevTabs
@@ -397,62 +510,89 @@ export function GitHubPrInboxPage() {
 
       setLoadingList(true)
       setListError(null)
+      if (!useWarmAuth) setQueryPreferencesReady(false)
+      let accountVerified = false
       try {
-        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force }), { force })
+        const displayedIdentity = activeIdentityRef.current ?? cachedIdentity
+        const authRes = await authStatusCache.fetch('default', () => client.auth.status({ force: confirmAccount }), {
+          force: confirmAccount,
+          shouldCache: () => listLoadSeqRef.current === seq
+        })
         if (listLoadSeqRef.current !== seq) return
         let identityKey = syncGitHubIdentity(authRes)
-        if (activeIdentityRef.current !== null && activeIdentityRef.current !== identityKey) {
+        if (displayedIdentity !== null && displayedIdentity !== identityKey) {
           resetPerAccountState()
         }
         activeIdentityRef.current = identityKey
         setAuth(authRes)
         if (!authRes.installed || !authRes.authenticated || !identityKey) {
           activeCacheKeyRef.current = ''
-          setInbox(null)
+          setDisplayedInbox(null)
           return
         }
+        accountVerified = true
 
-        let cacheKey = prInboxCacheKey({
-          identityKey,
-          query: debouncedQuery,
-          filter,
-          state: stateFilter,
-          sort,
-          repo: clientFilters.repo,
-          author: clientFilters.author,
-          labels: requestedLabels,
-          draft: clientFilters.draft,
-          review: clientFilters.review,
-          checks: clientFilters.checks,
-          limit: 30
-        })
+        let query = getListQuery(identityKey)
+        let cacheKey = getCacheKey(identityKey, query)
         activeCacheKeyRef.current = cacheKey
 
         const staleSnapshot = force ? null : prInboxCache.get(cacheKey)
-        if (staleSnapshot && !(authCached && !authCached.isStale)) {
-          setInbox(staleSnapshot.value)
-          setAppliedServerLabels(requestedLabels)
+        const currentSnapshot = cacheKey === activeSnapshot?.key ? activeSnapshot.value : null
+        if (
+          !currentSnapshot &&
+          staleSnapshot &&
+          (!useWarmAuth || getGitHubIdentityKey(authCached.value) !== identityKey)
+        ) {
+          setDisplayedInbox({ key: cacheKey, value: staleSnapshot.value })
+          setAppliedServerLabels(query.labels)
           setKnownRepos((prev) => mergeKnownRepos(prev, staleSnapshot.value))
         }
 
-        const nextInbox = await prInboxCache.fetch(
+        const previousInbox = currentSnapshot ?? staleSnapshot?.value
+        const loadedCount = revalidate ? (previousInbox?.items.length ?? 0) : 0
+        const queryIdentity = identityKey
+        const confirmViewer = (username: string) => {
+          const nextAuth = { ...authRes, username }
+          const nextIdentity = syncGitHubIdentity(nextAuth)
+          if (nextIdentity && nextIdentity !== activeIdentityRef.current) {
+            resetPerAccountState()
+            activeIdentityRef.current = nextIdentity
+            authStatusCache.delete('default')
+            setAuth(nextAuth)
+          }
+          return nextIdentity
+        }
+        let nextInbox = await prInboxCache.fetch(
           cacheKey,
-          () =>
-            client.inbox.list({
-              query: debouncedQuery || undefined,
-              filter,
-              state: stateFilter,
-              sort,
-              repo: clientFilters.repo,
-              author: clientFilters.author,
-              labels: requestedLabels.length > 0 ? requestedLabels : undefined,
-              draft: clientFilters.draft,
-              review: clientFilters.review,
-              checks: clientFilters.checks,
-              limit: 30,
-              force
-            }),
-          { force, shouldCache: (val) => !val.partialFailures?.length }
+          async () => {
+            let result = await loadPage(query, undefined, refresh)
+            const cursors = new Set<string>()
+            while (
+              listLoadSeqRef.current === seq &&
+              result.items.length < loadedCount &&
+              result.hasNextPage &&
+              result.endCursor &&
+              !result.partialFailures?.length &&
+              (!result.viewerLogin || result.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+            ) {
+              if (cursors.has(result.endCursor)) throw new Error(loadErrorMessage)
+              cursors.add(result.endCursor)
+              const page = await loadPage(query, result.endCursor, refresh)
+              if (page.viewerLogin && page.viewerLogin.toLowerCase() !== authRes.username?.toLowerCase()) {
+                if (listLoadSeqRef.current === seq) confirmViewer(page.viewerLogin)
+                throw new Error(loadErrorMessage)
+              }
+              result = mergePrInboxPage(result, page, queryIdentity)
+            }
+            return result
+          },
+          {
+            force: refresh,
+            shouldCache: (val) =>
+              listLoadSeqRef.current === seq &&
+              !val.partialFailures?.length &&
+              (!val.viewerLogin || val.viewerLogin.toLowerCase() === authRes.username?.toLowerCase())
+          }
         )
         if (listLoadSeqRef.current !== seq) return
 
@@ -460,35 +600,37 @@ export function GitHubPrInboxPage() {
           nextInbox.viewerLogin &&
           (!authRes.username || nextInbox.viewerLogin.toLowerCase() !== authRes.username.toLowerCase())
         ) {
-          const nextIdentity = syncGitHubIdentity({ ...authRes, username: nextInbox.viewerLogin })
+          const nextIdentity = confirmViewer(nextInbox.viewerLogin)
           if (nextIdentity && nextIdentity !== identityKey) {
             prInboxCache.delete(cacheKey)
-            resetPerAccountState()
+            const previousQueryKey = getCacheKey(nextIdentity, query)
             identityKey = nextIdentity
-            activeIdentityRef.current = nextIdentity
-            cacheKey = prInboxCacheKey({
-              identityKey: nextIdentity,
-              query: debouncedQuery,
-              filter,
-              state: stateFilter,
-              sort,
-              repo: clientFilters.repo,
-              author: clientFilters.author,
-              labels: requestedLabels,
-              draft: clientFilters.draft,
-              review: clientFilters.review,
-              checks: clientFilters.checks,
-              limit: 30
-            })
+            query = getListQuery(nextIdentity)
+            cacheKey = getCacheKey(nextIdentity, query)
             activeCacheKeyRef.current = cacheKey
+            if (cacheKey !== previousQueryKey) {
+              nextInbox = await loadPage(query, undefined, true)
+              if (listLoadSeqRef.current !== seq) return
+              if (
+                nextInbox.viewerLogin &&
+                getGitHubIdentityKey({ ...authRes, username: nextInbox.viewerLogin }) !== nextIdentity
+              ) {
+                confirmViewer(nextInbox.viewerLogin)
+                throw new Error(loadErrorMessage)
+              }
+            }
             if (!nextInbox.partialFailures?.length) {
               prInboxCache.set(cacheKey, nextInbox)
             }
           }
         }
 
-        setInbox(nextInbox)
-        setAppliedServerLabels(requestedLabels)
+        if (revalidate && identityKey === queryIdentity && previousInbox && nextInbox.partialFailures?.length) {
+          setDisplayedInbox({ key: cacheKey, value: { ...previousInbox, partialFailures: nextInbox.partialFailures } })
+          return
+        }
+        setDisplayedInbox({ key: cacheKey, value: nextInbox })
+        setAppliedServerLabels(query.labels)
         setKnownRepos((prev) => mergeKnownRepos(prev, nextInbox))
         if (identityKey) {
           const resolvedIdentity = identityKey
@@ -513,63 +655,39 @@ export function GitHubPrInboxPage() {
         setListError(err instanceof Error ? err.message : String(err))
       } finally {
         if (listLoadSeqRef.current === seq) {
+          if (accountVerified) {
+            needsAccountCheck.current = false
+            setQueryPreferencesReady(true)
+          }
           setLoadingList(false)
         }
       }
     },
-    [
-      client,
-      clientFilters.author,
-      clientFilters.checks,
-      clientFilters.draft,
-      clientFilters.labels,
-      clientFilters.repo,
-      clientFilters.review,
-      debouncedQuery,
-      filter,
-      resetPerAccountState,
-      sort,
-      stateFilter
-    ]
+    [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
   )
 
+  const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
+  const currentQueryKey = accountKey ? prInboxCacheKey({ ...listQuery, identityKey: accountKey }) : null
+  const paginationKey = displayedInbox?.key === currentQueryKey ? currentQueryKey : null
   const handleLoadMore = useCallback(async () => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey || loadingMore || loadingList || !inbox?.hasNextPage || !inbox.endCursor) return
+    if (
+      !identityKey ||
+      accountKey !== identityKey ||
+      !paginationKey ||
+      loadingMore ||
+      loadingList ||
+      !inbox?.hasNextPage ||
+      !inbox.endCursor
+    )
+      return
     const seq = listLoadSeqRef.current
     const activeCursor = inbox.endCursor
-    const requestedLabels = [...clientFilters.labels]
-    const cacheKey = prInboxCacheKey({
-      identityKey,
-      query: debouncedQuery,
-      filter,
-      state: stateFilter,
-      sort,
-      repo: clientFilters.repo,
-      author: clientFilters.author,
-      labels: requestedLabels,
-      draft: clientFilters.draft,
-      review: clientFilters.review,
-      checks: clientFilters.checks,
-      limit: 30
-    })
+    const cacheKey = paginationKey
     setLoadingMore(true)
     setListError(null)
     try {
-      const page = await client.inbox.list({
-        query: debouncedQuery || undefined,
-        filter,
-        state: stateFilter,
-        sort,
-        repo: clientFilters.repo,
-        author: clientFilters.author,
-        labels: requestedLabels.length > 0 ? requestedLabels : undefined,
-        draft: clientFilters.draft,
-        review: clientFilters.review,
-        checks: clientFilters.checks,
-        limit: 30,
-        cursor: activeCursor
-      })
+      const page = await loadPage(listQuery, activeCursor)
       if (
         listLoadSeqRef.current !== seq ||
         activeCacheKeyRef.current !== cacheKey ||
@@ -577,27 +695,13 @@ export function GitHubPrInboxPage() {
       ) {
         return
       }
-      const seen = new Set(inbox.items.map((item) => prTabKey(identityKey, item.owner, item.repo, item.number)))
-      const mergedItems = [...inbox.items]
-      for (const item of page.items) {
-        const key = prTabKey(identityKey, item.owner, item.repo, item.number)
-        if (!seen.has(key)) {
-          seen.add(key)
-          mergedItems.push(item)
-        }
+      if (page.viewerLogin && page.viewerLogin.toLowerCase() !== auth?.username?.toLowerCase()) {
+        await loadInbox(true)
+        return
       }
-      const combinedFailures = [...(inbox.partialFailures ?? []), ...(page.partialFailures ?? [])]
-      const merged: AccountPullRequestInbox = {
-        ...inbox,
-        repositories: [...new Set([...inbox.repositories, ...page.repositories])],
-        items: mergedItems,
-        totalCount: page.totalCount ?? inbox.totalCount,
-        hasNextPage: page.hasNextPage,
-        endCursor: page.endCursor,
-        ...(combinedFailures.length > 0 ? { partialFailures: combinedFailures } : {})
-      }
-      setInbox(merged)
-      setAppliedServerLabels(requestedLabels)
+      const merged = mergePrInboxPage(inbox, page, identityKey)
+      setDisplayedInbox({ key: cacheKey, value: merged })
+      setAppliedServerLabels(listQuery.labels)
       if (!merged.partialFailures?.length) {
         prInboxCache.set(cacheKey, merged)
       }
@@ -610,26 +714,9 @@ export function GitHubPrInboxPage() {
         setLoadingMore(false)
       }
     }
-  }, [
-    client,
-    clientFilters.author,
-    clientFilters.checks,
-    clientFilters.draft,
-    clientFilters.labels,
-    clientFilters.repo,
-    clientFilters.review,
-    debouncedQuery,
-    filter,
-    inbox,
-    loadingList,
-    loadingMore,
-    sort,
-    stateFilter
-  ])
+  }, [accountKey, auth?.username, inbox, listQuery, loadInbox, loadPage, loadingList, loadingMore, paginationKey])
 
-  useEffect(() => {
-    void loadInbox()
-  }, [loadInbox])
+  useLoadGitHubListOnEntry(listLoadSeqRef, loadInbox, displayedInbox)
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
@@ -744,7 +831,7 @@ export function GitHubPrInboxPage() {
 
   const prefetchPr = useIntentPrefetch<PrRefTarget>((item) => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey) return
+    if (!identityKey || accountKey !== identityKey) return
     const key = prDetailCacheKey(identityKey, item.owner, item.repo, item.number)
     const existing = prDetailCache.get(key)
     if (existing && !existing.isStale) return
@@ -763,7 +850,7 @@ export function GitHubPrInboxPage() {
 
   const openPrRef = (item: PrRefTarget) => {
     const identityKey = activeIdentityRef.current
-    if (!identityKey) return
+    if (!identityKey || accountKey !== identityKey) return
     const hostSep = identityKey.indexOf('::')
     const activeHost = hostSep > 0 ? identityKey.slice(0, hostSep).trim().toLowerCase() : ''
     if (item.host && activeHost && item.host.trim().toLowerCase() !== activeHost) {
@@ -1017,7 +1104,7 @@ export function GitHubPrInboxPage() {
     )
   }
 
-  const handleMerge = async (method: PrMergeMethod) => {
+  const handleMerge = async (method: PrMergeMethod, bypassBranchProtection = false) => {
     const targetTab = activeTab
     const targetDetail = activeDetail
     if (!targetTab || !targetDetail) return
@@ -1032,7 +1119,8 @@ export function GitHubPrInboxPage() {
         method,
         deleteBranch: !targetDetail.isCrossRepository && deleteBranchOnMerge,
         headRefName: targetDetail.headRefName,
-        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {})
+        ...(expectedHeadOid ? { headRefOid: expectedHeadOid } : {}),
+        ...(bypassBranchProtection ? { bypassBranchProtection: true } : {})
       })
       if (activeIdentityRef.current !== targetIdentity) return
       if (res.status === 'queued') {
@@ -1458,15 +1546,12 @@ export function GitHubPrInboxPage() {
     return allowed[0] ?? mergeMethod
   }, [activeDetail, mergeMethod])
 
-  const mergeBlockReason = useMemo(() => {
-    if (!activeDetail) return null
-    if (activeDetail.isDraft) return t('pr.merge.blocked_draft')
-    if (activeDetail.mergeable === 'CONFLICTING' || activeDetail.mergeStateStatus === 'DIRTY') {
-      return t('pr.merge.blocked_conflicts')
-    }
-    if (activeDetail.mergeStateStatus === 'BLOCKED') return t('pr.merge.blocked_status')
-    return null
-  }, [activeDetail, t])
+  const mergeBlock = useMemo(() => (activeDetail ? resolveMergeBlock(activeDetail) : null), [activeDetail])
+  const mergeBlockReason = mergeBlock ? t(mergeBlock.reasonKey) : null
+  const mergeBypassAvailable = useMemo(
+    () => (activeDetail ? canBypassMergeRequirements(activeDetail) : false),
+    [activeDetail]
+  )
 
   if (auth && (!auth.installed || !auth.authenticated)) {
     return (
@@ -1532,6 +1617,7 @@ export function GitHubPrInboxPage() {
         )}
         <button
           type="button"
+          disabled={!accountKey}
           onClick={() => selectPr(item)}
           onMouseEnter={() => prefetchPr.schedule(item)}
           onFocus={() => prefetchPr.schedule(item)}
@@ -1639,25 +1725,33 @@ export function GitHubPrInboxPage() {
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!queryPreferencesReady}
+                    className="h-7 gap-1 px-2 text-xs">
                     <ArrowDownUp className="size-3" />
                     <span>{t(SORT_LABEL_KEYS[sort])}</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  <DropdownMenuItem onSelect={() => setSort('updated')}>{t('inbox.sort.updated')}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setSort('created')}>{t('inbox.sort.created')}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setSort('comments')}>{t('inbox.sort.comments')}</DropdownMenuItem>
+                  {(Object.keys(SORT_LABEL_KEYS) as AccountPrSort[]).map((sort) => (
+                    <DropdownMenuItem key={sort} onSelect={() => setPreferences({ sort })}>
+                      {t(SORT_LABEL_KEYS[sort])}
+                    </DropdownMenuItem>
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
 
               <GitHubPrFiltersMenu
+                disabled={!queryPreferencesReady}
                 stateFilter={stateFilter}
-                onStateFilterChange={setStateFilter}
+                onStateFilterChange={(stateFilter) => setPreferences({ stateFilter })}
                 involvementFilter={filter}
-                onInvolvementFilterChange={setFilter}
+                onInvolvementFilterChange={(filter) => setPreferences({ filter })}
                 clientFilters={clientFilters}
-                onClientFiltersChange={setClientFilters}
+                onClientFiltersChange={(clientFilters) => setPreferences({ clientFilters })}
                 facets={filterFacets}
                 t={t}
               />
@@ -1867,7 +1961,7 @@ export function GitHubPrInboxPage() {
                       variant="outline"
                       size="sm"
                       className="h-7 gap-1.5 px-3 text-xs"
-                      disabled={loadingMore || loadingList}
+                      disabled={!paginationKey || loadingMore || loadingList}
                       onClick={() => void handleLoadMore()}>
                       {loadingMore && <Loader2 className="size-3 animate-spin" />}
                       <span>{t('inbox.load_more')}</span>
@@ -1885,32 +1979,17 @@ export function GitHubPrInboxPage() {
             {openTabs.length > 0 && (
               <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle px-3">
                 {openTabs.map((tab) => {
-                  const isCurrent = tab.key === activeKey
                   const tabDetail = detailsByKey[tab.key]
                   return (
-                    <div
+                    <GitHubDetailTab
                       key={tab.key}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                        isCurrent
-                          ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                          : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
-                      }`}>
-                      <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
-                        <span className="font-mono">#{tab.number}</span>
-                      </button>
-                      <Tooltip content={t('inbox.close_tab')} asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t('inbox.close_tab')}
-                          onClick={() => closePrTab(tab.key)}
-                          className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
-                          <X className="size-3" />
-                        </Button>
-                      </Tooltip>
-                    </div>
+                      number={tab.number}
+                      isActive={tab.key === activeKey}
+                      closeLabel={t('inbox.close_tab')}
+                      onSelect={() => setActiveKey(tab.key)}
+                      onClose={() => closePrTab(tab.key)}
+                      icon={<PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />}
+                    />
                   )
                 })}
               </div>
@@ -1989,9 +2068,10 @@ export function GitHubPrInboxPage() {
                           mergeMethod={effectiveMergeMethod}
                           mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
                           mergeBlockReason={mergeBlockReason}
+                          mergeBypassAvailable={mergeBypassAvailable}
                           submitting={submitting}
                           onReady={() => void handleSetDraft(false)}
-                          onMerge={(method) => void handleMerge(method)}
+                          onMerge={(method, bypassBranchProtection) => void handleMerge(method, bypassBranchProtection)}
                           onEnableAutoMerge={(method) => {
                             const targetTab = activeTab
                             if (!targetTab) return

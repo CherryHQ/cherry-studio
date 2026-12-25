@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
+
 import {
   getAgentAvatar,
   getAgentAvatarFromConfiguration,
@@ -15,6 +17,28 @@ describe('agent utilities', () => {
   it('prefers an uploaded image while retaining the configured emoji fallback', () => {
     expect(getAgentAvatarFromConfiguration({ avatar: '🌟' }, 'file:///avatar.webp')).toBe('file:///avatar.webp')
     expect(getAgentAvatarFromConfiguration({ avatar: '🌟' })).toBe('🌟')
+  })
+
+  it('derives a stable Cherry IP avatar from the Agent ID only for an empty or untouched default avatar', () => {
+    const derived = deriveCherryIpAvatar('agent-1')
+
+    expect(getAgentAvatarFromConfiguration({ avatar: 'cherry-ip:sprout' }, undefined, 'agent-1')).toBe(derived)
+    expect(getAgentAvatarFromConfiguration({ avatar: '  ' }, undefined, 'agent-1')).toBe(derived)
+    expect(getAgentAvatarFromConfiguration(undefined, undefined, 'agent-1')).toBe(derived)
+    expect(getAgentAvatarFromConfiguration({}, undefined, 'agent-2')).toBe(deriveCherryIpAvatar('agent-2'))
+
+    expect(getAgentAvatarFromConfiguration({ avatar: 'cherry-ip:sprout:cobalt' }, undefined, 'agent-1')).toBe(
+      'cherry-ip:sprout:cobalt'
+    )
+    expect(getAgentAvatarFromConfiguration({ avatar: '🤖' }, undefined, 'agent-1')).toBe('🤖')
+    expect(getAgentAvatarFromConfiguration({ avatar: 'cherry-ip:sprout' }, 'file:///a.webp', 'agent-1')).toBe(
+      'file:///a.webp'
+    )
+    expect(
+      getAgentAvatarFromConfiguration({ avatar: 'cherry-ip:sprout', builtin_role: 'assistant' }, undefined, 'agent-1')
+    ).toBe('cherry-ip:sprout')
+    expect(getAgentAvatarFromConfiguration({ avatar: 'cherry-ip:sprout' })).toBe('cherry-ip:sprout')
+    expect(getAgentAvatarFromConfiguration({ avatar: '' })).toBe('🤖')
   })
 
   it('uses localized builtin Cherry Assistant description only when the stored description is empty', () => {

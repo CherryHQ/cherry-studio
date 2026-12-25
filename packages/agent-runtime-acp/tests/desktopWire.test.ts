@@ -8,10 +8,10 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 
 import { connectAcpClient } from '../src/client'
 import { AcpSessionControls } from '../src/configuration'
-import { bindDesktopUpdates } from '../src/desktopUpdates'
+import { bindSessionEvents } from '../src/sessionEvents'
 import {
   acpAuthMethods,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   connectAcpManagementStdio,
   connectAcpStdio,
   mapAcpPermissionOptions,
@@ -41,7 +41,7 @@ it('preserves private native turn boundaries when the preceding prompt and its c
   })
 
   const observed: string[] = []
-  const events: AcpDesktopEvents = {
+  const events: AcpSessionEvents = {
     opened() {},
     nativeTurn(event) {
       observed.push(event.state)
@@ -114,7 +114,7 @@ it('keeps metadata-only ACP updates out of the desktop tool timeline', async () 
   const stdout = new PassThrough()
   const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
   const update = (update: object) => emit({ method: 'session/update', params: { sessionId: 'session', update } })
-  const observed: Parameters<AcpDesktopEvents['tool']>[] = []
+  const observed: Parameters<AcpSessionEvents['tool']>[] = []
   stdin.on('data', (chunk: Buffer) => {
     for (const line of chunk.toString().trim().split('\n')) {
       const { id, method } = JSON.parse(line) as { id: number; method: string }
@@ -580,7 +580,7 @@ it('emits $/cancel_request on the wire when request AbortSignals abort', async (
 })
 
 it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo title null/updatedAt, and accepts late tracked tool completion', () => {
-  const toolCalls: Array<Parameters<AcpDesktopEvents['tool']>> = []
+  const toolCalls: Array<Parameters<AcpSessionEvents['tool']>> = []
   const titles: string[] = []
   const sessionInfos: Array<{ title?: string | null; updatedAt?: string | null }> = []
   let activePrompt = true
@@ -601,7 +601,7 @@ it('preserves _meta on non-metadata-only tool patches, forwards sessionInfo titl
   const controls = new AcpSessionControls()
   controls.initialize({}, undefined)
 
-  const updates = bindDesktopUpdates(
+  const updates = bindSessionEvents(
     stubSession,
     controls,
     {
@@ -920,7 +920,7 @@ it('accumulates compaction_summary_chunk across agent-initiated and compact() fl
     }
   })
 
-  const compactionEvents: Parameters<AcpDesktopEvents['compaction']>[0][] = []
+  const compactionEvents: Parameters<AcpSessionEvents['compaction']>[0][] = []
   const client = connectAcpStdio(stdin, stdout, {
     clientInfo: { name: 'fixture', version: '0.0.0' },
     backendId: runtimeId<'backend'>('fixture'),
@@ -1436,7 +1436,7 @@ it('keeps replayed session/load subagent history out of live state while deliver
 
   const subagentEvents: Array<{
     parentId: string
-    update: Parameters<NonNullable<AcpDesktopEvents['subagent']>>[0]
+    update: Parameters<NonNullable<AcpSessionEvents['subagent']>>[0]
   }> = []
   const childTraffic: Array<{ sessionId: string; update: object }> = []
   const client = connectAcpStdio(stdin, stdout, {
@@ -1526,7 +1526,7 @@ it('routes root updates only to observeUpdate and child updates only to opt-in o
   const controls = new AcpSessionControls()
   controls.initialize({}, undefined)
 
-  const updates = bindDesktopUpdates(
+  const updates = bindSessionEvents(
     stubSession,
     controls,
     {
@@ -2070,7 +2070,7 @@ it('settles an active synthetic post-settle turn on releaseObserver, ignores lat
     }
     const controls = new AcpSessionControls()
     controls.initialize({}, undefined)
-    const updates = bindDesktopUpdates(
+    const updates = bindSessionEvents(
       stubSession,
       controls,
       {

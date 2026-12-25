@@ -484,7 +484,7 @@ export function usePluginNamespaceTranslation(pluginId: string): {
   const { t } = useTranslation(namespaces, { useSuspense: false })
 
   return useMemo(() => {
-    void bundleVersion
+    bundleVersion
     return {
       t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
     }

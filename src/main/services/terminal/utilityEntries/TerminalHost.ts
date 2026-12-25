@@ -273,8 +273,6 @@ export class TerminalHost {
       if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
       if (this.resources.get(command.id)) return rejected('identity_conflict')
-      if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
-        return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
       return this.start(command)
     }
@@ -1224,7 +1222,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }

@@ -71,6 +71,7 @@ export type DoctorAgentState =
   | ({ readonly status: 'failed'; readonly error: string } & DoctorAgentRun)
 
 export type DoctorAgentStartResult =
+  | { readonly status: 'disabled' }
   | { readonly status: 'started'; readonly runId: string }
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'busy'; readonly runId: string }

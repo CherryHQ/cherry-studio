@@ -11,11 +11,11 @@ import {
   DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
-  Tooltip
+  DialogTitle
 } from '@cherrystudio/ui'
 import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
 import { UpdateReviewCard } from '@renderer/components/MiniApp/UpdateReviewCard'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { InstallDecision, InstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
 
@@ -110,14 +110,14 @@ export const InstallConsentDialog: FC<{
             )}
             {/* Both lines truncate; hover shows the whole thing — a 64-char name or a 120-char id is legal. */}
             <div className="min-w-0">
-              <Tooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
+              <OverflowTooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate font-semibold text-base">{name}</div>
-              </Tooltip>
-              <Tooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
+              </OverflowTooltip>
+              <OverflowTooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate text-muted-foreground text-xs">
                   {t('miniApp.install.version', { version: preview.manifest.version })} · {preview.manifest.id}
                 </div>
-              </Tooltip>
+              </OverflowTooltip>
             </div>
           </div>
           {/* Right under the identity, in warning colours: "already installed" is the first thing to know. */}

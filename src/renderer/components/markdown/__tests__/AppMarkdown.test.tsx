@@ -284,3 +284,41 @@ it('keeps plain Unicode text intact when a later update turns it into Markdown',
   view.rerender(<AppMarkdown isStreaming>{text + '\n---\n'}</AppMarkdown>)
   expect(screen.getByRole('heading')).toHaveTextContent(text)
 })
+
+it('renders unordered, ordered, task, and nested lists consistently from streaming to completion (issue #29189)', () => {
+  const source = [
+    'Summary paragraph.',
+    '',
+    '- First **bold** item with `code`',
+    '- Second item with [link](https://example.com/page)',
+    '  - Nested item',
+    '',
+    '1. Ordered first',
+    '2. Ordered second',
+    '',
+    '- [ ] Pending task',
+    '- [x] Completed task'
+  ].join('\n')
+
+  const assertListStructure = (container: HTMLElement) => {
+    expect(screen.getByText('Summary paragraph.')).toBeVisible()
+    expect(container.querySelectorAll('ul').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('ol')).toHaveLength(1)
+    expect(container.querySelectorAll('li')).toHaveLength(7)
+    expect(container.querySelector('strong, [data-streamdown="strong"]')).toHaveTextContent('bold')
+    expect(container.querySelector('code')).toHaveTextContent('code')
+    expect(screen.getByRole('link', { name: 'link' })).toHaveAttribute('href', 'https://example.com/page')
+
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).not.toBeChecked()
+    expect(checkboxes[1]).toBeChecked()
+    expect(container.querySelector('[data-cherry-position]')).toBeNull()
+  }
+
+  const view = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+  assertListStructure(view.container)
+
+  view.rerender(<AppMarkdown>{source}</AppMarkdown>)
+  assertListStructure(view.container)
+})

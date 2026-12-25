@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
-import type { SDKAssistantMessage, SDKPartialAssistantMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
+import type {
+  SDKAssistantMessage,
+  SDKPartialAssistantMessage,
+  SDKUserMessage,
+  SessionMessage
+} from '@anthropic-ai/claude-agent-sdk'
 import { expect, it, vi } from 'vitest'
 
 import { runtimeId, ThreadFeed, type ObservationPayload } from '@cherrystudio/agent-runtime'
@@ -25,6 +30,146 @@ it('retains an omitted background prompt through compaction until its native mes
   projection.restore([], [opening, { type: 'assistant', retracted_message_uuids: [opening.uuid] }])
   expect(projection.feed.snapshot.messages).toEqual([])
   expect(projection.committed().content).toEqual([])
+})
+
+it('omits live synthetic user messages from projected dialogue while retaining native evidence and tool results', async () => {
+  const sessionId = randomUUID()
+  const projection = new ClaudeProjection(claudeThread(runtimeId('backend'), sessionId), (error) => {
+    throw error
+  })
+  const batches: ClaudeObservation[] = []
+  const observed = projection.feed.observe((batch) => {
+    batches.push(batch)
+  })
+  await observed.drain()
+
+  const call = assistantMessage(sessionId, [{ type: 'tool_use', id: 'call-1', name: 'Read', input: { path: 'a.ts' } }])
+  projection.publish(projection.message(call), { source: 'live', message: call })
+
+  const continuation: SDKUserMessage = {
+    type: 'user',
+    uuid: randomUUID(),
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    isSynthetic: true,
+    message: {
+      role: 'user',
+      content: 'This session is being continued from a previous conversation that ran out of context.'
+    }
+  }
+  const continuationEvents = projection.message(continuation)
+  expect(continuationEvents).toEqual([])
+  projection.publish(continuationEvents, { source: 'live', message: continuation })
+
+  const syntheticResult: SDKUserMessage = {
+    type: 'user',
+    uuid: randomUUID(),
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    isSynthetic: true,
+    message: {
+      role: 'user',
+      content: [
+        { type: 'tool_result', tool_use_id: 'call-1', content: 'file body' },
+        { type: 'text', text: '<system-reminder>internal note</system-reminder>' }
+      ]
+    }
+  }
+  projection.publish(projection.message(syntheticResult), { source: 'live', message: syntheticResult })
+
+  const correlated: SDKUserMessage = {
+    type: 'user',
+    uuid: randomUUID(),
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    isSynthetic: true,
+    message: { role: 'user', content: 'Product input' }
+  }
+  projection.publish(projection.message(correlated, { inputId: runtimeId('input-1') }), {
+    source: 'live',
+    message: correlated
+  })
+
+  await observed.drain()
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual([call.uuid, correlated.uuid])
+  expect(projection.committed().content.map((message) => message.id)).toEqual([call.uuid, correlated.uuid])
+  expect(projection.feed.snapshot.messages[0].parts[0]).toMatchObject({
+    type: 'dynamic-tool',
+    toolCallId: 'call-1',
+    state: 'output-available',
+    output: 'file body'
+  })
+  expect(batches.flatMap((batch) => batch.native).map((entry) => entry.message.uuid)).toContain(continuation.uuid)
+  expect(batches.flatMap((batch) => batch.native).map((entry) => entry.message.uuid)).toContain(syntheticResult.uuid)
+
+  await observed.stop()
+  await projection.close()
+})
+
+it('omits archived compaction summary and meta user messages from archive content and snapshot', async () => {
+  const sessionId = randomUUID()
+  const projection = new ClaudeProjection(claudeThread(runtimeId('backend'), sessionId), (error) => {
+    throw error
+  })
+  const makeUser = (text: string, extra?: Record<string, unknown>): SessionMessage => ({
+    type: 'user',
+    uuid: randomUUID(),
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    parent_agent_id: null,
+    message: { role: 'user', content: text },
+    ...extra
+  })
+
+  const prompt = makeUser('Real prompt')
+  const compactSummaryUuid = randomUUID()
+  const compactSummary: SessionMessage = {
+    ...makeUser('This session is being continued from a previous conversation.'),
+    uuid: compactSummaryUuid
+  }
+  const metaNote = makeUser('<command-name>/compact</command-name>')
+  const transcriptOnly = makeUser('Transcript only note')
+  const runtimeMeta = makeUser('Runtime meta summary', { is_meta: true })
+  const reply: SessionMessage = {
+    ...assistantMessage(sessionId, [{ type: 'text', text: 'Real reply', citations: [] }]),
+    parent_agent_id: null
+  }
+
+  // Simulate a message that was projected live before archive metadata proved it is a compaction summary.
+  projection.publish(
+    projection.message({
+      type: 'user',
+      uuid: compactSummaryUuid,
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: 'This session is being continued from a previous conversation.' }
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual([compactSummary.uuid])
+
+  const archive = projection.restore(
+    [prompt, compactSummary, metaNote, transcriptOnly, runtimeMeta, reply],
+    [
+      { type: 'user', uuid: prompt.uuid },
+      { type: 'user', uuid: compactSummary.uuid, isCompactSummary: true },
+      { type: 'user', uuid: metaNote.uuid, isMeta: true },
+      { type: 'user', uuid: transcriptOnly.uuid, isVisibleInTranscriptOnly: true },
+      { type: 'user', uuid: runtimeMeta.uuid },
+      { type: 'assistant', uuid: reply.uuid }
+    ]
+  )
+
+  expect(archive.content.map((message) => message.id)).toEqual([prompt.uuid, reply.uuid])
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual([prompt.uuid, reply.uuid])
+
+  const batches: ClaudeObservation[] = []
+  const observed = projection.feed.observe((batch) => {
+    batches.push(batch)
+  })
+  await observed.drain()
+  expect(batches.flatMap((batch) => batch.native).map((entry) => entry.message.uuid)).toContain(compactSummary.uuid)
+  await observed.stop()
+  await projection.close()
 })
 
 it('publishes legacy bindings only when changed and retains an isolated complete late-observer baseline', async () => {
