@@ -1172,9 +1172,11 @@ function ReplyTokenPreviewContent({ quote, reply }: { quote: string; reply: stri
   )
 }
 
+const REPLY_PREVIEW_TOOLTIP_CLASS_NAME =
+  'w-fit max-w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border-subtle bg-popover p-3 text-popover-foreground text-sm shadow-lg dark:bg-popover dark:text-popover-foreground'
+
 export function ReplyComposerToken(props: ComposerTokenProps) {
   const preview = parseReplyTokenPromptText(props.token.description, props.token.promptText)
-  const quotePreview = normalizeInlineTokenPreview(preview?.quote)
   const replyPreview = normalizeInlineTokenPreview(preview?.reply)
   const { t } = useTranslation()
   const sourceMessageId = props.token.sourceMessageId
@@ -1188,28 +1190,11 @@ export function ReplyComposerToken(props: ComposerTokenProps) {
         'cursor-pointer hover:underline focus-visible:underline',
       props.className
     ),
-    children:
-      quotePreview || replyPreview ? (
-        <span className="inline-flex min-w-0 items-baseline gap-1">
-          {quotePreview && (
-            <span
-              className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground"
-              data-composer-token-preview="quote">
-              {quotePreview}
-            </span>
-          )}
-          {quotePreview && replyPreview && (
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
-              ·
-            </span>
-          )}
-          {replyPreview && (
-            <span className="min-w-0 truncate" data-composer-token-preview="reply">
-              {replyPreview}
-            </span>
-          )}
-        </span>
-      ) : undefined,
+    children: replyPreview ? (
+      <span className="min-w-0 truncate" data-composer-token-preview="reply">
+        {replyPreview}
+      </span>
+    ) : undefined,
     interactionProps: editable
       ? {
           role: 'button',
@@ -1254,7 +1239,7 @@ export function ReplyComposerToken(props: ComposerTokenProps) {
       sideOffset={6}
       delayDuration={300}
       showArrow={false}
-      contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
+      contentProps={{ className: REPLY_PREVIEW_TOOLTIP_CLASS_NAME }}
       triggerProps={props.readOnly && !sourceMessageId ? { tabIndex: 0, 'aria-label': props.token.label } : undefined}>
       {tokenElement}
     </NormalTooltip>

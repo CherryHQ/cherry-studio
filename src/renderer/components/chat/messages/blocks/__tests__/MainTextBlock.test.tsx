@@ -501,7 +501,7 @@ describe('MainTextBlock', () => {
         .getByText('My reply', { selector: '[data-composer-token-preview="reply"]' })
         .closest('[data-composer-token-kind="reply"]')
       expect(chip).toBeInTheDocument()
-      expect(chip).toHaveTextContent('Selected message text')
+      expect(chip).not.toHaveTextContent('Selected message text')
       expect(chip).not.toHaveTextContent('Reply')
       const tooltip = screen.getByTestId('composer-message-token-tooltip-content')
       expect(tooltip).toHaveTextContent('Selected message text')

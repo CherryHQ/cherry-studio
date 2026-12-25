@@ -1559,10 +1559,14 @@ describe('ComposerToken', () => {
 
     const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
     expect(chip).not.toHaveTextContent('Reply')
-    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toHaveTextContent('Selected message text')
-    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toHaveClass('truncate')
+    expect(chip).not.toHaveTextContent('Selected message text')
+    expect(chip.querySelector('[data-composer-token-preview="quote"]')).toBeNull()
     expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveTextContent('First reply')
     expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveClass('truncate')
+    expect(screen.getByTestId('composer-token-tooltip')).toHaveAttribute(
+      'data-content-class-name',
+      expect.stringContaining('bg-popover')
+    )
     const preview = screen.getByTestId('composer-token-tooltip-content')
     expect(preview).toHaveTextContent('Selected message text')
     expect(preview).toHaveTextContent('First reply')
