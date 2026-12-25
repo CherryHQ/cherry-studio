@@ -8,7 +8,7 @@ const INTL_PHONE_RE = /(?<![A-Za-z0-9_])(\+[1-9]\d{0,2}[-\s]\d{2,4}[-\s]\d{3,4}[
 const CN_ID_CARD_RE =
   /(?<![A-Za-z0-9_])([1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx])(?![A-Za-z0-9_])/g
 const BANK_CARD_RE = /(?<![A-Za-z0-9_])(\d{13,19})(?![A-Za-z0-9_])/g
-const IPV4_RE = /(?<![A-Za-z0-9_.])((?:\d{1,3}\.){3}\d{1,3})(?!\w|\.\w)/g
+const IPV4_RE = /(?<![A-Za-z0-9_.])((?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9_.])/g
 
 const CN_ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2] as const
 const CN_ID_CHECK_CHARS = ['1', '0', 'X', '9', '8', '7', '6', '5', '4', '3', '2'] as const
@@ -43,7 +43,11 @@ export function passesLuhnCheck(digits: string): boolean {
 }
 
 function isValidIpv4(value: string, fullText: string, start: number): boolean {
-  if (/\b(?:version|ver\.?|v)[ \t]*$/i.test(fullText.slice(Math.max(0, start - 16), start))) return false
+  // Exclude version-prefixed strings such as v1.2.3.4 or "version 1.2.3.4".
+  if (start > 0 && /[vV]/.test(fullText[start - 1])) {
+    const beforePrefix = start >= 2 ? fullText[start - 2] : ''
+    if (!beforePrefix || /[^A-Za-z0-9_]/.test(beforePrefix)) return false
+  }
   const parts = value.split('.')
   if (parts.length !== 4) return false
   for (const part of parts) {
@@ -56,13 +60,7 @@ function isValidIpv4(value: string, fullText: string, start: number): boolean {
   return true
 }
 
-function scanRegex(text: string, regex: RegExp, onMatch: (value: string, start: number) => void): void {
-  let count = 0
-  for (const match of text.matchAll(regex)) {
-    if (++count > 5000) break
-    if (match[0]) onMatch(match[0], match.index)
-  }
-}
+const MATCH_LIMIT = 5000
 
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -71,30 +69,42 @@ function escapeRegExp(literal: string): string {
 export function detectRules(text: string, context: DetectionContext): DetectedSpan[] {
   if (!text) return []
   const spans: DetectedSpan[] = []
+  function scanRegex(regex: RegExp, onMatch: (value: string, start: number) => void): void {
+    let count = 0
+    for (const match of text.matchAll(regex)) {
+      if (++count > MATCH_LIMIT) {
+        const reason = 'Privacy redaction rule match limit exceeded'
+        if (!context.onIncomplete) throw new Error(reason)
+        context.onIncomplete(reason)
+        break
+      }
+      if (match[0]) onMatch(match[0], match.index)
+    }
+  }
 
-  scanRegex(text, EMAIL_RE, (value, start) => {
+  scanRegex(EMAIL_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'email', confidence: 0.96 })
   })
 
-  scanRegex(text, CN_PHONE_RE, (value, start) => {
+  scanRegex(CN_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.92 })
   })
 
-  scanRegex(text, INTL_PHONE_RE, (value, start) => {
+  scanRegex(INTL_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.9 })
   })
 
-  scanRegex(text, CN_ID_CARD_RE, (value, start) => {
+  scanRegex(CN_ID_CARD_RE, (value, start) => {
     if (!isValidChinaIdCard(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'id_card', confidence: 0.97 })
   })
 
-  scanRegex(text, BANK_CARD_RE, (value, start) => {
+  scanRegex(BANK_CARD_RE, (value, start) => {
     if (!passesLuhnCheck(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'bank_card', confidence: 0.9 })
   })
 
-  scanRegex(text, IPV4_RE, (value, start) => {
+  scanRegex(IPV4_RE, (value, start) => {
     if (!isValidIpv4(value, text, start)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'ip_address', confidence: 0.85 })
   })
@@ -103,23 +113,18 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
   for (const rule of context.settings.customRules) {
     if (!rule.enabled) continue
     if (validateCustomRulePattern(rule.pattern, rule.isRegex) !== null) continue
-    try {
-      const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
-      const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
-      scanRegex(text, regex, (value, start) => {
-        spans.push({
-          start,
-          end: start + value.length,
-          value,
-          layer: 'rule',
-          category: rule.category,
-          confidence: 0.95
-        })
+    const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
+    const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
+    scanRegex(regex, (value, start) => {
+      spans.push({
+        start,
+        end: start + value.length,
+        value,
+        layer: 'rule',
+        category: rule.category,
+        confidence: 0.95
       })
-    } catch {
-      // Invalid or failing custom rule must never disrupt redaction or the chat path.
-      continue
-    }
+    })
   }
 
   return spans

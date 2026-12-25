@@ -11,6 +11,7 @@ export interface DetectedSpan {
 
 export interface DetectionContext {
   settings: RedactionSettings
+  onIncomplete?: (reason: string) => void
 }
 
 export type RedactionDetector = (text: string, context: DetectionContext) => DetectedSpan[]

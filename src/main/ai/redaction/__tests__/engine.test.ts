@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import { maskValuePreview } from '@main/utils/redactionPreview'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
-import { detectSensitiveSpans, hashRedactionValue, maskValuePreview } from '../engine'
+import { detectSensitiveSpans, hashRedactionValue } from '../engine'
 
 describe('redaction engine and false-positive filter', () => {
   it('suppresses whitelisted values, existing placeholders, and code line-number ranges', () => {
