@@ -1818,12 +1818,22 @@
       "name": "Qianwen AI platform - CN",
       "serverTools": [
         {
-          "endpointTypes": ["openai-chat-completions", "openai-responses"],
+          "endpointTypes": ["openai-chat-completions"],
           "id": "web-search",
           "modelScope": "model-dependent"
         },
         {
-          "endpointTypes": ["openai-chat-completions", "openai-responses"],
+          "endpointTypes": ["openai-responses"],
+          "id": "web-search",
+          "modelScope": "model-dependent"
+        },
+        {
+          "endpointTypes": ["openai-chat-completions"],
+          "id": "url-context",
+          "modelScope": "model-dependent"
+        },
+        {
+          "endpointTypes": ["openai-responses"],
           "id": "url-context",
           "modelScope": "model-dependent"
         },
@@ -3109,5 +3119,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "1116574e3f519f5a"
 }

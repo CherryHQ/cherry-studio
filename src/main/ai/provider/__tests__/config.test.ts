@@ -11,6 +11,7 @@ import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
 import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'
@@ -2448,9 +2449,12 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
     it('keeps the DashScope web_extractor fetch appender on the Responses route', async () => {
       vi.mocked(net.fetch).mockResolvedValue(new Response('{}', { status: 200 }))
+      const dashscopeServerTools = bundledCatalog.providers.providers.find(({ id }) => id === 'dashscope')?.serverTools
+      expect(dashscopeServerTools).toBeDefined()
       const provider = makeProvider({
         id: 'dashscope',
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        serverTools: dashscopeServerTools,
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
             baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
@@ -2476,6 +2480,119 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       const requestBody = JSON.parse(vi.mocked(net.fetch).mock.calls[0][1]?.body as string)
       expect(requestBody.tools).toEqual([{ type: 'web_search' }, { type: 'web_extractor' }])
     })
+
+    it.each(['glm-5.2', 'kimi-k3', 'kimi/kimi-k3'])(
+      'appends web_extractor for DashScope hosted %s on the Responses route',
+      async (apiModelId) => {
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{}', { status: 200 }))
+        const dashscopeServerTools = bundledCatalog.providers.providers.find(
+          ({ id }) => id === 'dashscope'
+        )?.serverTools
+        expect(dashscopeServerTools).toBeDefined()
+        const provider = makeProvider({
+          id: 'dashscope',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+          serverTools: dashscopeServerTools,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+              adapterFamily: 'openai'
+            }
+          }
+        })
+        const model = makeModel({
+          providerId: 'dashscope',
+          apiModelId,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+        })
+        const config = await providerToAiSdkConfig(provider, model)
+        expect(config.providerId).toBe('openai')
+        const settings = config.providerSettings as Record<string, unknown>
+        const fetch = settings.fetch as typeof globalThis.fetch
+
+        await fetch('https://dashscope.aliyuncs.com/compatible-mode/v1/responses', {
+          method: 'POST',
+          body: JSON.stringify({ tools: [{ type: 'web_search' }] })
+        })
+
+        const requestBody = JSON.parse(vi.mocked(net.fetch).mock.calls[0][1]?.body as string)
+        expect(requestBody.tools).toEqual([{ type: 'web_search' }, { type: 'web_extractor' }])
+      }
+    )
+
+    it('does not append web_extractor for DashScope non-exact glm-5-2 on the Responses route', async () => {
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}', { status: 200 }))
+      const dashscopeServerTools = bundledCatalog.providers.providers.find(({ id }) => id === 'dashscope')?.serverTools
+      expect(dashscopeServerTools).toBeDefined()
+      const provider = makeProvider({
+        id: 'dashscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        serverTools: dashscopeServerTools,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'dashscope::glm-5-2',
+        providerId: 'dashscope',
+        apiModelId: 'glm-5-2',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+      })
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('openai')
+      const settings = config.providerSettings as Record<string, unknown>
+      const fetch = settings.fetch as typeof globalThis.fetch
+
+      await fetch('https://dashscope.aliyuncs.com/compatible-mode/v1/responses', {
+        method: 'POST',
+        body: JSON.stringify({ tools: [{ type: 'web_search' }] })
+      })
+
+      const requestBody = JSON.parse(vi.mocked(net.fetch).mock.calls[0][1]?.body as string)
+      expect(requestBody.tools).toEqual([{ type: 'web_search' }])
+    })
+
+    it.each(['qwen-plus', 'qwen-flash'])(
+      'does not append web_extractor for DashScope %s on the Responses route',
+      async (apiModelId) => {
+        vi.mocked(net.fetch).mockResolvedValue(new Response('{}', { status: 200 }))
+        const dashscopeServerTools = bundledCatalog.providers.providers.find(
+          ({ id }) => id === 'dashscope'
+        )?.serverTools
+        expect(dashscopeServerTools).toBeDefined()
+        const provider = makeProvider({
+          id: 'dashscope',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+          serverTools: dashscopeServerTools,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+              baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/',
+              adapterFamily: 'openai'
+            }
+          }
+        })
+        const model = makeModel({
+          providerId: 'dashscope',
+          apiModelId,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+        })
+        const config = await providerToAiSdkConfig(provider, model)
+        expect(config.providerId).toBe('openai')
+        const settings = config.providerSettings as Record<string, unknown>
+        const fetch = settings.fetch as typeof globalThis.fetch
+
+        await fetch('https://dashscope.aliyuncs.com/compatible-mode/v1/responses', {
+          method: 'POST',
+          body: JSON.stringify({ tools: [{ type: 'web_search' }] })
+        })
+
+        const requestBody = JSON.parse(vi.mocked(net.fetch).mock.calls[0][1]?.body as string)
+        expect(requestBody.tools).toEqual([{ type: 'web_search' }])
+      }
+    )
 
     it('composes Doubao Responses request and response compatibility in its fetch wrapper', async () => {
       vi.mocked(net.fetch).mockResolvedValue(
