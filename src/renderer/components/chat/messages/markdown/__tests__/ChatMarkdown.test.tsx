@@ -209,4 +209,85 @@ describe('ChatMarkdown adapter', () => {
     await user.click(links[1])
     expect(openArtifactFile).toHaveBeenCalledExactlyOnceWith('src/main.ts')
   })
+
+  it('keeps percent-encoded filenames intact across tooltip, copy path, and file reads', async () => {
+    const user = userEvent.setup()
+    const openArtifactFile = vi.fn()
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, input) => ({
+      ok: true,
+      data:
+        route === 'file.get_metadata'
+          ? { kind: 'file', type: 'text', mime: 'text/plain', size: 12, createdAt: 0, modifiedAt: 0 }
+          : route === 'file.read_text'
+            ? `contents of ${(input as { path: string }).path}`
+            : undefined
+    }))
+    mocks.actions = {
+      openArtifactFile,
+      resolvePath: (path: string) => `/workspace/${path.replace(/^\.\//, '')}`
+    }
+
+    render(<ChatMarkdown block={{ id: 'encoded-colon', content: '[Report](./report%3A42)', status: 'success' }} />)
+
+    const link = await screen.findByRole('link', { name: 'Report' })
+    await user.hover(link)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('/workspace/report:42')
+
+    await user.pointer({ keys: '[MouseRight]', target: link })
+    await user.click(await screen.findByRole('menuitem', { name: 'chat.input.tools.copy_file_content' }))
+    expect(await navigator.clipboard.readText()).toBe('contents of /workspace/report:42')
+  })
+
+  it('renders rejected null-byte file links safely when resolvePath throws', async () => {
+    const user = userEvent.setup()
+    const openPath = vi.fn().mockRejectedValue(new Error('Invalid path'))
+    const notifyError = vi.fn()
+    mocks.actions = {
+      openPath,
+      notifyError,
+      resolvePath: (path: string) => {
+        if (path.includes('\0')) throw new Error(`Cannot resolve "${path}"`)
+        return `/workspace/${path.replace(/^\.\//, '')}`
+      }
+    }
+
+    render(
+      <ChatMarkdown
+        block={{ id: 'rejected-path', content: 'Keep reading [Notes](./notes%00.md) safely.', status: 'success' }}
+      />
+    )
+
+    const link = await screen.findByRole('link', { name: 'Notes' })
+    expect(screen.getByText(/Keep reading/)).toBeVisible()
+
+    await user.pointer({ keys: '[MouseRight]', target: link })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await user.click(link)
+    expect(notifyError).toHaveBeenCalledWith('chat.input.tools.open_file_error')
+  })
+
+  it('preserves sanitized anchor ids on file links so in-page jumps still scroll to them', async () => {
+    const user = userEvent.setup()
+    const scrollIntoView = vi.fn()
+    mocks.actions = {
+      openArtifactFile: vi.fn()
+    }
+
+    render(
+      <ChatMarkdown
+        block={{
+          id: 'anchor-file-link',
+          content: '[Jump](#report)\n\n<a id="report" href="./report.md">Report</a>',
+          status: 'success'
+        }}
+      />
+    )
+
+    const target = await screen.findByRole('link', { name: 'Report' })
+    target.scrollIntoView = scrollIntoView
+
+    await user.click(screen.getByRole('link', { name: 'Jump' }))
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  })
 })

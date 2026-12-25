@@ -199,7 +199,14 @@ const FilePathRoot = memo(function FilePathRoot({
   const [menuOpen, setMenuOpen] = useState(false)
   const fileActions = useOptionalMessageFileActions()
   const resolvePath = fileActions?.resolvePath
-  const targetPath = useMemo(() => resolvePath?.(path) ?? path, [path, resolvePath])
+  const targetPath = useMemo(() => {
+    if (!resolvePath) return path
+    try {
+      return resolvePath(path)
+    } catch {
+      return path
+    }
+  }, [path, resolvePath])
   const openFilePreviewTab = useOptionalOpenFilePreviewTab()
   const openArtifactFile = interactive ? fileActions?.openArtifactFile : undefined
   const openPath = interactive ? fileActions?.openPath : undefined
@@ -315,10 +322,11 @@ const FilePathRoot = memo(function FilePathRoot({
 export interface FilePathTriggerProps {
   children: ReactNode
   className?: string
+  id?: string
   ref?: Ref<HTMLSpanElement>
 }
 
-function FilePathTrigger({ children, className, ref }: FilePathTriggerProps) {
+function FilePathTrigger({ children, className, id, ref }: FilePathTriggerProps) {
   const {
     state: { targetPath, canOpen, hasMoreActions },
     actions: { open, onKeyDown }
@@ -332,6 +340,7 @@ function FilePathTrigger({ children, className, ref }: FilePathTriggerProps) {
         onContextMenu={hasMoreActions ? (e) => e.stopPropagation() : undefined}>
         <span
           ref={ref}
+          id={id}
           role={canOpen ? 'link' : undefined}
           tabIndex={canOpen ? 0 : undefined}
           onClick={canOpen ? open : undefined}

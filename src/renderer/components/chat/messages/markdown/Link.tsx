@@ -77,18 +77,20 @@ function MarkdownFileLink({
   node,
   openFilePath,
   className,
+  id,
   children
 }: {
   target: FileLinkTarget
   node?: Element
   openFilePath: (path: string, location?: FileLocation) => void | Promise<void>
   className?: string
+  id?: string
   children: React.ReactNode
 }) {
   const label = resolveFileLinkLabel(node, children, target.path)
   return (
     <FilePath.Root path={target.path} location={target.location} onOpen={openFilePath}>
-      <FilePath.Trigger className={className}>
+      <FilePath.Trigger id={id} className={className}>
         <FilePath.Icon />
         {label}
       </FilePath.Trigger>
@@ -164,7 +166,8 @@ const Link: React.FC<LinkProps> = (props) => {
         target={fileTarget}
         node={props.node}
         openFilePath={props.openFilePath}
-        className={props.className}>
+        className={props.className}
+        id={props.id}>
         {props.children}
       </MarkdownFileLink>
     )
