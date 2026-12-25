@@ -317,6 +317,21 @@ function summarizeNonShellSubFold(
   return undefined
 }
 
+/** Whether a tool item may be grouped into a commentary stretch fold. */
+export function isToolStretchFoldEligible(item: ToolRenderItem, isBackground = false): boolean {
+  if (isBackground) return false
+  const { view } = item
+  if (isToolCallError(view)) return false
+  const { phase } = view.execution
+  if (phase === 'awaiting-approval' || phase === 'denied' || phase === 'aborted') return false
+  if (view.canonical?.kind === 'ask_user_question') return false
+  const activity = classifyToolActivity(view)
+  if (activity.bucket === 'shell') {
+    return Boolean(extractClassifiableShellCommand(view, isBackground, 'shell'))
+  }
+  return Boolean(summarizeNonShellSubFold(view, activity, isRunningPhase(phase)))
+}
+
 /**
  * Pure classification for the incremental addressed layout tree: non-shell foldable
  * tools merge directly as `subfold`, while completed single-line shell tools group into
