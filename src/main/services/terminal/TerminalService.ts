@@ -102,7 +102,6 @@ export interface TerminalResourceRef {
   host: TerminalHostIdentity
   id: TerminalResourceId
 }
-class HostCapacityError extends Error {}
 interface Execution {
   reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
@@ -185,7 +184,6 @@ export class TerminalService extends BaseService {
   }>
   private accepting = true
   private nextContextRevision = 0
-  private bindingCount = 0
   private pending = 0
   private screenBytes = 0
   private completedOutputSequence = 0
@@ -427,7 +425,7 @@ export class TerminalService extends BaseService {
     const id = terminalConversationId.parse(value)
     let conversation = this.conversations.get(id)
     if (!conversation) {
-      if (!this.accepting || this.conversations.size >= 1024) throw new Error('Terminal conversation capacity exceeded')
+      if (!this.accepting) throw new Error('Terminal conversation is closed')
       conversation = {
         id,
         sealed: false,
@@ -559,23 +557,7 @@ export class TerminalService extends BaseService {
       !this.valid(conversation, input.lease)
     )
       return Promise.resolve({ kind: 'rejected', reason: 'stale_context' })
-    const active = [...conversation.executions.values()].filter((item) => item.state?.cleanup !== 'confirmed')
-    const globalPipes = [...this.conversations.values()].reduce(
-      (count, item) =>
-        count +
-        [...item.executions.values()].filter(
-          (execution) => execution.kind === 'pipe' && execution.state?.cleanup !== 'confirmed'
-        ).length,
-      0
-    )
-    if (
-      conversation.bindings.size + conversation.mutations.size >= 1024 ||
-      this.bindingCount >= 4096 ||
-      active.filter((item) => item.kind === launch.kind).length >= 4 ||
-      (launch.kind === 'pipe' && globalPipes >= 16) ||
-      this.pending >= 32 ||
-      conversation.admissions >= 8
-    )
+    if (this.pending >= 32 || conversation.admissions >= 8)
       return Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
     const id = terminalResourceId.parse(randomUUID())
     const completion = Promise.withResolvers<TerminalReceipt>()
@@ -594,7 +576,6 @@ export class TerminalService extends BaseService {
     input.onReserved?.(id)
     conversation.executions.set(id, execution)
     conversation.bindings.set(key, { signature, execution })
-    this.bindingCount++
     this.pending++
     conversation.admissions++
     let dispatched = false
@@ -656,7 +637,6 @@ export class TerminalService extends BaseService {
         this.updateUsage(execution)
         return receipt
       } catch (error) {
-        if (error instanceof HostCapacityError) return { kind: 'rejected', reason: 'capacity_exceeded' } as const
         if (!dispatched) {
           host?.resources.delete(id)
           if (execution.usageId) application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
@@ -704,11 +684,8 @@ export class TerminalService extends BaseService {
       return known.signature === signature
         ? (known.receipt ?? Promise.resolve({ kind: 'rejected', reason: 'outcome_unknown' }))
         : Promise.resolve({ kind: 'rejected', reason: 'identity_conflict' })
-    if (mutations.size + conversation.bindings.size >= 1024 || this.bindingCount >= 4096)
-      return Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
     const completion = Promise.withResolvers<TerminalReceipt>()
     mutations.set(key, { signature, receipt: completion.promise })
-    this.bindingCount++
     void this.performMutation(ref, command)
       .then(completion.resolve, completion.reject)
       .then(() => {
@@ -1369,21 +1346,18 @@ export class TerminalService extends BaseService {
       }
     }
     if (!this.accepting || conversation.sealed) throw new Error('Terminal conversation is closed')
-    if (this.hosts.size >= 8) {
-      const stale = [...this.hosts].filter(
-        (item) => (item.phase === 'lost' || item.phase === 'closing') && !item.retirement
-      )
-      if (stale.length) {
-        await Promise.all(
-          stale.map(
-            (item) => (item.retirement = this.retire(this.conversations.get(item.identity.conversationId)!, item))
-          )
+    const stale = [...this.hosts].filter(
+      (item) => (item.phase === 'lost' || item.phase === 'closing') && !item.retirement
+    )
+    if (stale.length) {
+      await Promise.all(
+        stale.map(
+          (item) => (item.retirement = this.retire(this.conversations.get(item.identity.conversationId)!, item))
         )
-        if (conversation.host) return this.ensureHost(conversation)
-        if (!this.accepting || conversation.sealed) throw new Error('Terminal conversation is closed')
-      }
+      )
+      if (conversation.host) return this.ensureHost(conversation)
+      if (!this.accepting || conversation.sealed) throw new Error('Terminal conversation is closed')
     }
-    if (this.hosts.size >= 8) throw new HostCapacityError('Terminal Host capacity exceeded')
     const identity = { conversationId: conversation.id, generation: terminalGeneration.parse(randomUUID()) }
     const instance = application.get('UtilityProcessManager').createInstance(definition, {
       restart: 'never',

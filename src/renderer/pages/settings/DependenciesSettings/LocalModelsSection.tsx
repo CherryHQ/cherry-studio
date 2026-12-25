@@ -122,6 +122,11 @@ const CARD_NOTICES = {
     fullKey: 'settings.dependencies.localModels.notice.partial',
     actionKey: 'settings.dependencies.localModels.resume'
   },
+  missingAccelerator: {
+    shortKey: 'settings.dependencies.localModels.notice.short.missingAccelerator',
+    fullKey: 'settings.dependencies.localModels.notice.missingAccelerator',
+    actionKey: 'settings.dependencies.localModels.repair'
+  },
   missingRuntime: {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -181,18 +186,25 @@ function useLocalModelRow(
     setNotice(null)
     let checkingModel = false
     try {
-      const installed =
-        onCreateAgent &&
-        localModel.status === 'ready' &&
-        (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
-      if (!installed) {
-        if (!(await localModel.download())) return
-        refresh('installation')
-      }
+      const current =
+        onCreateAgent && localModel.status === 'ready'
+          ? await ipcApi.request('local_model.get_status', { id })
+          : undefined
+      if (current?.missingAccelerator && current.status === 'ready') {
+        const repaired = await ipcApi.request('local_model.download', { id, repairAccelerator: true })
+        if (repaired.result !== 'ready') return
+      } else if (current?.status !== 'ready' && !(await localModel.download())) return
+      if (current?.missingAccelerator || current?.status !== 'ready') refresh('installation')
       if (!onCreateAgent) {
         toast.success(t('settings.dependencies.localModels.toast.ready', { name }))
         return
       }
+      if (intent.signal.aborted) return
+      if (
+        (!current || current.missingAccelerator || current.status !== 'ready') &&
+        (await ipcApi.request('local_model.get_status', { id })).missingAccelerator
+      )
+        return
       if (intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
@@ -223,7 +235,12 @@ function useLocalModelRow(
     await download()
   }
 
-  const currentNotice = notice === 'modelUnavailable' && localModel.status !== 'ready' ? null : notice
+  const currentNotice =
+    localModel.status === 'ready' && localModel.missingAccelerator
+      ? 'missingAccelerator'
+      : notice === 'modelUnavailable' && localModel.status !== 'ready'
+        ? null
+        : notice
   return {
     ...localModel,
     enable,
@@ -319,6 +336,7 @@ const ModelRow = memo(function ModelRow({
   id,
   task,
   weightBytes,
+  updateBytes,
   versions,
   name,
   summary,
@@ -342,6 +360,7 @@ const ModelRow = memo(function ModelRow({
     status,
     isStatusResolved,
     percent,
+    runtimePercent,
     remainingDownloadBytes,
     keptBytes,
     stage,
@@ -359,6 +378,7 @@ const ModelRow = memo(function ModelRow({
     isStatusResolved && status === 'not_downloaded' && !keptBytes
       ? versions?.available
       : (versions?.installed ?? versions?.pending ?? versions?.available)
+  const downloadProgress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
   const [pending, setPending] = useState(false)
@@ -382,6 +402,17 @@ const ModelRow = memo(function ModelRow({
     } catch (error) {
       logger.warn('Failed to open local model folder', error as Error)
       toast.error(t('library.skill_detail.open_folder_failed'))
+    }
+  }
+  const updateRelease = async () => {
+    const releaseId = versions?.available?.releaseId
+    if (!releaseId) return
+    try {
+      const { result } = await ipcApi.request('local_model.download', { id, releaseId })
+      if (result === 'ready') toast.success(t('common.update_success'))
+    } catch {
+      toast.error(t('settings.dependencies.localModels.notice.downloadFailed'))
+      refresh('catalog')
     }
   }
   const downloading = status === 'downloading'
@@ -488,11 +519,13 @@ const ModelRow = memo(function ModelRow({
     <>
       {downloading ? (
         <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
-          <Progress value={percent} className="h-1.5" />
+          <Progress value={downloadProgress} className="h-1.5" />
           <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
             <span className="truncate">
               {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-              {stage === 'weights' && source && <span> · {source}</span>}
+              {(stage === 'weights' || (stage === 'runtime' && runtimePercent !== undefined)) && source && (
+                <span> · {source}</span>
+              )}
             </span>
             <span className="shrink-0">
               {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
@@ -502,7 +535,7 @@ const ModelRow = memo(function ModelRow({
                   {' · '}
                 </>
               )}
-              {percent}%
+              {downloadProgress}%
             </span>
           </div>
         </div>
@@ -554,7 +587,7 @@ const ModelRow = memo(function ModelRow({
       ) : (
         action
       )}
-      {(ready || sources.length > 0) && (
+      {(ready || isChat || sources.length > 0) && (
         <DropdownMenu modal={false}>
           <Tooltip title={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
@@ -573,13 +606,23 @@ const ModelRow = memo(function ModelRow({
             {ready && versions?.runtimeUpdate && (
               <DropdownMenuItem disabled={busy || pending} onSelect={() => void manage('local_model.update_runtime')}>
                 <RefreshCw />
-                {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
+                {t('settings.dependencies.localModels.updateRuntime')} · v
+                {versions.runtimeUpdateVersion ?? versions.available?.runtimeVersion}
               </DropdownMenuItem>
             )}
-            {ready && isChat && (
+            {isChat && !downloading && status !== 'unsupported' && (
               <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                 <SlidersHorizontal />
                 {t('common.settings')}
+              </DropdownMenuItem>
+            )}
+            {ready && updateBytes !== undefined && (
+              <DropdownMenuItem onSelect={() => void updateRelease()}>
+                <RefreshCw />
+                {t('settings.dependencies.update')}
+                {updateBytes > 0 && (
+                  <span className="text-muted-foreground text-xs">{formatFileSize(updateBytes)}</span>
+                )}
               </DropdownMenuItem>
             )}
             {ready && (
@@ -620,8 +663,9 @@ const ModelRow = memo(function ModelRow({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {settingsOpen && ready && (
+      {settingsOpen && (
         <LocalModelSettingsDrawer
+          installed={ready}
           modelId={id}
           name={name}
           onClose={() => {

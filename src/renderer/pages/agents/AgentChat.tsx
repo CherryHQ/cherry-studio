@@ -434,6 +434,10 @@ const AgentChat = ({
       skipModelSwitchConfirmationsForAppRun
     ]
   )
+  const handleAgentModelSelect = useCallback(
+    (nextModel?: Model) => handleAgentModelChange(nextModel, true),
+    [handleAgentModelChange]
+  )
   const handleSessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
       if (environmentBusy) return
@@ -776,7 +780,7 @@ const AgentChat = ({
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
         agentChanging={sessionAgentChanging}
-        onModelSelect={(nextModel) => handleAgentModelChange(nextModel, true)}
+        onModelSelect={handleAgentModelSelect}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -1182,7 +1186,9 @@ const AgentChatSessionCenter = ({
           sendMessage={sendMessageWithProvision}
           stop={runtime.stop}
           isStreaming={runtime.isPending}
-          messages={runtime.uiMessages}
+          suggestSubscriptionModel={runtime.suggestSubscriptionModel}
+          queuedSessionDeliveries={runtime.queuedSessionDeliveries}
+          promptSuggestionMessages={runtime.promptSuggestionMessages}
           sendDisabled={composerPending || environmentBusy}
           onAgentChange={onAgentChange}
           agentChanging={agentChanging}

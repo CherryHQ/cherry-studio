@@ -1,5 +1,35 @@
 # @cherrystudio/provider-registry
 
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
+## 0.13.3
+
+### Patch Changes
+
+- [#30006](https://github.com/CherryHQ/cherry-studio/pull/30006) [`7e55255`](https://github.com/CherryHQ/cherry-studio/commit/7e55255d40a3b4f5391c410bcd8f567e3fb491da) Thanks [@1lck](https://github.com/1lck)! - Update desktop model recommendations for AMD and NVIDIA hardware, pin the CUDA packages for llama-server, and use llama-server for new text-only LFM, GPT-OSS and Qwen3 Instruct installations.
+
+## 0.13.2
+
+### Patch Changes
+
+- [#30106](https://github.com/CherryHQ/cherry-studio/pull/30106) [`d9480b3`](https://github.com/CherryHQ/cherry-studio/commit/d9480b3afc719eaf287f58681b84aa794802e337) Thanks [@ousugo](https://github.com/ousugo)! - Use the Vercel AI Gateway native endpoint for AI SDK 6 in the bundled provider preset.
+
+## 0.13.1
+
+### Patch Changes
+
+- [#30072](https://github.com/CherryHQ/cherry-studio/pull/30072) [`b69b06c`](https://github.com/CherryHQ/cherry-studio/commit/b69b06c7378cf2eef551e7d9e450b35be6fd231e) Thanks [@1lck](https://github.com/1lck)! - Add official Apple Silicon local model recommendation profiles across 8 GB–192 GB+ unified memory tiers and add the `qwen4-35b-a3b-ud-iq4_xs` variant for 48 GB Macs.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#30011](https://github.com/CherryHQ/cherry-studio/pull/30011) [`865eca5`](https://github.com/CherryHQ/cherry-studio/commit/865eca5e6e0e25ecf1ba04b4c40720d8234d7632) Thanks [@DeJeune](https://github.com/DeJeune)! - Support optional platform-specific Ryzen Hybrid Bridge releases in the local model catalog.
+
 ## 0.12.1
 
 ### Patch Changes

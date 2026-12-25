@@ -35,7 +35,7 @@ import { hasMcpAppResult } from '@shared/types/mcpApp'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { getFailedTaskPlanCanonicalTool } from './taskPlanProjection'
-import { projectToolResultMediaForRenderer } from './toolResultMediaProjection'
+import { hasProjectableInlineToolMedia, projectToolResultMediaForRenderer } from './toolResultMediaProjection'
 
 /** Serialized UTF-8 size at or below which a result travels inline. */
 export const DEFER_TOOL_OUTPUT_BYTES = 32 * 1024
@@ -261,7 +261,8 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
 function projectToolOutputForRenderer(
   output: unknown,
   ref: DeferredToolResultRef,
-  acceptedSerialized?: string
+  acceptedSerialized?: string,
+  projectInlineMedia = true
 ): unknown {
   if (isDeferredToolOutput(output)) {
     const stored = output.$deferredToolResult
@@ -290,7 +291,21 @@ function projectToolOutputForRenderer(
   if (!oversized) {
     return hasPersistedToolMediaRef(output) ? projectToolResultMediaForRenderer(output, ref) : output
   }
-  return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
+  const hasMedia = hasProjectableInlineToolMedia(output)
+  if (projectInlineMedia && hasMedia) {
+    const projectedMedia = projectToolResultMediaForRenderer(output, ref)
+    if (!exceedsToolOutputTransportLimit(projectedMedia)) {
+      return projectedMedia
+    }
+  }
+  return withCitationSkeleton(
+    {
+      $deferredToolResult: ref,
+      ...(hasMcpAppResult(output) && { hasMcpApp: true }),
+      ...(hasMedia && { hasToolMedia: true })
+    },
+    output
+  )
 }
 
 export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
@@ -340,7 +355,8 @@ function stripCanonicalOutputFromMeta<T>(meta: T): T {
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
-  serialized?: string
+  serialized?: string,
+  projectInlineMedia = true
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
   const resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
@@ -353,7 +369,7 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     : undefined
 
   if (part.state === 'output-available') {
-    const output = projectToolOutputForRenderer(part.output, ref, serialized)
+    const output = projectToolOutputForRenderer(part.output, ref, serialized, projectInlineMedia)
     const archiveMeta =
       resultMeta &&
       ref.topicId.startsWith('agent-session:') &&
@@ -422,6 +438,27 @@ export function projectMessagePartForRenderer(
     part,
     { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
     acceptedSerialized
+  )
+}
+
+/**
+ * Projects a tool part for SQLite sidecar offloading without replacing inline media
+ * with `cherry-media://` links, so raw oversized media still offloads and externalizes.
+ */
+export function projectMessagePartForStorageOffload(
+  part: CherryMessagePart,
+  topicId: string,
+  messageId: string,
+  acceptedSerialized?: string,
+  partId?: string
+): CherryMessagePart {
+  if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
+  if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
+  return projectResult(
+    part,
+    { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
+    acceptedSerialized,
+    false
   )
 }
 

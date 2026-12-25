@@ -61,6 +61,8 @@ export function rankCatalog<T extends ListedModel>(models: T[], statuses: Status
       const aPriority = a.priority ?? Infinity
       const bPriority = b.priority ?? Infinity
       if (aPriority !== bPriority) return aPriority - bPriority
+      const fit = Number(b.memory?.fit === 'recommended') - Number(a.memory?.fit === 'recommended')
+      if (fit) return fit
       return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
     })
 }

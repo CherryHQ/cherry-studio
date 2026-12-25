@@ -183,11 +183,11 @@ Storage restores each manifest independently. Both manifests must already contai
 
 Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
-Put each engine in a directory named after its camel-cased ID, for example `nodeLlamaCpp/` for `node-llama-cpp`. The main process discovers `*/adapter.ts` eagerly for synchronous artifact, capability and release queries. Each adapter extends `RequestByEngine` with its request type. The worker discovers `*/executor.ts` separately and loads the selected module on first use. Its default export opens a session. Keep hardware probes and application services out of the worker import graph.
+Put each engine in a directory named after its camel-cased ID, for example `llamaServer/` for `llama-server`. The main process discovers `*/adapter.ts` eagerly for synchronous artifact, capability and release queries. Each adapter extends `RequestByEngine` with its request type. The worker discovers `*/executor.ts` separately and loads the selected module on first use. Its default export opens a session. Keep hardware probes and application services out of the worker import graph.
 
 Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session. It returns session information on load and sends `session_info` during generation. The inference service clears the previous observation on replacement, unload or worker exit. Settings shows an active backend only when the resident session reports it. Hardware detection and installed archives describe availability.
 
-Executors report what they can observe. The node binding reports allocated GPU layers, effective context and any CPU fallback reason. MLX reports Metal and its effective window. The server reports context from its properties and leaves the backend unknown. Ryzen reports the selected Vulkan or hybrid mode, without inferring a layer count.
+Executors report what they can observe. MLX reports Metal and its effective window. The server verifies GPU placement at load time and reports the backend and effective context. Ryzen reports the selected Vulkan or hybrid mode, without inferring a layer count.
 
 Removal invalidates queued requests and replacements for the affected model. The queue checks the model generation again after stopping the previous worker and before publishing a replacement. Cancellation can skip a queued replacement. Once the manifest commit starts, subsequent requests wait for it to finish.
 
@@ -215,7 +215,7 @@ Only an application update changes JS binding pins. The same file contains a sep
 
 The runtime registry resolves a platform entry into one base archive and optional
 accelerator groups. Each group requires all its archives. For example, the CUDA
-binding and its companion library ship separately on Windows and Linux x64.
+plugin and its runtime libraries ship separately on Windows and Linux x64.
 Runtime storage checks the base archive independently of hardware detection.
 A complete CPU runtime stays usable when a GPU group is missing or incomplete.
 After hardware detection, `RuntimeArtifactManager` creates a `RuntimeInstallPlan`
@@ -596,8 +596,7 @@ rather than on a user's machine.
 The `inference.llm` utility process owns the local chat runtime. LlmInferenceService reads the engine
 from the installed release and sends a typed request. The worker dispatches on `engine` only.
 MLX requires a binding path. The llama.cpp server requires an executable and accepts an optional
-projector and video decoder directory. Only the node-llama-cpp adapter probes for its acceleration
-backend. The same selection drives worker reuse and the backend sent with the native binary directory.
+projector and video decoder directory.
 The Ryzen adapter requests Vulkan for a standalone GGUF and split execution for a release with
 verified NPU files and a kernel selection. Missing NPU weights block that hybrid release.
 Rebuild the utility process with `pnpm build:utility-process` and restart
@@ -611,16 +610,17 @@ both the runtime archive and the projector. Retries reuse verified files within 
 Video-capable models share this download. The server receives its directory via `--video-ffmpeg-dir`.
 Opening Local Models or installing a text-only model does not download the video tools.
 
-MiniCPM5 uses the text-only llama.cpp server without a projector or video tools. LFM2.5 Instruct and gpt-oss use node-llama-cpp. Its native
-binaries are the `node-llama-cpp` shared artifact (the npm `@node-llama-cpp/<platform>` package);
-the JS package is an app dependency patched to load them from the artifact directory.
-Apple Silicon uses Metal on macOS 14 and later. Windows and Linux x64 fetch the CPU archive.
-The installer checks the available driver libraries with the loader. On Windows it also checks for the cuBLAS libraries required by the pinned CUDA binaries. NVIDIA devices use CUDA when available and Vulkan otherwise. AMD devices use Vulkan when available. Both can use CPU. Windows Vulkan loads weights without memory mapping to reduce peak host memory during upload. GPU archives go beside the CPU binary under the same versioned runtime
-directory. The worker checks for every required file before loading the chosen backend. If
-the GPU addon fails to initialize, the worker opens the CPU backend. When a GPU
-archive becomes available later, the next request checks the backend profile and
-restarts a resident CPU worker before dispatch. Each platform requires
-packaged verification before its models can earn a hardware recommendation.
+MiniCPM5, LFM2.5 Instruct and gpt-oss use the same server without a projector or video tools.
+On Windows and Linux x64, Electron identifies GPU vendors. System inventory supplements device
+and driver information. A compatible NVIDIA driver lets the installer select the packaged CUDA
+runtime and plugin. A Vulkan loader makes Vulkan a candidate. The server verifies the selected
+device and layer placement when loading the model. CPU mode disables GPU offload.
+
+Hardware discovery works before any engine is installed. The llama.cpp adapter uses automatic
+layer placement and requires at least one layer on the requested GPU. When a single context
+exceeds the dedicated GPU budget, the planner can admit one slot using the remaining host RAM
+budget. It reserves the unused part of free VRAM with `--fit-target`. Shared memory only
+counts once. A mixed placement qualifies as runnable without promising GPU-only performance.
 
 The process differs from the other tasks because a chat model is large and conversations
 are long:
@@ -639,11 +639,7 @@ are long:
   per-conversation state in the process, so independent conversations can alternate.
 - Text and reasoning deltas stream back as events. Thinking follows the model's reasoning toggle
   (`reasoningEffort` in the provider options) and stays off when nothing is selected.
-- The multimodal runtime receives native chat-template tool calls. On the text runtime, tools reach node-llama-cpp as grammar-constrained functions. `toolSchema.ts` rewrites each JSON
-  Schema into the subset its grammar compiles (`anyOf` → `oneOf`, untyped → any value, referenced
-  `allOf` parts merged, …), since unknown shapes otherwise compile to `null`. The grammar requires
-  every declared property, so an optional one also accepts `null`, and those nulls are removed
-  before the call reaches the tool. Tool results attach to their call in the model turn.
+- Text and multimodal requests use the server’s chat template for tools. Each tool result carries its call ID.
 - Users can set the context window up to the model's published native limit. Local inference
   defaults to 32,768 tokens for LFM2.5 and 65,536 for the other chat models. The runtime can
   allocate a smaller context to fit available memory. A prompt that still does not fit fails as a non-retryable
@@ -655,7 +651,7 @@ The list and the load path resolve the same engine target and context settings. 
 
 For backend-specific memory measurements, the estimate interpolates between the 8,192-token and default windows. Otherwise it starts with weight bytes plus the larger of 2 GiB or half the weight size at 32,768 tokens. Half that allowance scales with context. An estimate alone can qualify as **Usable**. **Recommended** requires matching trial evidence. Dedicated GPUs reserve 2 GiB of host RAM. GPU-only placement uses the device budget, and shared memory counts once. Hybrid placement remains **Unverified** without a reliable memory breakdown. Weights that exceed physical capacity are **Incompatible**.
 
-The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
+Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 
 LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8-Flash-Next IQ4_NL can be deployed on supported hosts while their agent tool round trips await validation. Settings sorts cards within each task by total model file size, counting both Qwen3.8 shards and placing unknown sizes last. A missing performance rating permits deployment. The agent model selector exposes models once installation finishes.
 

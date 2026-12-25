@@ -13,7 +13,9 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
   'local_model.cancel_load': async ({ id }) => application.get('LlmInferenceService').cancelLoad(id),
   'local_model.get_loaded_models': async () => application.get('LlmInferenceService').residency(),
   'local_model.update_runtime': async ({ id }) =>
-    application.get('LocalModelService').download(id, () => resolveDownloadSourcePreference(regionService), true),
+    application
+      .get('LocalModelService')
+      .download(id, () => resolveDownloadSourcePreference(regionService), { runtimeOnly: true }),
   'local_model.update_shared_runtime': async ({ id }) =>
     application.get('LocalModelService').updateSharedRuntime(id, () => resolveDownloadSourcePreference(regionService)),
   'local_model.open_folder': async ({ id }, { senderId }) => {
@@ -49,18 +51,26 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
       .getEffectiveContextSize(id, result.settings.contextSize)
     return effectiveContextSize !== undefined ? { ...result, effectiveContextSize } : result
   },
-  'local_model.set_chat_settings': async ({ id, settings }) => setLocalChatSettings(id, settings),
+  'local_model.set_chat_settings': async ({ id, settings }) => {
+    await setLocalChatSettings(id, settings)
+    if (settings.contextSize !== undefined || settings.memoryMode !== undefined) {
+      await application.get('LlmInferenceService').releaseStaleModel(id)
+    }
+  },
   'local_model.get_monitor': async () => ({
     ...(await application.get('LocalModelService').sampleHardware()),
     recent: application.get('LlmInferenceService').recent
   }),
-  'local_model.get_runtime_info': async () => application.get('LocalModelService').getRuntimeInfo(),
+  'local_model.get_runtime_info': async () => ({
+    ...application.get('LocalModelService').getRuntimeInfo(),
+    activeChat: application.get('LlmInferenceService').getObservedRuntime()
+  }),
   'local_model.list': () => application.get('LocalModelService').listModels(),
   'local_model.get_status': async ({ id }) => application.get('LocalModelService').refreshStatus(id),
-  'local_model.download': async ({ id }) => ({
+  'local_model.download': async ({ id, ...options }) => ({
     result: await application
       .get('LocalModelService')
-      .download(id, () => resolveDownloadSourcePreference(regionService))
+      .download(id, () => resolveDownloadSourcePreference(regionService), options)
   }),
   'local_model.cancel': async ({ id }) => application.get('LocalModelService').cancel(id),
   'local_model.remove': async ({ id }) => application.get('LocalModelService').remove(id)

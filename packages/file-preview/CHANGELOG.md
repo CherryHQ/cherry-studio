@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.12
+
+### Patch Changes
+
+- [#30105](https://github.com/CherryHQ/cherry-studio/pull/30105) [`50fa1ba`](https://github.com/CherryHQ/cherry-studio/commit/50fa1ba0ff38a78da4aaecd4cb1e0beb088062ab) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Preserve cell values, formatting, rich-text labels, and formula results when previewing XLSX spreadsheets with hyperlinks.
+
 ## 0.5.11
 
 ### Patch Changes

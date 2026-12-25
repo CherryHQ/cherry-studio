@@ -371,7 +371,8 @@ const MODEL_NAME_ACRONYMS: Record<string, string> = {
 
 /** Title-case a single id token: acronyms upper-case, a leading lowercase letter capitalized, existing casing preserved. */
 function titleCaseIdToken(token: string): string {
-  const acronym = MODEL_NAME_ACRONYMS[token.toLowerCase()]
+  const key = token.toLowerCase()
+  const acronym = Object.hasOwn(MODEL_NAME_ACRONYMS, key) ? MODEL_NAME_ACRONYMS[key] : undefined
   if (acronym) return acronym
   if (/^[a-z]/.test(token)) return token.charAt(0).toUpperCase() + token.slice(1)
   return token

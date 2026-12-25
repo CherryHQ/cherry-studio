@@ -9,9 +9,11 @@ registerCustomTheme(CHERRY_CODE_THEME, () => Promise.resolve(cherryCodeTheme), '
  * Line numbers scroll with the code: a sticky gutter would need an opaque fill that cannot match the host.
  * Floating widgets such as search derive their fill from `--diffs-bg`, so give them the popover surface.
  * The active line gets a neutral fill and a foreground line number instead of Pierre's outline and diff blue.
+ * The no-newline marker uses the muted foreground role rather than an opacity fade, keeping its weight readable.
  */
 export const CHERRY_EDITOR_CSS =
   '[data-gutter]{position:relative}[data-editor-widget]{--diffs-bg:var(--popover)}' +
+  '[data-no-newline] span{opacity:1;color:var(--muted-foreground)}' +
   ':is([data-line],[data-column-number])[data-editor-active-line]{--diffs-computed-editor-active-line-bg:var(--accent)}' +
   // The editor's outline rule is unlayered and beats this layer, so clear the border colour it reads instead.
   '[data-line]{--diffs-editor-line-highlight-border:transparent}' +

@@ -309,7 +309,7 @@ it('collapses a pre-steer settled addressed section with an unretried failure wh
   }
 })
 
-it('keeps an addressed session shortcut after a steer until its group opens', async () => {
+it('keeps an addressed session tool inside the fold until its group opens', async () => {
   const parts = [
     {
       type: 'dynamic-tool',
@@ -326,9 +326,11 @@ it('keeps an addressed session shortcut after a steer until its group opens', as
   const { reader, stop } = await project(parts)
   try {
     render(<ProjectionReaderProvider reader={reader}>{tree(parts, { beforeSteer: true })}</ProjectionReaderProvider>)
-    expect(screen.getByTestId('session-result-cards')).toBeVisible()
-    fireEvent.click(screen.getByTestId('completed-process-trigger'))
-    expect(screen.queryByTestId('session-result-cards')).toBeNull()
+    const header = screen.getByTestId('completed-process-trigger')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Research')).toBeNull()
+    fireEvent.click(header)
+    expect(await screen.findByText('Research')).toBeVisible()
   } finally {
     stop()
   }

@@ -358,7 +358,12 @@ export interface SkillToolInput {
 export type SkillToolOutput = string | TextOutput[]
 
 export type ReadToolInput = FileReadInput
-export type ReadToolOutput = FileReadOutput | string | TextOutput[] | { content: (TextOutput | { type: 'image' })[] }
+export type ReadToolOutput =
+  | FileReadOutput
+  | string
+  | TextOutput[]
+  | unknown[]
+  | { content: unknown[]; isError?: boolean }
 
 export type TaskToolInput = AgentInput
 export type TaskToolOutput = AgentOutput | TextOutput[]
@@ -702,6 +707,7 @@ export interface ResolvedAgentToolPresentation {
   headerLink?: ReactNode
   headerTrailing?: ReactNode
   preview?: ReactNode
+  inlineContent?: ReactNode
   bodyInput?: ReactNode
   renderBody?: () => ReactNode
   actions?: ReactNode

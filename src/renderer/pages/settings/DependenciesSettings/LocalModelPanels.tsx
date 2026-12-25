@@ -72,7 +72,6 @@ const logger = loggerService.withContext('LocalModelPanels')
 const platforms: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
 const backends = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU', coreml: 'Core ML', directml: 'DirectML' }
 const runtimeNames = {
-  'node-llama-cpp': 'llama.cpp',
   'llama-server': 'llama-server',
   'onnxruntime-node': 'ONNX Runtime',
   'mlx-node': 'MLX',
@@ -80,7 +79,6 @@ const runtimeNames = {
 } satisfies Record<RuntimeInfo['runtimes'][number]['id'], string>
 
 const runtimeRoleTags = {
-  'node-llama-cpp': ['settings.dependencies.localModels.category.llm'],
   'llama-server': ['settings.dependencies.localModels.category.llm'],
   'onnxruntime-node': [
     'settings.dependencies.localModels.category.embedding',
@@ -771,7 +769,7 @@ export function Monitor({
   const ramLabel = unified
     ? t('settings.dependencies.localModels.machine.unified')
     : t('settings.dependencies.localModels.machine.memory')
-  const backend = host.backends.map((key) => backends[key]).join(', ')
+  const backend = host.backend ? backends[host.backend] : undefined
   const small = (value: string) => (
     <span className="font-normal text-muted-foreground text-sm tracking-normal">{value}</span>
   )

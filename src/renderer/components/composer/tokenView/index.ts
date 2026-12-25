@@ -6,6 +6,7 @@ export {
   KnowledgeComposerToken,
   PromptVariableComposerToken,
   QuoteComposerToken,
+  ReplyComposerToken,
   type ReadOnlyComposerFileTokenPreview,
   SkillComposerToken
 } from './ComposerToken'

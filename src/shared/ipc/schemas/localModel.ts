@@ -1,7 +1,11 @@
 import * as z from 'zod'
 
 import { MODEL_TASK, objectValues } from '@cherrystudio/provider-registry'
-import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
+import {
+  localChatSettingsPatchSchema,
+  localChatSettingsSchema,
+  localMemoryModeSchema
+} from '@shared/data/presets/localLlm'
 import {
   isValidLocalModelBundleId,
   LOCAL_CHAT_MODEL_FITS,
@@ -30,6 +34,7 @@ const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid loc
 const bundleInput = z.object({ id: bundleIdSchema })
 const runtimeInput = z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES) })
 
+const backend = z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
 const chatRelease = z.object({
   runtimeVersion: z.string().optional(),
   releaseId: z.string(),
@@ -41,7 +46,8 @@ const chatRelease = z.object({
 
 const sessionInfo = z.object({
   engine: z.string().min(1),
-  backend: z.enum(['cpu', 'cuda', 'vulkan', 'metal']).optional(),
+  slots: z.int32().positive().optional(),
+  backend: backend.optional(),
   effectiveContextSize: z.int32().positive().optional(),
   loadMs: z.number().nonnegative().optional(),
   gpuLayers: z.int32().nonnegative().optional(),
@@ -86,6 +92,7 @@ export const localModelRequestSchemas = {
       settings: localChatSettingsSchema,
       defaults: localChatSettingsSchema,
       maxContextSize: z.int32().positive(),
+      engine: chatRelease.shape.engine.optional(),
       effectiveContextSize: z.int32().positive().optional()
     })
   }),
@@ -136,6 +143,18 @@ export const localModelRequestSchemas = {
   'local_model.get_runtime_info': defineRoute({
     input: z.void(),
     output: z.object({
+      activeChat: z
+        .object({
+          modelId: bundleIdSchema,
+          engine: chatRelease.shape.engine,
+          backend,
+          slots: z.int32().positive(),
+          effectiveContextSize: z.number().positive().optional(),
+          gpuLayers: z.int32().nonnegative().optional(),
+          firstTokenMs: z.number().nonnegative().optional(),
+          tokensPerSecond: z.number().nonnegative().optional()
+        })
+        .optional(),
       onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
       runtimes: z.array(
         z.object({
@@ -169,16 +188,27 @@ export const localModelRequestSchemas = {
         totalBytes: z.number(),
         availableBytes: z.number(),
         diskFreeBytes: z.number().optional(),
-        backends: z.array(z.enum(['metal', 'cpu', 'cuda', 'vulkan']))
+        backend,
+        /** Every chat backend for this platform; `notApplicable` ones cannot run on this machine. */
+        engines: z.array(
+          z.object({
+            backend,
+            status: z.enum(['active', 'available', 'notApplicable'])
+          })
+        ),
+        /** A GPU runtime failed to initialize and chat inference now runs on the CPU. */
+        fellBackToCpu: z.boolean()
       }),
       models: z.array(
         z.object({
           id: bundleIdSchema,
           task: z.enum(objectValues(MODEL_TASK)),
           weightBytes: z.number().optional(),
+          updateBytes: z.number().nonnegative().optional(),
           versions: z
             .object({
               runtimeUpdate: z.boolean().optional(),
+              runtimeUpdateVersion: z.string().optional(),
               installed: chatRelease.optional(),
               pending: chatRelease.optional(),
               available: chatRelease.optional()
@@ -212,6 +242,11 @@ export const localModelRequestSchemas = {
           memory: z
             .object({
               bytes: z.number().optional(),
+              budgetBytes: z.number().optional(),
+              suggestedContextSize: z.number().optional(),
+              backend: backend.optional(),
+              mode: localMemoryModeSchema.optional(),
+              slots: z.int32().positive().optional(),
               pressure: z.boolean().optional(),
               contextSize: z.number().optional(),
               fit: z.enum(LOCAL_CHAT_MODEL_FITS)
@@ -227,6 +262,7 @@ export const localModelRequestSchemas = {
     input: bundleInput,
     output: z.object({
       status: z.enum(LOCAL_MODEL_STATUSES),
+      missingAccelerator: z.boolean().optional(),
       errorCode: z.enum(LOCAL_MODEL_ERROR_CODES).optional(),
       errorDetail: z
         .object({
@@ -247,7 +283,13 @@ export const localModelRequestSchemas = {
   }),
   // All coalesced callers receive the same terminal result; only genuine failures reject.
   'local_model.download': defineRoute({
-    input: bundleInput,
+    input: bundleInput.extend({
+      repairAccelerator: z.boolean().optional(),
+      releaseId: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional()
+    }),
     output: z.object({ result: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) })
   }),
   'local_model.cancel': defineRoute({ input: bundleInput, output: z.void() }),

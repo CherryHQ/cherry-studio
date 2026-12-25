@@ -71,6 +71,7 @@ export interface DownloadRequest extends StreamDownloadOptions {
   urls: readonly string[]
   destination: string
   target: string
+  githubReleaseUrl?: string
   preferredHost?: string
   onSource?: (host: string) => void
   /** Only small text inputs may be transformed, after verifying the original bytes. */
@@ -79,7 +80,7 @@ export interface DownloadRequest extends StreamDownloadOptions {
 
 /** Returns the successful URL so callers can reuse its source for related files. */
 export async function downloadFile(request: DownloadRequest): Promise<string> {
-  const { urls, destination, target, preferredHost, onSource, transformText, ...options } = request
+  const { urls, githubReleaseUrl, destination, target, preferredHost, onSource, transformText, ...options } = request
   const { signal, sizeBytes, onProgress } = options
   signal.throwIfAborted()
   let ordered = urls
@@ -91,9 +92,14 @@ export async function downloadFile(request: DownloadRequest): Promise<string> {
     ordered = await rankMirrorsBySpeed(urls, signal)
   }
 
+  const release = sizeBytes && githubReleaseUrl ? githubReleaseFallback(githubReleaseUrl) : undefined
+  if (release) ordered = [...ordered, release.metadata]
+
   let reported = 0
-  const url = await withMirrorFallback(ordered, signal, target, async (source) => {
-    onSource?.(new URL(source).host)
+  const url = await withMirrorFallback(ordered, signal, target, async (candidate) => {
+    onSource?.(new URL(candidate).host)
+    const fallback = release?.metadata === candidate ? release : undefined
+    const source = fallback ? await resolveReleaseAsset(fallback, options) : candidate
     if (transformText) {
       const text = await fetchTextVerified(source, options)
       signal.throwIfAborted()
@@ -109,7 +115,7 @@ export async function downloadFile(request: DownloadRequest): Promise<string> {
         }
       })
     }
-    return source
+    return fallback?.original ?? candidate
   })
   onProgress?.(1)
   return url
@@ -118,6 +124,62 @@ export async function downloadFile(request: DownloadRequest): Promise<string> {
 class HttpError extends Error {
   constructor(readonly status: number) {
     super(`HTTP ${status}`)
+  }
+}
+
+function githubReleaseFallback(original: string) {
+  const match = original.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\/([\w.-]+)\/([\w.-]+)$/)
+  if (!match) return
+  const [, repo, tag, name] = match
+  const api = 'https://api.github.com/repos/' + repo + '/releases'
+  return { original, api, metadata: api + '/tags/' + tag, name }
+}
+
+// Reuse one short-lived CDN URL across all ranges to avoid consuming GitHub API quota per chunk.
+async function resolveReleaseAsset(
+  { api, metadata, name }: { api: string; metadata: string; name: string },
+  options: StreamDownloadOptions
+) {
+  const signal = AbortSignal.any([
+    options.signal,
+    AbortSignal.timeout(options.stallTimeoutMs ?? DOWNLOAD_IDLE_TIMEOUT_MS)
+  ])
+  const response = await net.fetch(metadata, { signal, credentials: 'omit', redirect: 'error' })
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {})
+    throw new HttpError(response.status)
+  }
+  const { assets } = (await response.json()) as { assets: { id: number; name: string; size: number; digest: string }[] }
+  const asset = assets.find(
+    (item) => item.name === name && item.size === options.sizeBytes && item.digest === 'sha256:' + options.sha256
+  )
+  if (!asset || !Number.isSafeInteger(asset.id)) throw new Error('Invalid release asset')
+  signal.throwIfAborted()
+  // Electron net.fetch rejects manual redirects. ClientRequest exposes the Location before following it.
+  const request = net.request({
+    url: api + '/assets/' + asset.id,
+    headers: { Accept: 'application/octet-stream' },
+    credentials: 'omit',
+    redirect: 'manual'
+  })
+  const { promise, resolve, reject } = Promise.withResolvers<string>()
+  const abort = () => reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    request.on('error', reject)
+    request.once('response', (res) => reject(new HttpError(res.statusCode)))
+    request.once('redirect', (_status, _method, location) => {
+      const url = URL.parse(location)
+      if (url?.origin === 'https://release-assets.githubusercontent.com' && !url.username && !url.password)
+        resolve(url.href)
+      else reject(new Error('Invalid GitHub asset redirect'))
+      request.abort()
+    })
+    request.end()
+    return await promise
+  } finally {
+    signal.removeEventListener('abort', abort)
+    request.abort()
   }
 }
 
@@ -321,6 +383,8 @@ async function fetchWithHeaderTimeout(
   timeoutMs: number,
   requestController = new AbortController()
 ): Promise<Response> {
+  if (url.startsWith('https://release-assets.githubusercontent.com/'))
+    init = { ...init, credentials: 'omit', redirect: 'error' }
   const signal = AbortSignal.any([parentSignal, requestController.signal])
   if (timeoutMs <= 0) return net.fetch(url, { ...init, signal })
   const headerController = new AbortController()

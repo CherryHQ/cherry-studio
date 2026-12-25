@@ -216,7 +216,7 @@ export function LocalModelDetail({
   const total = files.reduce((sum, file) => sum + file.sizeBytes, 0)
   const context = release?.contextSize
   const scale = name.match(/\bE?\d+(?:\.\d+)?[BM]\b/i)?.[0]?.toUpperCase()
-  const tags = release ? getModelDisplayCapabilityTags(release) : []
+  const tags = release?.capabilities ? getModelDisplayCapabilityTags(release) : []
   return (
     <article
       id={model.id}
