@@ -389,13 +389,14 @@ export function AgentToolCallCard({
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
   const showPreview =
     !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
+  const inlineContent = !compactPreview ? presentation.inlineContent : undefined
 
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
       className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
-      preview={showPreview ? presentation.preview : undefined}
+      preview={inlineContent ?? (showPreview ? presentation.preview : undefined)}
       chevron={canShowInlineDetails ? 'always' : 'none'}
       isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
