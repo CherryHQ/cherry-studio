@@ -6,18 +6,22 @@ import { application } from '@application'
 import {
   assertValidPluginId,
   assertValidPluginSettingKey,
+  createPluginEventMeta,
   type Disposable,
   DisposableStore,
+  hasPluginEventSchema,
   isDefinedPluginEvent,
   isValidPluginSettingKey,
   PLUGIN_SETTINGS_KEY_PREFIX,
   COMMAND_REPLACEMENT_SETTING,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
   type PluginRpcCallRequest,
   type PluginRpcCallResponse,
   type PluginRuntimeState,
-  toDisposable
+  toDisposable,
+  validatePluginEventPayload
 } from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
@@ -619,7 +623,7 @@ export class PluginRegistryService extends BaseService {
         }
       },
       events: {
-        emit: (event, payload, scope) => {
+        emit: (event, payload, scope, options?: PluginEventEmitOptions) => {
           if (isStale()) return
           if (typeof event !== 'string') {
             if (!isDefinedPluginEvent(event) || event.pluginId !== pluginId) {
@@ -636,12 +640,18 @@ export class PluginRegistryService extends BaseService {
           }
           const eventName = typeof event === 'string' ? event : event.event
           const visibility = typeof event === 'string' ? 'private' : event.visibility
+          const validatedPayload = typeof event === 'string' ? payload : validatePluginEventPayload(event, payload)
+          const meta =
+            options !== undefined || (typeof event !== 'string' && hasPluginEventSchema(event))
+              ? createPluginEventMeta(options)
+              : undefined
           application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
             event: eventName,
             visibility,
-            payload,
-            ...(scope !== undefined ? { scope } : {})
+            payload: validatedPayload,
+            ...(scope !== undefined ? { scope } : {}),
+            ...meta
           })
         }
       },

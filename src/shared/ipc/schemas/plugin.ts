@@ -288,6 +288,10 @@ export type PluginEventSchemas = {
     readonly visibility?: 'private' | 'public'
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
+    readonly eventId?: string
+    readonly occurredAt?: number
+    readonly source?: 'mutation' | 'poll' | 'webhook' | 'manual'
+    readonly version?: number
   }
   'plugin.access_changed': { readonly pluginId?: string }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>

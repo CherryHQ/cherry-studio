@@ -20,7 +20,7 @@ import type {
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
 import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
-import type { Disposable, ExecutionProfile, PluginEventToken } from '../shared'
+import type { Disposable, ExecutionProfile, PluginEventMeta, PluginEventToken } from '../shared'
 import {
   createPluginRpcClient,
   getPluginContextKey,
@@ -335,7 +335,7 @@ export function usePluginRpcClient<TContract extends AnyContractRouter>(): Contr
 
 export type PluginEventSubscriber = <TPayload = unknown>(
   event: string | PluginEventToken<TPayload>,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
 ) => () => void
 
 export function usePluginEventSubscriber(): PluginEventSubscriber {
@@ -344,7 +344,7 @@ export function usePluginEventSubscriber(): PluginEventSubscriber {
 
 export function usePluginEvent<TPayload = unknown>(
   event: string | PluginEventToken<TPayload>,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
 ): void {
   const scope = useRequiredPluginScope()
   useEffect(() => scope.subscribeEvent<TPayload>(event, handler), [scope, event, handler])

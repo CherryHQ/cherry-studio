@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 
-import { DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { DisposableStore, PluginError, PluginErrorCode, type PluginEventMeta } from '@cherrystudio/plugin-sdk'
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
 import type { UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { useSharedCache as useCherrySharedCache } from '@data/hooks/useCache'
@@ -122,13 +122,25 @@ async function invokePluginRpc(
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void,
   options?: { readonly requirePublic?: boolean }
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
     if (options?.requirePublic && envelope.visibility !== 'public') return
-    listener(envelope.payload as TPayload, envelope.scope)
+    const meta =
+      envelope.eventId !== undefined ||
+      envelope.occurredAt !== undefined ||
+      envelope.source !== undefined ||
+      envelope.version !== undefined
+        ? {
+            ...(envelope.eventId !== undefined ? { eventId: envelope.eventId } : {}),
+            ...(envelope.occurredAt !== undefined ? { occurredAt: envelope.occurredAt } : {}),
+            ...(envelope.source !== undefined ? { source: envelope.source } : {}),
+            ...(envelope.version !== undefined ? { version: envelope.version } : {})
+          }
+        : undefined
+    listener(envelope.payload as TPayload, envelope.scope, meta)
   })
 }
 

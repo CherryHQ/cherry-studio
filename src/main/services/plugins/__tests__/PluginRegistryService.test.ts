@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  defineEvents,
+  MAX_PLUGIN_SETTING_KEY_LENGTH,
+  PluginError,
+  PluginErrorCode,
+  type StandardSchemaV1
+} from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
@@ -337,6 +343,62 @@ describe('PluginRegistryService', () => {
     } catch (error) {
       expect(error).toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
     }
+    expect(broadcastSpy).not.toHaveBeenCalled()
+  })
+
+  it('validates schema-backed events and attaches envelope metadata', async () => {
+    const schema: StandardSchemaV1<unknown, { number: number; state: string }> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate(value: unknown) {
+          if (typeof value !== 'object' || value === null) {
+            return { issues: [{ message: 'expected object' }] }
+          }
+          const record = value as Record<string, unknown>
+          if (typeof record.number !== 'number' || typeof record.state !== 'string') {
+            return { issues: [{ message: 'invalid PR payload' }] }
+          }
+          return { value: { number: record.number, state: record.state } }
+        }
+      }
+    }
+    const events = defineEvents('fixture.schema-events', {
+      'pr.updated': { visibility: 'public', schema }
+    } as const)
+    let ctx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.schema-events',
+        setup(serverCtx) {
+          ctx = serverCtx
+        }
+      })
+    )
+
+    ctx.events.emit(
+      events.tokens['pr.updated'],
+      { number: 12, state: 'OPEN' },
+      { sessionId: 's-1' },
+      { source: 'webhook', version: 4 }
+    )
+    const envelope = broadcastSpy.mock.calls.at(-1)?.[1] as Record<string, unknown>
+    expect(envelope).toMatchObject({
+      pluginId: 'fixture.schema-events',
+      event: 'pr.updated',
+      visibility: 'public',
+      payload: { number: 12, state: 'OPEN' },
+      scope: { sessionId: 's-1' },
+      source: 'webhook',
+      version: 4
+    })
+    expect(typeof envelope.eventId).toBe('string')
+    expect(typeof envelope.occurredAt).toBe('number')
+
+    broadcastSpy.mockClear()
+    expect(() => ctx.events.emit(events.tokens['pr.updated'], { number: 'bad', state: 'OPEN' } as never)).toThrowError(
+      PluginError
+    )
     expect(broadcastSpy).not.toHaveBeenCalled()
   })
 

@@ -7,6 +7,7 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 import type { ServerPluginApi } from '../api'
 import {
   defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -14,14 +15,36 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
   type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
 import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
 
-export { createPluginCache, call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
+export {
+  createPluginCache,
+  call,
+  defineEvent,
+  defineEvents,
+  defineProvider,
+  eventIterator,
+  implement,
+  oc,
+  ORPCError,
+  os
+}
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
 export type {
   PluginCacheFactory,
   PluginCacheFlightContext,
@@ -207,8 +230,9 @@ export interface ServerPluginContext {
   readonly events: {
     emit<TPayload>(
       event: string | PluginEventToken<TPayload>,
-      payload: TPayload,
-      scope?: Readonly<Record<string, string>>
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
     ): void
   }
   readonly hooks: {

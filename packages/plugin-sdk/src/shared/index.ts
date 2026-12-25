@@ -196,21 +196,37 @@ export function defineProvider<TProvider>(id: string): ProviderToken<TProvider> 
 }
 
 const REGISTERED_EVENTS = new WeakSet<object>()
+const EVENT_SCHEMAS = new WeakMap<object, StandardSchemaV1<unknown, unknown>>()
+const MAX_EVENT_PAYLOAD_DEPTH = 32
+
+let eventIdSeq = 0
 
 export type PluginEventVisibility = 'private' | 'public'
+export type PluginEventSource = 'mutation' | 'poll' | 'webhook' | 'manual'
+
+export interface PluginEventMeta {
+  readonly eventId?: string
+  readonly occurredAt?: number
+  readonly source?: PluginEventSource
+  readonly version?: number
+}
+
+export interface PluginEventEmitOptions extends PluginEventMeta {
+  readonly scope?: Readonly<Record<string, string>>
+}
 
 export interface PluginEventToken<TPayload = unknown> {
   readonly pluginId: string
   readonly event: string
   readonly visibility: PluginEventVisibility
-  readonly __payload?: TPayload
+  readonly __payload: TPayload
 }
 
 /** Creates an unforgeable event token scoped to `pluginId` for emission and subscription checks. */
 export function defineEvent<TPayload = unknown>(
   pluginId: string,
   event: string,
-  options?: { readonly visibility?: PluginEventVisibility }
+  options?: { readonly visibility?: PluginEventVisibility; readonly schema?: StandardSchemaV1<unknown, TPayload> }
 ): PluginEventToken<TPayload> {
   assertValidPluginId(pluginId)
   if (typeof event !== 'string' || event.trim().length === 0) {
@@ -219,13 +235,162 @@ export function defineEvent<TPayload = unknown>(
     })
   }
   const visibility: PluginEventVisibility = options?.visibility === 'public' ? 'public' : 'private'
-  const token: PluginEventToken<TPayload> = Object.freeze({ pluginId, event, visibility })
+  const token = Object.freeze({ pluginId, event, visibility }) as PluginEventToken<TPayload>
   REGISTERED_EVENTS.add(token)
+  if (options?.schema) EVENT_SCHEMAS.set(token, options.schema)
   return token
 }
 
 export function isDefinedPluginEvent(value: unknown): value is PluginEventToken<unknown> {
   return typeof value === 'object' && value !== null && REGISTERED_EVENTS.has(value)
+}
+
+export function hasPluginEventSchema(token: PluginEventToken<unknown>): boolean {
+  return EVENT_SCHEMAS.has(token)
+}
+
+export interface PluginEventDefinition<TPayload = unknown> {
+  readonly visibility?: PluginEventVisibility
+  readonly schema: StandardSchemaV1<unknown, TPayload>
+}
+
+export type PluginEventDefinitions = Record<string, PluginEventDefinition<any>>
+
+export type PluginEventPayload<D> = D extends PluginEventDefinition<infer TPayload> ? TPayload : never
+
+export interface PluginEventEmitter {
+  emit<TPayload>(
+    event: string | PluginEventToken<TPayload>,
+    payload: TPayload,
+    scope?: Readonly<Record<string, string>>,
+    options?: PluginEventEmitOptions
+  ): void
+}
+
+export interface PluginEvents<TDefs extends PluginEventDefinitions> {
+  readonly pluginId: string
+  readonly tokens: { readonly [K in keyof TDefs & string]: PluginEventToken<PluginEventPayload<TDefs[K]>> }
+  token<K extends keyof TDefs & string>(name: K): PluginEventToken<PluginEventPayload<TDefs[K]>>
+  parse<K extends keyof TDefs & string>(name: K, payload: unknown): PluginEventPayload<TDefs[K]>
+  emit<K extends keyof TDefs & string>(
+    emitter: PluginEventEmitter,
+    name: K,
+    payload: PluginEventPayload<TDefs[K]>,
+    options?: PluginEventEmitOptions
+  ): void
+}
+
+function assertPayloadSerializable(value: unknown, seen: WeakSet<object>, depth: number): void {
+  if (value === null || value === undefined) return
+  const type = typeof value
+  if (type === 'string' || type === 'number' || type === 'boolean') return
+  if (type === 'function' || type === 'symbol' || type === 'bigint') {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Plugin event payload contains non-serializable ${type}`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (depth > MAX_EVENT_PAYLOAD_DEPTH) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event payload exceeds max nesting depth', {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (type !== 'object') return
+  if (seen.has(value)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event payload contains a circular reference', {
+      outcome: 'not-dispatched'
+    })
+  }
+  seen.add(value)
+  if (Array.isArray(value)) {
+    for (const item of value) assertPayloadSerializable(item, seen, depth + 1)
+  } else {
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      assertPayloadSerializable(item, seen, depth + 1)
+    }
+  }
+  seen.delete(value)
+}
+
+/** Validates an event payload against the token's registered Standard Schema (sync only). */
+export function validatePluginEventPayload<TPayload>(token: PluginEventToken<TPayload>, payload: unknown): TPayload {
+  assertPayloadSerializable(payload, new WeakSet(), 0)
+  const schema = EVENT_SCHEMAS.get(token)
+  if (!schema) return payload as TPayload
+  const result = schema['~standard'].validate(payload)
+  if (result instanceof Promise) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Async plugin event schemas are not supported', {
+      outcome: 'not-dispatched'
+    })
+  }
+  const resolved = result as { readonly value?: unknown; readonly issues?: readonly { readonly message?: string }[] }
+  if (resolved.issues && resolved.issues.length > 0) {
+    const message = resolved.issues
+      .map((issue) => issue.message)
+      .filter(Boolean)
+      .join('; ')
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `Invalid plugin event payload: ${message || 'schema validation failed'}`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+  if (!('value' in resolved)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event schema returned no value', {
+      outcome: 'not-dispatched'
+    })
+  }
+  return resolved.value as TPayload
+}
+
+export function createPluginEventMeta(options?: PluginEventEmitOptions): PluginEventMeta {
+  return {
+    eventId: options?.eventId ?? `evt-${++eventIdSeq}-${Date.now()}`,
+    occurredAt: options?.occurredAt ?? Date.now(),
+    source: options?.source ?? 'mutation',
+    ...(options?.version !== undefined ? { version: options.version } : {})
+  }
+}
+
+/** Defines a typed, schema-validated plugin event map with stable tokens. */
+export function defineEvents<const TDefs extends PluginEventDefinitions>(
+  pluginId: string,
+  definitions: TDefs
+): PluginEvents<TDefs> {
+  assertValidPluginId(pluginId)
+  const tokens = {} as Record<string, PluginEventToken>
+  for (const [name, definition] of Object.entries(definitions)) {
+    tokens[name] = defineEvent(pluginId, name, {
+      visibility: definition.visibility,
+      schema: definition.schema
+    })
+  }
+  const frozenTokens = Object.freeze(tokens) as PluginEvents<TDefs>['tokens']
+  const getToken = <K extends keyof TDefs & string>(name: K): PluginEventToken<PluginEventPayload<TDefs[K]>> => {
+    if (!Object.hasOwn(frozenTokens, name)) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Unknown plugin event "${name}"`, {
+        outcome: 'not-dispatched'
+      })
+    }
+    return frozenTokens[name]
+  }
+  return Object.freeze({
+    pluginId,
+    tokens: frozenTokens,
+    token: getToken,
+    parse<K extends keyof TDefs & string>(name: K, payload: unknown): PluginEventPayload<TDefs[K]> {
+      return validatePluginEventPayload(getToken(name), payload)
+    },
+    emit<K extends keyof TDefs & string>(
+      emitter: PluginEventEmitter,
+      name: K,
+      payload: PluginEventPayload<TDefs[K]>,
+      options?: PluginEventEmitOptions
+    ): void {
+      const token = getToken(name)
+      const validated = validatePluginEventPayload(token, payload)
+      emitter.emit(token, validated, options?.scope, options)
+    }
+  })
 }
 
 export type PluginInstallState =

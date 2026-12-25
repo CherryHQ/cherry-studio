@@ -375,7 +375,7 @@ describe('Renderer plugin host bridges', () => {
 
     function ForgedEventSubscriber() {
       const noop = useCallback(() => {}, [])
-      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public' }, noop)
+      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public' } as never, noop)
       return null
     }
 
