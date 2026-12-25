@@ -4,6 +4,10 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import { LOCAL_MODEL_STATUS_CACHE_KEY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
+export function removeLocalModel(id: LocalModelBundleId) {
+  return ipcApi.request('local_model.remove', { id })
+}
+
 export function useLocalModel(id: LocalModelBundleId) {
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
   const snapshot = snapshots?.[id]
@@ -19,14 +23,21 @@ export function useLocalModel(id: LocalModelBundleId) {
 
   const cancel = useCallback(() => ipcApi.request('local_model.cancel', { id }), [id])
 
-  const remove = useCallback(() => ipcApi.request('local_model.remove', { id }), [id])
+  const remove = useCallback(() => removeLocalModel(id), [id])
 
   return {
     status: snapshot?.status ?? 'not_downloaded',
     errorCode: snapshot?.errorCode ?? null,
+    errorDetail: snapshot?.errorDetail ?? null,
     hintCode: snapshot?.hintCode ?? null,
     isStatusResolved: snapshot !== undefined,
     percent: snapshot?.percent ?? 0,
+    remainingDownloadBytes: snapshot?.remainingDownloadBytes,
+    keptBytes: snapshot?.keptBytes,
+    stage: snapshot?.stage,
+    source: snapshot?.source,
+    bytesPerSecond: snapshot?.bytesPerSecond,
+    etaSeconds: snapshot?.etaSeconds,
     download,
     cancel,
     remove

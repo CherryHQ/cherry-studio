@@ -14,9 +14,9 @@ import {
   DialogHeader,
   DialogTitle,
   Flex,
-  Spinner,
-  Tooltip
+  Spinner
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { restoreFromLocal } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -202,9 +202,9 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <Tooltip content={fileName} placement="top-start" fullWidthTrigger>
+          <OverflowTooltip content={fileName} placement="top-start" fullWidthTrigger>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
-          </Tooltip>
+          </OverflowTooltip>
         )
       }
     },

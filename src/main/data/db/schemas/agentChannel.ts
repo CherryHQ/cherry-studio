@@ -80,11 +80,7 @@ export const agentChannelTaskTable = sqliteTable(
       .notNull()
       .references(() => jobScheduleTable.id, { onDelete: 'cascade' })
   },
-  (t) => [
-    primaryKey({ columns: [t.channelId, t.taskId] }),
-    index('agent_channel_task_channel_id_idx').on(t.channelId),
-    index('agent_channel_task_task_id_idx').on(t.taskId)
-  ]
+  (t) => [primaryKey({ columns: [t.channelId, t.taskId] }), index('agent_channel_task_task_id_idx').on(t.taskId)]
 )
 
 export type AgentChannelRow = typeof agentChannelTable.$inferSelect

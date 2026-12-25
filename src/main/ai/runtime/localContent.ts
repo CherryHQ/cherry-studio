@@ -6,10 +6,10 @@ import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
-import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
+import { appendAgentAttachmentPaths, withAgentContext, wrapAgentSessionDeliveryContent } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
 
 const logger = loggerService.withContext('ai:localContent')
@@ -52,6 +52,10 @@ export async function buildLocalPromptContent(
     if (part.type === 'data-knowledge-scope') continue
     if (part.type === 'text') {
       textParts.push(part.text)
+      continue
+    }
+    if (isScheduledRunReportPart(part)) {
+      textParts.push(part.data.report)
       continue
     }
     if (part.type !== 'file') {
@@ -115,7 +119,10 @@ export async function buildLocalPromptContent(
     attachments.push({ filename: part.filename, path: readablePath })
   }
 
-  const combinedText = appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  const combinedText = wrapAgentSessionDeliveryContent(
+    message,
+    appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  )
   const content: LocalPromptBlock[] = []
   if (combinedText.length > 0 || (textParts.length > 0 && mediaBlocks.length === 0)) {
     content.push({ type: 'text', text: combinedText })

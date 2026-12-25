@@ -2,6 +2,7 @@ import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
@@ -26,6 +27,7 @@ vi.mock('../../params/buildAgentParams', () => ({
   buildAgentParams: (...a: unknown[]) => buildAgentParams(...a)
 }))
 
+const { modelRouterRegistry } = await import('@main/ai/routing')
 const { buildFallbackModels } = await import('../buildFallbackModels')
 
 const usagePlugin = { name: 'usage' }
@@ -47,11 +49,12 @@ function policy(fallbackModelIds: readonly string[], enabled = true): RetryPolic
 }
 
 /** buildAgentParams stub: returns the fallback model's own plugins + params. */
-function stubBuildAgentParams(modelId: string) {
+function stubBuildAgentParams(modelId: string, endpointType?: string) {
   const plugins = [{ name: `mw-${modelId}` }]
   const repairToolCall = vi.fn()
   const credentialReceipt = { attribution: 'matched' as const, id: 'fallback-key', masked: 'sk-f****back' }
   buildAgentParams.mockResolvedValue({
+    endpointType,
     sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId },
     credentialReceipt,
     plugins,
@@ -75,6 +78,14 @@ const baseArgs = {
 describe('buildFallbackModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    modelRouterRegistry.clearForTest()
+    modelRouterRegistry.register({
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      agentConversationId: (sessionId: string) => sessionId,
+      route: async () => {
+        throw new Error('unused')
+      }
+    })
     getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic' }))
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
@@ -109,6 +120,27 @@ describe('buildFallbackModels', () => {
     ).toEqual([])
   })
 
+  it.each([
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined, true],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tool_choice', false],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tools', false],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, undefined, false]
+  ] as const)('checks auto tool choice repair for fallback %s with custom %s', async (endpointType, name, expected) => {
+    getByKey.mockReturnValue(
+      makeModel({
+        apiModelId: 'local',
+        customParameters: name ? [{ name, type: 'string', value: name === 'tools' ? '[]' : 'auto' }] : []
+      })
+    )
+    stubBuildAgentParams('local', endpointType)
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['anthropic::local'])
+    })
+    expect((await resolve())?.repairUnsupportedAutoToolChoice).toBe(expected)
+  })
+
   it('resolves a fallback with its model, plugins and repair function', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
     const { repairToolCall, credentialReceipt } = stubBuildAgentParams('claude-x')
@@ -129,6 +161,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
@@ -411,6 +444,16 @@ describe('buildFallbackModels', () => {
       retryPolicy: policy(['anthropic::fallback'])
     })
     await expect(resolveAbort()).rejects.toBe(abort)
+  })
+
+  it('skips Cherry Cloud Auto, which has no model of its own to call', () => {
+    expect(
+      buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'openai::gpt-4',
+        retryPolicy: policy([CHERRY_CLOUD_AUTO_MODEL_ID])
+      })
+    ).toEqual([])
   })
 
   it('drops invalid, active, and duplicate fallback ids deterministically', () => {

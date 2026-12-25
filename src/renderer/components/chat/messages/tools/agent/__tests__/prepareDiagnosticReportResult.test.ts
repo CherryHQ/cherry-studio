@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { getPrepareDiagnosticReportResult, parsePrepareDiagnosticReportResult } from '../prepareDiagnosticReportResult'
+import {
+  getPrepareDiagnosticReportResult,
+  parsePrepareDiagnosticReportResult
+} from '../../model/prepareDiagnosticReportResult'
 
 const result = (description: string) => ({ ok: true as const, description })
 

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { type Cache, SWRConfig } from 'swr'
@@ -9,6 +9,8 @@ import { ipcApi } from '@renderer/ipc'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { AgentSubscriptionUsage } from '../AgentSubscriptionUsage'
+
+vi.unmock('@cherrystudio/ui')
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
@@ -21,6 +23,12 @@ const usage = (agentLabel: string, usedRatio: number): SubscriptionUsage => ({
   readAt: 1,
   windows: [{ id: '5h', label: agentLabel, usedRatio, resetsAt: Date.UTC(2026, 10, 28) }]
 })
+
+async function expandUsage() {
+  const trigger = await screen.findByRole('button', { name: /Subscription quota/ })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(trigger)
+}
 
 function renderUsage(ui: ReactNode) {
   const wrap = (node: ReactNode) => (
@@ -60,6 +68,7 @@ it('shows the model group once and labels each quota bar by its period', async (
     ]
   })
   renderUsage(<AgentSubscriptionUsage agentId="antigravity" />)
+  await expandUsage()
 
   expect(await screen.findByRole('heading', { name: 'Gemini' })).toBeVisible()
   expect(screen.getAllByText('Gemini')).toHaveLength(1)
@@ -82,6 +91,7 @@ it('refreshes the quota bar and discards a result that belongs to the previously
     .mockResolvedValueOnce({ status: 'unsupported' })
   const user = userEvent.setup()
   const { rerender } = renderUsage(<AgentSubscriptionUsage key="local-a" agentId="local-a" />)
+  await expandUsage()
   const bar = await screen.findByRole('progressbar', { name: 'Native five-hour limit' })
   expect(bar).toHaveAttribute('aria-valuetext', '75% remaining')
   const refresh = screen.getByRole('button', { name: 'Refresh' })
@@ -110,6 +120,7 @@ it('shows cached quota immediately on remount and updates after revalidation res
   const firstMount = renderUsage(
     <AgentSubscriptionUsage agentId="agent-swr" sessionId="session-1" cacheKey="route-1" />
   )
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Cached quota' })).toHaveAttribute(
     'aria-valuetext',
     '80% remaining'
@@ -118,6 +129,7 @@ it('shows cached quota immediately on remount and updates after revalidation res
   await act(tick)
 
   renderUsage(<AgentSubscriptionUsage agentId="agent-swr" sessionId="session-2" cacheKey="route-1" />)
+  await expandUsage()
   expect(screen.getByRole('progressbar', { name: 'Cached quota' })).toHaveAttribute('aria-valuetext', '80% remaining')
   // SWR schedules background revalidation via requestAnimationFrame when cached data is already present.
   await vi.waitFor(() =>
@@ -141,6 +153,7 @@ it('keeps cached quota visible and revalidates when sessionId changes without re
   const { rerender } = renderUsage(
     <AgentSubscriptionUsage agentId="agent-switch" sessionId="session-1" cacheKey="route-1" />
   )
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Switch quota' })).toHaveAttribute(
     'aria-valuetext',
     '80% remaining'
@@ -171,6 +184,7 @@ it('revalidates the visible session on matching main-process push updates and ha
   })
 
   renderUsage(<AgentSubscriptionUsage agentId="agent-live" sessionId="session-live" />)
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Live quota' })).toHaveAttribute(
     'aria-valuetext',
     '75% remaining'
@@ -205,6 +219,7 @@ it('triggers a non-forced refresh on window focus', async () => {
     .mockResolvedValueOnce(usage('Focus quota', 0.45))
 
   renderUsage(<AgentSubscriptionUsage agentId="agent-focus" />)
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Focus quota' })).toHaveAttribute(
     'aria-valuetext',
     '75% remaining'
@@ -223,7 +238,7 @@ it('triggers a non-forced refresh on window focus', async () => {
   )
 })
 
-it('re-enables Refresh when window refocuses during a pending forced read that settles unavailable', async () => {
+it('allows retry after a forced read settles unavailable during window refocus', async () => {
   const pendingForced = Promise.withResolvers<SubscriptionUsage>()
   const request = vi
     .spyOn(ipcApi, 'request')
@@ -232,6 +247,7 @@ it('re-enables Refresh when window refocuses during a pending forced read that s
   const user = userEvent.setup()
 
   renderUsage(<AgentSubscriptionUsage agentId="agent-focus-during-refresh" />)
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Manual quota' })).toHaveAttribute(
     'aria-valuetext',
     '75% remaining'
@@ -249,8 +265,14 @@ it('re-enables Refresh when window refocuses during a pending forced read that s
   expect(request).toHaveBeenCalledTimes(2)
 
   await act(async () => pendingForced.resolve({ status: 'unavailable' }))
-  expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
   expect(screen.getByRole('status')).toHaveTextContent('Unable to load subscription usage')
+  request.mockResolvedValueOnce(usage('Restored quota', 0.1))
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('progressbar', { name: 'Restored quota' })).toBeVisible()
+  expect(request).toHaveBeenLastCalledWith('ai.local_agents.subscription_usage', {
+    agentId: 'agent-focus-during-refresh',
+    force: true
+  })
 })
 
 it('isolates cached snapshots by route and ignores sibling pushes while a route read is pending', async () => {
@@ -269,6 +291,7 @@ it('isolates cached snapshots by route and ignores sibling pushes while a route 
   })
 
   const first = renderUsage(<AgentSubscriptionUsage agentId="agent-multi" sessionId="session-a" cacheKey="route-a" />)
+  await expandUsage()
   expect(await screen.findByRole('progressbar', { name: 'Route A quota' })).toHaveAttribute(
     'aria-valuetext',
     '80% remaining'
@@ -286,6 +309,7 @@ it('isolates cached snapshots by route and ignores sibling pushes while a route 
   expect(request).toHaveBeenCalledTimes(2)
 
   await act(async () => pendingRouteB.resolve(usage('Route B quota', 0.3)))
+  await expandUsage()
   expect(screen.getByRole('progressbar', { name: 'Route B quota' })).toHaveAttribute('aria-valuetext', '70% remaining')
 
   // Subsequent push while idle revalidates session-b instead of applying route-a's payload.
@@ -307,6 +331,7 @@ it('clears cached quota on verified unavailable result and preserves it on IPC r
     .mockResolvedValueOnce({ status: 'unavailable' })
 
   const view = renderUsage(<AgentSubscriptionUsage agentId="agent-focus-mismatch" />)
+  await expandUsage()
   const bar = await screen.findByRole('progressbar', { name: 'Focus quota' })
   expect(bar).toHaveAttribute('aria-valuetext', '75% remaining')
 
@@ -336,4 +361,121 @@ it('clears cached quota on verified unavailable result and preserves it on IPC r
   renderUsage(<AgentSubscriptionUsage agentId="agent-focus-mismatch" />)
   expect(screen.queryByRole('progressbar', { name: 'Focus quota' })).not.toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('Unable to load subscription usage')
+})
+
+it('sorts shorter duration windows before weekly windows and displays group count', async () => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      { id: 'week', groupLabel: 'Gemini', label: 'Weekly Limit', durationMinutes: 10080, usedRatio: 0.07 },
+      { id: 'five-hour', groupLabel: 'Gemini', label: 'Five Hour Limit', durationMinutes: 300, usedRatio: 0.06 },
+      { id: 'claude-5h', groupLabel: 'Claude/GPT', label: 'Five Hour Limit', durationMinutes: 300, usedRatio: 0 }
+    ]
+  })
+
+  renderUsage(<AgentSubscriptionUsage agentId="antigravity" />)
+  await expandUsage()
+
+  const bars = await screen.findAllByRole('progressbar')
+  expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
+    'Gemini · 5 hours',
+    'Gemini · Weekly limit',
+    'Claude/GPT · 5 hours'
+  ])
+  expect(screen.getByText('2')).toBeVisible()
+})
+
+it('shows reset countdown on hover, handles elapsed resets, and refreshes countdown on re-hover', async () => {
+  let now = Date.UTC(2026, 11, 17, 10, 0, 0)
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      {
+        id: '5h',
+        groupLabel: 'Gemini',
+        label: 'Five Hour Limit',
+        durationMinutes: 300,
+        usedRatio: 0.06,
+        resetsAt: now + (2 * 60 + 30) * 60_000
+      },
+      {
+        id: 'week',
+        groupLabel: 'Gemini',
+        label: 'Weekly Limit',
+        durationMinutes: 10080,
+        usedRatio: 0.07,
+        resetsAt: now + (5 * 24 + 3) * 60 * 60_000
+      },
+      {
+        id: 'elapsed',
+        groupLabel: 'Claude/GPT',
+        label: 'Five Hour Limit',
+        durationMinutes: 300,
+        usedRatio: 0.5,
+        resetsAt: now - 1000
+      }
+    ]
+  })
+
+  const user = userEvent.setup()
+  renderUsage(<AgentSubscriptionUsage agentId="antigravity" />)
+  await expandUsage()
+
+  const fiveHourBar = await screen.findByRole('progressbar', { name: 'Gemini · 5 hours' })
+  const weeklyBar = screen.getByRole('progressbar', { name: 'Gemini · Weekly limit' })
+  const elapsedBar = screen.getByRole('progressbar', { name: 'Claude/GPT · 5 hours' })
+
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 2h 30m'))
+
+  now += 15 * 60_000
+  await user.unhover(fiveHourBar)
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 2h 15m'))
+
+  await user.unhover(fiveHourBar)
+  await user.hover(weeklyBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 5d 2h'))
+
+  await user.unhover(weeklyBar)
+  await user.hover(elapsedBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resetting soon'))
+
+  await act(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+  await user.unhover(elapsedBar)
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('2小时15分钟后重置'))
+})
+
+it('refreshes the remaining percentage without opening the group', async () => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValueOnce(usage('Weekly', 0.3)).mockResolvedValueOnce(usage('Weekly', 0.32))
+  renderUsage(<AgentSubscriptionUsage agentId="closed" />)
+  expect(await screen.findByText('70% remaining')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText('68% remaining')).toBeVisible()
+  expect(screen.getByRole('button', { name: /Subscription quota/ })).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('leaves no empty quota group after an empty response', async () => {
+  const waiting = Promise.withResolvers<SubscriptionUsage>()
+  vi.spyOn(ipcApi, 'request').mockReturnValue(waiting.promise)
+  renderUsage(<AgentSubscriptionUsage agentId="empty" />)
+  await act(async () => waiting.resolve({ status: 'available', windows: [], balances: [], readAt: 1 }))
+  expect(screen.queryByRole('region', { name: 'Subscription quota' })).toBeNull()
+})
+
+it('opens an unavailable quota automatically and folds after a successful retry', async () => {
+  vi.spyOn(ipcApi, 'request')
+    .mockResolvedValueOnce({ status: 'unavailable' })
+    .mockResolvedValueOnce(usage('Weekly', 0.3))
+  renderUsage(<AgentSubscriptionUsage agentId="retry" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('70% remaining')).toBeVisible()
+  expect(screen.getByRole('button', { name: /Subscription quota/ })).toHaveAttribute('aria-expanded', 'false')
 })

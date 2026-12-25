@@ -18,6 +18,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { isNonExportablePartsOnly } from '@shared/data/types/uiParts'
 
 const logger = loggerService.withContext('agentSessionExport')
 
@@ -51,7 +52,7 @@ function agentSessionMessageToExportView(
 ): MessageExportView {
   // Model priority: the frozen author snapshot → the row's own frozen `modelId` → (assistant only) the
   // live agent model. The stored id wins over the fallback so a row keeps the model that produced it.
-  let modelSnapshot = row.messageSnapshot?.model
+  let modelSnapshot = row.messageSnapshot?.answeredModel ?? row.messageSnapshot?.model
   if (!modelSnapshot && row.modelId && isUniqueModelId(row.modelId)) {
     const { providerId, modelId } = parseUniqueModelId(row.modelId)
     modelSnapshot = { id: modelId, name: modelId, provider: providerId }
@@ -92,7 +93,9 @@ export async function getAgentSessionMessagesForExport(
     })) as CursorPaginationResponse<AgentSessionMessageEntity>
 
     pages.push(
-      response.items.map((row) => agentSessionMessageToExportView(row, session.agentId, options.modelFallback))
+      response.items
+        .filter((row) => !isNonExportablePartsOnly(row.data.parts))
+        .map((row) => agentSessionMessageToExportView(row, session.agentId, options.modelFallback))
     )
     collected += response.items.length
     cursor = response.nextCursor

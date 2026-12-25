@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
+import { ipcApi } from '@renderer/ipc'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
@@ -11,12 +15,13 @@ import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../model/toolCallView'
 
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
+const mockTopicId = vi.hoisted(() => vi.fn<() => string | undefined>(() => undefined))
 const mockIsToolAutoApproved = vi.hoisted(() => vi.fn(() => false))
 const mockHighlightCode = vi.hoisted(() => vi.fn(async (code: string) => `<pre>${code}</pre>`))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockActions(),
-  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageListTopicId: () => mockTopicId(),
   useOptionalMessageListUi: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
   useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: mockIsToolAutoApproved }),
   useMessageRenderConfig: () => ({ messageFont: 'sans-serif', fontSize: 14 })
@@ -97,6 +102,7 @@ describe('MessageMcpTool', () => {
       data: (input as { imageHint: boolean }).imageHint ? 'data:image/png;base64,aW1hZ2U=' : null
     }))
     mockActions.mockReturnValue({ abortTool: vi.fn() })
+    mockTopicId.mockReturnValue(undefined)
     mockIsToolAutoApproved.mockReturnValue(false)
   })
 
@@ -124,6 +130,55 @@ describe('MessageMcpTool', () => {
         successMessage: 'message.copied'
       })
     })
+  })
+
+  it.each([false, true])('shows plain response text and only copies raw output (deferred: %s)', async (deferred) => {
+    const { act } = await import('@testing-library/react')
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const ref = { topicId: 'topic', messageId: 'message', toolCallId: 'call' }
+    const raw = { isError: true, content: [{ type: 'text', text: 'Original error' }] }
+    const input = { query: 'sample' }
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      input,
+      state: 'output-error',
+      errorText: 'Original error',
+      ...(deferred ? { resultProviderMetadata: { cherry: { deferredToolOutput: { $deferredToolResult: ref } } } } : {})
+    })!
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: raw }
+    })
+    const text = 'Explanation\n- <details>'
+    vi.useFakeTimers()
+    try {
+      render(<MessageMcpTool view={view} responseText={text} />)
+      fireEvent.click(screen.getByRole('button', { name: /lookup/ }))
+      // Flush each effect before advancing the next timer for mount, reveal and highlighting.
+      for (const delay of [40, 220, 500]) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay)
+        })
+      }
+      expect(mockHighlightCode).not.toHaveBeenCalled()
+      const heading = screen.getByText('message.tools.sections.response')
+      const section = heading.parentElement!
+      expect(within(section).getByText((_, node) => node?.textContent === text)).toBeVisible()
+      expect(screen.queryByText('Original error')).not.toBeInTheDocument()
+      expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+      fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: input, response: raw })
+      if (deferred)
+        expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps a custom rejection reason visible in MCP tool history', () => {
@@ -375,5 +430,144 @@ describe('MessageMcpTool', () => {
     )
 
     expect(container.firstChild).toBeNull()
+  })
+
+  it('renders live detached MCP task status bar, updates via DataApi, and cancels on click', async () => {
+    const user = userEvent.setup()
+    const listeners = new Map<string, Set<(data: unknown) => void>>()
+    const defaultQueryImpl = mockUseQuery.getMockImplementation()
+    let currentDetail: any = {
+      id: 'task-42',
+      serverId: 'srv-docs',
+      serverName: 'Docs MCP',
+      remoteTaskId: 'rem-42',
+      toolName: 'ocr_pdf',
+      agentId: null,
+      sessionId: 'sess-1',
+      topicId: null,
+      status: 'working',
+      statusMessage: 'Page 2 of 10',
+      pollIntervalMs: 1000,
+      ttlMs: 30000,
+      expiresAt: null,
+      detached: true,
+      questionDigest: null,
+      pendingInputRequests: null,
+      result: null,
+      errorText: null,
+      createdAt: 1,
+      updatedAt: 1
+    }
+    try {
+      mockUseQuery.mockImplementation((path: any) => {
+        const [, bump] = useState(0)
+        if (path === '/mcp-tasks/:id') {
+          return {
+            data: currentDetail,
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(async () => {
+              bump((n) => n + 1)
+              return currentDetail
+            }),
+            mutate: vi.fn()
+          }
+        }
+        return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+      })
+      vi.spyOn(dataApiService, 'get').mockImplementation(async (path: string) =>
+        path === '/mcp-tasks/task-42' ? currentDetail : null
+      )
+      const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: string) => {
+        if (route === 'mcp.task.cancel') return true
+        return null
+      })
+      vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+        const handlers = listeners.get(event) ?? new Set()
+        handlers.add(callback)
+        listeners.set(event, handlers)
+        return () => handlers.delete(callback)
+      })
+
+      render(
+        <MessageMcpTool
+          view={createMcpToolView({
+            serverName: 'Docs MCP',
+            toolName: 'ocr_pdf',
+            rawOutput: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    mcpTask: {
+                      taskId: 'task-42',
+                      serverName: 'Docs MCP',
+                      toolName: 'ocr_pdf',
+                      status: 'working',
+                      statusMessage: 'Working in background',
+                      detached: true
+                    }
+                  })
+                }
+              ]
+            }
+          })}
+        />
+      )
+
+      const statusBar = await screen.findByTestId('detached-mcp-task-task-42')
+      expect(statusBar).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByText('Page 2 of 10')).toBeInTheDocument())
+
+      await user.click(within(statusBar).getByRole('button', { name: 'settings.mcp.tasks.cancel' }))
+      expect(requestSpy).toHaveBeenCalledWith('mcp.task.cancel', { taskId: 'task-42' })
+
+      currentDetail = {
+        ...currentDetail,
+        status: 'completed',
+        statusMessage: 'Done 10/10'
+      }
+      await act(async () => {
+        MockUseDataApiUtils.emitDataChange([
+          { endpoint: '/mcp-tasks/:id', routeParams: { id: 'task-42' }, entityIds: ['task-42'] }
+        ])
+      })
+      expect(screen.getByText('Done 10/10')).toBeInTheDocument()
+    } finally {
+      if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+      MockUseDataApiUtils.resetMocks()
+    }
+  })
+
+  it('filters mcp.tool.call_progress status updates by topicId when scoped', async () => {
+    const listeners = new Map<string, Set<(data: unknown) => void>>()
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      const handlers = listeners.get(event) ?? new Set()
+      handlers.add(callback)
+      listeners.set(event, handlers)
+      return () => handlers.delete(callback)
+    })
+    mockTopicId.mockReturnValue('topic-A')
+
+    render(<MessageMcpTool view={createMcpToolView({ id: 'shared-call-1', serverName: 'Docs', toolName: 'ocr' })} />)
+
+    await act(async () => {
+      listeners
+        .get('mcp.tool.call_progress')
+        ?.forEach((fn) =>
+          fn({ callId: 'shared-call-1', topicId: 'topic-B', progress: -1, statusMessage: 'Leak from B' })
+        )
+    })
+    expect(screen.queryByText(/Leak from B/)).not.toBeInTheDocument()
+
+    await act(async () => {
+      listeners
+        .get('mcp.tool.call_progress')
+        ?.forEach((fn) =>
+          fn({ callId: 'shared-call-1', topicId: 'topic-A', progress: -1, statusMessage: 'Own topic A' })
+        )
+    })
+    expect(screen.getByText(/Own topic A/)).toBeInTheDocument()
   })
 })

@@ -1,19 +1,19 @@
 ---
 name: gh-attach
-description: Attach local images or videos (screenshots, recordings) to GitHub issues, pull requests, and comments with `gh --attach`. Use before any `gh issue` or `gh pr` create, edit, or comment that carries a screenshot or recording.
+description: Attach local images or videos (screenshots, recordings) to GitHub issues and issue comments with `gh --attach`. Use before any `gh issue` create, edit, or comment that carries a screenshot or recording.
 ---
 
-# Attaching Images and Videos to GitHub
+# Attaching Images and Videos to GitHub Issues
 
 `--attach <file>` (gh 2.99+) uploads each file and puts it into the body. It works on
-`gh issue create|edit|comment` and `gh pr create|edit|comment`. `gh pr review` has no `--attach`,
-so post a review's images in a `gh pr comment`. Each command's `--help` has the flag syntax.
+`gh issue create|edit|comment` for issues and issue comments.
+For PR evidence, use [PR Artifacts](../verification/SKILL.md#publish-pr-verification).
 
 ## Check Every File First
 
 **An upload cannot be taken back.** It is public as soon as it finishes, gh has no way to delete
-it, and removing its reference from the body leaves the file at its public URL. Editing the issue,
-pull request, or comment afterwards does not undo what a screenshot shows. Look at every image
+it, and removing its reference from the body leaves the file at its public URL. Editing the issue
+or comment afterwards does not undo what a screenshot shows. Look at every image
 yourself before uploading, and at frames extracted from each GIF or video with ffmpeg. Look for local
 context: user names, home-directory paths, conversation or topic titles, browser tabs, other
 windows, API keys, email addresses. Crop or recapture a file that shows any of it, or ask the user.
@@ -54,18 +54,17 @@ Whether a URL reached stdout decides the next step:
   without attachments. `attaching files requires write access to the repository` means the account
   lacks `WRITE`, `MAINTAIN`, or `ADMIN` permission: go on without attachments. To go on without
   them, remove the image references from the body, post without `--attach`, and tell the user to
-  drag the files into the issue, pull request, or comment on GitHub.
+  drag the files into the issue or comment on GitHub.
 - **Non-zero exit, no URL, any other error**: the item may exist. `gh issue create`, for one,
   creates the issue before it sets the issue type, and prints the URL only after that. Look the
   item up by its title before posting again.
-- **Non-zero exit, URL printed**: the issue, pull request, or comment exists, but uploads stopped
+- **Non-zero exit, URL printed**: the issue or comment exists, but uploads stopped
   at the first failure and the remaining references are still local paths. Repair what was posted
   instead of posting again, which would leave a duplicate. Pass every file again, since the body
   file still holds the local paths:
 
   ```bash
   gh issue edit "<url>" --body-file "<body_file>" --attach "<file_1>" --attach "<file_2>"
-  gh pr edit "<url>" --body-file "<body_file>" --attach "<file_1>" --attach "<file_2>"
   # a comment: rewrite your last one
-  gh pr comment "<number>" --edit-last --body-file "<body_file>" --attach "<file_1>"
+  gh issue comment "<number>" --edit-last --body-file "<body_file>" --attach "<file_1>"
   ```

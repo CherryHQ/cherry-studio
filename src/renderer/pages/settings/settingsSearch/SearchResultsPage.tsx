@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next'
 
 import HighlightText from '@renderer/components/HighlightText'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { cn } from '@renderer/utils/style'
 
 import { settingsSearchSections } from './aggregate'
+import { extensionsSearchSections } from './extensionsSearch'
 import { rankEntries } from './searchEngine'
 import { useSettingsSearchDomIds } from './SettingsSearchDomIds'
 import { publishResults, registerJumpHandler, setPendingFocus, useSettingsSearchKeyboard } from './store'
@@ -37,7 +39,11 @@ const SearchResultsPage = () => {
   // value only seeds the very first frame of a deep link, before the box's
   // sync effect runs
   const query = liveQuery ?? urlQuery
-  const results = useMemo(() => rankEntries(query, settingsSearchSections, t, tEnReady), [query, t, tEnReady])
+  const allSearchSections = useMemo(() => [...settingsSearchSections, ...extensionsSearchSections], [])
+  const results = useMemo(
+    () => rankEntries(query, allSearchSections, t, tEnReady),
+    [allSearchSections, query, t, tEnReady]
+  )
 
   useEffect(() => {
     publishResults(results.length)
@@ -47,6 +53,10 @@ const SearchResultsPage = () => {
     (index: number) => {
       const result = results[index]
       if (!result) return
+      if (result.route.startsWith('/app/')) {
+        openRoute(result.route)
+        return
+      }
       setPendingFocus(result.focusId)
       const search: Record<string, string> = {}
       if (result.panel) search.panel = result.panel

@@ -35,7 +35,7 @@ describe('remote registry manifest', () => {
   })
 
   it('limits unsigned remote updates to model metadata files', () => {
-    expect(REMOTE_REGISTRY_FILES).toEqual(['models.json', 'provider-models.json'])
+    expect(REMOTE_REGISTRY_FILES).toEqual(['models.json', 'provider-models.json', 'local-models.json'])
     expect(REMOTE_REGISTRY_FILES).not.toContain('providers.json')
   })
 })

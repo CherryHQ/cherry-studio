@@ -53,6 +53,7 @@ describe('createCustomParamsFetch u32 guard (#26372)', () => {
       innerFetch,
       { max_tokens: 500000 },
       true,
+      undefined,
       393216
     )('https://example.com', {
       method: 'POST',

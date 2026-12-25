@@ -210,6 +210,8 @@ async function applyBinding(
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
+      // Local gateway drops Anthropic's server-side `safeguards`; keep local auto-mode checks active.
+      CLAUDE_CODE_AUTO_MODE_SERVER: env.CLAUDE_CODE_AUTO_MODE_SERVER ?? '0',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
     }

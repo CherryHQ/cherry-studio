@@ -15,9 +15,10 @@ import {
 } from '@earendil-works/pi-durable'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { callKeyOf, encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type JsonValue } from '@cherrystudio/agent-runtime'
 
+import { encodeEntry } from '../src/behavior/core/entryCodec'
+import { callKeyOf } from '../src/behavior/core/facts'
 import { DurableFolds, HistoryFold, historyOf, readFacts } from '../src/behavior/history'
 import { countingTx, type ReadCounts } from './behaviorHarness'
 

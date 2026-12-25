@@ -4,6 +4,7 @@ import {
   type CatalogManifest,
   CatalogManifestSchema,
   isCatalogManifestCompatible,
+  LocalModelListSchema,
   ModelListSchema,
   ProviderModelListSchema,
   REGISTRY_SCHEMA_VERSION,
@@ -11,7 +12,7 @@ import {
   type RemoteRegistryFileName
 } from '@cherrystudio/provider-registry/node'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { notifyDataApiDataChange } from '@main/data/dataApiDataChange'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { probeOverrideSnapshot, readActiveOverrideManifest } from '@main/data/services/utils/registryDataPaths'
@@ -46,6 +47,7 @@ const MANIFEST_FILE = 'manifest.json'
 // read, so an accepted download is guaranteed loadable. Typed structurally
 // (only `version` is read here) to sidestep the schemas' distinct outputs.
 const SCHEMA_BY_FILE: Record<RemoteRegistryFileName, { parse: (data: unknown) => { version: string } }> = {
+  'local-models.json': LocalModelListSchema,
   'models.json': ModelListSchema,
   'provider-models.json': ProviderModelListSchema
 }
@@ -84,6 +86,9 @@ interface StagedFile {
 @Injectable('ProviderRegistryUpdaterService')
 @ServicePhase(Phase.WhenReady)
 export class ProviderRegistryUpdaterService extends BaseService {
+  private readonly updated = new Emitter<void>()
+  readonly onDidUpdate = this.updated.event
+
   protected onReady(): void {
     // Dev/test never auto-download — an override under userData would silently
     // shadow the source catalog a developer just regenerated. `check()` is still
@@ -115,6 +120,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
       }
       const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
       await writeProviderRegistrySnapshot(files, manifestBody)
+      this.updated.fire()
       notifyDataApiDataChange(REGISTRY_DATA_CHANGE_EFFECTS)
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
@@ -172,6 +178,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
 
     const staged: StagedFile[] = []
     for (const file of REMOTE_REGISTRY_FILES) {
+      if (file === 'local-models.json' && !(file in manifest.files)) continue
       const body = await fetchText(file)
       if (body === null) return null
       let version: string

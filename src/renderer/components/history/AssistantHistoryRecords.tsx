@@ -5,9 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
-import type { TopicActionContext } from '@renderer/components/chat/actions/topicContextMenuActions'
-import { createTopicActionContext, useTopicMenuPreset } from '@renderer/components/chat/actions/useTopicMenuActions'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { useTopicMenuPreset } from '@renderer/components/chat/actions/useTopicMenuActions'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { renderAssistantEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { AssistantSelector } from '@renderer/components/resourceCatalog/selectors'
@@ -53,13 +52,7 @@ import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/e
 
 import { HistoryRecordsContent } from './components/HistoryRecordsContent'
 import { HistorySourceFilterField } from './components/HistorySourceFilter'
-import { HistoryActionContextMenu } from './components/HistoryTableParts'
-import type {
-  HistoryBulkDeleteResult,
-  HistoryRecordDescriptor,
-  HistoryRowActions,
-  HistoryRowState
-} from './historyRecordsDescriptor'
+import type { HistoryBulkDeleteResult, HistoryRecordDescriptor, HistoryRowState } from './historyRecordsDescriptor'
 import {
   ALL_SOURCE_ID,
   buildAssistantSources,
@@ -471,7 +464,9 @@ const AssistantHistoryRecords = ({
             toast.error(message)
           }
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         if (didPersistRename) {
@@ -506,28 +501,42 @@ const AssistantHistoryRecords = ({
   )
 
   const getTopicActionContext = useCallback(
-    (apiTopic: ApiTopic): TopicActionContext => {
+    (apiTopic: ApiTopic) => {
       const topic = getRendererTopic(apiTopic)
 
-      return createTopicActionContext({
-        exportMenuOptions,
-        isArchiveBlocked: isHistoryTopicPermanentDeleteBusy(topic.id),
-        isActiveInCurrentTab: false,
-        isRenaming: false,
-        onAutoRename: handleAutoRename,
-        onClearMessages: handleClearMessages,
-        onDelete: handleDeleteTopicFromMenu,
-        onDeletePermanently: handlePermanentDeleteTopic,
-        permanentDeleteShortcut,
-        onPinTopic: async (topic) => {
-          await handlePinTopic(topic)
+      return {
+        state: {
+          exportMenuOptions,
+          isArchiveBlocked: isHistoryTopicPermanentDeleteBusy(topic.id),
+          isRenaming: false,
+          canDeletePermanently: true,
+          permanentDeleteShortcut,
+          notesPath,
+          t,
+          topic,
+          topicsLength: topics.length,
+          assistantMoveTargets: []
         },
-        onStartRename: () => undefined,
-        notesPath,
-        t,
-        topic,
-        topicsLength: topics.length
-      })
+        dispatch: async (command: string) => {
+          switch (command) {
+            case 'topic.auto-rename':
+              await handleAutoRename(topic)
+              return
+            case 'topic.clear-messages':
+              await handleClearMessages(topic)
+              return
+            case 'topic.delete':
+              await handleDeleteTopicFromMenu(topic)
+              return
+            case 'topic.delete-permanently':
+              await handlePermanentDeleteTopic(topic)
+              return
+            case 'topic.pin':
+              await handlePinTopic(topic)
+              return
+          }
+        }
+      }
     },
     [
       exportMenuOptions,
@@ -590,20 +599,13 @@ const AssistantHistoryRecords = ({
         const contextOverride = { isRenaming, onStartRename: () => openRename(topic.id, topic.name ?? '') }
         const actions = topicMenuPreset.getActions(topic, contextOverride)
         return {
+          target: { topicId: topic.id, assistantId: topic.assistantId ?? undefined },
           actions,
           onAction: (action: ResolvedAction) => topicMenuPreset.onAction(topic, action, contextOverride)
         }
       },
       onOpen: handleTopicSelect,
-      onTogglePin: handlePinTopic,
-      renderRowMenu: (_topic: HistoryTopicItem, row: ReactElement, rowActions: HistoryRowActions) =>
-        rowActions.actions.length ? (
-          <HistoryActionContextMenu actions={rowActions.actions} className="z-50" onAction={rowActions.onAction}>
-            {row}
-          </HistoryActionContextMenu>
-        ) : (
-          row
-        )
+      onTogglePin: handlePinTopic
     }),
     [
       assistantById,

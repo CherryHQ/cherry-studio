@@ -1,14 +1,22 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
+import { t } from '@main/i18n'
+import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import { clampOutputBudget, clampWireOutputBudget, resolveOutputBudgetCeiling } from '@shared/utils/outputBudget'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
-import { applyChatTokenFieldRetry } from '../retry/chatTokenFieldRetry'
+import { applyChatBodyRetry } from '../retry/chatBodyRetry'
 
 const CUSTOM_PARAMS_FETCH_CACHE_SIZE = 10
 const customParamsFetchCache = new WeakMap<typeof globalThis.fetch, Map<string, typeof globalThis.fetch>>()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function hasRequestTools(body: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(body.tools) && body.tools.length > 0) || (Array.isArray(body.functions) && body.functions.length > 0)
+  )
 }
 
 /**
@@ -50,15 +58,19 @@ export function createCustomParamsFetch(
   innerFetch: typeof globalThis.fetch,
   customParams: Record<string, unknown>,
   chatCompletions = false,
+  endpointType?: EndpointType,
   modelMaxOutputTokens?: unknown
 ): typeof globalThis.fetch {
   const hasCustomParams = Object.keys(customParams).length > 0
   if (!chatCompletions && !hasCustomParams) return innerFetch
 
   const serializedCustomParams = JSON.stringify(customParams) ?? '{}'
+  const endpointScope = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? 'anthropic:' : ''
   const ceilingSuffix =
     modelMaxOutputTokens === undefined ? '' : `|ceiling:${String(resolveOutputBudgetCeiling(modelMaxOutputTokens))}`
-  const cacheKey = `${chatCompletions ? 'chat:' : ''}${serializedCustomParams}${ceilingSuffix}`
+  const cacheKey = chatCompletions
+    ? `chat:${endpointScope}${serializedCustomParams}${ceilingSuffix}`
+    : `${endpointScope}${serializedCustomParams}${ceilingSuffix}`
   let cachedByParams = customParamsFetchCache.get(innerFetch)
   if (!cachedByParams) {
     cachedByParams = new Map()
@@ -80,7 +92,8 @@ export function createCustomParamsFetch(
         !hasCustomParams &&
         !init.body.includes('"max_tokens"') &&
         !init.body.includes('"max_completion_tokens"') &&
-        !init.body.includes('"max_output_tokens"')
+        !init.body.includes('"max_output_tokens"') &&
+        !init.body.includes('"reasoning_effort"')
       )
         return innerFetch(input, init)
       let body: unknown
@@ -93,10 +106,30 @@ export function createCustomParamsFetch(
       if (isRecord(body)) {
         let merged = { ...customParamsSnapshot, ...body }
         if (chatCompletions) {
-          if (merged.max_completion_tokens != null || customParamsSnapshot.max_tokens != null) {
+          if (merged.max_tokens != null) {
             merged = applyReasoningModelMaxTokensConversion(merged)
           }
-          applyChatTokenFieldRetry(merged)
+          applyChatBodyRetry(merged)
+          // vLLM can reject a custom tool_choice even after the user disables tools.
+          if (
+            body.tool_choice === undefined &&
+            customParamsSnapshot.tool_choice !== undefined &&
+            !hasRequestTools(merged)
+          ) {
+            delete merged.tool_choice
+          }
+        }
+        const thinking = merged.thinking
+        if (
+          endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+          Object.hasOwn(merged, 'thinking') &&
+          isRecord(thinking) &&
+          thinking.type === 'adaptive' &&
+          Object.hasOwn(thinking, 'budget_tokens')
+        ) {
+          const error = new Error(t('error.adaptive_thinking_budget'))
+          error.name = 'InvalidAdaptiveThinkingBudgetError'
+          throw error
         }
         sanitizeWireOutputBudgets(merged, modelMaxOutputTokens)
         return innerFetch(input, {

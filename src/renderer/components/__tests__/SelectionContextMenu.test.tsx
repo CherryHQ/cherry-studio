@@ -8,8 +8,8 @@ import SelectionContextMenu from '../SelectionContextMenu'
 type ExtraItem = {
   id: string
   label: string
-  onSelect?: () => void
-  type: 'item' | 'separator' | 'submenu'
+  run?: () => void
+  type: 'command' | 'separator' | 'submenu'
 }
 
 vi.mock('@logger', () => ({
@@ -37,31 +37,31 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = emptyItems,
-      getExtraItems,
+      contributions = emptyItems,
+      resolveContributions,
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: readonly ExtraItem[]
-      getExtraItems?: (event: React.MouseEvent) => readonly ExtraItem[] | PromiseLike<readonly ExtraItem[]>
+      contributions?: readonly ExtraItem[]
+      resolveContributions?: (event: React.MouseEvent) => readonly ExtraItem[] | PromiseLike<readonly ExtraItem[]>
       onOpenChange?: (open: boolean) => void
     }) => {
-      const [items, setItems] = React.useState<readonly ExtraItem[]>(extraItems)
+      const [items, setItems] = React.useState<readonly ExtraItem[]>(contributions)
 
       React.useEffect(() => {
-        setItems(extraItems)
-      }, [extraItems])
+        setItems(contributions)
+      }, [contributions])
 
       const handleContextMenu = (event: React.MouseEvent) => {
         event.preventDefault()
         event.stopPropagation()
         onOpenChange?.(true)
-        const resolvedItems = getExtraItems?.(event)
+        const resolvedItems = resolveContributions?.(event)
         if (resolvedItems && 'then' in resolvedItems) {
           void resolvedItems.then(setItems)
           return
         }
-        setItems(resolvedItems ?? extraItems)
+        setItems(resolvedItems ?? contributions)
       }
 
       return (
@@ -69,9 +69,9 @@ vi.mock('@renderer/components/command', async () => {
           {children}
           <div data-testid="menu-items">
             {items
-              .filter((item) => item.type === 'item')
+              .filter((item) => item.type === 'command')
               .map((item) => (
-                <button key={item.id} type="button" onClick={item.onSelect}>
+                <button key={item.id} type="button" onClick={item.run}>
                   {item.label}
                 </button>
               ))}

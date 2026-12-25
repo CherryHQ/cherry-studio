@@ -89,7 +89,7 @@ jobs:
       - name: Install Dependencies
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
+          pnpm --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Cache verified Linux SQLite artifacts
         if: fromJSON(inputs.target).platform == 'linux'

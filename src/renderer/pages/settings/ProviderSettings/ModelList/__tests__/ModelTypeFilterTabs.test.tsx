@@ -118,7 +118,7 @@ describe('ModelTypeFilterTabs', () => {
     expect(screen.getByRole('tab', { name: /models\.type\.image/ })).toBeInTheDocument()
   })
 
-  it('explains the tab-type vs row-icon distinction in a tooltip while keeping extra tabs and switching intact', async () => {
+  it('supports extra filter tabs without a separate legend icon', async () => {
     const user = userEvent.setup()
     const onValueChange = vi.fn()
     render(
@@ -130,14 +130,7 @@ describe('ModelTypeFilterTabs', () => {
       />
     )
 
-    const helpTrigger = screen.getByRole('img', { name: 'settings.models.filter.help_label' })
-    expect(helpTrigger).toBeInTheDocument()
-
-    act(() => {
-      helpTrigger.focus()
-    })
-    const tooltip = await screen.findByRole('tooltip')
-    expect(tooltip).toHaveTextContent('settings.models.filter.legend_tooltip')
+    expect(screen.queryByRole('img', { name: 'settings.models.filter.help_label' })).not.toBeInTheDocument()
 
     const failedTab = screen.getByRole('tab', { name: /Failed/ })
     await user.click(failedTab)

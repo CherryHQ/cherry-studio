@@ -1,11 +1,11 @@
-// 通用工具组件 - 减少重复代码
-
 import { Ellipsis, TriangleAlert } from 'lucide-react'
+// 通用工具组件 - 减少重复代码
 import { createContext, type ReactNode, use } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import { SkeletonSpan } from '@renderer/components/Skeleton/InlineSkeleton'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { formatFileSize } from '@renderer/utils/file'
 
 import type { ToolExecutionState } from '../model/toolCallView'
@@ -15,6 +15,11 @@ export const StreamingContext = createContext<boolean>(false)
 export const useIsStreaming = () => use(StreamingContext)
 
 export { SkeletonSpan }
+
+export function ToolText({ text, live }: { text: string; live?: boolean }) {
+  const streaming = useIsStreaming()
+  return <StreamText source={text} live={live ?? streaming} settings={sourceCode} />
+}
 
 /**
  * SkeletonValue - 流式时显示 skeleton，否则显示值
@@ -54,7 +59,9 @@ export function StringInputTool({
   return (
     <div className={className}>
       <div>{label}:</div>
-      <div>{input}</div>
+      <div>
+        <ToolText text={input} />
+      </div>
     </div>
   )
 }
@@ -74,7 +81,9 @@ export function StringOutputTool({
   return (
     <div className={className}>
       <div className={textColor}>{label}:</div>
-      <div>{output}</div>
+      <div>
+        <ToolText text={output} />
+      </div>
     </div>
   )
 }
@@ -131,7 +140,7 @@ export function ToolStatusIndicator({
   const getStatusInfo = (): { label: string; icon?: ReactNode; color: StatusColor } | null => {
     switch (status) {
       case 'streaming':
-        return { label: t('message.tools.streaming', 'Streaming'), color: 'primary' }
+        return null
       case 'waiting':
         return { label: t('message.tools.pending', 'Awaiting Approval'), color: 'warning' }
       case 'pending':
@@ -146,7 +155,7 @@ export function ToolStatusIndicator({
         return hasError
           ? {
               label: t('message.tools.error'),
-              icon: <TriangleAlert size={13} className="lucide-custom" />,
+              icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
               color: 'error'
             }
           : {
@@ -156,7 +165,7 @@ export function ToolStatusIndicator({
       case 'error':
         return {
           label: t('message.tools.error'),
-          icon: <TriangleAlert size={13} className="lucide-custom" />,
+          icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
           color: 'error'
         }
       default:
@@ -180,7 +189,7 @@ export function ToolStatusIndicator({
     <Tooltip
       content={<div className="max-w-96 break-words whitespace-pre-wrap">{errorText}</div>}
       delay={300}
-      classNames={{ placeholder: 'inline-flex' }}>
+      classNames={{ placeholder: 'inline-flex shrink-0' }}>
       <span>{indicator}</span>
     </Tooltip>
   )
@@ -211,7 +220,7 @@ export function StatusIndicatorContainer({
 }: React.ComponentPropsWithoutRef<'span'> & { $color: StatusColor }) {
   return (
     <span
-      className="inline-flex items-center gap-1 text-xs opacity-85"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs opacity-85"
       style={{ color: getStatusColor($color), ...style }}
       {...props}
     />

@@ -11,17 +11,25 @@ import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { bindChatApprovals } from '@main/ai/toolApproval/chatGate'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AutomationRun } from '@main/services/automation'
+import { knowledgeMcp } from '@main/services/plugins/builtin/knowledge/plugin'
+import {
+  browserPlugin,
+  isAutomationSurfaceEnabled,
+  isPluginToolEnabled,
+  citableToolNames,
+  computerUsePlugin,
+  genUiPlugin,
+  isBuiltinEnabled,
+  imagePlugin,
+  webPlugin,
+  knowledgePlugin
+} from '@main/services/plugins/builtinAgentPlugins'
 import { getProviderById, getProviderForCapability, isPermanentWebSearchConfigError } from '@main/services/webSearch'
 import { mergeHeaders } from '@main/utils/http'
-import {
-  FS_READ_TOOL_NAME,
-  KB_READ_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  WEB_SEARCH_TOOL_NAME
-} from '@shared/ai/builtinTools'
+import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import { isCodexProviderId } from '@shared/data/presets/codex'
@@ -38,6 +46,8 @@ import { clampOutputBudget, resolveOutputBudgetCeiling } from '@shared/utils/out
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
+  isSystemProvider,
+  matchesPreset,
   resolveEndpointDialect,
   resolveWebToolRoutes,
   type WebToolRoutes
@@ -53,6 +63,8 @@ import {
   type ProviderExchangeAttempt,
   resolveHttpTraceAttempt
 } from '../../../observability'
+import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
+import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -88,8 +100,8 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
-import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -103,12 +115,6 @@ import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSu
 import type { RequestScope, SdkConfig } from './scope'
 
 const logger = loggerService.withContext('buildAgentParams')
-const CITABLE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
-  WEB_SEARCH_TOOL_NAME,
-  WEB_FETCH_TOOL_NAME,
-  KB_SEARCH_TOOL_NAME,
-  KB_READ_TOOL_NAME
-])
 const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' }
 
 export interface BuildAgentParamsInput {
@@ -220,11 +226,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
               (toolSignals.hasAnyKnowledgeBase && knowledgeBaseIds.length > 0) ||
               hasFileAttachments ||
               Object.keys(request.callOverrides?.tools ?? {}).length > 0 ||
-              assistant?.settings.enableGenerateImage === true
+              (assistant?.settings.enableGenerateImage === true && isPluginToolEnabled(imagePlugin, 'generate_image'))
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
-  const { tools, deferredEntries, hasCitableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
+  const { tools, deferredEntries, citableTools, mcpToolIds, mcpResourceServerIds, mcpServerIds } = toolSignals
     ? await resolveTools(
         request,
         assistant,
@@ -239,7 +245,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     : {
         tools: request.contextOwner === 'caller' && !request.disableTools ? request.callOverrides?.tools : undefined,
         deferredEntries: [] as ToolEntry[],
-        hasCitableTools: false,
+        citableTools: [],
         mcpToolIds: new Set<string>(),
         mcpResourceServerIds: new Set<string>(),
         mcpServerIds: new Set<string>()
@@ -265,12 +271,33 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     ? { ...model, reasoning: projectRuntimeReasoning(reasoningProfile.support, reasoningProfile.wire) }
     : model
   const customParameters = extractAiSdkStandardParams(getCustomParameters(model))
-  if (runtimeProviderId === 'deepseek') {
-    // Raw body passthrough would restore malformed fields omitted by the SDK.
+  const isDeepSeek = runtimeProviderId === 'deepseek' || matchesPreset(provider, 'deepseek')
+  if (isDeepSeek) {
+    // Raw body passthrough and Responses effort forwarding would otherwise ship blank or whitespace-padded values.
     const { providerParams } = customParameters
     const { reasoning_effort: effort, thinking } = providerParams
-    if (typeof effort === 'string' && !effort.trim()) delete providerParams.reasoning_effort
-    if (isPlainObject(thinking) && thinking.type === undefined) delete providerParams.thinking
+    if (typeof effort === 'string') {
+      const trimmed = effort.trim()
+      if (!trimmed) delete providerParams.reasoning_effort
+      else providerParams.reasoning_effort = trimmed
+    }
+    if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
+      delete providerParams.thinking
+    }
+    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
+    if (runtimeProviderId === 'deepseek') {
+      for (const namespaceKey of new Set([sdkConfig.providerOptionsKey, provider.id])) {
+        if (!Object.hasOwn(providerParams, namespaceKey)) continue
+        const namespace = providerParams[namespaceKey]
+        if (
+          isPlainObject(namespace) &&
+          typeof namespace.reasoningEffort === 'string' &&
+          !namespace.reasoningEffort.trim()
+        ) {
+          providerParams[namespaceKey] = omit(namespace, ['reasoningEffort'])
+        }
+      }
+    }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
@@ -316,14 +343,14 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 throw new Error('Conversation owner changed')
               const settings = assistantDataService.getById(assistant.id).settings
               return {
+                traceOperation: (runId, attributes) =>
+                  application.get('AiStreamManager').recordComputerOperation(topicId, runId, attributes),
                 computerApproval: { bypass: false, windowId: request.interactionWindowId },
                 browser:
                   toolSignals?.browserEnabled === true &&
                   settings.enableBrowser !== false &&
-                  application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-                computer:
-                  toolSignals?.computerUseEnabled === true &&
-                  application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+                  isPluginToolEnabled(browserPlugin, 'js'),
+                computer: toolSignals?.computerUseEnabled === true && isPluginToolEnabled(computerUsePlugin, 'js')
               }
             },
             signal ? AbortSignal.any([signal, automationAbort.signal]) : automationAbort.signal
@@ -352,6 +379,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
+  bindChatApprovals(requestContext, request.messages ?? [])
   const scope: RequestScope = {
     request,
     signal,
@@ -395,7 +423,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
             model,
             tools,
             deferredEntries,
-            hasCitableTools,
+            citableTools,
             webSearchEnabled: finalWebToolRoutes.webSearch !== 'none',
             mcpInstructions
           })
@@ -411,7 +439,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
       providerId: sdkConfig.providerId,
       actualProviderId: provider.id,
       modelId: sdkConfig.modelId,
-      utilityTask: request.utilityTask
+      utilityTask: request.utilityTask,
+      developerRoleAllowed: !endpointDisablesDeveloperRole(provider, endpointType)
     })
   }
 
@@ -442,7 +471,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     // The innermost adapter classifies failures before recovery or retry can observe them.
     plugins: [
       ...contributions.modelAdapters,
-      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBodyPlugin] : []),
       providerErrorBoundaryPlugin
     ],
     system,
@@ -458,6 +487,7 @@ export interface ResponsesInstructionsTarget {
   actualProviderId?: string
   modelId?: string
   utilityTask?: boolean
+  developerRoleAllowed?: boolean
 }
 
 const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
@@ -467,6 +497,28 @@ const OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'newapi',
   'aihubmix'
 ])
+
+const OPENAI_DEVELOPER_ROLE_PROVIDERS: ReadonlySet<string> = new Set([
+  'openai',
+  'openai-chat',
+  'azure',
+  'azure-responses',
+  'cherryin',
+  'newapi',
+  'aihubmix',
+  'dmxapi'
+])
+
+/**
+ * Explicit `dialect.developerRole` always wins. When absent, custom providers
+ * follow the UI switch default (`false`), while system providers keep their
+ * native adapter defaults unless the registry explicitly sets `false`.
+ */
+function endpointDisablesDeveloperRole(provider: Provider, endpointType: EndpointType | undefined): boolean {
+  const declared = endpointType ? provider.endpointConfigs?.[endpointType]?.dialect?.developerRole : undefined
+  if (declared !== undefined) return !declared
+  return !isSystemProvider(provider)
+}
 
 const GPT_VERSION_PATTERN = /^gpt-(\d+)(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))/i
 
@@ -479,7 +531,7 @@ function isGpt62OrLaterModel(modelId: string): boolean {
 }
 
 function usesDeveloperMessageForResponsesInstructions(target: ResponsesInstructionsTarget | undefined): boolean {
-  if (!target || target.utilityTask) return false
+  if (!target || target.utilityTask || target.developerRoleAllowed === false) return false
   if (target.actualProviderId && isCodexProviderId(target.actualProviderId)) return false
   if (!target.providerId || !OPENAI_RESPONSES_ADAPTER_PROVIDER_IDS.has(target.providerId)) return false
   return Boolean(target.modelId && isGpt62OrLaterModel(target.modelId))
@@ -552,23 +604,21 @@ async function resolveRequestToolSignals(
       request.conversation.topicId &&
       assistant &&
       assistant.settings.enableBrowser !== false &&
-      application.get('PreferenceService').get('app.browser.agent_control.enabled')
+      isAutomationSurfaceEnabled(browserPlugin)
     ),
     computerUseEnabled: Boolean(
       request.conversation.topicId &&
       assistant &&
       request.contextOwner !== 'caller' &&
-      application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+      isAutomationSurfaceEnabled(computerUsePlugin)
     ),
     // Conversations only: a caller without a topic has no message list to draw the UI in, and a
     // one-shot window cannot send the message a Button fills in.
     genUiEnabled: Boolean(
-      request.conversation.topicId &&
-      !request.oneShot &&
-      assistant &&
-      application.get('PreferenceService').get('chat.gen_ui.enabled')
+      request.conversation.topicId && !request.oneShot && assistant && isPluginToolEnabled(genUiPlugin, 'render_ui')
     ),
-    hasAnyKnowledgeBase: resolveHasAnyKnowledgeBase()
+    hasAnyKnowledgeBase:
+      knowledgeMcp.tools.some((name) => isPluginToolEnabled(knowledgePlugin, name)) && resolveHasAnyKnowledgeBase()
   }
 }
 
@@ -590,7 +640,7 @@ export async function resolveTools(
 ): Promise<{
   tools: ToolSet | undefined
   deferredEntries: ToolEntry[]
-  hasCitableTools: boolean
+  citableTools: string[]
   mcpToolIds: ReadonlySet<string>
   mcpResourceServerIds: ReadonlySet<string>
   mcpServerIds: ReadonlySet<string>
@@ -603,7 +653,9 @@ export async function resolveTools(
     await syncMcpToolsToRegistry(undefined, { selectedToolIds: mcpToolIds })
   }
 
-  const paintingModel = resolveConfiguredPaintingModel()
+  const paintingModel = isPluginToolEnabled(imagePlugin, 'generate_image')
+    ? resolveConfiguredPaintingModel()
+    : undefined
   const selected = registry.selectActive({
     assistant,
     paintingModel: paintingModel ?? undefined,
@@ -632,7 +684,7 @@ export async function resolveTools(
     producers.length === 1 &&
     producers[0].name === FS_READ_TOOL_NAME
       ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
-      : selected
+      : selected.filter((entry) => !clientToolNames.has(entry.name))
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
     tools = {}
@@ -648,20 +700,16 @@ export async function resolveTools(
   const requestRegistry = new ToolRegistry()
   for (const entry of activeEntries) requestRegistry.register(entry)
   const exposed = await applyDeferExposition(tools, requestRegistry, model.contextWindow)
-  const hasCitableTools = activeEntries.some(
-    (entry) => CITABLE_BUILTIN_TOOL_NAMES.has(entry.name) && !clientToolNames.has(entry.name)
-  )
+  const citableTools = activeEntries.map((entry) => entry.name).filter((name) => citableToolNames.has(name))
   return {
     tools: exposed.tools,
     deferredEntries: exposed.deferredEntries,
-    hasCitableTools,
+    citableTools,
     mcpToolIds,
     mcpResourceServerIds,
     mcpServerIds: new Set([
       ...mcpResourceServerIds,
-      ...activeEntries.flatMap((entry) =>
-        entry.namespace.startsWith('mcp:') && !clientToolNames.has(entry.name) ? [entry.namespace.slice(4)] : []
-      )
+      ...activeEntries.flatMap((entry) => (entry.namespace.startsWith('mcp:') ? [entry.namespace.slice(4)] : []))
     ])
   }
 }
@@ -680,12 +728,13 @@ async function resolveRequestWebToolRoutes(
 
   const preferenceService = application.get('PreferenceService')
   const clientWebToolsEnabled = assistant.settings.enableWebSearch === true
-  const [clientSearchAvailable, clientFetchAvailable] = clientWebToolsEnabled
-    ? await Promise.all([
-        resolveClientWebCapabilityAvailability('searchKeywords'),
-        resolveClientWebCapabilityAvailability('fetchUrls')
-      ])
-    : [false, false]
+  const [clientSearchAvailable, clientFetchAvailable] =
+    clientWebToolsEnabled && isBuiltinEnabled(webPlugin.id)
+      ? await Promise.all([
+          isPluginToolEnabled(webPlugin, 'web_search') && resolveClientWebCapabilityAvailability('searchKeywords'),
+          isPluginToolEnabled(webPlugin, 'web_fetch') && resolveClientWebCapabilityAvailability('fetchUrls')
+        ])
+      : [false, false]
   const modelToolsPreferred = preferenceService.get('chat.web_search.model_tools_preferred')
 
   return resolveWebToolRoutes(model, provider, {
@@ -871,7 +920,8 @@ function buildAgentOptions(
   const effectiveBudgetTokens = resolveEffectiveThinkingBudget(
     effectiveProviderOptions,
     sdkConfig.providerOptionsKey,
-    reasoning.budgetTokens
+    reasoning.budgetTokens,
+    endpointType
   )
   // Explicit thinking overrides bypass `resolveModeBudget`'s `clampToMaxTokens`,
   // so bound them here: the Anthropic adapter sends
@@ -914,7 +964,8 @@ function buildAgentOptions(
 
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
-    model
+    model,
+    provider
   )
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
@@ -925,19 +976,40 @@ function buildAgentOptions(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
       chatCompletions,
+      endpointType,
       model.maxOutputTokens
     )
   }
-  const finalProviderOptions =
+  if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
+    const fetch = sdkConfig.providerSettings.fetch
+    sdkConfig.providerSettings.fetch = (input, init) => {
+      const probeInit = { ...init, [CODEX_SKIP_WEBSOCKET]: true }
+      return fetch(input, probeInit)
+    }
+  }
+  const optionsAfterStreamDialect =
     chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
       ? withoutChatStreamUsage(sanitized.providerOptions)
       : sanitized.providerOptions
+  const disablesDeveloperRole =
+    (chatCompletions || endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) &&
+    OPENAI_DEVELOPER_ROLE_PROVIDERS.has(sdkConfig.providerId) &&
+    endpointDisablesDeveloperRole(provider, endpointType) &&
+    optionsAfterStreamDialect.openai?.systemMessageMode === undefined
+  const finalProviderOptions = disablesDeveloperRole
+    ? {
+        ...optionsAfterStreamDialect,
+        openai: { ...optionsAfterStreamDialect.openai, systemMessageMode: 'system' }
+      }
+    : optionsAfterStreamDialect
   const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
+  const { id, clearContextMarkerId } = request.conversation
+  const conversationId = clearContextMarkerId && isCodexProviderId(provider.id) ? `${id}:${clearContextMarkerId}` : id
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders({ [sdkConfig.conversationHeader]: request.conversation.id }, callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, conversationId), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
@@ -971,19 +1043,28 @@ function buildAgentOptions(
   }
 }
 
+/**
+ * `@ai-sdk/anthropic` defaults `budget_tokens` to 1024 when `thinking.type === 'enabled'`
+ * omits `budgetTokens` and adds it onto `maxOutputTokens` (`max_tokens = maxOutputTokens + 1024`).
+ */
+const ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS = 1024
+
 function resolveEffectiveThinkingBudget(
   providerOptions: ProviderOptions,
   providerOptionsKey: string,
-  fallbackBudgetTokens: number | undefined
+  fallbackBudgetTokens: number | undefined,
+  endpointType: EndpointType | undefined
 ): number | undefined {
   const thinking = providerOptions[providerOptionsKey]?.thinking
   if (thinking === undefined) return fallbackBudgetTokens
   if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return undefined
 
   const thinkingOptions = thinking as Record<string, unknown>
-  return thinkingOptions.type === 'enabled' && typeof thinkingOptions.budgetTokens === 'number'
-    ? thinkingOptions.budgetTokens
-    : undefined
+  if (thinkingOptions.type !== 'enabled') return undefined
+  if (typeof thinkingOptions.budgetTokens === 'number' && Number.isFinite(thinkingOptions.budgetTokens)) {
+    return thinkingOptions.budgetTokens
+  }
+  return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS : undefined
 }
 
 /**

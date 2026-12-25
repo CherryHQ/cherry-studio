@@ -1,4 +1,5 @@
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { asc, desc, sql } from 'drizzle-orm'
+import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 
@@ -19,11 +20,19 @@ export const paintingTable = sqliteTable(
     id: uuidPrimaryKey(),
     providerId: text('provider_id').notNull(),
     modelId: text('model_id'),
+    requestedSize: text('requested_size'),
     prompt: text().notNull(),
     ...orderKeyColumns,
     ...createUpdateDeleteTimestamps
   },
-  (t) => [orderKeyIndex('painting')(t)]
+  (t) => [
+    orderKeyIndex('painting')(t),
+    index('painting_deleted_order_id_idx').on(t.deletedAt, t.orderKey, t.id),
+    index('painting_deleted_at_id_idx')
+      .on(desc(t.deletedAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NOT NULL`),
+    index('painting_provider_id_idx').on(t.providerId)
+  ]
 )
 
 export type PaintingRow = typeof paintingTable.$inferSelect

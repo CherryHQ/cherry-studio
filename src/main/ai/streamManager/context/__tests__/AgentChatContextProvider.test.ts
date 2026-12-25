@@ -586,7 +586,7 @@ describe('AgentChatContextProvider', () => {
         expect(mocks.stampMessageContextTx).toHaveBeenCalledWith(
           {},
           'session-1',
-          [expect.any(String), expect.any(String)],
+          [expect.any(String)],
           'reserved-durable-ctx'
         )
       else expect(mocks.stampMessageContextTx).not.toHaveBeenCalled()

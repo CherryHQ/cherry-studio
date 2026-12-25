@@ -7,11 +7,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
+import { getTerminalModelError } from '../../../../utils/retryError'
+import { serializeError } from '../../../../utils/serializeError'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
-import { applyChatTokenFieldRetry, observeChatBudgetPlugin } from '../chatTokenFieldRetry'
+import { applyChatBodyRetry, observeChatBodyPlugin } from '../chatBodyRetry'
 import type { FallbackResolver, RetryFallback } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
 
@@ -89,7 +92,142 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
   return new APICallError({ message, url: 'https://api.test/v1', requestBodyValues: body, statusCode, responseBody })
 }
 
+function signedContinuation(origin: string): LanguageModelV3CallOptions {
+  return {
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'lookup-1',
+            toolName: 'lookup',
+            input: {},
+            providerOptions: { cherry: { replayRouteId: origin }, google: { thoughtSignature: 'tool-signature' } }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'lookup-1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'Cedar' }
+          }
+        ]
+      }
+    ]
+  }
+}
+
 describe('createRetryableWrap', () => {
+  const toolChoiceMessage = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+  const toolRequest: LanguageModelV3CallOptions = {
+    prompt: [],
+    tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+  }
+  const rejection = new APICallError({
+    message: toolChoiceMessage,
+    url: 'https://api.test/v1/chat/completions?version=1',
+    statusCode: 400,
+    requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+  })
+
+  it.each(['doGenerate', 'doStream'] as const)(
+    'attributes an explicit auto choice rejection to the fallback in %s',
+    async (operation) => {
+      const bodies: Record<string, unknown>[] = []
+      const provider = createOpenAICompatible({
+        name: 'local',
+        baseURL: 'https://local.test/v1',
+        fetch: createCustomParamsFetch(
+          async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)))
+            return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
+          },
+          { tool_choice: 'auto' },
+          true
+        )
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [
+          async () => ({
+            model: provider.chatModel('local'),
+            providerId: 'backup',
+            repairUnsupportedAutoToolChoice: false
+          })
+        ],
+        retryPolicy: policy(),
+        requestRepairRetries: 3,
+        primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+      })!
+      const fail = vi.fn().mockRejectedValue(makeApiError(400))
+      const model = wrap(makeFakeLanguageModel('primary', fail, fail))
+      const error = await Promise.resolve(model[operation](toolRequest)).catch(getTerminalModelError)
+      expect(serializeError(error)).toMatchObject({
+        statusCode: 400,
+        message: toolChoiceMessage,
+        providerId: 'backup',
+        modelId: 'local'
+      })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
+    }
+  )
+
+  it.each(['ineligible primary', 'repaired primary', 'replacement key'])(
+    'allows one tool repair after switching from %s',
+    async (scenario) => {
+      const key = scenario === 'replacement key'
+      const primary = vi.fn().mockRejectedValue(makeApiError(key ? 401 : 503))
+      if (scenario === 'repaired primary') primary.mockRejectedValueOnce(rejection)
+      const generate = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValue(okResult)
+      const model = makeFakeLanguageModel(key ? 'primary' : 'fallback', generate)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: key ? [fallbackOf(model)] : [],
+        fallbacks: key
+          ? []
+          : [async () => ({ model, repairUnsupportedAutoToolChoice: true, options: { temperature: undefined } })],
+        retryPolicy: policy(),
+        shouldRetryError: () => false,
+        requestRepairRetries: 3,
+        primaryToolChoice: {
+          endpointType:
+            scenario === 'ineligible primary' ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: {}
+        }
+      })!
+      await expect(wrap(makeFakeLanguageModel('primary', primary)).doGenerate(toolRequest)).resolves.toMatchObject({
+        content: okResult.content
+      })
+      expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual([1, 0])
+    }
+  )
+
+  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
+    const generate = vi
+      .fn()
+      .mockRejectedValueOnce(rejection)
+      .mockRejectedValueOnce(status === 400 ? rejection : makeApiError(503))
+      .mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ maxAttempts: 3 }),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('local', generate))
+    const result = model.doGenerate(toolRequest)
+    if (status === 400) await expect(result).rejects.toThrow('tool choice')
+    else await expect(result).resolves.toMatchObject({ content: okResult.content })
+    expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual(
+      status === 400 ? [1, 0] : [1, 0, 0]
+    )
+  })
+
   it('reports a terminal provider failure without starting retry status', async () => {
     const rejection = makeApiError(400)
     const onRetryEvent = vi.fn()
@@ -137,6 +275,88 @@ describe('createRetryableWrap', () => {
     expect(events).toEqual(['retrying'])
     await reader.cancel()
     expect(events).toEqual(['retrying', 'settled'])
+  })
+
+  it('attributes frozen stream errors without trusting provider IDs in remote payloads', async () => {
+    const error = Object.freeze({ message: 'Invalid parameter', status: 400, providerId: 'spoof', modelId: 'fake' })
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue(
+        streamResult([
+          { type: 'text-delta', id: '1', delta: 'partial' },
+          { type: 'error', error }
+        ])
+      )
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: backup, providerId: 'backup' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn(), vi.fn().mockRejectedValue(makeApiError(400))))
+    const { stream } = await model.doStream({ prompt: [] })
+    const parts = await collectStream(stream)
+    expect(serializeError((parts.at(-1) as { error: unknown }).error)).toMatchObject({
+      statusCode: 400,
+      providerId: 'backup',
+      modelId: 'local'
+    })
+    expect(serializeError({ ...error, providerId: 'spoof' })).not.toHaveProperty('providerId')
+  })
+
+  it('attributes a rejected stream read to the pinned fallback', async () => {
+    const failure = Object.freeze(new Error('Connection interrupted'))
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.error(failure)
+          }
+        })
+      })
+    )
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary',
+      fallbacks: [async () => ({ model: backup, providerId: 'backup', replayRouteId: 'original' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn()))
+    const { stream } = await model.doStream(signedContinuation('original'))
+    await expect(collectStream(stream)).rejects.toBe(failure)
+    expect(serializeError(failure)).toMatchObject({
+      message: 'Connection interrupted',
+      providerId: 'backup',
+      modelId: 'local'
+    })
+  })
+
+  it('propagates cancellation to the pinned fallback stream', async () => {
+    const cancel = vi.fn()
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'text-delta', id: '1', delta: 'partial' })
+          },
+          cancel
+        })
+      })
+    )
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary',
+      fallbacks: [async () => ({ model: backup, providerId: 'backup', replayRouteId: 'original' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn(), vi.fn().mockRejectedValue(makeApiError(400))))
+    const { stream } = await model.doStream(signedContinuation('original'))
+    const reader = stream.getReader()
+    expect(await reader.read()).toMatchObject({ value: { delta: 'partial' } })
+    await reader.cancel()
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
   })
 
   it('only activates a fallback when the selected model is dispatched', async () => {
@@ -462,13 +682,184 @@ describe('createRetryableWrap', () => {
     expect(budgets).toEqual([8192])
   })
 
+  const toolRejection =
+    "Function tools with reasoning_effort are not supported for relay-alias in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+  it.each([
+    { scenario: 'custom effort', effort: 'high', tools: true, message: toolRejection, expected: ['high', 'none'] },
+    { scenario: 'compatible host', effort: 'high', tools: true, message: '', expected: ['high'] },
+    {
+      scenario: 'unrelated error',
+      effort: 'high',
+      tools: true,
+      message: 'invalid reasoning_effort',
+      expected: ['high']
+    },
+    { scenario: 'no tools', effort: 'high', tools: false, message: toolRejection, expected: ['high'] },
+    { scenario: 'already off', effort: 'none', tools: true, message: toolRejection, expected: ['none'] },
+    {
+      scenario: 'repeated rejection',
+      effort: 'medium',
+      tools: true,
+      message: toolRejection,
+      expected: ['medium', 'none']
+    }
+  ])(
+    'repairs function tool reasoning only on explicit rejection ($scenario)',
+    async ({ scenario, effort, tools, message, expected }) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (message && (requests.length === 1 || scenario === 'repeated rejection')) {
+          return Response.json({ error: { message } }, { status: 400 })
+        }
+        return Response.json({
+          id: 'answer',
+          created: 0,
+          model: 'relay-alias',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+        })
+      }
+      const fetch = createCustomParamsFetch(providerFetch, { reasoning_effort: effort }, true)
+      const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'relay-alias', [
+        observeChatBodyPlugin
+      ])
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+      const result = wrap(model).doGenerate({
+        prompt: [],
+        tools: tools ? [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }] : undefined
+      })
+      if (!message || scenario === 'custom effort') {
+        await expect(result).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+      } else {
+        await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toMatchObject({
+          statusCode: 400,
+          message
+        })
+      }
+      expect(requests.map((body) => body.reasoning_effort)).toEqual(expected)
+      if (expected.length === 2) expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+    }
+  )
+
+  it('repairs SDK reasoning on a rejected stream without changing the next call', async () => {
+    const efforts: unknown[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      efforts.push(JSON.parse(String(init?.body)).reasoning_effort)
+      if (efforts.length === 1) return Response.json({ error: { message: toolRejection } }, { status: 400 })
+      return new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const fetch = createCustomParamsFetch(providerFetch, {}, true)
+    const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'gpt-5.6-luna', [
+      observeChatBodyPlugin
+    ])
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const wrapped = wrap(model)
+    const options: LanguageModelV3CallOptions = {
+      prompt: [],
+      tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }],
+      providerOptions: { openai: { reasoningEffort: 'high' } }
+    }
+    await collectStream((await wrapped.doStream(options)).stream)
+    await collectStream((await wrapped.doStream(options)).stream)
+    expect(efforts).toEqual(['high', 'none', 'high'])
+  })
+
+  it.each([
+    {
+      envelope: 'nested error envelope',
+      payload: {
+        error: {
+          message:
+            "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          type: 'invalid_request_error',
+          param: 'max_tokens',
+          code: 'unsupported_parameter'
+        }
+      }
+    },
+    {
+      envelope: 'flat error envelope',
+      payload: {
+        message:
+          "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead. (request id: req-1)",
+        type: 'invalid_request_error',
+        param: 'max_tokens',
+        code: 'unsupported_parameter'
+      }
+    }
+  ])('retries max_tokens rejection as max_completion_tokens once ($envelope)', async ({ payload }) => {
+    const requests: Record<string, unknown>[] = []
+    let failAll = false
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      requests.push(body)
+      if (failAll || (requests.length === 1 && body.max_tokens != null)) {
+        return Response.json(payload, { status: 400 })
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'relay-alias',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(providerFetch, {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'relay', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'relay-alias',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const wrapped = wrap(model)
+
+    await expect(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(requests).toHaveLength(2)
+    const { max_tokens, ...expected } = requests[0]
+    expect(max_tokens).toBe(4096)
+    expect(requests[1]).toEqual({ ...expected, max_completion_tokens: 4096 })
+
+    // A later independent call starts with the original request shape again.
+    await expect(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(requests[2]).toEqual(requests[0])
+
+    // Repeated rejection after repair stops after one retry.
+    requests.length = 0
+    failAll = true
+    await expect(
+      Promise.resolve(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).catch(getTerminalModelError)
+    ).resolves.toMatchObject({
+      statusCode: 400
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[0].max_tokens).toBe(4096)
+    expect(requests[1].max_completion_tokens).toBe(4096)
+    expect(requests[1].max_tokens).toBeUndefined()
+  })
+
   it.each([true, false])('repairs a dual-field rejection only when both fields were sent (%s)', async (bothSent) => {
     const requests: Record<string, unknown>[] = []
     const dualFieldError = "Setting 'max_tokens' and 'max_completion_tokens' at the same time is not supported."
     const providerFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       if (!bothSent) delete body.max_tokens
-      applyChatTokenFieldRetry(body)
+      applyChatBodyRetry(body)
       requests.push(body)
       if (requests.length === 1) return Response.json({ error: { message: dualFieldError } }, { status: 400 })
       return Response.json({
@@ -479,7 +870,7 @@ describe('createRetryableWrap', () => {
       })
     }
     const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch: providerFetch }, 'gpt-4o', [
-      observeChatBudgetPlugin
+      observeChatBodyPlugin
     ])
     const wrap = createRetryableWrap({
       fallbacks: [],
@@ -538,34 +929,7 @@ describe('createRetryableWrap', () => {
       ]
     })!
     const wrapped = wrap(makeFakeLanguageModel('primary', record('primary')))
-    const params: LanguageModelV3CallOptions = {
-      prompt: [
-        { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
-        {
-          role: 'assistant',
-          content: [
-            {
-              type: 'tool-call',
-              toolCallId: 'lookup-1',
-              toolName: 'lookup',
-              input: {},
-              providerOptions: { cherry: { replayRouteId: origin }, google: { thoughtSignature: 'tool-signature' } }
-            }
-          ]
-        },
-        {
-          role: 'tool',
-          content: [
-            {
-              type: 'tool-result',
-              toolCallId: 'lookup-1',
-              toolName: 'lookup',
-              output: { type: 'text', value: 'Cedar' }
-            }
-          ]
-        }
-      ]
-    }
+    const params = signedContinuation(origin)
     if (origin === 'missing') {
       await expect(wrapped.doGenerate(params)).rejects.toThrow('tool results were retained')
       expect(calls).toEqual([])
@@ -790,6 +1154,25 @@ describe('createRetryableWrap', () => {
     expect(activations).toEqual(['primary', 'fallback', 'primary'])
   })
 
+  it('restores primary attribution before reusing a key pool failure on the next step', async () => {
+    const denied = vi.fn().mockRejectedValue(makeApiError(401))
+    const backup = makeFakeLanguageModel('local', vi.fn().mockResolvedValue(okResult))
+    const activations: string[] = []
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [async () => ({ model: makeFakeLanguageModel('primary', denied), providerId: 'primary' })],
+      fallbacks: [async () => ({ model: backup, providerId: 'backup' })],
+      onPrimaryActivated: () => activations.push('primary'),
+      onFallbackActivated: ({ providerId }) => activations.push(providerId!),
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', denied))
+    await model.doGenerate({ prompt: [] })
+    expect(activations.at(-1)).toBe('backup')
+    activations.length = 0
+    await model.doGenerate({ prompt: [] })
+    expect(activations).toEqual(['primary', 'backup'])
+  })
+
   it('resolves fallbacks lazily — never invoked on the happy path', async () => {
     const resolve = vi.fn(fallbackOf(makeFakeLanguageModel('claude-x', vi.fn().mockResolvedValue(okResult))))
     const wrap = createRetryableWrap({ fallbacks: [resolve], retryPolicy: policy() })
@@ -856,6 +1239,36 @@ describe('createRetryableWrap', () => {
     }
   })
 
+  it.each([
+    { responseHeaders: { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' } },
+    { data: { error: { code: 'QUOTA_EXHAUSTED' } } },
+    { responseBody: JSON.stringify({ error: { code: 'QUOTA_EXHAUSTED' } }) }
+  ])('stops same-model retries for quota exhaustion via %j', async (details) => {
+    const error = new APICallError({
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      message: 'Quota exhausted',
+      statusCode: 429,
+      ...details
+    })
+    const request = vi.fn().mockRejectedValue(error)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', request, request),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    for (const method of ['doStream', 'doGenerate'] as const) {
+      request.mockClear()
+      await expect(wrap(model)[method]({ prompt: [] })).rejects.toMatchObject({
+        ...details,
+        statusCode: 429,
+        message: error.message,
+        isRetryable: false
+      })
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
     'does not replay a Cloud generation after %s, including on a fallback model',
     async (code) => {
@@ -889,21 +1302,23 @@ describe('createRetryableWrap', () => {
     }
   )
 
-  it('keeps an ordinary HTTP conflict eligible for retry', async () => {
-    const conflict = new APICallError({
+  it.each([409, 429])('keeps ordinary HTTP %i eligible for retry', async (statusCode) => {
+    const error = new APICallError({
       url: 'https://provider.invalid',
       requestBodyValues: {},
-      message: 'Conflict',
-      statusCode: 409,
+      message: statusCode === 429 ? 'Rate limited' : 'Conflict',
+      statusCode,
+      responseBody: statusCode === 429 ? 'rate_limit_exceeded' : undefined,
       responseHeaders: { 'retry-after': '0.001' }
     })
-    const generate = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue(okResult)
+    const generate = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(okResult)
     const model = wrapLanguageModel({
       model: makeFakeLanguageModel('chat', generate),
       middleware: providerErrorBoundaryMiddleware
     })
     const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
     await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
+    expect(generate).toHaveBeenCalledTimes(2)
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {
@@ -1119,6 +1534,264 @@ describe('createRetryableWrap', () => {
         expect.objectContaining({ type: 'text-delta', delta: 'partial' }),
         { type: 'error', error: streamError }
       ])
+    }
+  )
+
+  it.each([
+    {
+      scenario: 'HTTP 400 enum list rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          code: 'invalid_parameter_error',
+          param: null,
+          message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
+          type: 'invalid_request_error'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 serde unknown variant rejection',
+      status: 422,
+      body: JSON.stringify({
+        message:
+          'Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`, `tool`, `latest_reminder` at line 1 column 60',
+        type: 'invalid_request_error',
+        param: '',
+        code: 'invalid_request_error'
+      })
+    },
+    {
+      scenario: 'HTTP 400 messages[0].role param rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'developer'.",
+          param: 'messages[0].role',
+          type: 'invalid_request_error'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 OpenAI unsupported_value model rejection (#5334)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'messages[0].role' does not support 'developer' with this model.",
+          type: 'invalid_request_error',
+          param: 'messages[0].role',
+          code: 'unsupported_value'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 do not support role developer rejection (#9097)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'do not support role developer for model gpt-oss-120b . support role: [system assistant user tool]'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 Azure AI Foundry / Pydantic details rejection (#12682)',
+      status: 422,
+      body: JSON.stringify({
+        error: {
+          code: 'Invalid input',
+          status: 422,
+          message: 'invalid input error',
+          details: [
+            {
+              type: 'enum',
+              loc: ['body', 'messages', 0, 'role'],
+              msg: "Input should be 'system', 'user', 'assistant' or 'tool'",
+              input: 'developer',
+              ctx: { expected: "'system', 'user', 'assistant' or 'tool'" }
+            }
+          ]
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 developer role in messages.role rejection (#20255)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'developer role in messages.role is not supported'
+        }
+      })
+    }
+  ])('retries Chat Completions with role=system on $scenario', async ({ status, body }) => {
+    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://relay.test/v1',
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
+        }
+        return Response.json({
+          id: 'chatcmpl-retry',
+          created: 0,
+          model: 'o3',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [
+          { role: 'system', content: 'Be terse.' },
+          { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+        ]
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+  })
+
+  it('bounds Chat Completions developer-role repair to one retry and ignores unrelated 400/422 errors', async () => {
+    const requests: Array<{ messages: Array<{ role: string }> }> = []
+    const makeModel = (status: number, body: Record<string, unknown>) =>
+      createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          return Response.json(body, { status })
+        }
+      }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const callOptions: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'system', content: 'Be terse.' },
+        { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+      ]
+    }
+
+    await expect(
+      wrap(
+        makeModel(400, { error: { message: "developer is not one of ['system', 'user', 'assistant']" } })
+      ).doGenerate(callOptions)
+    ).rejects.toBeDefined()
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+
+    for (const [status, body] of [
+      [422, { error: { message: 'temperature must be between 0 and 2' } }],
+      // #2005: rejecting 'system' must not trigger developer -> system fallback.
+      [
+        400,
+        {
+          error: {
+            message: "Unsupported value: 'messages[0].role' does not support 'system' with this model.",
+            param: 'messages[0].role',
+            code: 'unsupported_value'
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'enum', loc: ['body', 'messages', 0, 'role'], input: 'system' }]
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'string_type', loc: ['body', 'model'], input: 'developer' }]
+          }
+        }
+      ]
+    ] as const) {
+      requests.length = 0
+      await expect(wrap(makeModel(status, body)).doGenerate(callOptions)).rejects.toBeDefined()
+      expect(requests).toHaveLength(1)
+    }
+  })
+
+  it.each([false, true])(
+    'retries Responses 422 developer rejection with instructions and Claude label=%s',
+    async (labelClaudeCodeRuntimeContext) => {
+      const requests: Array<{ instructions?: string; input: Array<{ role?: string; content?: unknown }> }> = []
+      const model = createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          if (requests.length === 1) {
+            return Response.json(
+              {
+                message:
+                  'Failed to deserialize the JSON body into the target type: input[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`'
+              },
+              { status: 422 }
+            )
+          }
+          return Response.json({
+            id: 'resp-retry',
+            object: 'response',
+            created_at: 0,
+            model: 'o3',
+            status: 'completed',
+            output: [
+              {
+                type: 'message',
+                id: 'msg_1',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'Recovered', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 10, output_tokens: 2 }
+          })
+        }
+      }).responses('o3')
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3,
+        labelClaudeCodeRuntimeContext
+      })!
+
+      await expect(
+        wrap(model).doGenerate({
+          prompt: [
+            { role: 'system', content: 'Initial instructions.' },
+            { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Working' }] },
+            { role: 'system', content: 'Task finished.' }
+          ]
+        })
+      ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+
+      expect(requests).toHaveLength(2)
+      expect(requests[0].input[0]).toMatchObject({ role: 'developer', content: 'Initial instructions.' })
+      expect(requests[1].instructions).toBe('Initial instructions.')
+      expect(requests[1].input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: labelClaudeCodeRuntimeContext ? 'Context from Claude Code runtime:\nTask finished.' : 'Task finished.'
+          }
+        ]
+      })
     }
   )
 })

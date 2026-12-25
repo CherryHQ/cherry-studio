@@ -27,15 +27,22 @@ import {
   type AcpHostPermissionMode
 } from '@main/ai/runtime/acp/acpPermissionPolicy'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
-import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeInput } from '@main/ai/runtime/types'
+import type {
+  AgentRuntimeConnection,
+  AgentRuntimeEvent,
+  AgentRuntimeInput,
+  RuntimeCatalogCommand
+} from '@main/ai/runtime/types'
 import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@main/ai/streamManager'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRuntimeTimingCollector'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { t } from '@main/i18n'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
-import { type LocalAgentSelection } from '@shared/ai/localAgent'
+import type { LocalAgentSelection } from '@shared/ai/localAgent'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { CodeCli } from '@shared/types/codeCli'
 
@@ -60,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   applyPendingToolApprovalDecision: vi.fn(),
   retireAbandonedApproval: vi.fn(),
   getLastRuntimeResumeToken: vi.fn(),
+  captureHead: vi.fn<() => string>(() => 'branch-head'),
   relocateSystemWorkspaces: vi.fn<() => Promise<Set<string>>>(),
   sharesBranch: vi.fn(),
   findCrashOrphanedAssistantMessages: vi.fn(),
@@ -132,7 +140,7 @@ vi.mock('@data/services/AgentSessionService', async (importOriginal) => {
   const actual = await importOriginal<typeof SessionModule>()
   return {
     agentSessionService: Object.assign(Object.create(actual.agentSessionService), {
-      getById: mocks.getSessionById,
+      getById: (id: string) => ({ workspace: { path: '/workspace' }, ...mocks.getSessionById(id) }),
       ensureTraceId: mocks.ensureTraceId
     })
   }
@@ -163,7 +171,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       retireAbandonedApproval: mocks.retireAbandonedApproval,
       getLastRuntimeResumeToken: mocks.getLastRuntimeResumeToken,
       getNativeSessionId: vi.fn(),
-      captureHead: () => 'branch-head',
+      captureHead: mocks.captureHead,
       branchTip: (_sessionId: string, messageId: string) => messageId,
       linkReply: vi.fn(),
       bindInputContextTx: agentSessionMessageService.bindInputContextTx.bind(agentSessionMessageService),
@@ -214,6 +222,20 @@ const { AgentSessionForkOperations } = await import('../fork')
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')
 const { toolApprovalRegistry } = await import('../../toolApproval/ToolApprovalRegistry')
+const busyScopes = ['foreground', 'runtime', 'archive', 'idle'] as const
+const followupQueue = defaultServiceInstances.ComposerFollowupQueueService.hasQueuedItemsForSession
+
+function registerPendingApproval() {
+  toolApprovalRegistry.register({
+    approvalId: 'busy-approval',
+    sessionId: 'session-1',
+    toolCallId: 'busy-tool-call',
+    toolName: 'Bash',
+    originalInput: {},
+    resolve: vi.fn()
+  })
+}
+
 const baseTurnInput = {
   sessionId: 'session-1',
   topicId: 'agent-session:session-1',
@@ -630,6 +652,7 @@ describe('AgentSessionRuntimeService', () => {
     toolApprovalRegistry.clear('test-reset')
     vi.clearAllMocks()
     mocks.cachePersist.clear()
+    mocks.captureHead.mockReset().mockReturnValue('branch-head')
     mocks.hasSessionMessage.mockReset().mockReturnValue(true)
     mocks.startRuntimeTurn.mockReset()
     mocks.sharesBranch.mockReturnValue(true)
@@ -665,6 +688,12 @@ describe('AgentSessionRuntimeService', () => {
     // the deleted-model path override it with `{ model: null }`.
     mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'test-runtime', model: baseTurnInput.modelId })
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'AgentWorkspaceStorageService')
+        return {
+          acquireUsage: async () => crypto.randomUUID(),
+          releaseUsage: async () => {},
+          markUsageUnconfirmed() {}
+        }
       if (name === 'AiStreamManager') {
         return {
           startRuntimeTurn: mocks.startRuntimeTurn,
@@ -698,9 +727,12 @@ describe('AgentSessionRuntimeService', () => {
           close: mocks.closeWarmSession
         }
       if (name === 'AnalyticsService') return { trackTokenUsage: mocks.trackTokenUsage }
+      if (name === 'AgentTaskNotificationService') return defaultServiceInstances.AgentTaskNotificationService
+      if (name === 'PluginRegistryService') return defaultServiceInstances.PluginRegistryService
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
       if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService
+      if (name === 'JobManager') return { registerHandler: vi.fn(), enqueue: vi.fn() }
       throw new Error(`Unexpected application.get(${name})`)
     })
   })
@@ -957,6 +989,260 @@ describe('AgentSessionRuntimeService', () => {
     await service.closeSession('session-1')
   })
 
+  describe('session busy state', () => {
+    afterEach(() => followupQueue.mockReturnValue(false))
+
+    it('reads cold and connected idle sessions without opening a connection or changing state or timers', async () => {
+      vi.useFakeTimers()
+      const service = new AgentSessionRuntimeService()
+      const connect = vi.fn()
+      runtimeDriverRegistry.register({ type: 'test-runtime', validateSession() {}, connect })
+      try {
+        for (const scope of busyScopes) {
+          expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: false })
+        }
+        expect(getEntry(service)).toBeUndefined()
+        expect(vi.getTimerCount()).toBe(0)
+        service.beginTurn(baseTurnInput)
+        const entry = getEntry(service)
+        const connection = { close: vi.fn(), events: [] }
+        entry.connection = connection
+        service.markTurnTerminal('session-1', 'success')
+        const { idleTimer, runtimeState } = entry
+        const timerCount = vi.getTimerCount()
+        const cacheWrites = mocks.cacheSetShared.mock.calls.length
+        expect(idleTimer).toBeDefined()
+        for (const scope of busyScopes) {
+          expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: false })
+        }
+        expect(entry.runtimeState).toBe(runtimeState)
+        expect(entry.connection).toBe(connection)
+        expect(entry.idleTimer).toBe(idleTimer)
+        expect(vi.getTimerCount()).toBe(timerCount)
+        expect(mocks.cacheSetShared).toHaveBeenCalledTimes(cacheWrites)
+        expect(connect).not.toHaveBeenCalled()
+        expect(connection.close).not.toHaveBeenCalled()
+      } finally {
+        await service.closeSession('session-1')
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['turn', 'scheduled', 'running', 'queue', 'compaction', 'stopping'] as const)(
+      'reports foreground occupancy from %s in every scope',
+      async (activity) => {
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn(baseTurnInput)
+        const entry = getEntry(service)
+        entry.connection = { close: vi.fn(), events: [] }
+        if (activity !== 'turn') service.markTurnTerminal('session-1', 'success')
+        if (activity === 'scheduled' || activity === 'running') {
+          entry.runtimeState.launch = { kind: activity, target: { kind: 'queued-turn' } }
+        } else if (activity === 'queue') {
+          service.enqueueUserMessage('session-1', userMessage('user-2'))
+        } else if (activity === 'compaction' || activity === 'stopping') {
+          entry.runtimeState.connection.occupancy[activity] = true
+        }
+        try {
+          followupQueue.mockClear()
+          for (const scope of busyScopes) {
+            expect(service.getSessionBusyState('session-1', { scope })).toEqual({
+              busy: true,
+              reason: 'foreground_busy'
+            })
+          }
+          expect(followupQueue).not.toHaveBeenCalled()
+        } finally {
+          await service.closeSession('session-1')
+        }
+      }
+    )
+
+    it('keeps detached primary work out of the foreground scope', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+      try {
+        expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+        for (const scope of ['runtime', 'archive', 'idle'] as const) {
+          expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: true, reason: 'background_work' })
+        }
+        expect(service.isSessionBusy('session-1')).toBe(false)
+        expect(service.isSessionBusyForArchive('session-1')).toBe(true)
+        await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(false)
+        expect(entry.connection.close).not.toHaveBeenCalled()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('reports stopping and workspaceChanges in idle readiness without disturbing non-idle callers', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      try {
+        entry.stopping = { connection: entry.connection }
+        expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+        expect(service.getSessionBusyState('session-1', { scope: 'idle' })).toEqual({ busy: true, reason: 'stopping' })
+        delete entry.stopping
+
+        ;(service as any).workspaceChanges.add('session-1')
+        expect(service.isSessionBusy('session-1')).toBe(true)
+        expect(service.getSessionBusyState('session-1', { scope: 'idle' })).toEqual({
+          busy: true,
+          reason: 'workspace_change'
+        })
+      } finally {
+        ;(service as any).workspaceChanges.delete('session-1')
+        delete entry.stopping
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('checks a secondary root for archive while idle teardown selects the primary entry', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const secondary = getEntry(service)
+      secondary.secondaryContextId = 'secondary-context'
+      secondary.connection = { close: vi.fn(), events: [] }
+      service['entries'].delete('session-1')
+      service.beginTurn(baseTurnInput)
+      const primary = getEntry(service)
+      primary.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      service['secondaryRoots'].set(secondary.secondaryContextId, secondary)
+      try {
+        for (const scope of ['foreground', 'runtime', 'idle'] as const) {
+          expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: false })
+        }
+        expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
+        const closeSession = vi.spyOn(service, 'closeSession').mockResolvedValue(undefined)
+        try {
+          await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(true)
+          expect(closeSession).toHaveBeenCalledExactlyOnceWith('session-1')
+          service['entries'].delete('session-1')
+          closeSession.mockClear()
+          await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
+          expect(closeSession).not.toHaveBeenCalled()
+        } finally {
+          service['entries'].set('session-1', primary)
+          closeSession.mockRestore()
+        }
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('reports a standalone tool approval only for idle readiness', () => {
+      const service = new AgentSessionRuntimeService()
+      registerPendingApproval()
+      expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'pending_approval' })
+    })
+
+    it('gives a tool approval priority over an active turn for idle readiness', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      registerPendingApproval()
+      try {
+        for (const scope of ['foreground', 'archive'] as const) {
+          expect(service.getSessionBusyState('session-1', { scope })).toEqual({ busy: true, reason: 'foreground_busy' })
+        }
+        expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'pending_approval' })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('checks composer follow-ups after foreground work and only for idle readiness', async () => {
+      const service = new AgentSessionRuntimeService()
+      followupQueue.mockReturnValue(true)
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'queued_followups' })
+      expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      service.beginTurn(baseTurnInput)
+      try {
+        expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'foreground_busy' })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('excludes only the matching slash request and still checks other blockers', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      service.markTurnTerminal('session-1', 'success')
+      const entry = getEntry(service)
+      entry.slashCommandRequestId = 'req-a'
+      try {
+        const excluded = { scope: 'idle', excludeSlashCommandRequestId: 'req-a' } as const
+        expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'slash_command_pending' })
+        expect(service.getSessionBusyState('session-1', excluded)).toEqual({ busy: false })
+        expect(
+          service.getSessionBusyState('session-1', { ...excluded, excludeSlashCommandRequestId: 'req-b' })
+        ).toEqual({
+          busy: true,
+          reason: 'slash_command_pending'
+        })
+        registerPendingApproval()
+        expect(service.getSessionBusyState('session-1', excluded)).toEqual({ busy: true, reason: 'pending_approval' })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('preserves edit ownership and gives a failed close priority over the edit lock', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      service.markTurnTerminal('session-1', 'success')
+      const entry = getEntry(service)
+      entry.closing = true
+      const edits = service['forks'].edits
+      edits.set('session-1', { operationId: 'edit-1', controller: new AbortController(), promise: Promise.resolve() })
+      try {
+        expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
+        expect(() => service.assertSessionEditable('session-1', true)).not.toThrow()
+        service['failedClosures'].set('session-1', new Set())
+        expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
+        expect(() => service.assertSessionEditable('session-1', true)).toThrow('close_failed')
+      } finally {
+        service['failedClosures'].clear()
+        edits.clear()
+        delete entry.closing
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('rejects standalone compaction while inputs from its connection generation remain pending', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const compact = vi.fn()
+      entry.connection = { close: vi.fn(), compact, events: [] }
+      entry.connectionGeneration = 'test-generation'
+      service.markTurnTerminal('session-1', 'success')
+      entry.pendingInputs = new Map([
+        ['user-2', { input: { message: userMessage('user-2') }, generation: 'test-generation' }]
+      ])
+      try {
+        expect(service.getSessionBusyState('session-1')).toEqual({ busy: false })
+        await expect(service.compactSession('session-1', 'test-generation')).resolves.toBe(false)
+        expect(compact).not.toHaveBeenCalled()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+  })
+
   it('blocks edits only on the source session until its fork settles', async () => {
     const service = new AgentSessionRuntimeService()
     mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
@@ -977,10 +1263,383 @@ describe('AgentSessionRuntimeService', () => {
     })
     const fork = service.forkSession('session-1', 'assistant-1')
     const settled = expect(fork).rejects.toMatchObject({ reason: 'legacy_history' })
+    expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
+    expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
+    expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+    expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
     expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
     expect(() => service.assertSessionEditable('session-2')).not.toThrow()
     await settled
     expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+  })
+
+  describe('idle-required slash commands', () => {
+    const clear = {
+      name: 'clear',
+      description: 'Clear context',
+      argumentHint: '',
+      builtin: true,
+      requiresIdle: true
+    } as const
+    const goal = { name: 'goal', description: 'Set a goal', argumentHint: '<goal>', builtin: true }
+    let service: InstanceType<typeof AgentSessionRuntimeService>
+    let entry: ReturnType<typeof getEntry>
+    let connection: {
+      close: ReturnType<typeof vi.fn>
+      executeCommand: ReturnType<typeof vi.fn<NonNullable<AgentRuntimeConnection['executeCommand']>>>
+      getSupportedCommands: ReturnType<typeof vi.fn<() => Promise<RuntimeCatalogCommand[]>>>
+    }
+
+    beforeEach(() => {
+      mocks.getSessionById.mockReturnValue({ agentId: 'agent-1', updatedAt: '2026-01-01T00:00:01.000Z' })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'claude-code' })
+      entry = getEntry(service)
+      const runtimeConnection = {
+        close: vi.fn(),
+        events: [],
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn<NonNullable<AgentRuntimeConnection['executeCommand']>>().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn<() => Promise<RuntimeCatalogCommand[]>>().mockResolvedValue([clear, goal])
+      }
+      entry.connection = connection = runtimeConnection
+      entry.connectionGeneration = 'test-generation'
+      service.markTurnTerminal('session-1', 'success')
+    })
+
+    afterEach(async () => {
+      followupQueue.mockReturnValue(false)
+      toolApprovalRegistry.clear('test-cleanup')
+      await service.closeSession('session-1')
+    })
+
+    function useLiveCatalog() {
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession() {},
+        connect: vi.fn(),
+        commands: () => ({ liveCatalog: 'query' })
+      })
+    }
+
+    it('delegates /context to Claude before the model capacity is known', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      Object.assign(connection, {
+        getContextUsage: vi.fn().mockResolvedValue({
+          status: 'confirmed',
+          value: {
+            model: 'model',
+            revision: 'r',
+            basis: 'current-context',
+            used: { tokens: 123, precision: 'estimated' }
+          }
+        })
+      })
+      const notice = { severity: 'info', title: 'Native context' } as const
+      connection.executeCommand.mockResolvedValue(notice)
+      expect(await service.runSlashCommand('session-1', '/context')).toMatchObject({ accepted: true, notice })
+      expect(connection.executeCommand).toHaveBeenCalledOnce()
+    })
+
+    it('serializes /context with a hover and publishes only the current reading', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const gate = Promise.withResolvers<void>()
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'new',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' }
+        }
+      }
+      let reads = 0
+      const getContextUsage = vi.fn(async () => {
+        const read = ++reads
+        await gate.promise
+        return reads === read ? result : { status: 'unknown', error: { code: 'context-changed' } }
+      })
+      Object.assign(connection, { getContextUsage })
+      const command = service.runSlashCommand('session-1', '/context')
+      await vi.waitFor(() => expect(getContextUsage).toHaveBeenCalledOnce())
+      service.refreshContextUsageOnDemand('session-1')
+      expect.soft(reads).toBe(1)
+      gate.resolve()
+      expect((await command).notice?.description).toMatch(/96000.*262144.*37%/)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+      expect(mocks.cacheSetShared).not.toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result: expect.objectContaining({ status: 'unknown' }) })
+      )
+    })
+
+    it('answers Claude /context from the same full-window reading it publishes', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'r',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' },
+          outputReservation: { tokens: 32000, precision: 'reported' },
+          reserved: { tokens: 33000, precision: 'estimated' },
+          free: { tokens: 101144, precision: 'estimated' }
+        }
+      }
+      Object.assign(connection, { getContextUsage: vi.fn().mockResolvedValue(result) })
+      const response = await service.runSlashCommand('session-1', '/context')
+      expect(connection.executeCommand).not.toHaveBeenCalled()
+      expect(response.accepted).toBe(true)
+      expect(response.notice?.description).toMatch(/96000.*262144.*37%.*32000.*33000.*101144/s)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+    })
+
+    function startTurn() {
+      service.beginTurn({ ...baseTurnInput, agentType: 'claude-code', assistantMessageId: 'assistant-2' })
+    }
+
+    it.each(['builtin', 'live catalog'])(
+      'runs idle /clear from the %s and excludes its own request in the callback',
+      async (catalog) => {
+        if (catalog === 'live catalog') useLiveCatalog()
+        connection.executeCommand.mockImplementation(async ({ requestId }) => {
+          expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'slash_command_pending' })
+          expect(
+            service.getSessionBusyState('session-1', { scope: 'idle', excludeSlashCommandRequestId: requestId })
+          ).toEqual({
+            busy: false
+          })
+        })
+        await expect(service.runSlashCommand('session-1', '/clear')).resolves.toMatchObject({ accepted: true })
+        expect(connection.executeCommand).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            command: expect.objectContaining({ name: 'clear', requiresIdle: true })
+          })
+        )
+        expect(connection.getSupportedCommands).toHaveBeenCalledTimes(catalog === 'live catalog' ? 1 : 0)
+        expect(entry.slashCommandRequestId).toBeUndefined()
+      }
+    )
+
+    it.each([
+      ['foreground', 'common.agent_command_busy_foreground'],
+      ['background', 'common.agent_command_busy_background'],
+      ['approval', 'common.agent_command_busy_approval'],
+      ['fork', 'common.agent_command_busy_fork'],
+      ['followups', 'common.agent_command_busy_followups'],
+      ['command', 'common.agent_command_busy_command']
+    ] as const)('refuses /clear while blocked by %s', async (blocker, key) => {
+      const gate = createDeferred<string>()
+      let fork: Promise<string> | undefined
+      let run: MockInstance | undefined
+      switch (blocker) {
+        case 'foreground':
+          startTurn()
+          break
+        case 'background':
+          ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+          break
+        case 'approval':
+          registerPendingApproval()
+          break
+        case 'fork':
+          run = vi.spyOn(service['forks'] as any, 'run').mockReturnValue(gate.promise)
+          fork = service.forkSession('session-1', 'assistant-1')
+          break
+        case 'followups':
+          followupQueue.mockReturnValue(true)
+          break
+        case 'command':
+          entry.slashCommandRequestId = 'another-command'
+          break
+      }
+      const priorRequest = entry.slashCommandRequestId
+      try {
+        await expect(
+          service.runSlashCommand('session-1', '/clear', undefined, 'request-window')
+        ).resolves.toMatchObject({
+          accepted: false,
+          commandName: 'clear',
+          generation: 'test-generation',
+          notice: { severity: 'error', title: t(key) }
+        })
+        expect(connection.executeCommand).not.toHaveBeenCalled()
+        expect(entry.slashCommandRequestId).toBe(priorRequest)
+        expect(entry.interactionWindowId).toBeUndefined()
+      } finally {
+        gate.resolve('forked-session')
+        await fork
+        run?.mockRestore()
+      }
+    })
+
+    it('reports the pending approval when a branch change blocks /clear and preserves the /usage error', async () => {
+      entry.branchHead = 'msg-a'
+      registerPendingApproval()
+      mocks.sharesBranch.mockReturnValueOnce(false)
+      await expect(service.runSlashCommand('session-1', '/clear')).resolves.toEqual({
+        accepted: false,
+        notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+      })
+      mocks.sharesBranch.mockReturnValueOnce(false)
+      await expect(service.runSlashCommand('session-1', '/usage')).rejects.toMatchObject({ reason: 'busy' })
+      mocks.sharesBranch.mockReturnValueOnce(false)
+      await expect(service.runSlashCommand('session-1', '/clear', 'old-generation')).rejects.toMatchObject({
+        reason: 'busy'
+      })
+      expect(connection.close).not.toHaveBeenCalled()
+      expect(connection.executeCommand).not.toHaveBeenCalled()
+    })
+
+    it.each(['claude-code', 'local'] as const)(
+      'keeps /clear idle gating across a busy branch mismatch after %s pushes a refreshed catalog',
+      async (agentType) => {
+        const cache = new Map<string, unknown>()
+        mocks.cacheSetShared.mockImplementation((key: string, value: unknown) => cache.set(key, value))
+        mocks.cacheGetShared.mockImplementation((key: string) => cache.get(key))
+        try {
+          mocks.getAgent.mockReturnValue({ id: 'agent-1', type: agentType, model: baseTurnInput.modelId })
+          entry.agentType = agentType
+          runtimeDriverRegistry.register({
+            type: agentType,
+            validateSession() {},
+            connect: vi.fn(),
+            commands: () => ({ liveCatalog: 'query' })
+          })
+          ;(service as any).handleRuntimeEvent(entry, { type: 'supported-commands', commands: [clear, goal] })
+
+          entry.branchHead = 'msg-a'
+          registerPendingApproval()
+          mocks.sharesBranch.mockReturnValueOnce(false)
+          await expect(service.runSlashCommand('session-1', '/clear')).resolves.toEqual({
+            accepted: false,
+            notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+          })
+
+          // Same-name non-builtin skill replaces builtin /clear and must not inherit requiresIdle.
+          ;(service as any).handleRuntimeEvent(entry, {
+            type: 'supported-commands',
+            commands: [{ name: 'clear', description: 'Project skill', argumentHint: '', builtin: false, skill: true }]
+          })
+          mocks.sharesBranch.mockReturnValueOnce(false)
+          await expect(service.runSlashCommand('session-1', '/clear')).rejects.toMatchObject({ reason: 'busy' })
+
+          expect(connection.close).not.toHaveBeenCalled()
+          expect(connection.executeCommand).not.toHaveBeenCalled()
+        } finally {
+          mocks.cacheSetShared.mockReset()
+          mocks.cacheGetShared.mockReset()
+        }
+      }
+    )
+
+    it.each(['approval', 'closing', 'stopping', 'stale generation'] as const)(
+      'rechecks /clear after waiting on the live catalog when %s changes',
+      async (change) => {
+        useLiveCatalog()
+        const lookupStarted = createDeferred<void>()
+        const catalog = createDeferred<RuntimeCatalogCommand[]>()
+        connection.getSupportedCommands.mockImplementationOnce(() => {
+          lookupStarted.resolve()
+          return catalog.promise
+        })
+        const command = service.runSlashCommand('session-1', '/clear')
+        await Promise.race([lookupStarted.promise, command])
+        if (change === 'approval' || change === 'stale generation') registerPendingApproval()
+        if (change === 'stale generation') entry.connectionGeneration = 'replacement'
+        if (change === 'closing') entry.closing = true
+        if (change === 'stopping') {
+          entry.stopping = { connection }
+          entry.runtimeState.connection.occupancy.stopping = true
+        }
+        catalog.resolve([clear])
+        try {
+          if (change === 'stale generation') {
+            await expect(command).resolves.toEqual({ accepted: false })
+          } else {
+            const key = {
+              approval: 'common.agent_command_busy_approval',
+              closing: 'agent.session.run_status.busy',
+              stopping: 'common.agent_command_busy_foreground'
+            }[change]
+            await expect(command).resolves.toMatchObject({
+              accepted: false,
+              commandName: 'clear',
+              generation: 'test-generation',
+              notice: { severity: 'error', title: t(key) }
+            })
+          }
+          expect(connection.executeCommand).not.toHaveBeenCalled()
+          expect(entry.slashCommandRequestId).toBeUndefined()
+        } finally {
+          delete entry.closing
+          delete entry.stopping
+        }
+      }
+    )
+
+    it.each(['/clear', '/goal'] as const)(
+      'refuses %s when the session disappears during live catalog lookup',
+      async (text) => {
+        useLiveCatalog()
+        const lookupStarted = createDeferred<void>()
+        const catalog = createDeferred<RuntimeCatalogCommand[]>()
+        connection.getSupportedCommands.mockImplementationOnce(() => {
+          lookupStarted.resolve()
+          return catalog.promise
+        })
+        const command = service.runSlashCommand('session-1', text)
+        await lookupStarted.promise
+        entry.closing = true
+        mocks.captureHead.mockImplementationOnce(() => {
+          throw DataApiErrorFactory.notFound('Session', 'session-1')
+        })
+        catalog.resolve([clear, goal])
+        try {
+          await expect(command).resolves.toEqual({ accepted: false })
+          expect(connection.executeCommand).not.toHaveBeenCalled()
+          expect(entry.slashCommandRequestId).toBeUndefined()
+          if (text === '/goal') {
+            expect(mocks.captureHead).toHaveBeenCalledTimes(2)
+          } else {
+            expect(mocks.captureHead).toHaveBeenCalledTimes(3)
+          }
+        } finally {
+          delete entry.closing
+        }
+      }
+    )
+
+    it('dispatches /goal during a turn, routes a same-name skill to chat, and ignores a stale selection', async () => {
+      useLiveCatalog()
+      startTurn()
+      await expect(service.runSlashCommand('session-1', '/goal Ship the change')).resolves.toMatchObject({
+        accepted: true
+      })
+      expect(connection.executeCommand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: goal }))
+      connection.getSupportedCommands.mockResolvedValueOnce([{ ...clear, builtin: false, skill: true }])
+      await expect(service.runSlashCommand('session-1', '/clear')).resolves.toEqual({
+        accepted: false,
+        submitAsMessage: true
+      })
+      await expect(service.runSlashCommand('session-1', '/clear', 'old-generation')).resolves.toEqual({
+        accepted: false
+      })
+      expect(connection.executeCommand).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('publishes null local capabilities when the owning connection is detached', async () => {
@@ -3049,6 +3708,69 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('connection reconcile — pull path (fresh-turn staleness check)', () => {
+    it('fails the turn after three attempts when a restored connection keeps requesting rebuild', async () => {
+      let attempts = 0
+      const send = vi.fn()
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        validateSession: vi.fn(),
+        connect: async () => {
+          if (++attempts > 3) throw new Error('Unexpected fourth connection')
+          return { ...createAsyncQueue<never>(), preparedFor: () => false, reconcile: async () => 'rebuild', send }
+        }
+      })
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('new-input') })
+      const reader = openChunkStream(service, {
+        sessionId: baseTurnInput.sessionId,
+        turnId: handle.turnId,
+        signal: handle.abortController.signal
+      }).getReader()
+      try {
+        await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' } })
+        await expect(reader.read()).rejects.toThrow('Agent runtime connection failed to converge')
+        expect(attempts).toBe(3)
+        expect(send).not.toHaveBeenCalled()
+      } finally {
+        await service.closeSession(baseTurnInput.sessionId)
+      }
+    })
+
+    it('allows a new model to connect when the previous target used all three attempts', async () => {
+      const service = new AgentSessionRuntimeService()
+      const models: string[] = []
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        validateSession: vi.fn(),
+        connect: async ({ modelId }) => {
+          models.push(modelId)
+          if (models.length === 3) {
+            await (service as any).handleAgentUpdated(
+              'agent-1',
+              { model: switchedModelId },
+              { id: 'agent-1', model: switchedModelId }
+            )
+          }
+          if (models.length > 4) throw new Error('Unexpected fifth connection')
+          return {
+            ...createAsyncQueue<never>(),
+            preparedFor: () => modelId === switchedModelId,
+            reconcile: async () => 'rebuild',
+            send: vi.fn()
+          }
+        }
+      })
+      service.beginTurn({ ...baseTurnInput, userMessage: userMessage('warm') })
+      const entry = getEntry(service)
+      entry.currentTurn = undefined
+      try {
+        await expect((service as any).ensureConnection(entry)).resolves.toBe(true)
+        expect(models).toEqual([baseTurnInput.modelId, baseTurnInput.modelId, baseTurnInput.modelId, switchedModelId])
+      } finally {
+        await service.closeSession(baseTurnInput.sessionId)
+      }
+    })
+
     it('admits the first input on its requested configuration after attaching a restored root', async () => {
       const sent: Array<{ inputId: string; modelId: string; knowledgeBaseIds?: readonly string[] }> = []
       let restored = true
@@ -5005,6 +5727,74 @@ describe('AgentSessionRuntimeService', () => {
     expect(() => service.beginTurn(baseTurnInput)).toThrow('busy')
   })
 
+  it('releases local workspace protection when a disconnected directory prevents launch', async () => {
+    const { assertAgentSessionWorkspaceDirectory } = await import('../../runtime/agentSessionWorkspace')
+    const missing = path.join(tmpdir(), randomUUID())
+    const releaseUsage = vi.fn(async () => {})
+    const get = mocks.applicationGet.getMockImplementation()!
+    mocks.applicationGet.mockImplementation((name) =>
+      name === 'AgentWorkspaceStorageService'
+        ? {
+            isRelocationBlocked: () => false,
+            acquireUsage: async () => 'local-attempt',
+            releaseUsage,
+            markUsageUnconfirmed: vi.fn()
+          }
+        : get(name)
+    )
+    runtimeDriverRegistry.register({
+      type: 'local',
+      validateSession: vi.fn(),
+      connect: async () => {
+        await assertAgentSessionWorkspaceDirectory('session-1', missing)
+        throw new Error('unexpected launch')
+      }
+    })
+    const service = new AgentSessionRuntimeService()
+    const handle = service.beginTurn({ ...baseTurnInput, agentType: 'local' })
+    const reader = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    }).getReader()
+    await reader.read()
+    await expect(reader.read()).rejects.toThrow()
+    expect(releaseUsage).toHaveBeenCalledWith('local-attempt')
+  })
+
+  it('finishes an adopted entry after workspace cleanup retries its failed archive close', async () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const connection = {
+      ...createAsyncQueue<AgentRuntimeEvent>(),
+      send: vi.fn(),
+      ownsRecoveryUsage: (id: string) => id === 'adopted'
+    }
+    getEntry(service).connection = connection
+    connection.close.mockRejectedValueOnce(new Error('release failed'))
+    await expect(service.closeSessionForArchive('session-1')).rejects.toThrow('close_failed')
+    expect(await service.retryWorkspaceCleanup('adopted')).toBe(true)
+    await vi.waitFor(() => expect(() => service.assertSessionEditable('session-1')).not.toThrow())
+    expect(service.beginTurn({ ...baseTurnInput, assistantMessageId: 'next' }).turnId).toBeTruthy()
+    await service.closeSession('session-1')
+  })
+
+  it('routes a recovered root cleanup retry to the last connection of its backend', async () => {
+    const service = new AgentSessionRuntimeService()
+    const connection = {
+      ...createAsyncQueue<AgentRuntimeEvent>(),
+      send: vi.fn(),
+      reconcile: vi.fn(),
+      ownsRecoveryUsage: (id: string) => id === 'other-root'
+    }
+    connection.close.mockRejectedValueOnce(new Error('shutdown interrupted'))
+    await service['closeRuntimeConnection'](connection, 'session-1')
+    expect(await service.retryWorkspaceCleanup('unrelated')).toBe(false)
+    expect(await service.retryWorkspaceCleanup('other-root')).toBe(true)
+    expect(connection.close).toHaveBeenCalledTimes(2)
+    expect(await service.retryWorkspaceCleanup('other-root')).toBe(false)
+  })
+
   // Catches a reconnect whose driver retried the failed close while the session stayed close_failed.
   it('clears a failed idle close once the next connect retries it', async () => {
     const first = { ...createAsyncQueue<any>(), send: vi.fn() }
@@ -6067,6 +6857,36 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('on-demand session command catalog', () => {
+    it('closes a late catalog connection after the conversation disappears during archive', async () => {
+      const connection = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        send: vi.fn(),
+        reconcile: vi.fn(),
+        getSupportedCommands: vi.fn()
+      }
+      const pending = createDeferred<typeof connection>()
+      const connect = vi.fn(() => pending.promise)
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+      const refreshing = service.refreshSessionCommands('session-1')
+      await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+      mocks.getSessionById.mockImplementation(() => {
+        throw new Error('archived')
+      })
+      const closing = service.closeSessionForArchive('session-1')
+      pending.resolve(connection)
+      await Promise.allSettled([refreshing, closing])
+      expect(connection.close).toHaveBeenCalledOnce()
+      expect(connection.getSupportedCommands).not.toHaveBeenCalled()
+    })
+
     it('opens the connection without a turn and caches the slash-command catalog', async () => {
       const commands = [{ name: 'clear', description: 'Clear conversation' }]
       const events = createAsyncQueue<any>()
@@ -6531,6 +7351,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
@@ -6649,6 +7470,7 @@ describe('AgentSessionRuntimeService', () => {
         branchHead: 'assistant-1',
         onSteerInjected: expect.any(Function),
         retryClose: expect.any(Function),
+        onStartupReleased: expect.any(Function),
         trace: {
           topicId: 'agent-session:session-1',
           traceId: 'a'.repeat(32),
@@ -8325,7 +9147,7 @@ describe('AgentSessionRuntimeService', () => {
     const result: StreamDoneResult = {
       status: 'success',
       isTopicDone: true,
-      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [] }
+      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'done' }] }
     }
     await persistenceListener(handle).onDone(result)
 
@@ -8353,7 +9175,64 @@ describe('AgentSessionRuntimeService', () => {
       }),
       { publishDataChange: true }
     )
-    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      { type: 'text', text: 'done' }
+    ])
+  })
+
+  it('exempts explicit /compact turns from empty-turn downgrade but downgrades normal and headless empty turns', async () => {
+    const service = new AgentSessionRuntimeService()
+    const compactHandle = service.beginTurn({
+      ...baseTurnInput,
+      userMessage: {
+        ...userMessage('user-compact'),
+        data: { parts: [{ type: 'text', text: '/compact focus on tests' }] }
+      }
+    })
+    const compactResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-1' }
+    await persistenceListener(compactHandle).onDone(compactResult)
+    expect(compactResult.downgradedError).toBeUndefined()
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'success' })
+      }),
+      expect.anything()
+    )
+
+    const headlessHandle = service.beginTurn({
+      ...baseTurnInput,
+      sessionId: 'session-2',
+      topicId: 'agent-session:session-2',
+      assistantMessageId: 'assistant-2',
+      headless: true,
+      userMessage: {
+        ...userMessage('user-headless'),
+        data: { parts: [{ type: 'text', text: '/compact' }] }
+      }
+    })
+    const headlessResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-2' }
+    await persistenceListener(headlessHandle).onDone(headlessResult)
+    expect(headlessResult.downgradedError?.error).toMatchObject({ i18nKey: 'turn.no_content', errorSource: 'local' })
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'error' })
+      }),
+      expect.anything()
+    )
+  })
+
+  it('advances markTurnTerminal on onError even when isTopicDone is false during chained handoff', () => {
+    const service = new AgentSessionRuntimeService()
+    const markTurnTerminalSpy = vi.spyOn(service, 'markTurnTerminal')
+    const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+
+    void terminalListener(handle).onError({
+      status: 'error',
+      error: { name: 'TurnTerminalError', message: 'empty', stack: null, i18nKey: 'turn.no_content' },
+      isTopicDone: false
+    })
+
+    expect(markTurnTerminalSpy).toHaveBeenCalledWith('session-1', 'error', handle.turnId)
   })
 
   it('starts queued turns with runtime request metadata and assistant seed', async () => {

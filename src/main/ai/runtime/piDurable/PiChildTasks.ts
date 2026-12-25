@@ -1,5 +1,5 @@
-import type { SubagentView } from '@cherrystudio/agent-behavior'
 import type { Subagent } from '@cherrystudio/agent-runtime'
+import type { SubagentView } from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import type { AgentRuntimeEvent } from '../types'

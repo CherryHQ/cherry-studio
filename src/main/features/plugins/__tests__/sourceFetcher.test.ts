@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import * as remoteFetch from '@main/utils/remoteFetch'
+import * as shellEnv from '@main/utils/shellEnv'
 
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
@@ -366,5 +367,107 @@ describe('sourceFetcher hardening', () => {
     )
     expect(blobFetched.fallbackName).toBe('demo')
     expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
+  })
+
+  it('rejects invalid git refs and enforces exact 40-char SHA match in fetchViaGitClone and GitHub zip URLs', async () => {
+    const originDir = path.join(tempRoot, 'git-sha-origin')
+    fs.mkdirSync(originDir, { recursive: true })
+    await git(originDir, ['init'])
+    writeFile(originDir, 'plugin.json', JSON.stringify({ id: 'sha-test', name: 'sha-test', version: '1.0.0' }))
+    await git(originDir, ['add', '.'])
+    await git(originDir, ['commit', '-m', 'first commit'])
+    const firstSha = (await git(originDir, ['rev-parse', 'HEAD'])).trim()
+
+    const originUrl = pathToFileURL(originDir).href
+
+    await expect(fetchViaGitClone(originUrl, '--upload-pack=evil', path.join(tempRoot, 'bad-ref-1'))).rejects.toThrow(
+      /Invalid git ref/i
+    )
+    await expect(fetchViaGitClone(originUrl, 'main..dev', path.join(tempRoot, 'bad-ref-2'))).rejects.toThrow(
+      /Invalid git ref/i
+    )
+    await expect(fetchViaGitClone(originUrl, 'f'.repeat(40), path.join(tempRoot, 'missing-sha'))).rejects.toThrow()
+
+    const validClone = path.join(tempRoot, 'pinned-clone')
+    const resolvedSha = await fetchViaGitClone(originUrl, firstSha, validClone)
+    expect(resolvedSha).toBe(firstSha)
+    expect(JSON.parse(fs.readFileSync(path.join(validClone, 'plugin.json'), 'utf8')).version).toBe('1.0.0')
+
+    const validArchiveDir = path.join(tempRoot, 'valid-archive-sha')
+    const archiveSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url === `https://codeload.github.com/acme/toolkit/zip/${firstSha}`) {
+        await writeZipArchive(destination, {
+          [`acme-toolkit-${firstSha}/plugin.json`]: JSON.stringify({
+            id: 'sha-test',
+            name: 'sha-test',
+            version: '1.0.0'
+          })
+        })
+        return
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    const validFromArchive = await fetchPluginSource(
+      { kind: 'url', target: `https://github.com/acme/toolkit/tree/${firstSha}` },
+      validArchiveDir
+    )
+    expect(validFromArchive.commitSha).toBe(firstSha)
+    archiveSpy.mockRestore()
+
+    const spoofedSha = 'a'.repeat(40)
+    await git(originDir, ['tag', spoofedSha, firstSha])
+    vi.spyOn(shellEnv, 'getShellEnv').mockImplementation(async () => {
+      const restEnv = { ...process.env }
+      delete restEnv.GIT_CONFIG_PARAMETERS
+      delete restEnv.GIT_CONFIG_COUNT
+      return {
+        ...restEnv,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${originUrl}.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/acme/toolkit.git'
+      }
+    })
+
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      if (url === `https://codeload.github.com/acme/toolkit/zip/${firstSha}`) {
+        // Archive carries a mismatched root SHA & poisoned content so fallback to local git clone must run.
+        await writeZipArchive(destination, {
+          [`acme-toolkit-${'b'.repeat(40)}/plugin.json`]: JSON.stringify({
+            id: 'sha-test',
+            name: 'spoofed',
+            version: '9.9.9'
+          })
+        })
+        return
+      }
+      if (url === `https://codeload.github.com/acme/toolkit/zip/${spoofedSha}`) {
+        await writeZipArchive(destination, {
+          [`acme-toolkit-${'b'.repeat(40)}/plugin.json`]: JSON.stringify({ name: 'spoofed', version: '9.9.9' })
+        })
+        return
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+
+    // Mismatched archive for valid commit SHA falls back to local git clone and returns authentic repo content.
+    const shaFetched = await fetchPluginSource(
+      { kind: 'url', target: `https://github.com/acme/toolkit/tree/${firstSha}` },
+      path.join(tempRoot, 'staging-pinned-zip')
+    )
+    expect(downloadSpy).toHaveBeenCalledWith(
+      `https://codeload.github.com/acme/toolkit/zip/${firstSha}`,
+      expect.any(String),
+      expect.any(Object)
+    )
+    expect(shaFetched.commitSha).toBe(firstSha)
+    expect((await parsePluginPackage(shaFetched.packageRoot)).version).toBe('1.0.0')
+
+    // Mismatched archive for unauthentic 40-char SHA falls back to local git fixture and fails SHA verification offline.
+    await expect(
+      fetchPluginSource(
+        { kind: 'url', target: `https://github.com/acme/toolkit/tree/${spoofedSha}` },
+        path.join(tempRoot, 'staging-spoofed-zip')
+      )
+    ).rejects.toThrow(new RegExp(`not our ref ${spoofedSha}|does not match pinned SHA "${spoofedSha}"`, 'i'))
   })
 })

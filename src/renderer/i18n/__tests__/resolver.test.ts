@@ -46,6 +46,12 @@ describe('renderer i18n lazy init', () => {
     expect(i18n.t('common.copy')).toBe('Copia')
   })
 
+  it('uses natural Japanese wording for the copy source code tooltip', async () => {
+    await i18n.changeLanguage('ja-JP')
+
+    expect(i18n.t('code_block.copy.source')).toBe('ソースコードをコピー')
+  })
+
   it('offers Korean and loads Korean text when selected', async () => {
     expect(appLanguageOptions.find((option) => option.value === 'ko-KR')?.label).toBe('한국어')
     expect(isAppLanguage('ko-KR')).toBe(true)
@@ -107,6 +113,38 @@ describe('renderer i18n plural forms', () => {
   })
 
   it.each([
+    [1, '1 competenza'],
+    [2, '2 competenze'],
+    [10, '10 competenze'],
+    [1_000_000, '1000000 competenze']
+  ])('formats the Italian plugin badge for count %i as %s', async (count, badge) => {
+    await i18n.changeLanguage('it-IT')
+    expect(i18n.t('settings.plugins.skillsCountBadge', { count })).toBe(badge)
+  })
+
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('formats the English rejection for count %i', async (count, message) => {
+    await i18n.changeLanguage('en-US')
+    expect(i18n.t('chat.input.file_not_supported_count', { count })).toBe(message)
+  })
+
+  it.each(['ru-RU', 'pl-PL', 'cs-CZ', 'ro-RO'])(
+    'counts unsupported files and plugin skills in %s without falling back to English',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      for (const key of ['chat.input.file_not_supported_count', 'settings.plugins.skillsCountBadge']) {
+        for (const count of [1, 2, 5, 25]) {
+          const text = i18n.t(key, { count })
+          expect(text).toContain(String(count))
+          expect(text).not.toBe(i18n.t(key, { count, lng: 'en-US' }))
+        }
+      }
+    }
+  )
+
+  it.each([
     ['ru-RU', 2],
     ['ru-RU', 5],
     ['ro-RO', 2],
@@ -125,4 +163,23 @@ describe('renderer i18n plural forms', () => {
       expect(text).not.toBe(i18n.t(key, { count, lng: 'en-US' }))
     }
   })
+})
+
+// Issue #29094: the preview panel and its refresh-failure prompt must name the same action with one term.
+describe('MCP resource preview terminology', () => {
+  afterAll(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+
+  it.each(['th-TH', 'ru-RU'])(
+    'names the preview in the %s refresh failure with the preview button term',
+    async (language) => {
+      await i18n.changeLanguage(language)
+
+      const button = i18n.t('common.preview')
+      const prompt = i18n.t('settings.mcp.resources.refreshFailed')
+
+      expect(prompt.toLowerCase()).toContain(button.toLowerCase())
+    }
+  )
 })
