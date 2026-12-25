@@ -199,7 +199,9 @@ describe('AskUserQuestionComposer', () => {
       }
     }
     render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
-    expect(screen.getByText('Configure task')).toBeInTheDocument()
+    expect(screen.queryByText('Configure task')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pi')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /local_agents.elicitation_yes/ }))
     expect(onRespond).not.toHaveBeenCalled()
     expect(screen.getByText('Enabled *')).toBeInTheDocument()
@@ -237,6 +239,102 @@ describe('AskUserQuestionComposer', () => {
     )
     expect(onRespond).toHaveBeenCalledWith(
       expect.objectContaining({ approved: false, updatedInput: { elicitationAction: action } })
+    )
+  })
+
+  it('keeps paired elicitation choice and _other input on one page without redundant preamble copy', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const request = makeRequest([
+      {
+        id: 'q0',
+        question: 'Route link style?',
+        header: 'Route link style?',
+        options: [
+          { id: 'relative', label: 'Relative' },
+          { id: 'absolute', label: 'Absolute' }
+        ],
+        multiSelect: false
+      },
+      {
+        id: 'q1',
+        question: 'Included directories?',
+        header: 'Included directories?',
+        options: [
+          { id: 'docs', label: 'docs' },
+          { id: 'guides', label: 'guides' }
+        ],
+        multiSelect: true
+      }
+    ])
+    request.input.elicitation = {
+      agentName: 'Antigravity ACP Server',
+      message: 'The agent has 2 questions.',
+      schema: {
+        type: 'object',
+        properties: {
+          q0: {
+            type: 'string',
+            title: 'Route link style?',
+            oneOf: [
+              { const: 'relative', title: 'Relative' },
+              { const: 'absolute', title: 'Absolute' }
+            ]
+          },
+          q0_other: {
+            type: 'string',
+            title: 'Other',
+            description: 'Optional free-form answer to: Route link style?'
+          },
+          q1: {
+            type: 'array',
+            title: 'Included directories?',
+            items: {
+              anyOf: [
+                { const: 'docs', title: 'docs' },
+                { const: 'guides', title: 'guides' }
+              ]
+            }
+          },
+          q1_other: {
+            type: 'string',
+            title: 'Other',
+            description: 'Optional free-form answer to: Included directories?'
+          }
+        }
+      }
+    }
+
+    render(<AskUserQuestionComposer request={request} onRespond={onRespond} />)
+
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(screen.queryByText('Antigravity ACP Server')).not.toBeInTheDocument()
+    expect(screen.queryByText('The agent has 2 questions.')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Relative/ })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox'), 'Use root-relative paths')
+    await user.click(screen.getAllByRole('button', { name: 'Next' })[0])
+
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /docs/ }))
+    await user.type(screen.getByRole('textbox'), 'Also README')
+    await user.click(screen.getAllByRole('button', { name: 'Submit' }).at(-1)!)
+
+    expect(onRespond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approved: true,
+        updatedInput: expect.objectContaining({
+          answers: {
+            q0: 'Use root-relative paths',
+            q1: 'docs'
+          },
+          elicitationContent: {
+            q0_other: 'Use root-relative paths',
+            q1: ['docs'],
+            q1_other: 'Also README'
+          }
+        })
+      })
     )
   })
 
