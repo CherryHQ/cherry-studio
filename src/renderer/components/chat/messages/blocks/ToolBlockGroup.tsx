@@ -192,20 +192,28 @@ export const ToolStretchFold = React.memo(function ToolStretchFold({ items }: { 
   }, [folds, items.length, t])
 
   const firstItem = items[0]
+  const stableId = firstItem ? firstItem.view.identity.toolCallId || firstItem.id : ''
+  const containsChild = React.useCallback(
+    (leafKey: string) => {
+      const colon = leafKey.indexOf(':')
+      return colon >= 0 && containsToolLeaf(items, leafKey.slice(colon + 1))
+    },
+    [items]
+  )
   if (!firstItem) return null
-  const stableId = firstItem.view.identity.toolCallId || firstItem.id
 
   return (
     <ProcessDisclosure
       variant="stretch"
       disclosureKey={`tool-stretch:${stableId}`}
       defaultExpanded={false}
+      containsChild={containsChild}
       header={() => (
         <span
           data-testid="tool-stretch-header"
           className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
           <Wrench aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-          <span className="shrink-0">{summary.primary}</span>
+          <span className="min-w-0 truncate">{summary.primary}</span>
           {summary.preview && <span className="min-w-0 truncate text-foreground-tertiary">{summary.preview}</span>}
         </span>
       )}>
