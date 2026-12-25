@@ -856,6 +856,50 @@ describe('Exa MCP content contracts', () => {
       code: 'provider_error'
     })
   })
+
+  it('reports a keyless free-tier rate-limit rejection as missing API key configuration', async () => {
+    const text = 'Free MCP rate limit reached. Sign in with OAuth or add your own Exa API key to continue.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('reports a keyless free-tier rejection in the JSON-RPC error frame the same way', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32000, message: 'Too many requests: the free MCP quota is exhausted. Add an API key.' }
+      })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('keeps a rate limit retryable when the request carried an API key', async () => {
+    const text = 'Rate limit exceeded for this team. Try again shortly.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
+  it('keeps unrelated keyless provider failures retryable', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({ result: { isError: true, content: [{ type: 'text', text: 'Upstream service unavailable' }] } })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
 })
 
 describe('failure and capability contracts', () => {
