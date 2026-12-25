@@ -4,7 +4,10 @@ import {
   REDACTION_PLACEHOLDER_RE
 } from '@shared/data/types/redaction'
 
-import type { RedactionSessionMapper } from './sessionMapper'
+/** Only the placeholders sent on the current provider call may be resolved. */
+interface PlaceholderLookup {
+  resolveOriginal(placeholder: string): string | undefined
+}
 
 const COMPLETE_PLACEHOLDER_RE = /^\[CS_[A-Z_]+_\d+\]$/
 const PARTIAL_PLACEHOLDER_RE = /^\[CS_[A-Z_]*(?:\d*)?$/
@@ -46,7 +49,7 @@ export class StreamRestorer {
   private readonly restoredByPlaceholder: Record<string, number> = {}
 
   constructor(
-    private readonly mapper: RedactionSessionMapper,
+    private readonly mapper: PlaceholderLookup,
     private readonly transformRestored: (original: string) => string = (original) => original
   ) {}
 
@@ -114,7 +117,7 @@ function mergeCounts(target: Record<string, number>, delta: Record<string, numbe
 }
 
 /** Recursively restores placeholders in string leaves while keeping object/array structure intact. */
-export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper): RestoreValueResult<T> {
+export function restoreUnknownValue<T>(input: T, mapper: PlaceholderLookup): RestoreValueResult<T> {
   if (input === null || input === undefined) {
     return { value: input, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }
@@ -161,7 +164,7 @@ export function restoreUnknownValue<T>(input: T, mapper: RedactionSessionMapper)
  * Restores placeholders inside serialized tool-call JSON arguments without breaking JSON syntax.
  * Escapes quotes/newlines safely when falling back to raw string substitution.
  */
-export function restoreJsonArguments(rawArgs: string, mapper: RedactionSessionMapper): RestoreValueResult<string> {
+export function restoreJsonArguments(rawArgs: string, mapper: PlaceholderLookup): RestoreValueResult<string> {
   if (!rawArgs || !rawArgs.includes(REDACTION_PLACEHOLDER_PREFIX)) {
     return { value: rawArgs, restoredCount: 0, unrestoredCount: 0, restoredByPlaceholder: {} }
   }

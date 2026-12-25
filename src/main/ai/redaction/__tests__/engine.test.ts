@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import { maskValuePreview } from '@main/utils/redactionPreview'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
-import { detectSensitiveSpans, hashRedactionValue, maskValuePreview } from '../engine'
+import { detectSensitiveSpans, hashRedactionValue } from '../engine'
 
 describe('redaction engine and false-positive filter', () => {
   it('suppresses whitelisted values, existing placeholders, and code line-number ranges', () => {
@@ -14,6 +15,33 @@ describe('redaction engine and false-positive filter', () => {
 
     const spans = detectSensitiveSpans(text, settings)
     expect(spans.map((s) => s.value)).toEqual(['real@example.com'])
+  })
+
+  it('protects the whole phone number and custom match even when the regex contains groups', () => {
+    const text = '+86-13800138000 / +86 13800138000 / 13800138000 ACME-123456 BETA-654321'
+    const spans = detectSensitiveSpans(text, {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [
+        { id: '1', name: 'Order', pattern: '(ACME|BETA)-(\\d{6})', isRegex: true, category: 'custom', enabled: true }
+      ]
+    })
+    expect(spans.map((s) => text.slice(s.start, s.end))).toEqual([
+      '+86-13800138000',
+      '+86 13800138000',
+      '13800138000',
+      'ACME-123456',
+      'BETA-654321'
+    ])
+  })
+
+  it('selects assignment values by offset, including quoted JSON with escapes', () => {
+    const text = 'PASSWORD=PASSWORD\nDB_PASS=\'alpha beta gamma\'\n{"password":"one \\"two\\" three"}'
+    const spans = detectSensitiveSpans(text, DEFAULT_REDACTION_SETTINGS)
+    expect(spans.map((s) => [s.start, text.slice(s.start, s.end)])).toEqual([
+      [9, 'PASSWORD'],
+      [text.indexOf('alpha'), 'alpha beta gamma'],
+      [text.indexOf('one'), 'one \\"two\\" three']
+    ])
   })
 
   it('resolves overlaps deterministically preferring secret > rule > local_model', () => {
@@ -46,9 +74,7 @@ describe('redaction engine and false-positive filter', () => {
     expect(maskValuePreview('13812345678', 'phone')).toBe('138****5678')
     expect(maskValuePreview('alice@example.com', 'email')).toBe('a***@example.com')
     expect(maskValuePreview('abc', 'custom')).toBe('***')
-    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe(
-      'postgres://admin:****@db:5432/app'
-    )
+    expect(maskValuePreview('postgres://admin:secret123@db:5432/app', 'connection_string')).toBe('postgres://****')
     expect(hashRedactionValue('alice@example.com')).toBe(hashRedactionValue('alice@example.com'))
     expect(hashRedactionValue('alice@example.com')).not.toBe(hashRedactionValue('bob@example.com'))
   })

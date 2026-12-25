@@ -1,9 +1,14 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { redactionAuditService } from '@data/services/RedactionAuditService'
+import { application } from '@application'
+import { redactionValueHitTable } from '@data/db/schemas/redactionAudit'
+import { redactionAuditService, type RecordRedactionRequestInput } from '@data/services/RedactionAuditService'
 import { hashRedactionValue } from '@main/ai/redaction/engine'
+import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import type { EncryptedRedactionValue } from '@main/utils/redactionValueCrypto'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const mockCrypto = vi.hoisted(() => ({
   encryptRedactionOriginal: vi.fn<(original: string) => EncryptedRedactionValue>((original: string) => ({
@@ -20,11 +25,41 @@ vi.mock('@data/dataApiDataChange', () => ({
   notifyDataApiDataChange: vi.fn()
 }))
 
+const day = 86400000
+
+function sample(createdAt = Date.now()): RecordRedactionRequestInput {
+  const original = 'redis://demo:synthetic@db/0?token=private#fragment'
+  return {
+    requestId: 'test-request',
+    sessionId: 'topic',
+    sourceType: 'chat',
+    sourceName: 'Chat',
+    providerId: 'provider',
+    providerName: 'Provider',
+    modelId: 'model',
+    status: 'redacted',
+    createdAt,
+    hits: [
+      {
+        valueHash: hashRedactionValue(original),
+        original,
+        maskedPreview: 'redis://demo:****@db/0?token=private#fragment',
+        placeholder: '[CS_CONN_STR_1]',
+        layer: 'secret',
+        category: 'connection_string',
+        occurrences: 1,
+        restoredOccurrences: 0
+      }
+    ]
+  }
+}
+
 describe('RedactionAuditService', () => {
   setupTestDatabase()
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     mockCrypto.encryptRedactionOriginal.mockImplementation((original: string) => ({
       encryptedOriginal: `enc:${original}`,
       storageMode: 'encrypted'
@@ -125,6 +160,102 @@ describe('RedactionAuditService', () => {
     const detail = redactionAuditService.getRequestDetail(saved.id)
     expect(detail?.hits[0].canReveal).toBe(false)
     expect(redactionAuditService.revealOriginalByHash(hash)).toBeNull()
+  })
+
+  it.each([true, false])(
+    'never persists connection details in previews with encryption available = %s',
+    (available) => {
+      if (!available)
+        mockCrypto.encryptRedactionOriginal.mockReturnValue({ encryptedOriginal: null, storageMode: 'masked_only' })
+      const { id } = redactionAuditService.recordRequestAudit(sample())
+      const row = application.get('DbService').getDb().select().from(redactionValueHitTable).get()
+      expect(row?.maskedPreview).toBe('redis://****')
+      expect(redactionAuditService.getRequestDetail(id)?.hits[0]).toMatchObject({
+        maskedPreview: 'redis://****',
+        canReveal: available
+      })
+      expect(redactionAuditService.listDistinctValues()[0].maskedPreview).toBe('redis://****')
+    }
+  )
+
+  it('blocks every read and reveal as soon as retention shrinks, before physical cleanup', () => {
+    const input = sample(Date.now() - 8 * day)
+    const { id } = redactionAuditService.recordRequestAudit(input)
+    const { valueHash, original } = input.hits[0]
+    expect(redactionAuditService.revealOriginalByHash(valueHash)).toBe(original)
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      retentionDays: 7
+    })
+    expect.soft(redactionAuditService.getRequestDetail(id)).toBeNull()
+    expect.soft(redactionAuditService.listRequests({ days: 30, search: 'private' })).toEqual([])
+    expect.soft(redactionAuditService.listDistinctValues({ days: 30 })).toEqual([])
+    expect.soft(redactionAuditService.getOverviewStats(30).checkedRequestCount).toBe(0)
+    expect.soft(redactionAuditService.revealOriginalByHash(valueHash)).toBeNull()
+    expect(redactionAuditService.cleanupExpired(7)).toBe(2)
+  })
+
+  it('uses the same seven UTC dates for the totals, timeline and lists', () => {
+    const now = Date.UTC(2026, 10, 15, 12)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      redactionAuditService.recordRequestAudit(sample(now - 7 * day + 3600000))
+      redactionAuditService.recordRequestAudit({ ...sample(now - 6.5 * day), requestId: 'boundary' })
+      const stats = redactionAuditService.getOverviewStats(7, now)
+      expect(stats.checkedRequestCount).toBe(stats.timeline.reduce((sum, item) => sum + item.checkedRequestCount, 0))
+      expect(stats.redactedCount).toBe(1)
+      expect(redactionAuditService.listRequests({ days: 7 }).map((row) => row.requestId)).toEqual(['boundary'])
+      expect(redactionAuditService.listDistinctValues({ days: 7 })[0].requestCount).toBe(1)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('commits all 3000 distinct hits and the request within the SQLite bind limit', () => {
+    const input = sample()
+    const hits = Array.from({ length: 3000 }, (_, i) => {
+      const original = `id${i}@unit.test`
+      return {
+        ...input.hits[0],
+        original,
+        valueHash: hashRedactionValue(original),
+        maskedPreview: 'i***@unit.test',
+        placeholder: `[CS_EMAIL_${i + 1}]`,
+        category: 'email' as const,
+        layer: 'rule' as const
+      }
+    })
+    const { id } = redactionAuditService.recordRequestAudit({ ...input, hits })
+    expect(redactionAuditService.getRequestDetail(id)?.hits).toHaveLength(3000)
+    expect(redactionAuditService.getOverviewStats().distinctValueCount).toBe(3000)
+    expect(redactionAuditService.listDistinctValues({ offset: 2999 })).toHaveLength(1)
+  })
+
+  it('scrubs old previews and removes expired rows at startup, on retention changes and while running', async () => {
+    vi.useFakeTimers()
+    const service = new RedactionRetentionService()
+    const db = application.get('DbService').getDb()
+    const rows = () => db.select().from(redactionValueHitTable).all()
+    try {
+      const now = Date.now()
+      for (const age of [31, 8, 6.99]) {
+        const input = sample(now - age * day)
+        redactionAuditService.recordRequestAudit({ ...input, requestId: String(age) })
+      }
+      db.update(redactionValueHitTable).set({ maskedPreview: sample().hits[0].maskedPreview }).run()
+      await service._doInit()
+      expect(rows()).toHaveLength(2)
+      expect(rows().every((hit) => !hit.maskedPreview.includes('private'))).toBe(true)
+      await application
+        .get('PreferenceService')
+        .set('feature.redaction.settings', { ...DEFAULT_REDACTION_SETTINGS, retentionDays: 7 })
+      expect(rows()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(3600000)
+      expect(rows()).toHaveLength(0)
+    } finally {
+      await service._doStop()
+      vi.useRealTimers()
+    }
   })
 
   it('cleans up expired rows and clears all rows', () => {

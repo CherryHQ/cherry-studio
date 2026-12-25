@@ -1,4 +1,5 @@
-import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
+import { and, between, desc, eq, gte, like, lt, sql } from 'drizzle-orm'
+import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -9,7 +10,9 @@ import {
   redactionValueHitTable
 } from '@data/db/schemas/redactionAudit'
 import { loggerService } from '@logger'
+import { maskValuePreview } from '@main/utils/redactionPreview'
 import { decryptRedactionOriginal, encryptRedactionOriginal } from '@main/utils/redactionValueCrypto'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 import type {
   RedactionAuditRecord,
   RedactionAuditStatus,
@@ -104,8 +107,14 @@ function buildTimelineBuckets(days: RedactionRetentionDays, now: number): Redact
   return buckets
 }
 
-function resolveCutoff(days: RedactionRetentionDays, now = Date.now()): number {
-  return now - days * DAY_MS
+function retentionCutoff(now = Date.now()): number {
+  const settings = application.get('PreferenceService').get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
+  return now - settings.retentionDays * DAY_MS
+}
+
+// The chart includes today and the preceding UTC dates. Retention remains a rolling time limit.
+function windowStart(days: RedactionRetentionDays, now: number): number {
+  return Math.max((Math.floor(now / DAY_MS) - days + 1) * DAY_MS, retentionCutoff(now))
 }
 
 export class RedactionAuditService {
@@ -126,7 +135,8 @@ export class RedactionAuditService {
       const { encryptedOriginal } = encryptRedactionOriginal(hit.original)
       return {
         valueHash: hit.valueHash,
-        maskedPreview: hit.maskedPreview,
+        maskedPreview:
+          hit.category === 'connection_string' ? maskValuePreview(hit.original, hit.category) : hit.maskedPreview,
         encryptedOriginal,
         placeholder: hit.placeholder,
         layer: hit.layer,
@@ -162,9 +172,10 @@ export class RedactionAuditService {
         .returning()
         .all()
 
-      if (preparedHits.length > 0) {
+      // Keep each insert below even SQLite's legacy 999-variable limit, within the same transaction.
+      for (const batch of chunk(preparedHits, 80)) {
         tx.insert(redactionValueHitTable)
-          .values(preparedHits.map((hit) => ({ ...hit, requestAuditId: inserted.id })))
+          .values(batch.map((hit) => ({ ...hit, requestAuditId: inserted.id })))
           .run()
       }
 
@@ -190,19 +201,19 @@ export class RedactionAuditService {
   }
 
   getOverviewStats(days: RedactionRetentionDays = 30, now = Date.now()): RedactionOverviewStats {
-    const cutoff = resolveCutoff(days, now)
+    const cutoff = windowStart(days, now)
     const db = application.get('DbService').getDb()
 
     const requests = db
       .select()
       .from(redactionRequestAuditTable)
-      .where(gte(redactionRequestAuditTable.createdAt, cutoff))
+      .where(between(redactionRequestAuditTable.createdAt, cutoff, now))
       .all()
 
     const distinctHashes = db
       .select({ valueHash: redactionValueHitTable.valueHash })
       .from(redactionValueHitTable)
-      .where(gte(redactionValueHitTable.createdAt, cutoff))
+      .where(between(redactionValueHitTable.createdAt, cutoff, now))
       .groupBy(redactionValueHitTable.valueHash)
       .all()
 
@@ -286,10 +297,11 @@ export class RedactionAuditService {
 
   listRequests(filter: RedactionQueryFilter = {}): RedactionAuditRecord[] {
     const days = filter.days ?? 30
-    const cutoff = resolveCutoff(days)
+    const now = Date.now()
+    const cutoff = windowStart(days, now)
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200)
     const offset = Math.max(filter.offset ?? 0, 0)
-    const conditions = [gte(redactionRequestAuditTable.createdAt, cutoff)]
+    const conditions = [between(redactionRequestAuditTable.createdAt, cutoff, now)]
 
     if (filter.sourceType) conditions.push(eq(redactionRequestAuditTable.sourceType, filter.sourceType))
     if (filter.providerId) conditions.push(eq(redactionRequestAuditTable.providerId, filter.providerId))
@@ -302,7 +314,7 @@ export class RedactionAuditService {
       .select()
       .from(redactionRequestAuditTable)
       .where(and(...conditions))
-      .orderBy(desc(redactionRequestAuditTable.createdAt))
+      .orderBy(desc(redactionRequestAuditTable.createdAt), desc(redactionRequestAuditTable.id))
       .all()
 
     const needle = filter.search?.trim().toLowerCase()
@@ -315,7 +327,7 @@ export class RedactionAuditService {
           encryptedOriginal: redactionValueHitTable.encryptedOriginal
         })
         .from(redactionValueHitTable)
-        .where(gte(redactionValueHitTable.createdAt, cutoff))
+        .where(between(redactionValueHitTable.createdAt, cutoff, now))
         .all()
       for (const hit of hits) {
         if (hit.maskedPreview.toLowerCase().includes(needle)) {
@@ -341,13 +353,18 @@ export class RedactionAuditService {
 
   getRequestDetail(id: string): { request: RedactionAuditRecord; hits: RedactionValueHitRecord[] } | null {
     const db = application.get('DbService').getDb()
-    const row = db.select().from(redactionRequestAuditTable).where(eq(redactionRequestAuditTable.id, id)).get()
+    const cutoff = retentionCutoff()
+    const row = db
+      .select()
+      .from(redactionRequestAuditTable)
+      .where(and(eq(redactionRequestAuditTable.id, id), gte(redactionRequestAuditTable.createdAt, cutoff)))
+      .get()
     if (!row) return null
 
     const hits = db
       .select()
       .from(redactionValueHitTable)
-      .where(eq(redactionValueHitTable.requestAuditId, id))
+      .where(and(eq(redactionValueHitTable.requestAuditId, id), gte(redactionValueHitTable.createdAt, cutoff)))
       .orderBy(desc(redactionValueHitTable.createdAt))
       .all()
       .map(
@@ -371,30 +388,31 @@ export class RedactionAuditService {
 
   listDistinctValues(filter: RedactionQueryFilter = {}): RedactionDistinctValueItem[] {
     const days = filter.days ?? 30
-    const cutoff = resolveCutoff(days)
+    const now = Date.now()
+    const cutoff = windowStart(days, now)
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200)
     const offset = Math.max(filter.offset ?? 0, 0)
     const db = application.get('DbService').getDb()
 
-    const hitConditions = [gte(redactionValueHitTable.createdAt, cutoff)]
+    const hitConditions = [between(redactionValueHitTable.createdAt, cutoff, now)]
     if (filter.layer) hitConditions.push(eq(redactionValueHitTable.layer, filter.layer))
 
+    if (filter.sourceType) hitConditions.push(eq(redactionRequestAuditTable.sourceType, filter.sourceType))
+    if (filter.providerId) hitConditions.push(eq(redactionRequestAuditTable.providerId, filter.providerId))
+
     const hits = db
-      .select()
+      .select({
+        hit: redactionValueHitTable,
+        req: {
+          sourceName: redactionRequestAuditTable.sourceName,
+          providerName: redactionRequestAuditTable.providerName
+        }
+      })
       .from(redactionValueHitTable)
+      .innerJoin(redactionRequestAuditTable, eq(redactionValueHitTable.requestAuditId, redactionRequestAuditTable.id))
       .where(and(...hitConditions))
-      .orderBy(desc(redactionValueHitTable.createdAt))
+      .orderBy(desc(redactionValueHitTable.createdAt), desc(redactionValueHitTable.id))
       .all()
-
-    if (hits.length === 0) return []
-
-    const requestIds = [...new Set(hits.map((hit) => hit.requestAuditId))]
-    const requests = db
-      .select()
-      .from(redactionRequestAuditTable)
-      .where(inArray(redactionRequestAuditTable.id, requestIds))
-      .all()
-    const requestMap = new Map(requests.map((req) => [req.id, req]))
 
     const needle = filter.search?.trim().toLowerCase()
     const groups = new Map<
@@ -408,12 +426,7 @@ export class RedactionAuditService {
       }
     >()
 
-    for (const hit of hits) {
-      const req = requestMap.get(hit.requestAuditId)
-      if (!req) continue
-      if (filter.sourceType && req.sourceType !== filter.sourceType) continue
-      if (filter.providerId && req.providerId !== filter.providerId) continue
-
+    for (const { hit, req } of hits) {
       let group = groups.get(hit.valueHash)
       if (!group) {
         group = {
@@ -466,7 +479,12 @@ export class RedactionAuditService {
         sources: [...group.sources],
         providers: [...group.providers]
       }))
-      .sort((a, b) => b.totalOccurrences - a.totalOccurrences || b.lastSeenAt - a.lastSeenAt)
+      .sort(
+        (a, b) =>
+          b.totalOccurrences - a.totalOccurrences ||
+          b.lastSeenAt - a.lastSeenAt ||
+          a.valueHash.localeCompare(b.valueHash)
+      )
       .slice(offset, offset + limit)
   }
 
@@ -479,6 +497,7 @@ export class RedactionAuditService {
       .where(
         and(
           eq(redactionValueHitTable.valueHash, valueHash),
+          gte(redactionValueHitTable.createdAt, retentionCutoff()),
           sql`${redactionValueHitTable.encryptedOriginal} IS NOT NULL`
         )
       )
@@ -487,8 +506,22 @@ export class RedactionAuditService {
     return decryptRedactionOriginal(row?.encryptedOriginal)
   }
 
+  /** Older connection previews kept the username, host and query after masking just the password. */
+  scrubConnectionPreviews(): void {
+    const result = application
+      .get('DbService')
+      .getDb()
+      .update(redactionValueHitTable)
+      .set({ maskedPreview: '****' })
+      .where(
+        and(eq(redactionValueHitTable.category, 'connection_string'), like(redactionValueHitTable.maskedPreview, '%@%'))
+      )
+      .run()
+    if (result.changes > 0) this.notifyAuditChanged()
+  }
+
   cleanupExpired(retentionDays: RedactionRetentionDays, now = Date.now()): number {
-    const cutoff = resolveCutoff(retentionDays, now)
+    const cutoff = now - retentionDays * DAY_MS
     const deleted = application.get('DbService').withWriteTx((tx) => {
       const removedHits = tx.delete(redactionValueHitTable).where(lt(redactionValueHitTable.createdAt, cutoff)).run()
       const removedRequests = tx

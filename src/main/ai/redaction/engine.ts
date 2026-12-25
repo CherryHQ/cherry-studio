@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { RedactionCategory, RedactionLayer, RedactionSettings } from '@shared/data/types/redaction'
+import type { RedactionLayer, RedactionSettings } from '@shared/data/types/redaction'
 
 import { detectRules } from './detectors/ruleDetector'
 import { detectSecrets } from './detectors/secretDetector'
@@ -38,11 +38,12 @@ export function resolveOverlappingSpans(spans: readonly DetectedSpan[]): Detecte
 export function detectSensitiveSpans(
   text: string,
   settings: RedactionSettings,
-  extraDetectors: readonly RedactionDetector[] = []
+  extraDetectors: readonly RedactionDetector[] = [],
+  onIncomplete?: (reason: string) => void
 ): DetectedSpan[] {
   if (!text) return []
 
-  const context = { settings }
+  const context = { settings, onIncomplete }
   const raw: DetectedSpan[] = []
 
   if (settings.layers.secrets) {
@@ -57,37 +58,6 @@ export function detectSensitiveSpans(
 
   const filtered = filterFalsePositives(text, raw, settings.whitelist)
   return resolveOverlappingSpans(filtered)
-}
-
-/** Produces a safe display mask that never exposes full sensitive values in audit lists. */
-export function maskValuePreview(value: string, category: RedactionCategory): string {
-  const trimmed = value.trim()
-  if (trimmed.length <= 4) return '***'
-
-  if (category === 'email') {
-    const atIndex = trimmed.indexOf('@')
-    if (atIndex > 0) {
-      return `${trimmed.slice(0, 1)}***${trimmed.slice(atIndex)}`
-    }
-  }
-
-  if (category === 'phone' && trimmed.length >= 7) {
-    return `${trimmed.slice(0, 3)}****${trimmed.slice(-4)}`
-  }
-
-  if (category === 'private_key') {
-    return '-----BEGIN **** PRIVATE KEY-----'
-  }
-
-  if (category === 'connection_string') {
-    return trimmed.replace(/\/\/([^:@/]+):([^@/]+)@/, '//$1:****@')
-  }
-
-  if (trimmed.length <= 8) {
-    return `${trimmed.slice(0, 2)}****`
-  }
-
-  return `${trimmed.slice(0, 4)}****${trimmed.slice(-3)}`
 }
 
 /** Deterministic SHA-256 fingerprint for deduplicating and aggregating redacted values. */

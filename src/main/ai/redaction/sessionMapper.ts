@@ -1,3 +1,4 @@
+import { maskValuePreview } from '@main/utils/redactionPreview'
 import {
   formatRedactionPlaceholder,
   REDACTION_PLACEHOLDER_RE,
@@ -6,7 +7,7 @@ import {
   type RedactionSettings
 } from '@shared/data/types/redaction'
 
-import { detectSensitiveSpans, hashRedactionValue, maskValuePreview } from './engine'
+import { detectSensitiveSpans, hashRedactionValue } from './engine'
 import type { RedactionDetector } from './types'
 
 export interface RedactionHitSummary {
@@ -40,14 +41,17 @@ export class RedactionSessionMapper {
   private readonly placeholderToOriginal = new Map<string, string>()
   private readonly categoryCounters = new Map<RedactionCategory, number>()
 
-  getOrCreatePlaceholder(original: string, category: RedactionCategory): string {
+  getOrCreatePlaceholder(original: string, category: RedactionCategory, reserved?: ReadonlySet<string>): string {
     const existing = this.originalToPlaceholder.get(original)
-    if (existing) return existing
+    if (existing && !reserved?.has(existing)) return existing
+    if (existing) this.placeholderToOriginal.delete(existing)
 
-    const nextIndex = (this.categoryCounters.get(category) ?? 0) + 1
-    this.categoryCounters.set(category, nextIndex)
-
-    const placeholder = formatRedactionPlaceholder(category, nextIndex)
+    let index = this.categoryCounters.get(category) ?? 0
+    let placeholder: string
+    do {
+      placeholder = formatRedactionPlaceholder(category, ++index)
+    } while (reserved?.has(placeholder))
+    this.categoryCounters.set(category, index)
     this.originalToPlaceholder.set(original, placeholder)
     this.placeholderToOriginal.set(placeholder, original)
     return placeholder
@@ -123,20 +127,25 @@ export function redactTextWithSession(
   text: string,
   settings: RedactionSettings,
   mapper: RedactionSessionMapper,
-  extraDetectors: readonly RedactionDetector[] = []
+  options: {
+    extraDetectors?: readonly RedactionDetector[]
+    reserved?: ReadonlySet<string>
+    onIncomplete?: (reason: string) => void
+  } = {}
 ): RedactTextResult {
   if (!text) return { redactedText: text, hits: [] }
 
-  const spans = detectSensitiveSpans(text, settings, extraDetectors)
+  const spans = detectSensitiveSpans(text, settings, options.extraDetectors, options.onIncomplete)
   if (spans.length === 0) return { redactedText: text, hits: [] }
 
+  const reserved = options.reserved ?? new Set(text.match(REDACTION_PLACEHOLDER_RE))
   const hitMap = new Map<string, RedactionHitSummary>()
   let cursor = 0
   let output = ''
 
   for (const span of spans) {
     output += text.slice(cursor, span.start)
-    const placeholder = mapper.getOrCreatePlaceholder(span.value, span.category)
+    const placeholder = mapper.getOrCreatePlaceholder(span.value, span.category, reserved)
     output += placeholder
     cursor = span.end
 
