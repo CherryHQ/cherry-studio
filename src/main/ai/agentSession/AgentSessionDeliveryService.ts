@@ -505,6 +505,14 @@ export class AgentSessionDeliveryService extends BaseService {
     })
   }
 
+  retryDelivery(sessionId: string, messageId: string): boolean {
+    if (this.isShuttingDown || this.isWriteQuiesced) throw new Error('Agent Session delivery writes are paused')
+    const retried = agentSessionMessageService.retrySessionDelivery(sessionId, messageId)
+    if (!retried) return false
+    this.kick(retried.sessionId)
+    return true
+  }
+
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {
     const deliveryError =
       error instanceof AgentSessionDeliveryRoutingError

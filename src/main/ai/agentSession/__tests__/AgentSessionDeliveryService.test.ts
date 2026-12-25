@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   publishDispatchChanges: vi.fn(),
   listAccepted: vi.fn(),
   listRecoverable: vi.fn(),
+  listSessionDeliveries: vi.fn(),
+  retrySessionDelivery: vi.fn(),
   listRuntimeResumeTokensBySession: vi.fn(),
   resolveCrash: vi.fn(),
   reuseOrCreate: vi.fn(),
@@ -88,6 +90,8 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     publishDispatchChanges: mocks.publishDispatchChanges,
     listAcceptedSessionDeliveries: mocks.listAccepted,
     listRecoverableSessionDeliveries: mocks.listRecoverable,
+    listSessionDeliveries: mocks.listSessionDeliveries,
+    retrySessionDelivery: mocks.retrySessionDelivery,
     listRuntimeResumeTokensBySession: mocks.listRuntimeResumeTokensBySession,
     resolveCrashOrphanedMessages: mocks.resolveCrash
   }
@@ -304,6 +308,8 @@ describe('AgentSessionDeliveryService', () => {
     mocks.listSystemWorkspaceSessions.mockReturnValue([])
     mocks.getMessage.mockReturnValue(accepted)
     mocks.markTerminalError.mockReset()
+    mocks.listSessionDeliveries.mockReturnValue([])
+    mocks.retrySessionDelivery.mockReturnValue(null)
     mocks.validateDispatch.mockResolvedValue({
       sessionId: 'target',
       agentId: 'agent-1',
@@ -1461,5 +1467,25 @@ describe('AgentSessionDeliveryService', () => {
     releaseClose()
     await Promise.all([archive, stop])
     expect((await service.drainIngress({ timeoutMs: 100 })).stragglerIds).toEqual([])
+  })
+
+  it('re-queues a failed delivery and kicks its session', async () => {
+    const retried = { ...accepted, id: 'request-1', sessionId: 'target' }
+    mocks.retrySessionDelivery.mockReturnValue(retried)
+    mocks.listAccepted.mockReturnValue([])
+    mocks.listRecoverable.mockReturnValue([])
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+
+    expect(service.retryDelivery('target', 'request-1')).toBe(true)
+
+    expect(mocks.retrySessionDelivery).toHaveBeenCalledWith('target', 'request-1')
+  })
+
+  it('reports when there is no failed delivery to retry', async () => {
+    mocks.retrySessionDelivery.mockReturnValue(null)
+    const service = new AgentSessionDeliveryService()
+
+    expect(service.retryDelivery('target', 'missing')).toBe(false)
   })
 })

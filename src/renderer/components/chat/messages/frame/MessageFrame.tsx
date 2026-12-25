@@ -38,6 +38,7 @@ import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { highlightLocatedMessage, LOCATE_HIGHLIGHT_DELAY_MS } from '../utils/dispatchLocateMessage'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
+import { AgentSessionDeliveryFailureNotice } from './AgentSessionDeliveryFailureNotice'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -526,7 +527,7 @@ const DeliveredAgentMessage = ({
         <IncomingAgentMessage
           disclosureKey={`session-delivery:${message.id}`}
           messageId={message.id}
-          defaultExpanded={Boolean(failureLabel) || message.status === 'paused'}
+          defaultExpanded={Boolean(failureLabel) || Boolean(message.waitingForModel) || message.status === 'paused'}
           variant="timeline"
           data-testid="delivered-agent-message"
           title={senderLabel}
@@ -551,7 +552,12 @@ const DeliveredAgentMessage = ({
               </Tooltip>
             ) : undefined
           }
-          footer={<UserMessageNotice message={message} />}>
+          footer={
+            <>
+              <UserMessageNotice message={message} />
+              <AgentSessionDeliveryFailureNotice message={message} />
+            </>
+          }>
           {(attachments.images.length > 0 || attachments.files.length > 0) && (
             <div className="mb-2 flex max-w-full flex-col items-start">
               {attachments.images.length > 0 && (
@@ -649,6 +655,7 @@ const UserBubbleMessage = ({
           </MessageErrorBoundary>
         </div>
         <UserMessageNotice message={message} />
+        {message.delivery ? <AgentSessionDeliveryFailureNotice message={message} /> : null}
       </MessageUserLayout>
       {!isEditing && !simplified && (
         <div className="MessageFooter relative mt-1 flex min-h-6.5 w-full max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">

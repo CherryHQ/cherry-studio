@@ -76,6 +76,8 @@ const aiService = {
   listModels: vi.fn(),
   respondToolApproval: vi.fn()
 }
+const agentDelegationService = { read: vi.fn() }
+const agentSessionDeliveryService = { retryDelivery: vi.fn() }
 
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
@@ -151,6 +153,10 @@ beforeEach(() => {
         return agentSessionRuntimeService
       case 'AgentLifecycleService':
         return agentLifecycleService
+      case 'AgentDelegationService':
+        return agentDelegationService
+      case 'AgentSessionDeliveryService':
+        return agentSessionDeliveryService
       case 'ClaudeCodeTraceBridgeService':
         return claudeCodeTraceBridgeService
       case 'AgentJobsService':
@@ -293,6 +299,19 @@ describe('aiHandlers', () => {
     await expect(aiHandlers['ai.agent.session.restore']({ sessionId: 'session-1' }, ctx)).rejects.toMatchObject({
       code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND
     })
+  })
+
+  it('translates a deleted delegation row into a branchable not-found error', async () => {
+    agentDelegationService.read.mockImplementation(() => {
+      throw DataApiErrorFactory.notFound('Agent delegation', 'request-1')
+    })
+
+    await expect(
+      aiHandlers['ai.agent.delegation.read']({ originSessionId: 'origin', requestId: 'request-1' }, ctx)
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND
+    })
+    expect(agentDelegationService.read).toHaveBeenCalledWith('origin', 'request-1')
   })
 
   it('projects strict output fields on Agent deletion routes', async () => {

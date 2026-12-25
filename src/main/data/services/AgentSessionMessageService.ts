@@ -97,9 +97,13 @@ import {
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
+  hasPreAdmissionFailureProof,
+  isDeliveryErrorRetryable,
+  type AgentSessionDelivery,
   type AgentSessionDeliveryEnvelope,
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
+  type AgentSessionDeliveryReadSnapshot,
   type AgentSessionDeliveryReplyPolicy,
   type AgentSessionDeliveryStatus,
   type AgentSessionScheduledRun,
@@ -5337,6 +5341,99 @@ export class AgentSessionMessageService {
     return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
+  /**
+   * Focused delivery projection for sender cards (DataApi).
+   *
+   * Returns the live delivery attempt for an original `session_send` receipt
+   * without hydrating message parts: the card needs only delivery metadata,
+   * not the full body. Follows `retriedAsRequestId` forward so a retry from
+   * the target window un-stales the sender card. Returns `null` for deleted
+   * rows (explicit miss: stop polling, keep frozen accept-time presentation)
+   * instead of throwing.
+   */
+  getDeliveryProjection(originSessionId: string, requestId: string): AgentSessionDeliveryReadSnapshot | null {
+    const db = application.get('DbService').getDb()
+    type DeliveryRow = {
+      id: string
+      sessionId: string
+      delivery: AgentSessionDeliveryEnvelope | null
+      deliveryStatus: AgentSessionDeliveryStatus | null
+      deliveryInReplyTo: string | null
+      deliveryTurnRef: string | null
+      deliverySenderSessionId: string | null
+    }
+    const selectDelivery = {
+      id: sessionMessagesTable.id,
+      sessionId: sessionMessagesTable.sessionId,
+      delivery: sessionMessagesTable.delivery,
+      deliveryStatus: sessionMessagesTable.deliveryStatus,
+      deliveryInReplyTo: sessionMessagesTable.deliveryInReplyTo,
+      deliveryTurnRef: sessionMessagesTable.deliveryTurnRef,
+      deliverySenderSessionId: sessionMessagesTable.deliverySenderSessionId
+    }
+    const toDelivery = (row: DeliveryRow): AgentSessionDelivery | null => {
+      if (!row.delivery || !row.deliveryStatus) return null
+      return {
+        ...row.delivery,
+        status: row.deliveryStatus,
+        inReplyTo: row.deliveryInReplyTo,
+        turnRef: row.deliveryTurnRef
+      }
+    }
+    const rows = db
+      .select(selectDelivery)
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          isNotNull(sessionMessagesTable.delivery),
+          or(eq(sessionMessagesTable.id, requestId), eq(sessionMessagesTable.deliveryInReplyTo, requestId)),
+          or(
+            eq(sessionMessagesTable.sessionId, originSessionId),
+            eq(sessionMessagesTable.deliverySenderSessionId, originSessionId)
+          )
+        )
+      )
+      .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+      .limit(20)
+      .all()
+    const candidates = rows
+      .map((row) => ({ row, delivery: toDelivery(row) }))
+      .filter(
+        (candidate): candidate is { row: DeliveryRow; delivery: AgentSessionDelivery } => candidate.delivery !== null
+      )
+    let current =
+      candidates.find(
+        (candidate) => candidate.row.id === requestId && candidate.delivery.sender.sessionId === originSessionId
+      ) ?? candidates.find((candidate) => candidate.delivery.sender.sessionId === originSessionId)
+    if (!current) return null
+    // Follow the retry chain (forward-only links, cycle-protected) without
+    // hydrating parts. A missing follow-up breaks the walk and keeps the last
+    // known attempt; a deleted original returns null above (explicit miss).
+    const seen = new Set([current.row.id])
+    for (;;) {
+      const nextId = current.delivery.retriedAsRequestId
+      if (!nextId || seen.has(nextId)) break
+      seen.add(nextId)
+      const nextRow = db
+        .select(selectDelivery)
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.id, nextId), eq(sessionMessagesTable.sessionId, current.row.sessionId)))
+        .limit(1)
+        .get()
+      if (!nextRow) break
+      const nextDelivery = toDelivery(nextRow)
+      if (!nextDelivery || nextDelivery.sender.sessionId !== originSessionId) break
+      current = { row: nextRow, delivery: nextDelivery }
+    }
+    return {
+      requestId: current.row.id,
+      originSessionId,
+      sessionId: current.row.sessionId,
+      delivery: current.delivery,
+      terminal: current.delivery.status === 'consumed' || current.delivery.status === 'failed'
+    }
+  }
+
   transitionSessionDelivery(
     sessionId: string,
     messageId: string,
@@ -5422,6 +5519,21 @@ export class AgentSessionMessageService {
         return { requestId: null, result: null, scheduledRun: null }
       }
 
+      // Delivery result rows (deliveryInReplyTo set) are frozen reports of the target's
+      // completion. Sender-side processing must not rewrite their outcome or error;
+      // only advance them to consumed.
+      if (request.deliveryInReplyTo != null) {
+        tx.update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'consumed',
+            deliveryTurnRef: null,
+            delivery: { ...request.delivery, statusAt: new Date().toISOString() }
+          })
+          .where(eq(sessionMessagesTable.id, request.id))
+          .run()
+        return { requestId: request.id, result: null }
+      }
+
       let error = request.delivery.delegation ? request.delivery.error : null
       const outcome = error?.code === 'TIMEOUT' ? 'failed' : input.outcome
 
@@ -5431,12 +5543,32 @@ export class AgentSessionMessageService {
         .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
         .limit(1)
         .get()
-      if (existingResult) {
+      // A retry mints a new request row, so a failure placeholder linked here belongs
+      // to this attempt. Only refresh it while the sender has not admitted it yet:
+      // rewriting admitted input trips the native input lock and rolls the whole
+      // finalization back, leaving the request stuck delivering.
+      const staleFailureResult =
+        existingResult &&
+        existingResult.deliveryStatus === 'accepted' &&
+        (existingResult.delivery?.outcome === 'failed' || existingResult.delivery?.outcome === 'interrupted') &&
+        existingResult.delivery?.sourceMessageId == null
+          ? existingResult
+          : null
+      if (existingResult && !staleFailureResult) {
         tx.update(sessionMessagesTable)
           .set({
             deliveryStatus: 'consumed',
             deliveryTurnRef: null,
-            delivery: { ...request.delivery, outcome, error, statusAt: new Date().toISOString() }
+            // This row was delivering, so it had been admitted: never carry
+            // pre-admission provenance from a previous attempt into a consumed
+            // execution result.
+            delivery: {
+              ...request.delivery,
+              outcome,
+              error,
+              admittedBeforeFailure: true,
+              statusAt: new Date().toISOString()
+            }
           })
           .where(eq(sessionMessagesTable.id, request.id))
           .run()
@@ -5477,6 +5609,7 @@ export class AgentSessionMessageService {
                 ...request.delivery,
                 outcome: 'failed',
                 error: { code: 'CALLER_SESSION_DELETED', message: 'Caller Session was deleted' },
+                admittedBeforeFailure: true,
                 statusAt: new Date().toISOString()
               }
             })
@@ -5497,12 +5630,13 @@ export class AgentSessionMessageService {
           statusAt: new Date().toISOString()
         }
         result = this.saveMessageTx(tx, {
-          sessionId: request.delivery.sender.sessionId,
-          parentId: request.data.deliveryReplyAnchor
-            ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-            : undefined,
+          sessionId: staleFailureResult ? staleFailureResult.sessionId : request.delivery.sender.sessionId,
+          parentId:
+            staleFailureResult || !request.data.deliveryReplyAnchor
+              ? undefined
+              : this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx),
           message: {
-            id: uuidv7(),
+            id: staleFailureResult ? staleFailureResult.id : uuidv7(),
             role: 'user',
             status: 'success',
             data: terminalResultData(assistant, outcome, error ?? undefined),
@@ -5518,7 +5652,13 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'consumed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome, error, statusAt: new Date().toISOString() }
+          delivery: {
+            ...request.delivery,
+            outcome,
+            error,
+            admittedBeforeFailure: true,
+            statusAt: new Date().toISOString()
+          }
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
@@ -5550,6 +5690,12 @@ export class AgentSessionMessageService {
     const failed = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, message.sessionId, message.id)
       if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
+      // Require an unsettled row for failure writes: a superseded failure report
+      // (consumed by retry) must not flip back to failed when a late validation
+      // rejection arrives, while accepted (pre-admission) and delivering
+      // (post-admission) failures still record.
+      if (request.deliveryStatus !== 'accepted' && request.deliveryStatus !== 'delivering')
+        return { requestId: null, result: null, scheduledRun: null }
       const now = new Date().toISOString()
       let result: AgentSessionMessageEntity | null = null
       if (request.delivery.replyPolicy === 'completion') {
@@ -5568,9 +5714,46 @@ export class AgentSessionMessageService {
         result = !callerExists
           ? null
           : existingResult
-            ? existingResult.deliveryStatus === 'accepted'
-              ? this.rowToEntity(this.withParts(tx, existingResult))
-              : null
+            ? (() => {
+                // Keep one frozen result per request: refresh a failure placeholder
+                // with the latest error instead of stacking or returning stale text.
+                // Only refresh while the sender has not admitted it yet: rewriting a
+                // delivering or consumed report trips the native input lock and rolls
+                // the whole failure write back.
+                const envelope = existingResult.delivery
+                const isFailurePlaceholder =
+                  (envelope?.outcome === 'failed' || envelope?.outcome === 'interrupted') &&
+                  envelope?.sourceMessageId == null &&
+                  existingResult.deliveryStatus === 'accepted'
+                if (!isFailurePlaceholder)
+                  return existingResult.deliveryStatus === 'accepted'
+                    ? this.rowToEntity(this.withParts(tx, existingResult))
+                    : null
+                return this.saveMessageTx(tx, {
+                  sessionId: existingResult.sessionId,
+                  message: {
+                    id: existingResult.id,
+                    role: 'user',
+                    status: 'success',
+                    data: terminalResultData(null, 'failed', error),
+                    delivery: {
+                      version: 1,
+                      sender: request.delivery.receiver,
+                      receiver: request.delivery.sender,
+                      senderSnapshot: request.delivery.receiverSnapshot,
+                      receiverSnapshot: request.delivery.senderSnapshot,
+                      replyPolicy: 'none',
+                      sourceMessageId: null,
+                      outcome: 'failed',
+                      error,
+                      statusAt: now
+                    },
+                    deliveryStatus: 'accepted',
+                    deliveryInReplyTo: request.id,
+                    deliverySenderSessionId: request.delivery.receiver.sessionId
+                  }
+                }).entity
+              })()
             : this.saveMessageTx(tx, {
                 sessionId: request.delivery.sender.sessionId,
                 parentId: request.data.deliveryReplyAnchor
@@ -5603,7 +5786,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'failed', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'failed',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
@@ -5625,6 +5816,143 @@ export class AgentSessionMessageService {
       agentTaskRunService.notifyRunChange(failed.scheduledRun.taskId, failed.scheduledRun.runId, 'projection')
     }
     return failed.result
+  }
+
+  retrySessionDelivery(sessionId: string, messageId: string): AgentSessionMessageEntity | null {
+    // A retry mints a follow-up request instead of flipping the failed row back to
+    // accepted. Reusing the row would attach the retry's completion to the original
+    // failure report: refreshing that report after the sender admitted it trips the
+    // native input lock (leaving the request stuck) or consumes the request without
+    // writing the successful reply. Only failures known to precede admission may
+    // requeue; post-admission failures (already executed, reply linked, or caller
+    // gone) must not run the input twice.
+    const followupId = uuidv7()
+    const now = new Date().toISOString()
+    const retried = application.get('DbService').withWriteTx((tx) => {
+      const request = this.findExistingMessageRow(tx, sessionId, messageId)
+      if (!request?.delivery || !request.deliveryStatus) return null
+      if (request.deliveryStatus !== 'failed') return null
+      // Result rows (failure reports) reply to a request and must never requeue:
+      // retrying one would copy its failure text as fresh input while the
+      // original task stays failed. Resolve the original via inReplyTo instead.
+      if (request.deliveryInReplyTo) return null
+      if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
+      // A failure recorded after admission (already executed, reply linked, or
+      // caller gone) must not run the input twice. Legacy rows without
+      // provenance only requeue when their error code proves the failure
+      // predates admission.
+      if (!hasPreAdmissionFailureProof(request.delivery)) return null
+      if (request.delivery.retriedAsRequestId) return null
+      // The sender must still be bound to the same agent: a pre-admission
+      // failure survives deletion of its sending session (recoverable rows are
+      // not cancelled), but retrying would recreate delegated work whose owner
+      // is gone. After a pre-admission failure the target session is settled
+      // again, so it (or the sender) may also have been reassigned to a
+      // different agent: retrying would then execute under the current agent
+      // while the copied envelope still presents the old identities as
+      // host-authored metadata. Refuse when either side moved or lost its agent.
+      const [senderRow] = tx
+        .select({ id: sessionTable.id, agentId: sessionTable.agentId, agentName: agentTable.name })
+        .from(sessionTable)
+        .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
+        .where(and(eq(sessionTable.id, request.delivery.sender.sessionId), isNull(sessionTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!senderRow || senderRow.agentId !== request.delivery.sender.agentId || senderRow.agentName === null)
+        return null
+      if (request.delivery.receiver.sessionId !== sessionId) return null
+      const [receiverRow] = tx
+        .select({ id: sessionTable.id, agentId: sessionTable.agentId, agentName: agentTable.name })
+        .from(sessionTable)
+        .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
+        .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!receiverRow || receiverRow.agentId !== request.delivery.receiver.agentId || receiverRow.agentName === null)
+        return null
+      const [stamped] = tx
+        .update(sessionMessagesTable)
+        .set({
+          deliveryTurnRef: null,
+          delivery: { ...request.delivery, retriedAsRequestId: followupId, statusAt: now }
+        })
+        .where(and(eq(sessionMessagesTable.id, request.id), eq(sessionMessagesTable.sessionId, sessionId)))
+        .returning()
+        .all()
+      if (!stamped) return null
+      // Supersede the failure report the sender has not picked up yet so it does not
+      // run as stale input once the retry succeeds. A report the sender already
+      // admitted (delivering/consumed) is preserved untouched.
+      const linkedResult = tx
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
+        .limit(1)
+        .get()
+      let supersededResult: { sessionId: string; id: string } | null = null
+      if (
+        linkedResult &&
+        linkedResult.deliveryStatus === 'accepted' &&
+        (linkedResult.delivery?.outcome === 'failed' || linkedResult.delivery?.outcome === 'interrupted') &&
+        linkedResult.delivery?.sourceMessageId == null
+      ) {
+        tx.update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'consumed',
+            deliveryTurnRef: null,
+            delivery: { ...linkedResult.delivery, statusAt: now }
+          })
+          .where(eq(sessionMessagesTable.id, linkedResult.id))
+          .run()
+        supersededResult = { sessionId: linkedResult.sessionId, id: linkedResult.id }
+      }
+      // Reset attempt-specific admission provenance: the follow-up has not been
+      // admitted yet, so inheriting `admittedBeforeFailure: false` would
+      // misclassify a later execution failure of this attempt as pre-admission.
+      const followupDelivery: AgentSessionDeliveryEnvelope = {
+        ...request.delivery,
+        sourceMessageId: null,
+        outcome: null,
+        error: null,
+        retriedAsRequestId: null,
+        statusAt: now
+      }
+      delete followupDelivery.admittedBeforeFailure
+      const followup = this.saveMessageTx(tx, {
+        sessionId,
+        deliveryReplyAnchor: request.data.deliveryReplyAnchor ?? undefined,
+        message: {
+          id: followupId,
+          role: 'user',
+          status: 'success',
+          data: { parts: this.rowToEntity(this.withParts(tx, request)).data.parts ?? [] },
+          delivery: followupDelivery,
+          deliveryStatus: 'accepted',
+          deliveryInReplyTo: null,
+          deliverySenderSessionId: request.deliverySenderSessionId
+        }
+      })
+      return { followup: followup.entity, supersededResult }
+    })
+    if (retried) {
+      this.publishDeliveryMutation(
+        [
+          { sessionId, messageId, kind: 'projection' as const },
+          { sessionId, messageId: retried.followup.id, kind: 'membership' as const },
+          ...(retried.supersededResult
+            ? [
+                {
+                  sessionId: retried.supersededResult.sessionId,
+                  messageId: retried.supersededResult.id,
+                  kind: 'projection' as const
+                }
+              ]
+            : [])
+        ],
+        [sessionId]
+      )
+    }
+    return retried?.followup ?? null
   }
 
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {
@@ -5653,7 +5981,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'interrupted', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'interrupted',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice once the Session is restored.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(
           and(
@@ -5738,7 +6074,15 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: { ...request.delivery, outcome: 'interrupted', error, statusAt: now }
+          delivery: {
+            ...request.delivery,
+            outcome: 'interrupted',
+            error,
+            // Preserve whether the input had already been admitted: retrying an
+            // admitted row would run it twice once the Agent is restored.
+            admittedBeforeFailure: request.deliveryStatus === 'delivering',
+            statusAt: now
+          }
         })
         .where(
           and(

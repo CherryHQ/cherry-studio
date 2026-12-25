@@ -1,11 +1,12 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
         'agent.session_delivery.status.accepted': 'Accepted',
+        'agent.session_delivery.status.failed': 'Failed',
         'message.tools.sessionCreate.untitled': 'Untitled session',
         'message.tools.sessionSend.sent': 'Sent to',
         'message.tools.sessionSend.to': 'To',
@@ -14,6 +15,15 @@ vi.mock('react-i18next', () => ({
       })[key] ?? key
   })
 }))
+
+const liveMocks = vi.hoisted(() => ({
+  live: vi.fn()
+}))
+
+vi.mock('../useLiveSessionDelivery', () => ({
+  useLiveSessionDelivery: liveMocks.live
+}))
+
 import { SessionSendTool } from '../SessionSendTool'
 
 function Harness(props: Parameters<typeof SessionSendTool>[0]) {
@@ -26,7 +36,55 @@ function Harness(props: Parameters<typeof SessionSendTool>[0]) {
   )
 }
 
+function acceptedOutput(requestId: string) {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          ok: true,
+          requestId,
+          status: 'accepted',
+          delivery: {
+            sender: { agentId: 'agent-a', sessionId: 'session-1' },
+            receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+            receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+          }
+        })
+      }
+    ]
+  }
+}
+
+function failedLive(requestId = 'request-1', overrides: Record<string, unknown> = {}) {
+  return {
+    requestId,
+    originSessionId: 'session-1',
+    sessionId: 'session-build',
+    terminal: true,
+    delivery: {
+      version: 1,
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+      replyPolicy: 'none',
+      sourceMessageId: null,
+      outcome: 'failed',
+      error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+      statusAt: new Date().toISOString(),
+      status: 'failed',
+      inReplyTo: null,
+      turnRef: null,
+      ...overrides
+    }
+  }
+}
+
 describe('SessionSendTool', () => {
+  beforeEach(() => {
+    liveMocks.live.mockReset()
+    liveMocks.live.mockReturnValue({ live: undefined, isMissing: false, error: undefined, refetch: vi.fn() })
+  })
+
   it('identifies the target session', () => {
     render(
       <Harness
@@ -121,7 +179,7 @@ describe('SessionSendTool', () => {
         output={{ content: [{ type: 'text', text: JSON.stringify({ ok: true, status: 'failed' }) }] }}
       />
     )
-    expect(screen.getByText('agent.session_delivery.status.failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.queryByText('Sent to')).toBeNull()
     expect(screen.getByText('builder')).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -135,5 +193,83 @@ describe('SessionSendTool', () => {
 
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.queryByText('Sent to')).toBeNull()
+  })
+
+  it('shows the live failure once the delivery is rejected after accept', async () => {
+    liveMocks.live.mockReturnValue({
+      live: failedLive(),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
+    })
+    render(
+      <Harness
+        input={{ target_session_id: 'session-build', message: 'Implement it.' }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                requestId: 'request-1',
+                status: 'accepted',
+                delivery: {
+                  sender: { agentId: 'agent-a', sessionId: 'session-1' },
+                  receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+                  receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.getByText('Error')).toBeInTheDocument()
+    expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-1')
+  })
+
+  it('labels a consumed row with a failed outcome as failed', async () => {
+    liveMocks.live.mockReturnValue({
+      live: {
+        ...failedLive(),
+        delivery: {
+          ...(failedLive().delivery as Record<string, unknown>),
+          status: 'consumed',
+          inReplyTo: 'request-1',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' }
+        }
+      },
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
+    })
+    render(
+      <Harness
+        input={{ target_session_id: 'session-build', message: 'Implement it.' }}
+        output={acceptedOutput('request-1')}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Accepted')).toBeNull()
+  })
+
+  it('keeps the accept-time presentation for a deleted row', async () => {
+    liveMocks.live.mockReturnValue({ live: null, isMissing: true, error: undefined, refetch: vi.fn() })
+    render(
+      <Harness
+        input={{ target_session_id: 'session-build', message: 'Implement it.' }}
+        output={acceptedOutput('request-deleted')}
+      />
+    )
+
+    // Upstream header wording is "To" (the frozen Accepted status carries the
+    // success claim); a deleted live row keeps that accept-time presentation.
+    await waitFor(() => expect(screen.getByText('To')).toBeInTheDocument())
+    expect(screen.getByText('Accepted')).toBeInTheDocument()
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-deleted')
   })
 })

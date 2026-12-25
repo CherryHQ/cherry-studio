@@ -347,6 +347,10 @@ export const aiRequestSchemas = {
     }),
     output: z.boolean()
   }),
+  'ai.agent.delivery.retry': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), messageId: z.string().min(1) }),
+    output: z.boolean()
+  }),
   'ai.agent.session.predict_prompt': defineRoute({
     input: z.union([
       predictionRequest.extend({ modelId: UniqueModelIdSchema }),

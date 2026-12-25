@@ -2903,6 +2903,505 @@ describe('AgentSessionMessageService', () => {
       })
     })
 
+    it('re-queues a failed delivery for retry as a follow-up request', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+
+      expect(retried).not.toBeNull()
+      expect(retried?.id).not.toBe(request.id)
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      // The follow-up is a fresh attempt: it must not inherit the previous
+      // attempt's pre-admission failure proof.
+      expect(retried?.delivery?.admittedBeforeFailure).toBeUndefined()
+      expect(retried?.data.parts).toEqual([{ type: 'text', text: 'Do the work' }])
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' },
+        retriedAsRequestId: retried?.id
+      })
+      expect(
+        agentSessionMessageService
+          .listRecoverableSessionDeliveries('target')
+          .map((m) => m.id)
+          .sort()
+      ).toEqual([retried!.id].sort())
+    })
+
+    it('does not retry a delivery that was already retried', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried).not.toBeNull()
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+    })
+
+    it('refuses retry when the target session was reassigned to a different agent', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedAgent('agent-c', 'Agent C')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      // The failure settles the session, so it can be reassigned. Retrying would
+      // then execute under agent-c while the copied envelope still presents the
+      // old agent-b binding as host-authored metadata.
+      await dbh.db.update(agentSessionTable).set({ agentId: 'agent-c' }).where(eq(agentSessionTable.id, 'target'))
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(
+        agentSessionMessageService.getSessionMessage('target', request.id).delivery?.retriedAsRequestId ?? null
+      ).toBeNull()
+    })
+
+    it('refuses retry when the sender session was reassigned to a different agent', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedAgent('agent-c', 'Agent C')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      await dbh.db.update(agentSessionTable).set({ agentId: 'agent-c' }).where(eq(agentSessionTable.id, 'sender'))
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(
+        agentSessionMessageService.getSessionMessage('target', request.id).delivery?.retriedAsRequestId ?? null
+      ).toBeNull()
+    })
+
+    it('delivers a completion retry onto a follow-up request and supersedes the stale failure', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const failedResult = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      expect(failedResult?.delivery).toMatchObject({
+        outcome: 'failed',
+        inReplyTo: request.id,
+        sourceMessageId: null
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      // The failure report the sender never picked up is superseded instead of
+      // running as stale input once the retry succeeds.
+      expect(agentSessionMessageService.getSessionMessage('sender', failedResult!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' }
+      })
+
+      const assistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'target',
+        message: {
+          id: assistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Completed after retry' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', retried!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: assistantId
+      })
+      const result = agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'target',
+        requestMessageId: retried!.id,
+        assistantMessageId: assistantId,
+        outcome: 'success'
+      })
+
+      expect(result?.delivery).toMatchObject({
+        outcome: 'success',
+        inReplyTo: retried!.id,
+        sourceMessageId: assistantId
+      })
+      expect(result?.data.parts).toEqual([{ type: 'text', text: 'Completed after retry' }])
+      expect(agentSessionMessageService.getSessionMessage('target', retried!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'success'
+      })
+      // The original attempt stays failed and points at its follow-up.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        retriedAsRequestId: retried!.id
+      })
+      // One frozen result per request: the superseded report and the new completion
+      // never share a request row.
+      expect(
+        dbh.db
+          .select({ id: agentSessionMessageTable.id })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.deliveryInReplyTo, retried!.id))
+          .all()
+          .map((row) => row.id)
+      ).toEqual([result!.id])
+    })
+
+    it('delivers a completion retry as a new result after the sender consumed the failure', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const failedResult = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      // The sender processes the failure report first, consuming the frozen row.
+      const senderAssistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d093'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'sender',
+        message: {
+          id: senderAssistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Sender handled it' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('sender', failedResult!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: senderAssistantId
+      })
+      expect(
+        agentSessionMessageService.finalizeSessionDelivery({
+          requestSessionId: 'sender',
+          requestMessageId: failedResult!.id,
+          assistantMessageId: senderAssistantId,
+          outcome: 'success'
+        })
+      ).toBeNull()
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+
+      const assistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d094'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'target',
+        message: {
+          id: assistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Completed after retry' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', retried!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: assistantId
+      })
+      const result = agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'target',
+        requestMessageId: retried!.id,
+        assistantMessageId: assistantId,
+        outcome: 'success'
+      })
+
+      // The consumed failure report is preserved untouched and the retried
+      // completion lands on its own durable row instead of rewriting admitted
+      // input or leaving the request stuck.
+      expect(result).not.toBeNull()
+      expect(result?.id).not.toBe(failedResult?.id)
+      expect(result?.delivery).toMatchObject({
+        outcome: 'success',
+        inReplyTo: retried!.id,
+        sourceMessageId: assistantId
+      })
+      expect(agentSessionMessageService.getSessionMessage('sender', failedResult!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' }
+      })
+      expect(agentSessionMessageService.getSessionMessage('target', retried!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'success'
+      })
+    })
+
+    it('delivers a completion retry as a new result while the sender still processes the failure', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const failedResult = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      // The sender picks up the failure report but has not finished it yet.
+      const senderAssistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d095'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'sender',
+        message: {
+          id: senderAssistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Sender handling it' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('sender', failedResult!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: senderAssistantId
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried?.delivery).toMatchObject({ status: 'accepted' })
+
+      const assistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d096'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'target',
+        message: {
+          id: assistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Completed after retry' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', retried!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: assistantId
+      })
+      const result = agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'target',
+        requestMessageId: retried!.id,
+        assistantMessageId: assistantId,
+        outcome: 'success'
+      })
+
+      // The in-flight failure report keeps its identity and the retried
+      // completion is delivered on the follow-up request instead of consuming a
+      // request without a reply.
+      expect(result).not.toBeNull()
+      expect(result?.id).not.toBe(failedResult?.id)
+      expect(result?.delivery).toMatchObject({
+        outcome: 'success',
+        inReplyTo: retried!.id,
+        sourceMessageId: assistantId
+      })
+      expect(agentSessionMessageService.getSessionMessage('sender', failedResult!.id).delivery).toMatchObject({
+        status: 'delivering',
+        outcome: 'failed'
+      })
+      expect(agentSessionMessageService.getSessionMessage('target', retried!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'success'
+      })
+    })
+
+    it('records a second admission failure on the follow-up request after the sender consumed the first', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const failedResult = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      const senderAssistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d097'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'sender',
+        message: {
+          id: senderAssistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Sender handled it' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('sender', failedResult!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: senderAssistantId
+      })
+      agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'sender',
+        requestMessageId: failedResult!.id,
+        assistantMessageId: senderAssistantId,
+        outcome: 'success'
+      })
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      const secondFailure = agentSessionMessageService.failSessionDelivery(retried!, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Still unavailable'
+      })
+
+      expect(secondFailure).not.toBeNull()
+      expect(secondFailure?.id).not.toBe(failedResult?.id)
+      expect(secondFailure?.delivery).toMatchObject({
+        outcome: 'failed',
+        inReplyTo: retried!.id,
+        sourceMessageId: null
+      })
+      expect(agentSessionMessageService.getSessionMessage('sender', failedResult!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'Target unavailable' }
+      })
+    })
+
+    it('refuses to retry failures that already ran past admission', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'CALLER_SESSION_DELETED',
+        message: 'Caller Session was deleted'
+      })
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
+    })
+
+    it('does not retry a delivery that is not failed', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+    })
+
+    it('keeps a delivery result frozen while the sender processes it', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const failedResult = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      expect(failedResult?.delivery).toMatchObject({ outcome: 'failed' })
+      const senderAssistantId = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: 'sender',
+        message: {
+          id: senderAssistantId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Sender handled it' }] }
+        }
+      })
+      agentSessionMessageService.transitionSessionDelivery('sender', failedResult!.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: senderAssistantId
+      })
+
+      const result = agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: 'sender',
+        requestMessageId: failedResult!.id,
+        assistantMessageId: senderAssistantId,
+        outcome: 'success'
+      })
+
+      expect(result).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('sender', failedResult!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE' }
+      })
+    })
+
     it('terminalizes an unfinished completion request before moving its target Session to Trash', async () => {
       await seedAgent('agent-a', 'Agent A')
       await seedAgent('agent-b', 'Agent B')
@@ -2937,6 +3436,97 @@ describe('AgentSessionMessageService', () => {
         status: 'failed',
         outcome: 'interrupted',
         error: { code: 'TARGET_SESSION_DELETED' }
+      })
+      // The interruption happened before admission, so fixing the cause and
+      // retrying must stay possible.
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried).not.toBeNull()
+      expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        retriedAsRequestId: retried!.id
+      })
+    })
+
+    it('denies retry for a delivering request interrupted by target session deletion', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentSessionService.delete('target')
+      agentSessionService.restore('target')
+
+      // The request had already been admitted when the Session was deleted, so
+      // retrying would run the input twice.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_SESSION_DELETED' },
+        admittedBeforeFailure: true
+      })
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
+    })
+
+    it('denies retry for a restored legacy session-deletion interruption without pre-admission proof', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentSessionService.delete('target')
+      // Simulate a row persisted before admittedBeforeFailure existed: the
+      // interruption may have happened after admission, so provenance is gone.
+      const [stored] = await dbh.db
+        .select({ delivery: agentSessionMessageTable.delivery })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, request.id))
+      const legacyDelivery = { ...stored.delivery! }
+      delete legacyDelivery.admittedBeforeFailure
+      await dbh.db
+        .update(agentSessionMessageTable)
+        .set({ delivery: legacyDelivery })
+        .where(eq(agentSessionMessageTable.id, request.id))
+
+      agentSessionService.restore('target')
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_SESSION_DELETED' }
+      })
+      expect(
+        'admittedBeforeFailure' in (agentSessionMessageService.getSessionMessage('target', request.id).delivery ?? {})
+      ).toBe(false)
+      // Without proof the failure predates admission, retry must not requeue
+      // the already-admitted input once the target is back.
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
       })
     })
 
@@ -2979,6 +3569,60 @@ describe('AgentSessionMessageService', () => {
 
       agentService.restoreAgent('agent-b')
       expect(agentSessionService.getById('target').agentId).toBe('agent-b')
+      // The request had already been admitted when the Agent was deleted, so
+      // retrying would run the input twice.
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_AGENT_DELETED' },
+        admittedBeforeFailure: true
+      })
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+    })
+
+    it('denies retry for a restored legacy agent-deletion interruption without pre-admission proof', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      agentSessionMessageService.transitionSessionDelivery('target', request.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: 'assistant-turn'
+      })
+
+      agentService.deleteAgent('agent-b', { deleteSessions: false })
+      // Simulate a row persisted before admittedBeforeFailure existed: the
+      // interruption may have happened after admission, so provenance is gone.
+      const [stored] = await dbh.db
+        .select({ delivery: agentSessionMessageTable.delivery })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, request.id))
+      const legacyDelivery = { ...stored.delivery! }
+      delete legacyDelivery.admittedBeforeFailure
+      await dbh.db
+        .update(agentSessionMessageTable)
+        .set({ delivery: legacyDelivery })
+        .where(eq(agentSessionMessageTable.id, request.id))
+
+      agentService.restoreAgent('agent-b')
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed',
+        outcome: 'interrupted',
+        error: { code: 'TARGET_AGENT_DELETED' }
+      })
+      // Without proof the failure predates admission, retry must not requeue
+      // the already-admitted input once the agent is back.
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
     })
 
     it('does not write an interruption result to a trashed caller when retaining a deleted Agent Session', async () => {
@@ -3013,6 +3657,159 @@ describe('AgentSessionMessageService', () => {
         outcome: 'interrupted',
         error: { code: 'TARGET_AGENT_DELETED' }
       })
+    })
+
+    it('rejects retry on a failure report instead of requeuing its error text', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const report = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      expect(report?.delivery).toMatchObject({ outcome: 'failed', inReplyTo: request.id })
+
+      // Put the report row itself into a retryable failed state first: with the
+      // report still `accepted`, the plain non-failed status guard would reject
+      // the retry before the result-row guard ever runs, so this regression
+      // would pass even if that guard were removed.
+      agentSessionMessageService.failSessionDelivery(report!, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Report unavailable'
+      })
+      const failedReport = agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id)
+      expect(failedReport.delivery).toMatchObject({ status: 'failed', outcome: 'failed', inReplyTo: request.id })
+
+      // The notice must resolve the original request via inReplyTo; retrying the
+      // report row itself must not enqueue its failure text as fresh input in
+      // the caller (sender) session.
+      const countIn = (sessionId: string) =>
+        dbh.db
+          .select({ id: agentSessionMessageTable.id })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.sessionId, sessionId))
+          .all().length
+      const senderBefore = countIn('sender')
+      const targetBefore = countIn('target')
+      expect(agentSessionMessageService.retrySessionDelivery(report!.sessionId, report!.id)).toBeNull()
+      expect(countIn('sender')).toBe(senderBefore)
+      expect(countIn('target')).toBe(targetBefore)
+      expect(
+        agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id).delivery?.retriedAsRequestId
+      ).toBeFalsy()
+      expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
+        status: 'failed'
+      })
+    })
+
+    it('rejects retry when the sending session was deleted', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      agentSessionService.delete('sender')
+
+      const before = dbh.db
+        .select({ id: agentSessionMessageTable.id })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.sessionId, 'target'))
+        .all().length
+      expect(agentSessionMessageService.retrySessionDelivery('target', request.id)).toBeNull()
+      const after = dbh.db
+        .select({ id: agentSessionMessageTable.id })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.sessionId, 'target'))
+        .all().length
+      expect(after).toBe(before)
+    })
+
+    it('preserves a superseded failure report on a late validation rejection', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'completion'
+      })
+      const report = agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried).not.toBeNull()
+      // Retry supersedes the unadmitted report (accepted -> consumed).
+      expect(agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id).delivery).toMatchObject({
+        status: 'consumed'
+      })
+
+      // A late validation rejection for the superseded report must not flip it
+      // back to failed (which would re-arm it for retry).
+      const late = agentSessionMessageService.failSessionDelivery(
+        agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id),
+        { code: 'TARGET_UNAVAILABLE', message: 'Late rejection' }
+      )
+      expect(late).toBeNull()
+      expect(agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id).delivery).toMatchObject({
+        status: 'consumed',
+        outcome: 'failed'
+      })
+    })
+
+    it('exposes a focused delivery projection without hydrating parts', async () => {
+      await seedAgent('agent-a', 'Agent A')
+      await seedAgent('agent-b', 'Agent B')
+      await seedSession({ id: 'sender', agentId: 'agent-a', name: 'Sender', orderKey: 'b0' })
+      await seedSession({ id: 'target', agentId: 'agent-b', name: 'Target', orderKey: 'b1' })
+      const request = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent-a',
+        senderSessionId: 'sender',
+        receiverSessionId: 'target',
+        content: 'Do the work',
+        replyPolicy: 'none'
+      })
+      agentSessionMessageService.failSessionDelivery(request, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Target unavailable'
+      })
+
+      const snapshot = agentSessionMessageService.getDeliveryProjection('sender', request.id)
+      expect(snapshot).toMatchObject({
+        requestId: request.id,
+        originSessionId: 'sender',
+        sessionId: 'target',
+        delivery: { status: 'failed', outcome: 'failed' },
+        terminal: true
+      })
+      expect(agentSessionMessageService.getDeliveryProjection('sender', 'missing')).toBeNull()
+
+      const retried = agentSessionMessageService.retrySessionDelivery('target', request.id)
+      expect(retried).not.toBeNull()
+      const live = agentSessionMessageService.getDeliveryProjection('sender', request.id)
+      expect(live?.requestId).toBe(retried!.id)
+      expect(live?.delivery.status).toBe('accepted')
     })
   })
 

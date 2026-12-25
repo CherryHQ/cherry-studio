@@ -8,9 +8,14 @@ import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
-import { getSessionDeliveryProblem, getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import {
+  getSessionDeliveryFailureReason,
+  getSessionDeliveryProblem,
+  getSessionDeliveryStatus
+} from './sessionDeliveryStatus'
 import { SessionTargetLink } from './SessionTargetLink'
 import { parseSessionSendResult, type SessionSendResult } from './sessionToolResult'
+import { useLiveSessionDelivery } from './useLiveSessionDelivery'
 
 interface SessionSendProps {
   input?: ToolInput | Record<string, unknown>
@@ -28,8 +33,16 @@ function SessionSendHeader({
   status
 }: Pick<SessionSendProps, 'hasError' | 'isStreaming' | 'status'> & { result?: SessionSendResult; targetId?: string }) {
   const { t } = useTranslation()
+  // The tool output is frozen at accept time, so poll the live delivery
+  // projection (DataApi): an admission failure after accept must surface on
+  // the sender header instead of keeping the "Sent to" success claim.
+  const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const { live } = useLiveSessionDelivery(originSessionId, requestId)
+  const liveDelivery = live?.delivery
+  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   const receiver = result?.delivery?.receiverSnapshot
-  const failed = hasError || status === 'error'
+  const failed = hasError || status === 'error' || isLiveFailed
   const action =
     status === 'cancelled'
       ? t('message.tools.cancelled')
@@ -38,14 +51,21 @@ function SessionSendHeader({
         : isStreaming
           ? t('message.tools.sessionSend.sending')
           : t('message.tools.sessionSend.to')
-  const available = !failed && status !== 'cancelled'
-  const delivery = available ? result?.status : undefined
+  const available = !hasError && status !== 'error' && status !== 'cancelled'
+  // A failed outcome outranks the row status: a consumed row reporting the
+  // target's failure is still a failure, not a completed send.
+  const effectiveStatus = isLiveFailed ? 'failed' : (liveDelivery?.status ?? result?.status)
+  const effectiveOutcome = liveDelivery?.outcome ?? result?.outcome
+  const delivery = available ? effectiveStatus : undefined
   const sessionId = available ? result?.delivery?.receiver?.sessionId : undefined
   const sessionName =
     receiver?.sessionName?.trim() ||
     (receiver && sessionId && delivery !== 'failed' ? t('message.tools.sessionCreate.untitled') : targetId)
   const target = [receiver?.agentName?.trim(), sessionName].filter(Boolean).join(' / ')
-  const problem = getSessionDeliveryProblem(delivery, result?.outcome, t)
+  const problem = getSessionDeliveryProblem(delivery, effectiveOutcome, t)
+  // Fall back to the mapped failure copy when the row carries no error text so
+  // a failed delivery never renders its badge with an empty explanation.
+  const failureReason = isLiveFailed ? getSessionDeliveryFailureReason(liveDelivery, t) : undefined
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Send aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -65,6 +85,11 @@ function SessionSendHeader({
         <span className="shrink-0 text-xs text-muted-foreground">{getSessionDeliveryStatus(delivery, t)}</span>
       )}
       {problem && <span className="shrink-0 text-xs text-error">{problem}</span>}
+      {failureReason && (
+        <span className="min-w-0 truncate text-xs text-error" title={failureReason}>
+          {failureReason}
+        </span>
+      )}
     </span>
   )
 }

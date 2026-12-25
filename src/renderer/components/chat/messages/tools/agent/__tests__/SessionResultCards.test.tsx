@@ -10,6 +10,9 @@ import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import type { ToolCallView } from '../../model/toolCallView'
 
 const navigateToRoute = vi.hoisted(() => vi.fn())
+const liveMocks = vi.hoisted(() => ({
+  live: vi.fn()
+}))
 
 vi.mock('../../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({ navigateToRoute }),
@@ -20,6 +23,8 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        'agent.session_delivery.status.failed': 'Failed',
+        'message.tools.error': 'Error occurred',
         'message.tools.sessionCreate.created': 'Session created',
         'message.tools.sessionCreate.open': 'Open session',
         'message.tools.sessionCreate.untitled': 'Untitled session',
@@ -28,6 +33,10 @@ vi.mock('react-i18next', () => ({
         'message.tools.sessionSend.sent': 'Sent to'
       })[key] ?? key
   })
+}))
+
+vi.mock('../../agent/useLiveSessionDelivery', () => ({
+  useLiveSessionDelivery: liveMocks.live
 }))
 
 import { SessionResultCards } from '../../SessionResultCards'
@@ -59,9 +68,47 @@ function renderCards(toolCalls: ToolCallView[]) {
   )
 }
 
+function sendTarget(requestId: string) {
+  return toolView('session_send', {
+    ok: true,
+    requestId,
+    originSessionId: 'session-1',
+    delivery: {
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { sessionId: 'session-build' },
+      receiverSnapshot: { agentName: 'Builder', sessionName: 'Build session' }
+    }
+  })
+}
+
+function failedLive(requestId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    requestId,
+    originSessionId: 'session-1',
+    sessionId: 'session-build',
+    terminal: true,
+    delivery: {
+      version: 1,
+      sender: { agentId: 'agent-a', sessionId: 'session-1' },
+      receiver: { agentId: 'agent-builder', sessionId: 'session-build' },
+      replyPolicy: 'none',
+      sourceMessageId: null,
+      outcome: 'failed',
+      error: { code: 'TARGET_UNAVAILABLE', message: 'Target agent has no default model configured' },
+      statusAt: new Date().toISOString(),
+      status: 'failed',
+      inReplyTo: null,
+      turnRef: null,
+      ...overrides
+    }
+  }
+}
+
 describe('SessionResultCards', () => {
   beforeEach(() => {
     navigateToRoute.mockReset()
+    liveMocks.live.mockReset()
+    liveMocks.live.mockReturnValue({ live: undefined, isMissing: false, error: undefined, refetch: vi.fn() })
   })
 
   afterEach(() => {
@@ -203,5 +250,45 @@ describe('SessionResultCards', () => {
       result.resolve({ status: 'unavailable' })
     })
     expect(screen.queryByRole('link', { name: /Open session/ })).not.toBeInTheDocument()
+  })
+
+  it('surfaces a live send failure on the persistent card', async () => {
+    liveMocks.live.mockReturnValue({
+      live: failedLive('request-failed-card'),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
+    })
+    renderCards([sendTarget('request-failed-card')])
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
+  })
+
+  it('labels a consumed row with a failed outcome as failed and shows the mapped reason', async () => {
+    liveMocks.live.mockReturnValue({
+      live: failedLive('request-consumed-failed', {
+        status: 'consumed',
+        inReplyTo: 'request-consumed-failed',
+        error: null
+      }),
+      isMissing: false,
+      error: undefined,
+      refetch: vi.fn()
+    })
+    renderCards([sendTarget('request-consumed-failed')])
+
+    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+  })
+
+  it('keeps the frozen send card for a deleted row', async () => {
+    liveMocks.live.mockReturnValue({ live: null, isMissing: true, error: undefined, refetch: vi.fn() })
+    renderCards([sendTarget('request-deleted')])
+
+    await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
+    expect(liveMocks.live).toHaveBeenCalledWith('session-1', 'request-deleted')
   })
 })

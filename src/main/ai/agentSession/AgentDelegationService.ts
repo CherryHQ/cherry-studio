@@ -7,6 +7,7 @@ import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApprov
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
@@ -48,7 +49,7 @@ export class AgentDelegationService extends BaseService {
 
   private request(originSessionId: string, requestId: string): AgentSessionMessageEntity {
     agentSessionService.getById(originSessionId)
-    const request = agentSessionMessageService
+    let request = agentSessionMessageService
       .listSessionDeliveries({ sessionId: originSessionId, requestId })
       .find(
         (message) =>
@@ -56,7 +57,26 @@ export class AgentDelegationService extends BaseService {
           message.delivery?.delegation &&
           message.delivery.sender.sessionId === originSessionId
       )
-    if (!request) throw new Error('Delegation does not belong to this Session')
+    if (!request) throw DataApiErrorFactory.notFound('Agent delegation', requestId)
+    // A retry mints a follow-up request and links it from the failed attempt.
+    // Resolve the live attempt so read, cancel, and respond keep working through
+    // the original receipt. The seen set is the cycle protection: retry links
+    // only ever point forward, so a repeated id ends the walk.
+    const seen = new Set([request.id])
+    for (;;) {
+      const nextId = request.delivery?.retriedAsRequestId
+      if (!nextId || seen.has(nextId)) break
+      seen.add(nextId)
+      let next: AgentSessionMessageEntity | null = null
+      try {
+        next = agentSessionMessageService.getSessionMessage(request.sessionId, nextId)
+      } catch (error) {
+        if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) break
+        throw error
+      }
+      if (!next?.delivery || !next.delivery.delegation || next.delivery.sender.sessionId !== originSessionId) break
+      request = next
+    }
     return request
   }
 
@@ -66,7 +86,10 @@ export class AgentDelegationService extends BaseService {
     const target = agentSessionService.getById(request.sessionId)
     const terminal = delivery.status === 'consumed' || delivery.status === 'failed'
     return {
-      requestId,
+      // Report the resolved attempt: after a retry this is the follow-up
+      // request, so the sender card shows the running attempt instead of the
+      // superseded failure.
+      requestId: request.id,
       originSessionId,
       targetSessionId: request.sessionId,
       agentName: delivery.receiverSnapshot?.agentName ?? '',
