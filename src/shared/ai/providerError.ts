@@ -27,6 +27,17 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
 
+/**
+ * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
+ * Response headers are dropped before the renderer sees the error, so every reader must ask here.
+ */
+export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  return Object.entries(headers as Record<string, unknown>).some(
+    ([name, code]) => name.toLowerCase() === 'cherry-error-code' && code === 'QUOTA_EXHAUSTED'
+  )
+}
+
 interface ProviderErrorSource {
   message?: unknown
   responseBody?: unknown
@@ -510,6 +521,7 @@ function serializeNestedProviderErrorAtDepth(
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
+    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
     return {
       ...attribution,
       name: value.name,
@@ -518,8 +530,9 @@ function serializeNestedProviderErrorAtDepth(
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory:
-        diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+      providerErrorCategory: headerQuotaRefusal
+        ? 'quota'
+        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
           : diagnostic && (category === 'unknown' || category === 'parse')
             ? 'parse'
