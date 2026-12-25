@@ -84,6 +84,7 @@ describe('PluginRegistryService', () => {
       return filename ? path.join(base, filename) : base
     })
     service = new PluginRegistryService()
+    service.registerProtectedDataPathsProvider(() => [])
   })
 
   function managerFor(pluginId: string) {

@@ -112,6 +112,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let cleanupRemovedServerSpy: MockInstance<McpRuntimeService['cleanupRemovedServer']>
   let restartServerSpy: MockInstance<McpRuntimeService['restartServer']>
   let refreshToolsSpy: ReturnType<typeof vi.fn>
+  let pathsProvider: ReturnType<PluginRegistryService['registerProtectedDataPathsProvider']>
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
@@ -133,6 +134,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([])
     registry = new PluginRegistryService()
+    pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
     manager = new PluginManagerService()
 
     runtime = new McpRuntimeService()
@@ -358,7 +360,29 @@ describe('PluginManagerService (SQLite integration)', () => {
     await registry.registerPlugin(defineServerPlugin({ id }))
   })
 
-  it('finishes a committed uninstall after the workspace provider registers during boot', async () => {
+  it.each(['uninstall', 'clearData'] as const)('blocks %s until workspace paths are available', async (operation) => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    await manager.setEnabled(id, true)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+    pathsProvider.dispose()
+
+    await expect(manager[operation](id)).rejects.toThrow('Protected plugin paths unavailable')
+    expect(manager.listPlugins()).toContainEqual(
+      expect.objectContaining({ id, runtimeState: 'active', installState: 'installed-enabled' })
+    )
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    await manager[operation](id)
+    expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+  })
+
+  it.each([false, true])('defers committed prunes until after boot (stop early: %s)', async (stopEarly) => {
+    pathsProvider.dispose()
     const id = 'cherry.github'
     const pending = application.getPath('feature.plugins.uninstalls', id)
     const data = application.getPath('feature.plugins.data', id)
@@ -372,12 +396,23 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(fs.existsSync(pending)).toBe(true)
       expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
       registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await manager._doAllReady()
-      expect(fs.existsSync(pending)).toBe(false)
+      expect(fs.existsSync(pending)).toBe(true)
+      if (stopEarly) await manager._doStop()
+      await vi.runOnlyPendingTimersAsync()
+      vi.useRealTimers()
+      if (stopEarly) {
+        expect(fs.existsSync(pending)).toBe(true)
+        expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(true)
+        return
+      }
+      await vi.waitFor(() => expect(fs.existsSync(pending)).toBe(false))
       expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
       expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
     } finally {
-      await manager._doStop()
+      vi.useRealTimers()
+      if (manager.isReady) await manager._doStop()
     }
   })
 
@@ -1021,10 +1056,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
     writeFile(privateDir, 'private.txt', 'old')
     const pending = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls', 'acme-tools')
-    const remove = fs.rmSync
-    const blocked = vi.spyOn(fs, 'rmSync').mockImplementation((dir, options) => {
+    const remove = fs.promises.rm
+    const blocked = vi.spyOn(fs.promises, 'rm').mockImplementation(async (dir, options) => {
       if (dir === pending) throw Object.assign(new Error('cleanup denied'), { code: 'EPERM' })
-      remove(dir, options)
+      await remove(dir, options)
     })
     try {
       await expect(manager.uninstall('acme-tools')).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
@@ -1428,6 +1463,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       await registry._doDestroy()
       BaseService.resetInstances()
       registry = new PluginRegistryService()
+      pathsProvider = registry.registerProtectedDataPathsProvider(() => [])
       manager = new PluginManagerService()
       await manager._doInit()
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])

@@ -401,6 +401,7 @@ export class PluginManagerService extends BaseService {
     { selection: string; task: Promise<MarketplaceInstallResult> }
   >()
 
+  private pruneTask?: Promise<void>
   private startupPrunes: Set<string> | undefined = new Set()
 
   private async mountBuiltin(mod: ServerPluginModule): Promise<void> {
@@ -468,10 +469,19 @@ export class PluginManagerService extends BaseService {
     }, PREVIEW_SWEEP_INTERVAL_MS)
   }
 
-  protected override async onAllReady(): Promise<void> {
+  protected override onAllReady(): void {
     const pending = this.startupPrunes
     this.startupPrunes = undefined
-    for (const pluginId of pending ?? []) {
+    if (!pending?.size) return
+    const timer = setTimeout(() => {
+      if (this.isReady) this.pruneTask = this.resumePrunes(pending)
+    }, 1000)
+    this.registerDisposable(() => clearTimeout(timer))
+  }
+
+  private async resumePrunes(pending: Set<string>): Promise<void> {
+    for (const pluginId of pending) {
+      if (!this.isReady) return
       try {
         await this.uninstall(pluginId, { cleanupOnly: true })
       } catch (error) {
@@ -483,6 +493,7 @@ export class PluginManagerService extends BaseService {
   protected async onStop(): Promise<void> {
     this.official?.close()
     this.officialPreviews.clear()
+    await this.pruneTask
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()
   }
@@ -655,7 +666,7 @@ export class PluginManagerService extends BaseService {
     return this.getPluginLock(pluginId).runExclusive(async () => {
       if (!this.officialPreviews.delete(previewId) || preview.expires <= Date.now())
         throw new Error('Expired official preview')
-      this.recoverUninstall(pluginId)
+      await this.recoverUninstall(pluginId)
       const existing = pluginInstallationService.getById(pluginId)
       if (existing?.digest !== preview.base || findBuiltin(pluginId) || (existing && existing.source !== 'official'))
         throw new Error('Official preview base changed')
@@ -1025,7 +1036,7 @@ export class PluginManagerService extends BaseService {
         }
       }
 
-      this.recoverUninstall(pluginId)
+      await this.recoverUninstall(pluginId)
       const packagesRoot = application.getPath('feature.plugins.packages')
       await fs.promises.mkdir(packagesRoot, { recursive: true })
 
@@ -1286,13 +1297,14 @@ export class PluginManagerService extends BaseService {
       return
     }
     this.clearPersistedCacheEntries(pluginId)
-    this.purgePluginDir('feature.plugins.cache', pluginId)
+    registry.purgePluginCacheDirectory(pluginId)
     registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     await this.getPluginLock(pluginId).runExclusive(async () => {
       const registry = application.get('PluginRegistryService')
+      registry.assertProtectedDataPathsReady()
       const builtin = findBuiltin(pluginId)
       if (builtin) {
         try {
@@ -1317,8 +1329,8 @@ export class PluginManagerService extends BaseService {
           const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
           this.clearPersistedCacheEntries(pluginId)
           registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
-          this.purgePluginDir('feature.plugins.cache', pluginId)
-          registry.purgePluginDataDirectory(pluginId)
+          registry.purgePluginCacheDirectory(pluginId)
+          await registry.purgePluginDataDirectory(pluginId)
           await this.activation.enable(existing)
         } finally {
           this.broadcastOfficial(pluginId)
@@ -1327,15 +1339,14 @@ export class PluginManagerService extends BaseService {
       }
       if (existing.source === 'official') await registry.retrySetupCleanup(pluginId)
       // A pending rollback may still own the only copy of the data being cleared.
-      if (this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
+      if (await this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
       this.clearPersistedCacheEntries(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
       try {
-        this.purgePluginDir('feature.plugins.cache', pluginId)
-        if (existing.source === 'official') registry.purgePluginDataDirectory(pluginId)
-        else this.purgePluginDir('feature.plugins.data', pluginId)
+        registry.purgePluginCacheDirectory(pluginId)
+        await registry.purgePluginDataDirectory(pluginId)
 
         if (stdioCwds.length > 0) await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
       } finally {
@@ -1351,11 +1362,12 @@ export class PluginManagerService extends BaseService {
 
     await this.getPluginLock(pluginId).runExclusive(async () => {
       if (options?.cleanupOnly) {
+        this.assertAcceptingChanges()
         // A queued retry must never remove a replacement installed by another window.
         if (pluginInstallationService.getById(pluginId)) {
           throw new IpcError(pluginErrorCodes.INSTALLATION_CONFLICT, 'Cannot retry cleanup for an installed plugin')
         }
-        this.finishUninstall(pluginId)
+        await this.finishUninstall(pluginId)
         return
       }
       await this.uninstallLocked(pluginId)
@@ -1427,12 +1439,13 @@ export class PluginManagerService extends BaseService {
 
   private async uninstallLocked(pluginId: string): Promise<void> {
     const existing = pluginInstallationService.getById(pluginId)
-    const recovered = this.recoverUninstall(pluginId)
+    const recovered = await this.recoverUninstall(pluginId)
     if (!existing) {
       if (recovered) return
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
+    application.get('PluginRegistryService').assertProtectedDataPathsReady()
     if (existing.source === 'official') await this.activation?.disable(pluginId)
     for (const [key, preview] of this.officialPreviews)
       if (preview.pkg.release.pluginId === pluginId) this.officialPreviews.delete(key)
@@ -1460,13 +1473,13 @@ export class PluginManagerService extends BaseService {
         this.broadcastStateChanged(builtinSummary(builtin))
       }
     }
-    this.finishUninstall(pluginId)
+    await this.finishUninstall(pluginId)
     logger.info('Uninstalled plugin package', { pluginId })
   }
 
-  private finishUninstall(pluginId: string): void {
+  private async finishUninstall(pluginId: string): Promise<void> {
     try {
-      this.recoverUninstall(pluginId)
+      await this.recoverUninstall(pluginId)
     } catch (error) {
       throw new IpcError(pluginErrorCodes.CLEANUP_PENDING, error instanceof Error ? error.message : String(error))
     }
@@ -1486,7 +1499,7 @@ export class PluginManagerService extends BaseService {
       if (!PLUGIN_ID_PATTERN.test(id) || id.includes('..')) continue
       try {
         await this.getPluginLock(id).runExclusive(async () => {
-          if (this.recoverUninstall(id, this.startupPrunes) && pluginInstallationService.getById(id)) {
+          if ((await this.recoverUninstall(id, this.startupPrunes)) && pluginInstallationService.getById(id)) {
             await skillService.relinkPluginSkillMirrors(id)
             await application.get('McpRuntimeService').reconcilePluginServers(id)
           }
@@ -1538,7 +1551,7 @@ export class PluginManagerService extends BaseService {
   }
 
   // The installation row is the commit marker, including after a crash between renames.
-  private recoverUninstall(pluginId: string, deferPrunes?: Set<string>): boolean {
+  private async recoverUninstall(pluginId: string, deferPrunes?: Set<string>): Promise<boolean> {
     const dir = this.uninstallDir(pluginId)
     const stat = fs.lstatSync(dir, { throwIfNoEntry: false })
     if (!stat) return false
@@ -1555,9 +1568,11 @@ export class PluginManagerService extends BaseService {
           deferPrunes.add(pluginId)
           return false
         }
-        application.get('PluginRegistryService').purgePluginDataDirectory(pluginId, { requireProtectedPaths: true })
+        await application
+          .get('PluginRegistryService')
+          .purgePluginDataDirectory(pluginId, { requireProtectedPaths: true })
       }
-      fs.rmSync(dir, { recursive: true, force: true })
+      await fs.promises.rm(dir, { recursive: true, force: true })
     }
     return true
   }
@@ -1565,7 +1580,7 @@ export class PluginManagerService extends BaseService {
   private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
     this.clearPersistedCacheEntries(pluginId)
-    this.purgePluginDir('feature.plugins.cache', pluginId)
+    registry.purgePluginCacheDirectory(pluginId)
     const dir = this.uninstallDir(pluginId)
     const paths = this.uninstallPaths(dir, pluginId, skills)
     fs.mkdirSync(this.uninstallRoot(), { recursive: true, mode: 0o700 })
@@ -1932,20 +1947,6 @@ export class PluginManagerService extends BaseService {
     if (!(pluginId in all)) return
     delete all[pluginId]
     cacheService.setPersist('plugin.persist_cache', all)
-  }
-
-  private purgePluginDir(pathKey: 'feature.plugins.cache' | 'feature.plugins.data', pluginId: string): void {
-    if (!pluginId || pluginId.includes('..') || pluginId.includes('/') || pluginId.includes('\\')) return
-    const root = path.resolve(application.getPath(pathKey))
-    const targetDir = path.resolve(application.getPath(pathKey, pluginId))
-    if (targetDir === root || !targetDir.startsWith(`${root}${path.sep}`)) return
-    try {
-      fs.rmSync(targetDir, { recursive: true, force: true })
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error))
-      logger.warn(`Failed to purge directory "${pathKey}" for plugin "${pluginId}"`, { error: err })
-      throw new IpcError(IpcErrorCode.INTERNAL, `Failed to clear plugin directory "${targetDir}": ${err.message}`)
-    }
   }
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): PluginDescriptorSummary {
