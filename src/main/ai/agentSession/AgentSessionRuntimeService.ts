@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -369,6 +370,8 @@ export interface AgentSessionRuntimeSnapshot {
 }
 
 export interface AgentSessionInteractionState extends ToolGuardInteractionState {
+  /** Current user-turn attachments that read-only tools may access. */
+  readonly attachmentPaths?: readonly string[]
   deliveryTurnKind?: AgentSessionDeliveryTurnKind
 }
 
@@ -5753,16 +5756,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
     const turnDeliveryKind = turn?.deliveryTurnKind ?? resolveAgentSessionDeliveryTurnKind(turn?.userMessage?.delivery)
+    const attachmentPaths = extractAttachmentPaths(turn?.userMessage)
+    const attachments = attachmentPaths.length > 0 ? { attachmentPaths } : {}
     const local = turn?.localToolRefusal ? { localToolRefusal: turn.localToolRefusal } : undefined
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
       const replyDeliveryKind =
         replyTurn.deliveryTurnKind ?? resolveAgentSessionDeliveryTurnKind(replyTurn.userMessage?.delivery)
+      const replyAttachments = extractAttachmentPaths(replyTurn.userMessage)
       return {
         currentTurn,
         ...(replyTurn.localToolRefusal && { localToolRefusal: replyTurn.localToolRefusal }),
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyDeliveryKind ? { deliveryTurnKind: replyDeliveryKind } : {}),
+        ...(replyAttachments.length > 0 ? { attachmentPaths: replyAttachments } : {}),
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
           : {}),
@@ -5774,6 +5781,7 @@ export class AgentSessionRuntimeService extends BaseService {
       currentTurn,
       userResponse: 'unavailable',
       ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+      ...attachments,
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
         : {}),
@@ -5791,7 +5799,8 @@ export class AgentSessionRuntimeService extends BaseService {
           ...local,
           currentTurn,
           userResponse: 'message',
-          ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {})
+          ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+          ...attachments
         }
       }
       const hasStream =
@@ -5800,7 +5809,8 @@ export class AgentSessionRuntimeService extends BaseService {
         ...local,
         currentTurn,
         userResponse: hasStream ? 'stream' : 'message',
-        ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {})
+        ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+        ...attachments
       }
     }
     if (currentTurn !== 'interactive') return unattended
@@ -5810,7 +5820,8 @@ export class AgentSessionRuntimeService extends BaseService {
       ...local,
       currentTurn,
       userResponse: hasStream ? 'stream' : 'message',
-      ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {})
+      ...(turnDeliveryKind ? { deliveryTurnKind: turnDeliveryKind } : {}),
+      ...attachments
     }
   }
 
@@ -6569,6 +6580,14 @@ function extractMessageText(message: AgentSessionMessageEntity): string {
       .map((part) => part.text)
       .join('\n') ?? ''
   )
+}
+
+function extractAttachmentPaths(message: AgentSessionMessageEntity | undefined): string[] {
+  const paths: string[] = []
+  for (const part of message?.data?.parts ?? []) {
+    if (part.type === 'file' && part.url.startsWith('file://')) paths.push(fileURLToPath(part.url))
+  }
+  return paths
 }
 
 function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState | undefined {
