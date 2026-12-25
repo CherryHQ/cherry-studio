@@ -84,15 +84,6 @@ function isRichTextValue(value: unknown): value is RichTextCellValue {
   return typeof value === 'object' && value !== null && Array.isArray((value as RichTextCellValue).richText)
 }
 
-interface HyperlinkCellValue {
-  text: unknown
-  hyperlink: string
-}
-
-function isHyperlinkValue(value: unknown): value is HyperlinkCellValue {
-  return typeof value === 'object' && value !== null && 'hyperlink' in value && 'text' in value
-}
-
 interface FormulaCellValue {
   formula?: string
   sharedFormula?: string
@@ -653,10 +644,20 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
     worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       if (row.cellCount > MAX_COLS) warnings.add('sheet-truncated')
       forEachExistingCell(row, (cell, colNumber) => {
+        const hyperlink = cell.hyperlink
+        if (hyperlink) {
+          // ExcelJS moves a linked cell's value or cached formula result into model.text when loading the worksheet.
+          const model = cell.model
+          if (model.formula || model.sharedFormula) {
+            cell.model = { ...model, type: ExcelJS.ValueType.Formula, result: model.text }
+          } else {
+            cell.value = model.text ?? null
+          }
+        }
         const value = cell.value
         const style = buildCellStyle(cell, theme, warnings)
 
-        if ((value === null || value === undefined) && !style) {
+        if ((value === null || value === undefined) && !style && !hyperlink) {
           return
         }
 
@@ -671,6 +672,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         const styleId = styleTable.intern(style)
         const key = `${rowNumber}:${colNumber}`
         const cellModel: CellRenderModel = { text: '', styleId }
+        if (hyperlink) cellModel.hyperlink = hyperlink
 
         if (value === null || value === undefined) {
           cellModel.text = ''
@@ -730,15 +732,6 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
           formulaErrors.set(`${sheetKey}!${key}`, workbookFormulaError(value.error))
           cellModel.raw = value.error
           cellModel.text = value.error
-          cells[key] = cellModel
-          return
-        }
-
-        if (isHyperlinkValue(value)) {
-          cellModel.hyperlink = value.hyperlink
-          const text = typeof value.text === 'string' ? value.text : String(value.text)
-          cellModel.raw = text
-          cellModel.text = text
           cells[key] = cellModel
           return
         }

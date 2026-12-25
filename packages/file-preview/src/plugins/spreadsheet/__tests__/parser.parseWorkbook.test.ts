@@ -24,6 +24,35 @@ const excelColor = (color: { theme?: number; tint?: number; indexed?: number }):
 describe('parseWorkbook — sheets, values, hidden', () => {
   let model: WorkbookRenderModel
 
+  it('keeps linked values and formulas usable by other cells', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Expenses')
+    sheet.getCell('A1').value = 12.5
+    sheet.getCell('A1').numFmt = '0.00'
+    sheet.getCell('A2').value = 7.5
+    sheet.getCell('B1').value = { formula: 'SUM(A1:A2)' }
+    sheet.getCell('B2').value = { formula: 'B1*2' }
+    sheet.getCell('C1').value = { richText: [{ text: 'Taxi ' }, { text: 'receipt', font: { bold: true } }] }
+    sheet.getCell('C2').value = { formula: 'A1-A1', result: 0 }
+    const hyperlink = 'https://example.com/receipt'
+    sheet.getCell('D1').value = { text: 'Receipt', hyperlink }
+
+    // ExcelJS only writes hyperlinks on text cells. Apply the receipt link to the other cells in the worksheet XML.
+    const zip = await JSZip.loadAsync(await toArrayBuffer(wb))
+    const path = 'xl/worksheets/sheet1.xml'
+    const xml = await zip.file(path)!.async('string')
+    const links = ['A1', 'B1', 'C1', 'C2'].map((ref) => `<hyperlink ref="${ref}" r:id="rId1"/>`).join('')
+    zip.file(path, xml.replace('</hyperlinks>', `${links}</hyperlinks>`))
+
+    const { sheets } = await parseWorkbook(await zip.generateAsync({ type: 'arraybuffer' }), 'expenses.xlsx')
+    const { cells } = sheets[0]
+    expect(cells['1:1']).toMatchObject({ raw: 12.5, text: '12.50', hyperlink })
+    expect(cells['1:2']).toMatchObject({ raw: 20, formulaState: 'evaluated', hyperlink })
+    expect(cells['2:2'].raw).toBe(40)
+    expect(cells['1:3']).toMatchObject({ text: 'Taxi receipt', hyperlink })
+    expect(cells['2:3']).toMatchObject({ raw: 0, formulaState: 'cached', hyperlink })
+  })
+
   it('distinguishes error cells and formula errors from text with the same spelling', async () => {
     const wb = new ExcelJS.Workbook()
     const sheet = wb.addWorksheet('Report')
