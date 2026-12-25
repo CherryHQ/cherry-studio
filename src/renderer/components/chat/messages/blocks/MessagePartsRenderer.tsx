@@ -143,8 +143,15 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
+import {
+  AddressedShellRun,
+  ToolBlockGroupContent,
+  ToolBlockGroupRow,
+  ToolStretchFold,
+  ToolSubFold
+} from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
+import { isToolStretchFoldEligible } from './toolGroupFold'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
@@ -420,6 +427,8 @@ interface RenderGroupedEntryOptions {
   onTextPlayoutSettledChange?: (partId: string, settled: boolean) => void
   onTextPartExpandedChange?: (partId: string, expanded: boolean) => void
   reasoningDisplay?: 'content' | 'disclosure'
+  foldToolStretches?: boolean
+  isBackgroundItem?: (item: ToolRenderItem) => boolean
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
@@ -1370,22 +1379,55 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
+function splitToolEntriesForStretch(
+  entries: readonly PartEntry[],
+  message: MessageListItem,
+  options: RenderGroupedEntryOptions
+): Array<{ entries: PartEntry[]; foldable: boolean }> {
+  const segments: Array<{ entries: PartEntry[]; foldable: boolean }> = []
+  let current: PartEntry[] = []
+  let currentFoldable = false
+  const flush = () => {
+    if (!current.length) return
+    segments.push({ entries: current, foldable: currentFoldable })
+    current = []
+  }
+  for (const entry of entries) {
+    const partId = entry.partId ?? `${message.id}-part-${entry.index}`
+    const cached = getCachedToolProjection(entry.part, partId).renderItem
+    const item = cached && options.settleActiveTools ? settleToolRenderItem(cached) : cached
+    const foldable = !!item && isToolStretchFoldEligible(item, options.isBackgroundItem?.(item) ?? false)
+    if (current.length && foldable !== currentFoldable) flush()
+    if (!current.length) currentFoldable = foldable
+    current.push(entry)
+  }
+  flush()
+  return segments
+}
+
 function renderNestedHistory(
   entries: readonly PartEntry[],
   message: MessageListItem,
   options: RenderGroupedEntryOptions
 ): React.ReactNode {
   const nested = groupNestedHistoryEntries(entries)
+  const renderEntry = (entry: GroupedEntry) =>
+    renderGroupedEntry(entry, message, false, { ...options, enableAnimation: false, reasoningDisplay: 'disclosure' })
   return nested.map((item) => {
     if (item.kind === 'content') return renderGroupedEntry(item.entry, message, false, options)
     const groups = groupPartEntries(item.entries)
     return (
       <React.Fragment key={item.key}>
-        {groups.map((entry) => {
-          return renderGroupedEntry(entry, message, false, {
-            ...options,
-            enableAnimation: false,
-            reasoningDisplay: 'disclosure'
+        {groups.flatMap((entry) => {
+          if (!options.foldToolStretches || !Array.isArray(entry) || !isToolUIPart(entry[0].part)) {
+            return [renderEntry(entry)]
+          }
+          return splitToolEntriesForStretch(entry, message, options).map((segment) => {
+            if (!segment.foldable || segment.entries.length < 2) return renderEntry(segment.entries)
+            const toolItems = buildToolRenderItems(segment.entries, message.id, options.settleActiveTools)
+            if (toolItems.length < 2) return renderEntry(segment.entries)
+            const groupKey = segment.entries.map((e) => e.partId ?? `${message.id}-part-${e.index}`).join('-')
+            return <ToolStretchFold key={`tool-stretch-${groupKey}`} items={toolItems} />
           })
         })}
       </React.Fragment>
@@ -1519,7 +1561,9 @@ function ProcessHistory({
     renderNestedHistory(entries, message, {
       ...options,
       settleStreamingReasoning: !live,
-      settleActiveTools: !running
+      settleActiveTools: !running,
+      foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+      isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
@@ -1535,7 +1579,9 @@ function ProcessHistory({
     ? renderNestedHistory([latestEntry], message, {
         ...options,
         settleStreamingReasoning: !live,
-        settleActiveTools: !running
+        settleActiveTools: !running,
+        foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+        isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
       })
     : null
   return (
