@@ -21,6 +21,7 @@ export const ERROR_CATEGORIES = [
   'network',
   'proxy',
   'stream',
+  'busy',
   'content',
   'server',
   'deprecated',
@@ -576,6 +577,35 @@ function isDashScopeModerationEvidence(
   )
 }
 
+/**
+ * Agent-session busy rejections (host or native). These mean "the previous turn
+ * is still running" — not a network interruption. Must win over the generic
+ * `stream`/`network` transport buckets.
+ *
+ * Matches the external agent runtime's `RequestError -32600 / turn.agent_busy`
+ * ("another turn is already in progress") as well as host-side busy guards
+ * ("session is still busy", "still generating", "unavailable or busy").
+ */
+export function isBusyErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase()
+  return (
+    msg.includes('turn.agent_busy') ||
+    msg.includes('agent_busy') ||
+    msg.includes('another turn is already in progress') ||
+    msg.includes('turn is already in progress') ||
+    msg.includes('turn is still running') ||
+    msg.includes('session is still busy') ||
+    msg.includes('session still busy') ||
+    msg.includes('conversation is still busy') ||
+    msg.includes('conversation is still generating') ||
+    msg.includes('still generating') ||
+    msg.includes('unavailable or busy') ||
+    msg.includes('is still busy') ||
+    msg.includes('a turn is already active') ||
+    msg.includes('turn already active')
+  )
+}
+
 export function isDashScopeModerationError(msg: string): boolean {
   return isDashScopeModerationEvidence(analyzeContentClassificationText(msg.toLowerCase()), false)
 }
@@ -778,6 +808,12 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
 
   if (msg.includes('ocr') || msg.includes('recognition failed') || msg.includes('engine not initialized')) {
     return 'ocr'
+  }
+
+  // Agent-session busy must win over transport buckets: a busy rejection means
+  // the previous turn is still running, not a network interruption.
+  if (isBusyErrorMessage(msg)) {
+    return 'busy'
   }
 
   // Require a transport-failure phrase instead of matching every mention of streaming.
