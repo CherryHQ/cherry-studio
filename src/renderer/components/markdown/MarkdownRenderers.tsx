@@ -133,6 +133,12 @@ export function MarkdownLinkRenderer({
   const host = useMarkdownHost()
   const openFilePath = fileOpener ?? host.openFilePath
   const openExternalUrl = urlOpener ?? host.openExternalUrl
+  const onlyChild = props.node?.children.length === 1 ? props.node.children[0] : undefined
+  const imageLabel =
+    onlyChild?.type === 'element' && onlyChild.tagName === 'img' && typeof onlyChild.properties.alt === 'string'
+      ? onlyChild.properties.alt
+      : undefined
+  const accessibleLabel = props['aria-label'] ?? imageLabel
   const { hostname, protocol } = useMemo(() => {
     const empty = { hostname: '', protocol: '' }
     if (!props.href) return empty
@@ -151,6 +157,7 @@ export function MarkdownLinkRenderer({
     return (
       <a
         {...omit(props, ['node'])}
+        aria-label={accessibleLabel}
         className={cn('text-link', !props.className && 'hover:underline', props.className)}
         onClick={(event) => {
           props.onClick?.(event)
@@ -186,6 +193,7 @@ export function MarkdownLinkRenderer({
     return (
       <a
         {...omit(props, ['node'])}
+        aria-label={accessibleLabel}
         href={props.href}
         className={cn('text-link', !props.className && 'hover:underline', props.className)}
         onClick={(event) => {
@@ -220,6 +228,7 @@ export function MarkdownLinkRenderer({
   const anchor = (
     <a
       {...omit(props, ['node'])}
+      aria-label={accessibleLabel}
       target="_blank"
       rel="noreferrer"
       className={cn('text-link', !props.className && 'hover:underline', props.className)}

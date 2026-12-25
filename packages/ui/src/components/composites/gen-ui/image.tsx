@@ -88,7 +88,7 @@ export function GenUiImage({ source, alt, aspect, size, pending }: GenUiNodeProp
       src={url}
       alt={alt}
       className={cn(
-        'rounded-lg outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10',
+        'rounded-lg border border-black/10 focus-visible:border-ring dark:border-white/10 dark:focus-visible:border-ring',
         size === 'thumbnail' ? THUMBNAIL[aspect] : FULL[aspect]
       )}
       onError={() => setFailedUrl(url)}

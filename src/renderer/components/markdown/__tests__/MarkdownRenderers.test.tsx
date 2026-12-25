@@ -86,14 +86,47 @@ describe('MarkdownRenderers', () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
+  it.each(['https://example.com', './guide.md', '#section-1'])(
+    'keeps an explicit name on image-only links to %s',
+    (href) => {
+      render(
+        <MarkdownHostProvider openFilePath={() => undefined}>
+          <Renderer name="a" href={href} node={imageLinkNode} aria-label="Open guide">
+            <img role="button" alt="Broken chart" src="https://example.com/broken.png" />
+          </Renderer>
+        </MarkdownHostProvider>
+      )
+      expect(screen.getByRole('link', { name: 'Open guide' })).toHaveAttribute('href', href)
+    }
+  )
+
+  it('keeps the complete name of mixed-text and multiple-image links', () => {
+    const view = render(
+      <Renderer
+        name="a"
+        href="./guide.md"
+        node={{ ...imageLinkNode, children: [imageNode, { type: 'text', value: 'Guide' }] }}>
+        <img role="button" alt="Diagram" src="https://example.com/diagram.png" /> Guide
+      </Renderer>
+    )
+    expect(screen.getByRole('link', { name: 'Guide' })).toBeInTheDocument()
+    view.rerender(
+      <Renderer name="a" href="./guide.md" node={{ ...imageLinkNode, children: [imageNode, imageNode] }}>
+        <img alt="First" src="https://example.com/first.png" />
+        <img alt="Second" src="https://example.com/second.png" />
+      </Renderer>
+    )
+    expect(screen.getByRole('link', { name: 'First Second' })).toBeInTheDocument()
+  })
+
   it('does not put a favicon on its own line before a linked image', () => {
     render(
       <Renderer name="a" href="https://example.com" node={imageLinkNode}>
-        <img alt="Badge" src="https://example.com/badge.svg" />
+        <img alt="Broken chart" src="https://example.com/broken.png" />
       </Renderer>
     )
 
-    expect(screen.getByRole('link', { name: 'Badge' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Broken chart' })).toBeInTheDocument()
     expect(screen.queryByTestId('favicon')).not.toBeInTheDocument()
   })
 

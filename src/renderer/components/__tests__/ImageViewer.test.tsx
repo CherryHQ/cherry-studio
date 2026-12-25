@@ -77,9 +77,11 @@ describe('ImageViewer', () => {
   })
 
   it('opens the shared preview dialog', async () => {
-    renderWithI18n(<ImageViewer src="https://example.com/image.png" alt="Example image" />)
+    const imageRef = { current: null as HTMLImageElement | null }
+    renderWithI18n(<ImageViewer ref={imageRef} src="https://example.com/image.png" alt="Example image" />)
+    expect(imageRef.current).toBe(screen.getByAltText('Example image'))
 
-    await user.click(screen.getByRole('img', { name: 'Example image' }))
+    await user.click(screen.getByAltText('Example image'))
 
     expect(screen.getByTestId('image-preview-dialog')).toBeInTheDocument()
   })
@@ -87,7 +89,7 @@ describe('ImageViewer', () => {
   it('respects preview=false', async () => {
     renderWithI18n(<ImageViewer src="https://example.com/image.png" alt="Example image" preview={false} />)
 
-    await user.click(screen.getByRole('img', { name: 'Example image' }))
+    await user.click(screen.getByAltText('Example image'))
 
     expect(screen.queryByTestId('image-preview-dialog')).not.toBeInTheDocument()
   })
@@ -95,7 +97,7 @@ describe('ImageViewer', () => {
   it('copies image source from the context menu', async () => {
     renderWithI18n(<ImageViewer src="https://example.com/image.png" alt="Example image" />)
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Example image' }))
+    fireEvent.contextMenu(screen.getByAltText('Example image'))
     await user.click(screen.getByRole('button', { name: 'Copy Image Source' }))
 
     await waitFor(() => {
@@ -107,7 +109,7 @@ describe('ImageViewer', () => {
   it('copies image data from the context menu', async () => {
     renderWithI18n(<ImageViewer src="data:image/png;base64,aGVsbG8=" alt="Example image" />)
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Example image' }))
+    fireEvent.contextMenu(screen.getByAltText('Example image'))
     await user.click(screen.getByRole('button', { name: 'Copy as image' }))
 
     await waitFor(() => {
@@ -119,7 +121,7 @@ describe('ImageViewer', () => {
   it('saves image data from the context menu with the existing file save flow', async () => {
     renderWithI18n(<ImageViewer src="data:image/png;base64,aGVsbG8=" alt="Example image" />)
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Example image' }))
+    fireEvent.contextMenu(screen.getByAltText('Example image'))
     await user.click(screen.getByRole('button', { name: 'Save As' }))
 
     await waitFor(() => {
@@ -138,7 +140,7 @@ describe('ImageViewer', () => {
       />
     )
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Example image' }))
+    fireEvent.contextMenu(screen.getByAltText('Example image'))
     await user.click(screen.getByRole('button', { name: 'Save As' }))
 
     await waitFor(() => {
@@ -187,7 +189,7 @@ describe('ImageViewer', () => {
         />
       )
 
-      fireEvent.contextMenu(screen.getByRole('img', { name: filename }))
+      fireEvent.contextMenu(screen.getByRole('button', { name: filename }))
       await user.click(screen.getByRole('button', { name: 'Save As' }))
 
       await waitFor(() =>
@@ -207,7 +209,7 @@ describe('ImageViewer', () => {
       vi.mocked(convertImageToPng).mockResolvedValueOnce(new Blob(['converted'], { type: 'image/png' }))
       renderWithI18n(<ImageViewer src="https://example.com/image" alt="Unknown" />)
 
-      fireEvent.contextMenu(screen.getByRole('img', { name: 'Unknown' }))
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Unknown' }))
       await user.click(screen.getByRole('button', { name: 'Save As' }))
 
       await waitFor(() => expect(mocks.saveImage).toHaveBeenCalledWith('Unknown', 'data:image/png;base64,Y29udmVydGVk'))
@@ -220,7 +222,7 @@ describe('ImageViewer', () => {
     renderWithI18n(<ImageViewer src="data:image/jpeg;base64,/9j/4QECAwD/2Q==" alt="Original.jpg" />)
 
     for (const call of [1, 2]) {
-      fireEvent.contextMenu(screen.getByRole('img', { name: 'Original.jpg' }))
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Original.jpg' }))
       await user.click(screen.getByRole('button', { name: 'Save As' }))
 
       await waitFor(() =>
@@ -239,13 +241,13 @@ describe('ImageViewer', () => {
     mocks.save.mockRejectedValueOnce(new Error('Disk full'))
     renderWithI18n(<ImageViewer src="data:image/webp;base64,UklGRgQAAABXRUJQ" alt="Original.webp" />)
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Original.webp' }))
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Original.webp' }))
     await user.click(screen.getByRole('button', { name: 'Save As' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en['common.save_failed']))
     expect(toast.success).not.toHaveBeenCalled()
 
-    fireEvent.contextMenu(screen.getByRole('img', { name: 'Original.webp' }))
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Original.webp' }))
     await user.click(screen.getByRole('button', { name: 'Save As' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith(en['common.saved']))
@@ -265,7 +267,7 @@ describe('ImageViewer', () => {
       const source =
         'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAUAAAALAAAAAABAAEAAAICTAEAOw=='
       renderWithI18n(<ImageViewer src={source} alt="Animation" contextMenuTransform={transform} />)
-      fireEvent.contextMenu(screen.getByRole('img', { name: 'Animation' }))
+      fireEvent.contextMenu(screen.getByAltText('Animation'))
       await user.click(screen.getByRole('button', { name: 'Save As' }))
       await waitFor(() =>
         expect(mocks.save).toHaveBeenCalledWith(

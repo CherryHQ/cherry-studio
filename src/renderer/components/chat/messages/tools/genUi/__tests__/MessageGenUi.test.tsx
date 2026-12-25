@@ -170,7 +170,7 @@ describe('render_ui in a message', () => {
     }
     const input = JSON.parse(partialInput + end + '}]}')
     rerender(<ToolPartRenderer view={genUiCall({ id, input })} />)
-    expect(screen.getByRole('img', { name })).toHaveClass(size)
+    expect(screen.getByRole(type === 'Image' ? 'button' : 'img', { name })).toHaveClass(size)
     expect(skeleton()).toBeNull()
   })
 
@@ -182,7 +182,7 @@ describe('render_ui in a message', () => {
     it('displays an HTTPS picture without a workspace', () => {
       const src = 'https://example.org/map.png'
       render(<ToolPartRenderer view={genUiCall(picture(src))} />)
-      expect(screen.getByRole('img', { name: 'Sales chart' })).toHaveAttribute('src', src)
+      expect(screen.getByRole('button', { name: 'Sales chart' })).toHaveAttribute('src', src)
     })
 
     it('loads a workspace picture and opens it on click', async () => {
@@ -190,7 +190,7 @@ describe('render_ui in a message', () => {
       list.resolvePath = (path) => `/workspace/${path}`
       render(<ToolPartRenderer view={genUiCall(picture('out/sales 2026.png'))} />)
 
-      const image = screen.getByRole('img', { name: 'Sales chart' })
+      const image = screen.getByRole('button', { name: 'Sales chart' })
       expect(image).toHaveAttribute('src', 'file:///workspace/out/sales%202026.png')
       await user.click(image)
       expect(await screen.findByRole('button', { name: 'Save As' })).toBeInTheDocument()
