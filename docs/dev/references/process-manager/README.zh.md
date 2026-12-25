@@ -32,6 +32,7 @@ sources:
 - `INV-PROCESS-MANAGER-02` — `ChildProcessHandle` 将 `Starting` 作为真实的在途状态：并发 `start()` 调用合流到同一过渡过程而不产生重复子进程，在 Shell 环境解析期间到达的 `stop()` 会在拉起子进程前取消启动。（执行保障：`src/main/services/process/__tests__/ChildProcessHandle.test.ts`）
 - `INV-PROCESS-MANAGER-03` — `ProcessManager.spawn()` 原样保留调用方准备好的环境变量而不再合并 Shell 变量，并在进程退出时即释放句柄而无需等待继承的 stdio 流关闭。（执行保障：`src/main/services/process/__tests__/ProcessManager.test.ts`）
 - `INV-PROCESS-MANAGER-04` — 停机流程在优雅终止与强制进程树终止之间共享单个 `killTimeoutMs` 总截止时间，确保单个卡死子进程不会突破生命周期停机预算。（执行保障：`src/main/services/process/__tests__/ChildProcessHandle.test.ts`、`src/main/utils/__tests__/processRunner.killProcessTree.test.ts`）
+- `INV-PROCESS-MANAGER-05` — `TerminalService` 保留历史回放绑定与变更回执仅用于重复围栏而不阻塞新准入；活跃 Host、管道与 PTY 不设固定数量上限，仅保留瞬态待准入背压。（执行保障：`src/main/services/terminal/__tests__/TerminalService.native.test.ts`）
 
 ## 作用域
 

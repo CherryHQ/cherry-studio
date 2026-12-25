@@ -1556,6 +1556,20 @@
       "successor": "docs/dev/references/api-gateway/README.md#INV-API-GATEWAY-02"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-11-09-generate-image-animation-contract.md",
+      "sha256": "22c51c7199b24c08f0497e36f0c5ec6f7843eca5462723c29b26a20d65772f84",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/ai/tools/generateImageTool.ts:33 (@quirk openai-image-animation-format-gate)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-11-09-generate-image-animation-contract.zh.md",
+      "sha256": "345271c9aa4bc99057829ac470e7559b0d7289121b6196e226019d1c9383b217",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/ai/tools/generateImageTool.ts:33 (@quirk openai-image-animation-format-gate)"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-11-09-message-list-programmatic-scroll.md",
       "sha256": "40de61806dd6a554f2023272b3d0178efea814f03e797e78cb59e95c3dc22480",
       "archivedAt": "2026-12-25",
@@ -3516,6 +3530,20 @@
       "successor": "src/main/ai/utils/sseKeepaliveFilter.ts:159 (@quirk openai-compatible-wrapped-sse-keepalive)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-12-14-pi-durable-store-compaction.md",
+      "sha256": "f9456446ea23af1eed9bf11df06d540e9c5700818683b79d4ddcc6f25698bd24",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/ai/runtime/piDurable/compactDurableStore.ts:31 (@quirk pi-durable-schema-v2-compaction-patch)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-14-pi-durable-store-compaction.zh.md",
+      "sha256": "b53b6f2761340330520e2560562a3ecbc8ea0ab1d21a0aced7d4107f2366a104",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/ai/runtime/piDurable/compactDurableStore.ts:31 (@quirk pi-durable-schema-v2-compaction-patch)"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-12-14-plugin-skill-enable-preference.md",
       "sha256": "c2ed0d0a5c946b54e1dc2fa07574d5ff8d97d3f0f5fa83d74299b04bcb1f8e97",
       "archivedAt": "2026-12-25",
@@ -3754,6 +3782,20 @@
       "successor": "src/main/services/__tests__/LegacyBackupManager.retention.test.ts (localized fix verified in tests/code)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-12-19-binary-install-requires-sha256.md",
+      "sha256": "de7bab066f45f8106e91f61c656a31cbd210b896e76087e29c1e1eb657483b22",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/binary-manager/README.md (INV-BINARY-MANAGER-08)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-19-binary-install-requires-sha256.zh.md",
+      "sha256": "42bce5d534b6e9d47a3360e29420421ae3e91bec47cef5c92bbe7911158adb57",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/binary-manager/README.md (INV-BINARY-MANAGER-08)"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-12-19-log-transport-masks-tokens.md",
       "sha256": "abb2762eef1b902a3cea5a0c662b23fef58c4a6c61b5d690bee52dd76490cf6e",
       "archivedAt": "2026-12-25",
@@ -3922,6 +3964,34 @@
       "successor": "src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts (localized fix verified in tests/code)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-12-24-agent-composer-draft-revision.md",
+      "sha256": "b902873268bfa947fe80128747e225247202f229bc9a533e044f51733c4c3718",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/renderer/components/composer/variants/agent/agentDraftCache.ts:163 (@quirk react-activity-draft-revision-guard)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-24-agent-composer-draft-revision.zh.md",
+      "sha256": "bd75a1729489804a8cbb7e753baa3e6a1d60a14888cd41694ed4f81d493bc792",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/renderer/components/composer/variants/agent/agentDraftCache.ts:163 (@quirk react-activity-draft-revision-guard)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-24-live-chat-context-usage.md",
+      "sha256": "9e741253b8e435da8f39f211a6c2262b143b8a10a7c6dd6ae4b71f37541efcdd",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/components/chat/contextUsage/__tests__/contextUsage.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-24-live-chat-context-usage.zh.md",
+      "sha256": "cb4c3ef1b0988e40de72d56b578304b3fd2b88ef25c114708fe4d2c4a12635aa",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/components/chat/contextUsage/__tests__/contextUsage.test.tsx"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-12-24-terminal-completed-output-retention.md",
       "sha256": "f6d92e7f6037a2002409803bd606ea179284d9cf2fc73d9438cf4322ed5b2a37",
       "archivedAt": "2026-12-25",
@@ -3934,6 +4004,34 @@
       "archivedAt": "2026-12-25",
       "disposition": "B4",
       "successor": "src/main/services/terminal/__tests__/TerminalCapture.test.ts (localized fix verified in tests/code)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-agent-composer-streaming-rerender.md",
+      "sha256": "23f5361bc08150da62f5dec69c717667194bc6b49f2163e096eb57896526316b",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/agents/__tests__/useAgentChatRuntimeState.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-agent-composer-streaming-rerender.zh.md",
+      "sha256": "6e5f6e6856bbb35ef1163f36acdaa0312e941364d60716cb45d4a8d8b37bbf24",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/agents/__tests__/useAgentChatRuntimeState.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-agent-file-region-comment-range.md",
+      "sha256": "f4375c38d36f6000a6bd433a71537a955bf5968a9b8f19b7ca4ae5291b0cd4d1",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/renderer/components/FileEditor.tsx:296 (@quirk pierre-selected-lines-null-not-undefined)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-agent-file-region-comment-range.zh.md",
+      "sha256": "aed4674b612b37ccc01227715070e89482c0abdc5525b79657c3be84de8fbb09",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/renderer/components/FileEditor.tsx:296 (@quirk pierre-selected-lines-null-not-undefined)"
     },
     {
       "path": ".agents/notes/archived/bug-fix/2026-12-25-chat-scroll-follow-layout.md",
@@ -3950,6 +4048,76 @@
       "successor": "src/renderer/components/chat/messages/list/__tests__/chatVirtualizerRuntime.test.tsx (localized fix verified in tests/code)"
     },
     {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-empty-project-section.md",
+      "sha256": "e872a2bafeaa872597c721dc14de07f1f2defa1d855a426d9e0e48d5800a0847",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/agents/components/sessions/__tests__/Sessions.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-empty-project-section.zh.md",
+      "sha256": "6c82b813445ce479f41bf6a9a7c7d249923f1658ac846efd6a13979552399487",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/agents/components/sessions/__tests__/Sessions.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-github-agent-context-cache.md",
+      "sha256": "f90fdd310610cc26ff15dfc7acb041111e209324946385748caabb089404f634",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "plugins/github/src/server/agentContext.ts:19 (@quirk github-cli-agent-context-swr)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-github-agent-context-cache.zh.md",
+      "sha256": "1da3248fe2a3a615f2d7e22454ae08e665298f805e8357ef2cb5c077d529b415",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "plugins/github/src/server/agentContext.ts:19 (@quirk github-cli-agent-context-swr)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-github-list-preferences-and-reentry.md",
+      "sha256": "61e4e4776b212677908ebfe45eef3d3d3cedbb6a09a0fe41b3aee9936676251f",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "plugins/github/src/ui/__tests__/githubDataCache.test.ts"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-github-list-preferences-and-reentry.zh.md",
+      "sha256": "6521395ad979307c46315841316ad713952600d986290641deed092966abffba",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "plugins/github/src/ui/__tests__/githubDataCache.test.ts"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-mcp-parent-plugin-activation.md",
+      "sha256": "826d32c1ec52aee7c4f1977a3e42cf5b9f35cf8d2d7c18fc92f6d66bc409dddc",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/plugin/README.md (INV-PLUGIN-04)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-mcp-parent-plugin-activation.zh.md",
+      "sha256": "72e4370c4c44c25aef4baec589891f58dc39e889aa8eec22581665bb57fe9f6d",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/plugin/README.md (INV-PLUGIN-04)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-plugin-catalog-update.md",
+      "sha256": "b2d52b4d1d807dc9071425249fa9681def32630bf4dbfa0bf8e54d457be1501c",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/extensions/plugins/__tests__/PluginsSettings.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-plugin-catalog-update.zh.md",
+      "sha256": "a12439605324913a9d45a25ac2da4da719854ff01c049c1631f3ecc72e202860",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/pages/extensions/plugins/__tests__/PluginsSettings.test.tsx"
+    },
+    {
       "path": ".agents/notes/archived/bug-fix/2026-12-25-scroll-area-wheel-listener-stability.md",
       "sha256": "3e6e6e28136e26a0a3c9d6170b96029484ce13b6dd37184a573bae149ccc8f98",
       "archivedAt": "2026-12-25",
@@ -3962,6 +4130,48 @@
       "archivedAt": "2026-12-25",
       "disposition": "B1",
       "successor": "packages/ui/src/components/primitives/scroll-area.tsx:12 (@quirk radix-scroll-area-stable-wheel-listener)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-terminal-admission-capacity.md",
+      "sha256": "0bc4daab04df39e8b1d1dd3a15bb02b05b8acbd35752e5ccae88fdc64fbfcb85",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/process-manager/README.md (INV-PROCESS-MANAGER-05)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-terminal-admission-capacity.zh.md",
+      "sha256": "4a82cdfe6306deb76c0c9a4436cfbac9f539f4461f6140f4426709f1c664c3c2",
+      "archivedAt": "2026-12-26",
+      "disposition": "B2",
+      "successor": "docs/dev/references/process-manager/README.md (INV-PROCESS-MANAGER-05)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-terminal-host-idle-reuse.md",
+      "sha256": "b0011932e1f26ba63d1c2c7da114be611f9d7f1b7c85eb964fc88650ea78fb60",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/services/terminal/TerminalService.ts:95 (@quirk terminal-host-idle-grace)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-terminal-host-idle-reuse.zh.md",
+      "sha256": "f12c7344826c0be9e2e8f57666b3d4c6259354bb8d077e7535a4d84594ab5303",
+      "archivedAt": "2026-12-26",
+      "disposition": "B1",
+      "successor": "src/main/services/terminal/TerminalService.ts:95 (@quirk terminal-host-idle-grace)"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-workspace-settings-save.md",
+      "sha256": "b30633e2ccd793bc382ea5571e7d94c964766a46e5295b2df01afba373fc8943",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/components/resourceCatalog/dialogs/workspace/__tests__/WorkspaceEditDialog.test.tsx"
+    },
+    {
+      "path": ".agents/notes/archived/bug-fix/2026-12-25-workspace-settings-save.zh.md",
+      "sha256": "bda1922140e5e7f559d37b3b189fd70dafd6a3763efbba91d2065378d1199479",
+      "archivedAt": "2026-12-26",
+      "disposition": "B4",
+      "successor": "src/renderer/components/resourceCatalog/dialogs/workspace/__tests__/WorkspaceEditDialog.test.tsx"
     },
     {
       "path": ".agents/notes/archived/feature/2026-10-21-screenshot-copy-clipboard.md",

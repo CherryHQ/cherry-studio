@@ -202,7 +202,7 @@ function walkSourceFiles(dir: string, out: string[]): void {
 /** Validates all `/** @quirk ... *\/` JSDoc blocks across `src/` and `packages/`. */
 export function checkQuirksInRepo(repoRoot: string): QuirkValidationError[] {
   const candidates: string[] = []
-  for (const rootDir of ['src', 'packages']) {
+  for (const rootDir of ['src', 'packages', 'plugins']) {
     walkSourceFiles(path.join(repoRoot, rootDir), candidates)
   }
   const errors: QuirkValidationError[] = []

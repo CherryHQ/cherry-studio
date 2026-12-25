@@ -57,6 +57,7 @@ type ManagedBinaryApplication =
 - `INV-BINARY-MANAGER-05` — `pipx:` 工具所需的 Python 由内置 `uv` 供应至 `feature.binary.data.uv_python`，而非由 mise 从 GitHub 下载；使用前校验 `--version`，安装成功后执行 `mise unuse -g --no-prune python`。（执行保障：`src/main/services/binaryManager/__tests__/pythonRuntime.test.ts`）
 - `INV-BINARY-MANAGER-06` — 已安装体积扫描在不持有变更互斥锁的前提下，于有界并发、节点数与时间预算内迭代执行，绝不跟踪子符号链接或目录联接，并在并发变更后丢弃过期结果。（执行保障：`src/main/services/binaryManager/__tests__/BinaryManager.installedSizes.test.ts`、`src/main/services/binaryManager/__tests__/toolInstalledSize.test.ts`）
 - `INV-BINARY-MANAGER-07` — 在 Windows ARM64 平台上，固定 `claude` 配方通过 mise 的 HTTP 后端安装经校验的 `@anthropic-ai/claude-code-win32-arm64` 归档，遵循 npm 源回退规则且不依赖 Node 或 npm。（执行保障：`src/main/services/binaryManager/__tests__/claudeArm64Install.test.ts`、`src/main/services/binaryManager/__tests__/claudeNpm.test.ts`）
+- `INV-BINARY-MANAGER-08` — `installBinaryAgent` 在下载、建目录或执行 `chmod` 之前必须拒绝任何缺少 `recipe.sha256` 的注册表条目，绝不解压或发布未经哈希校验的二进制归档。（执行保障：`src/main/services/cliHost/__tests__/installBinary.test.ts`）
 
 ## 已废弃与反模式
 

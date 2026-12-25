@@ -227,8 +227,9 @@
     }
   ],
   "include": [
-    "src/main/env.d.ts",
-    "src/main/services/automation/markdown.d.ts",
+    "src/main/**/*.d.ts",
+    "src/preload/*.d.ts",
+    "src/renderer/**/*.d.ts",
     "src/main/ai/localModel/engines/*/adapter.ts",
     "docs/dev/references/**/*.md",
     "docs/dev/guidelines/**/*.md",

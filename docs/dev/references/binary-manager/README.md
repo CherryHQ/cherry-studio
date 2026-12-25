@@ -57,6 +57,7 @@ type ManagedBinaryApplication =
 - `INV-BINARY-MANAGER-05` — Python for `pipx:` tools is provisioned via bundled `uv` into `feature.binary.data.uv_python` rather than mise's GitHub-hosted Python, verifying `--version` before use and running `mise unuse -g --no-prune python` afterward. (Enforced by: `src/main/services/binaryManager/__tests__/pythonRuntime.test.ts`)
 - `INV-BINARY-MANAGER-06` — Installed-size scans run iteratively under bounded concurrency, node, and time budgets without holding the mutation mutex, never traverse child symlinks/junctions, and discard stale results across mutations. (Enforced by: `src/main/services/binaryManager/__tests__/BinaryManager.installedSizes.test.ts`, `src/main/services/binaryManager/__tests__/toolInstalledSize.test.ts`)
 - `INV-BINARY-MANAGER-07` — On Windows ARM64, the fixed `claude` recipe installs the verified `@anthropic-ai/claude-code-win32-arm64` archive via mise's HTTP backend honoring npm registry fallback rules without requiring Node or npm. (Enforced by: `src/main/services/binaryManager/__tests__/claudeArm64Install.test.ts`, `src/main/services/binaryManager/__tests__/claudeNpm.test.ts`)
+- `INV-BINARY-MANAGER-08` — `installBinaryAgent` rejects any registry entry missing `recipe.sha256` before downloading, creating directories, or calling `chmod`; no unverified binary archive is ever extracted or published. (Enforced by: `src/main/services/cliHost/__tests__/installBinary.test.ts`)
 
 ## Deprecated & Anti-patterns
 

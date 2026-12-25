@@ -32,6 +32,7 @@ Readiness probes, configuration rollback, diagnostics, and discovery of external
 - `INV-PROCESS-MANAGER-02` — `ChildProcessHandle` treats `Starting` as a real in-flight state: concurrent `start()` calls join the same transition without spawning duplicate children, and `stop()` during shell-environment resolution cancels launch before spawn. (Enforced by: `src/main/services/process/__tests__/ChildProcessHandle.test.ts`)
 - `INV-PROCESS-MANAGER-03` — `ProcessManager.spawn()` preserves caller-prepared environments verbatim without re-merging shell variables and releases the handle on exit without waiting for inherited stdio streams to close. (Enforced by: `src/main/services/process/__tests__/ProcessManager.test.ts`)
 - `INV-PROCESS-MANAGER-04` — Shutdown enforces the single `killTimeoutMs` total deadline across graceful and forced process-tree termination so one stuck child cannot exceed the lifecycle shutdown budget. (Enforced by: `src/main/services/process/__tests__/ChildProcessHandle.test.ts`, `src/main/utils/__tests__/processRunner.killProcessTree.test.ts`)
+- `INV-PROCESS-MANAGER-05` — `TerminalService` retains replay bindings and mutation receipts solely for duplicate fencing without gating new admissions; live Hosts, pipes, and PTYs have no fixed numeric cap, only transient pending-admission backpressure. (Enforced by: `src/main/services/terminal/__tests__/TerminalService.native.test.ts`)
 
 ## Scope
 
