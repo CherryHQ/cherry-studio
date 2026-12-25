@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Button, Label, Popover, PopoverContent, PopoverTrigger, Progress, Switch } from '@cherrystudio/ui'
+import { Button, Skeleton, Label, Popover, PopoverContent, PopoverTrigger, Progress, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import amd from '@renderer/assets/images/dependencies/amd.svg'
@@ -121,12 +121,8 @@ type MachineProps = { host: Host; session?: NonNullable<OutputFor<'local_model.g
 
 function Advanced({ host, session }: MachineProps) {
   const { t } = useTranslation()
-  const id = useId()
-  const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
-  const { data: info, error, mutate } = useLocalRuntimeInfo()
   const chatBackends =
     session?.backend && !host.backends.includes(session.backend) ? [...host.backends, session.backend] : host.backends
-  const hasLlama = info?.runtimes.some((runtime) => runtime.id === 'node-llama-cpp' && runtime.installed)
   const row = (label: string, value: string) => (
     <div className="flex items-baseline justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -139,12 +135,24 @@ function Advanced({ host, session }: MachineProps) {
         {host.cpu && row(t('settings.dependencies.localModels.machine.cpu'), host.cpu)}
         {host.gpu && host.gpu !== host.cpu && row(t('settings.dependencies.localModels.machine.gpu'), host.gpu)}
         {host.npu && row(t('settings.dependencies.localModels.machine.npu'), host.npu)}
-        {(chatBackends.length > 1 || !hasLlama) &&
+        {chatBackends.length > 0 &&
           row(
             t('settings.dependencies.localModels.machine.backend'),
             chatBackends.map((backend) => backends[backend]).join(' · ')
           )}
       </dl>
+    </div>
+  )
+}
+
+function RuntimeList({ session }: Pick<MachineProps, 'session'>) {
+  const { t } = useTranslation()
+  const id = useId()
+  const [enabled, setEnabled] = usePreference('feature.local_model.hardware_acceleration.enabled')
+  const { data: info, error, mutate } = useLocalRuntimeInfo()
+  return (
+    <div className="space-y-3 text-sm">
+      {!info && !error && <Skeleton className="h-24" />}
       {error && (
         <Button variant="outline" size="sm" onClick={() => void mutate()}>
           {t('common.retry')}
@@ -159,8 +167,7 @@ function Advanced({ host, session }: MachineProps) {
         </div>
       )}
       {info && info.runtimes.length > 0 && (
-        <div className="space-y-2 border-border-subtle border-t pt-3">
-          <h4 className="font-medium">{t('settings.dependencies.localModels.machine.runtimes')}</h4>
+        <div className="space-y-3">
           {info.runtimes.map(({ id, installed }) => (
             <div key={id} className="flex items-center gap-2">
               <span className="flex-1">{runtimeNames[id]}</span>
@@ -183,6 +190,26 @@ function Advanced({ host, session }: MachineProps) {
   )
 }
 
+const triggerClassName = 'h-8 max-w-80 gap-2 font-normal text-muted-foreground'
+
+export function RuntimeButton({ session }: Pick<MachineProps, 'session'>) {
+  const { t } = useTranslation()
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" className={triggerClassName}>
+          <Cpu className="size-4 text-foreground" />
+          <span className="font-medium text-foreground">{t('settings.dependencies.localModels.machine.runtimes')}</span>
+          <ChevronDown className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 max-w-[90vw]">
+        <RuntimeList session={session} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function MachineButton({ host, session }: MachineProps) {
   const { t } = useTranslation()
   const [advanced, setAdvanced] = useState(false)
@@ -196,7 +223,7 @@ export function MachineButton({ host, session }: MachineProps) {
         if (!open) setAdvanced(false)
       }}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 max-w-80 gap-2 font-normal text-muted-foreground">
+        <Button variant="outline" size="sm" className={triggerClassName}>
           {brand ? (
             <span
               aria-hidden="true"

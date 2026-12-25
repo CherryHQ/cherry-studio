@@ -528,13 +528,26 @@ merging one bundle without replacing the others.
 Settings reads the catalog through SWR using the Registry revision as part of the key.
 Main scans the listed bundles, including hidden ones, and preserves snapshots for active
 operations. A standalone `useLocalModel` consumer requests `get_status` on mount and
-when the bundle ID changes. Both paths read results through Shared Cache. Each row
-selects its own snapshot with `useLocalModelSnapshot`. The list selects only the status
-of each bundle, so progress updates leave unrelated rows and sort order alone.
+when the bundle ID changes. Both paths read results through Shared Cache. The selected chat variant and each non-chat row read their own snapshot with
+`useLocalModelSnapshot`. The list subscribes to status changes and, in Local, membership
+changes. Byte and speed updates leave unrelated entries alone.
+
+Discover groups chat releases by `modelId`. It shows recommended families first and
+falls back to usable families when no recommendation matches. Search covers the catalog,
+including vendor-specific variants. Local shows installations and transfers, including
+resumable files. Selecting a variant changes the bundle targeted by all actions.
+
+The weight repository identifies the publisher. The vendor identifies the original model
+and `adaptedBy` credits the integration for that binding. File sizes exclude the runtime.
+The renderer reads the egress country from RegionService through `system.get_ip_country`.
+It requests ModelScope metadata in China and Hugging Face metadata elsewhere. Statistics
+cover the repository across variants. The overview loads the README at the weight revision
+on that host and falls back to the catalog description offline. The overview and file list
+scroll independently of the controls and model list.
 
 The visible page polls residency every 1.5 seconds, including offline. Loading or releasing
 a model refreshes residency alone. Successful installation changes also refresh the catalog
-and runtime information. Opening advanced hardware details requests runtime information.
+and runtime information. Opening the inference engine menu requests runtime information independently of hardware details.
 A failed catalog refresh keeps the previous list visible and offers a retry.
 
 A runtime-only update checks the runtime catalog for the installed engine and platform, even if the model listing has changed or disappeared. It accepts a newer patch on the same major and minor version line and preserves the installed weights and options. The update requires verified weights.

@@ -104,22 +104,11 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
   const hiddenCount = filtered.length - visible.length
 
-  const byTask = activeTab === 'all' ? groupBy(visible, (model) => model.task) : undefined
-  const sections =
-    activeTab === 'all'
-      ? SECTION_ORDER.map((task) => ({
-          key: task,
-          title: GROUP_TITLE_KEYS[task],
-          models: byTask?.[task] ?? []
-        }))
-      : [{ key: activeTab, title: null, models: visible }]
-
+  const byTask = groupBy(visible, (model) => model.task)
   return {
     categories,
     activeTab,
-    byCategory,
-    count: scoped.length,
-    sections,
+    models: SECTION_ORDER.flatMap((task) => byTask[task] ?? []),
     hiddenCount,
     showReveal: hiddenCount > 0 || (showIncompatible && !normalizedQuery && filtered.some(incompatible)),
     empty: visible.length === 0 && hiddenCount === 0,

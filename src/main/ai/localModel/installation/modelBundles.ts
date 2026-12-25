@@ -119,7 +119,16 @@ export interface ChatModelRecord {
   id: string
   bundle: ChatBundle
   llmModel: LocalLlmModel
-  display: Pick<LocalModelRelease, 'name' | 'summary' | 'vendor' | 'quant' | 'repoLinks'>
+  display: Pick<
+    LocalModelRelease,
+    'name' | 'summary' | 'vendor' | 'adaptedBy' | 'quant' | 'repoLinks' | 'modelId' | 'format'
+  > & {
+    modelScope?: { repo: string; revision: string }
+    repository?: string
+    revision?: string
+    license?: string
+    files: { relPath: string; sizeBytes: number }[]
+  }
 }
 
 function digest(value: unknown) {
@@ -217,7 +226,24 @@ export function describeChatBundle(bundle: ChatBundle): ChatModelRecord {
   const entry = bundle.release
   const llmModel = { ...localLlmModelFromRelease(entry), ...engineDefinitions[entry.engine].capabilities?.(entry) }
   const { name, summary, vendor, quant, repoLinks } = entry
-  const display = { name, summary, vendor, quant, repoLinks }
+  const sources = entry.files.flatMap((file) => file.sources)
+  const source = sources.find((item) => item.source === 'huggingface')
+  const ms = sources.find((item) => item.source === 'modelscope')
+  const display = {
+    name,
+    summary,
+    vendor,
+    quant,
+    repoLinks,
+    modelId: entry.modelId,
+    format: entry.format,
+    adaptedBy: entry.adaptedBy,
+    modelScope: ms && { repo: ms.repo, revision: ms.revision },
+    repository: source?.repo,
+    revision: source?.revision,
+    license: entry.provenance?.conversion?.license.spdx ?? entry.provenance?.license.spdx,
+    files: entry.files.map(({ relPath, sizeBytes }) => ({ relPath, sizeBytes }))
+  }
 
   return { id: entry.id, bundle, llmModel, display }
 }

@@ -14,7 +14,6 @@ import {
   Minus,
   RefreshCw,
   ScanText,
-  Search,
   SlidersHorizontal,
   ThumbsUp,
   Trash2,
@@ -34,27 +33,19 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
   Progress,
-  SegmentedControl,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
-import { type IconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
+import { type IconRef, providerIconRef } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitle,
-  SettingsPageHeader
-} from '@renderer/components/SettingsPrimitives'
-import { ModelTag } from '@renderer/components/tags/Model'
+import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useLocalModelSnapshot } from '@renderer/hooks/useLocalModel'
 import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
@@ -65,7 +56,6 @@ import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSetti
 import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
-import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_EMBEDDING_MODEL_NAME } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
@@ -78,9 +68,8 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { useUninstallLocalModel } from '../useUninstallLocalModel'
+import { LocalModelBrowser, LocalModelDetail } from './LocalModelBrowser'
 import {
-  CATEGORY_LABEL_KEYS,
-  GROUP_TITLE_KEYS,
   filterCatalog,
   rankCatalog,
   normalizeSearchText,
@@ -88,18 +77,17 @@ import {
   type CategoryTab,
   type ListedModel
 } from './localModelCatalog'
-import { MachineButton } from './MachineButton'
+import { MachineButton, RuntimeButton } from './MachineButton'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
-const flatGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-0')
 const standaloneGroupClassName = cn(settingsFlatGroupClassName, 'mt-0')
 const rowDividerClassName = 'my-0 border-t-0 bg-border/70'
 
 /** Spec AC1: each fit keeps its icon and label; the Badge variant carries the tone. */
 const FIT_BADGES = {
   recommended: { Icon: ThumbsUp, labelKey: 'settings.dependencies.localModels.fit.recommended', variant: 'info' },
-  runnable: { Icon: Minus, labelKey: 'settings.dependencies.localModels.fit.runnable', variant: 'warning' },
+  runnable: { Icon: Minus, labelKey: 'settings.dependencies.localModels.fit.runnable', variant: 'secondary' },
   unverified: { Icon: CircleHelp, labelKey: 'settings.dependencies.localModels.fit.unverified', variant: 'secondary' },
   not_recommended: {
     Icon: CircleAlert,
@@ -353,6 +341,9 @@ function useModelRows(models: ListedModel[]) {
           card && 'searchAliasKey' in card ? t(card.searchAliasKey) : '',
           display?.vendor,
           display?.quant,
+          display?.repository,
+          model.versions?.available?.engine,
+          model.versions?.installed?.engine,
           summary
         ]
           .join(' ')
@@ -364,16 +355,6 @@ function useModelRows(models: ListedModel[]) {
 }
 
 type ModelEntry = ReturnType<typeof useModelRows>[number]
-
-const ModelLogo: FC<Pick<ModelEntry, 'id' | 'name' | 'card'>> = ({ id, name, card }) => {
-  const Icon = useIcon((card && 'logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
-  if (Icon) return <Icon.Avatar size={32} className="rounded-lg" />
-  return (
-    <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-      {card?.icon ?? <MessageSquareText className="size-4" />}
-    </div>
-  )
-}
 
 const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   const { t } = useTranslation()
@@ -392,8 +373,8 @@ interface ModelRowProps extends ModelEntry {
   state?: NonNullable<Residency>['state']
   busy: boolean
   refresh: (target: 'catalog' | 'installation' | 'session') => void
-  /** Shown as the row's subtitle when the group mixes capabilities. */
-  showTask: boolean
+  variants: ModelEntry[]
+  select: (id: string) => void
   onCreateAgent: (modelId: UniqueModelId, name: string) => void
   onFreeSpace: () => void
 }
@@ -411,14 +392,16 @@ const ModelRow = memo(function ModelRow({
   refresh,
   display,
   memory,
-  showTask,
+
+  variants,
+  select,
   onCreateAgent,
   onFreeSpace
 }: ModelRowProps) {
   const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { removing, uninstall } = useUninstallLocalModel(id, name)
-  const { vendor, quant } = display ?? {}
+
   const sources = card?.sources ?? display?.repoLinks ?? []
   const {
     status,
@@ -461,16 +444,15 @@ const ModelRow = memo(function ModelRow({
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
-  const subtitle = vendor ?? (showTask ? t(GROUP_TITLE_KEYS[task]) : null)
 
-  // Before the first status scan reports what is missing, the catalog size is the best estimate.
-  const pendingBytes = remainingDownloadBytes ?? weightBytes
-  const sizeText = ready
-    ? weightBytes !== undefined &&
-      t('settings.dependencies.localModels.occupied', { size: formatFileSize(weightBytes) })
-    : pendingBytes !== undefined &&
-      pendingBytes > 0 &&
-      t('settings.dependencies.localModels.remainingDownload', { size: formatFileSize(pendingBytes) })
+  const remainingSize =
+    !ready && remainingDownloadBytes != null && remainingDownloadBytes > 0
+      ? formatFileSize(remainingDownloadBytes)
+      : undefined
+  const remainingText =
+    remainingSize &&
+    (weightBytes == null || remainingSize !== formatFileSize(weightBytes)) &&
+    t('settings.dependencies.localModels.remainingDownload', { size: remainingSize })
   const memoryText =
     isChat &&
     !ready &&
@@ -509,14 +491,13 @@ const ModelRow = memo(function ModelRow({
                 ? t('settings.dependencies.localModels.loaded')
                 : t('settings.dependencies.localModels.status.ready')}
         </span>
-        {versions?.installed?.runtimeVersion && <span>· Ryzen v{versions.installed.runtimeVersion}</span>}
-        {sizeText && <span className="truncate text-muted-foreground">· {sizeText}</span>}
+        {versions?.installed?.runtimeVersion && <span>v{versions.installed.runtimeVersion}</span>}
       </span>
     )
   } else {
-    const facts = [sizeText, memoryText].filter(Boolean)
+    const facts = [memoryText, remainingText].filter(Boolean)
     if (facts.length > 0) {
-      statusLine = <span className="block truncate text-muted-foreground">{facts.join(' · ')}</span>
+      statusLine = <span className="block truncate text-muted-foreground">{facts.join('  ')}</span>
     }
   }
 
@@ -543,7 +524,7 @@ const ModelRow = memo(function ModelRow({
     action = (
       <Button
         type="button"
-        variant="outline"
+        variant={isChat ? 'default' : 'outline'}
         size="sm"
         className="h-8"
         disabled={removing || status === 'unsupported'}
@@ -560,199 +541,167 @@ const ModelRow = memo(function ModelRow({
     )
   }
 
-  return (
+  const progress = (
     <>
-      <SettingRow
-        id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
-        role="listitem"
-        className={cn(
-          'scroll-mt-6 flex-nowrap items-start gap-x-3 py-3.5',
-          fit === 'not_recommended' && !ready && '[&_[data-dim]]:opacity-60'
-        )}>
-        <div className="relative mt-0.5 shrink-0" data-dim>
-          <ModelLogo id={id} name={name} card={card} />
-          {ready && (
-            <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-background">
-              <Check className="size-2.5 text-current" strokeWidth={3.5} aria-hidden="true" />
+      {downloading ? (
+        <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
+          <Progress value={percent} className="h-1.5" />
+          <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
+            <span className="truncate">
+              {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
+              {stage === 'weights' && source && <span> · {source}</span>}
             </span>
-          )}
+            <span className="shrink-0">
+              {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
+                <>
+                  {formatFileSize(bytesPerSecond)}/s
+                  {etaSeconds !== undefined && etaSeconds > 0 && ` · ${formatEta(etaSeconds)}`}
+                  {' · '}
+                </>
+              )}
+              {percent}%
+            </span>
+          </div>
         </div>
-
-        <div className="min-w-0 flex-1 space-y-1" data-dim>
-          <SettingRowTitle className="gap-x-2 gap-y-1 font-medium">
-            <span className="min-w-0 truncate">{name}</span>
-            {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
-            {quant && <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{quant}</span>}
-            {release && (
-              <span className="inline-flex shrink-0 items-center gap-1">
-                <Tooltip
-                  title={`${t('common.default')} · ${t('models.selection.context_window', { count: release.contextSize })}`}
-                  asChild>
-                  <span className="mr-1 text-xs font-normal text-muted-foreground tabular-nums">
-                    {release.contextSize % 1024 === 0 ? `${release.contextSize / 1024}K` : release.contextSize}
-                  </span>
-                </Tooltip>
-                {getModelDisplayCapabilityTags(release).map((tag) => (
-                  <ModelTag key={tag} tag={tag} size={12} showTooltip />
-                ))}
-              </span>
-            )}
-            {fit && !ready && <FitBadge fit={fit} />}
-          </SettingRowTitle>
-
-          {summary && <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{summary}</p>}
-
-          {downloading ? (
-            <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
-              <Progress value={percent} className="h-1.5" />
-              <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
-                <span className="truncate">
-                  {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-                  {stage === 'weights' && source && <span> · {source}</span>}
+      ) : (
+        statusLine && (
+          <div className="text-xs leading-5 tabular-nums">
+            {statusLine}
+            {notice === 'downloadFailed' &&
+              errorDetail?.attempts.map(({ url, reason }) => (
+                <span key={url} className="block font-mono break-all text-muted-foreground">
+                  {reason} · {url}
                 </span>
-                <span className="shrink-0">
-                  {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
-                    <>
-                      {formatFileSize(bytesPerSecond)}/s
-                      {etaSeconds !== undefined && etaSeconds > 0 && ` · ${formatEta(etaSeconds)}`}
-                      {' · '}
-                    </>
-                  )}
-                  {percent}%
-                </span>
-              </div>
-            </div>
-          ) : (
-            statusLine && (
-              <div className="text-xs leading-5 tabular-nums">
-                {statusLine}
-                {notice === 'downloadFailed' &&
-                  errorDetail?.attempts.map(({ url, reason }) => (
-                    <span key={url} className="block font-mono break-all text-muted-foreground">
-                      {reason} · {url}
-                    </span>
-                  ))}
-              </div>
-            )
-          )}
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 self-center">
-          {ready && isChat && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8"
-              disabled={removing || (state !== 'loading' && (busy || pending))}
-              onClick={() =>
-                void manage(
-                  state === 'loading'
-                    ? 'local_model.cancel_load'
-                    : state === 'loaded'
-                      ? 'local_model.unload'
-                      : 'local_model.load'
-                )
-              }>
-              {state === 'loading'
-                ? t('common.cancel')
-                : state === 'loaded' || state === 'running'
-                  ? t('settings.dependencies.localModels.unload')
-                  : t('settings.dependencies.localModels.load')}
-            </Button>
-          )}
-          {downloading ? (
-            <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
-              <X className="size-3.5" aria-hidden="true" />
-              {t('settings.dependencies.localModels.cancel')}
-            </Button>
-          ) : (
-            action
-          )}
-          {(ready || sources.length > 0) && (
-            <DropdownMenu modal={false}>
-              <Tooltip title={t('common.more')} asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-8 text-muted-foreground"
-                    disabled={removing}
-                    aria-label={`${name} · ${t('common.more')}`}>
-                    <Ellipsis className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Tooltip>
-              <DropdownMenuContent align="end">
-                {ready && versions?.runtimeUpdate && (
-                  <DropdownMenuItem
-                    disabled={busy || pending}
-                    onSelect={() => void manage('local_model.update_runtime')}>
-                    <RefreshCw />
-                    {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
-                  </DropdownMenuItem>
-                )}
-                {ready && isChat && (
-                  <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                    <SlidersHorizontal />
-                    {t('common.settings')}
-                  </DropdownMenuItem>
-                )}
-                {sources.length > 0 && (
-                  <>
-                    <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
-                      {t('settings.dependencies.localModels.sources')}
-                    </DropdownMenuLabel>
-                    {sources.map((repo) => (
-                      <DropdownMenuItem key={repo} asChild>
-                        <a href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer" title={repo}>
-                          <ExternalLink />
-                          <span className="truncate">{repo}</span>
-                        </a>
-                      </DropdownMenuItem>
-                    ))}
-                  </>
-                )}
-                {ready && (
-                  <>
-                    {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
-                    <DropdownMenuItem
-                      disabled={isChat && (pending || Boolean(state && busy))}
-                      variant="destructive"
-                      onSelect={async () => {
-                        if (await uninstall({ speechRecognition: task === 'asr' })) refresh('installation')
-                      }}>
-                      <Trash2 />
-                      {t('settings.dependencies.localModels.uninstall')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {settingsOpen && ready && (
-            <LocalModelSettingsDrawer
-              modelId={id}
-              name={name}
-              onClose={() => {
-                setSettingsOpen(false)
-                refresh('catalog')
-              }}
-            />
-          )}
-        </div>
-      </SettingRow>
-      <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+              ))}
+          </div>
+        )
+      )}
     </>
+  )
+  const actions = (
+    <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 self-center">
+      {ready && isChat && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8"
+          disabled={removing || (state !== 'loading' && (busy || pending))}
+          onClick={() =>
+            void manage(
+              state === 'loading'
+                ? 'local_model.cancel_load'
+                : state === 'loaded'
+                  ? 'local_model.unload'
+                  : 'local_model.load'
+            )
+          }>
+          {state === 'loading'
+            ? t('common.cancel')
+            : state === 'loaded' || state === 'running'
+              ? t('settings.dependencies.localModels.unload')
+              : t('settings.dependencies.localModels.load')}
+        </Button>
+      )}
+      {downloading ? (
+        <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
+          <X className="size-3.5" aria-hidden="true" />
+          {t('settings.dependencies.localModels.cancel')}
+        </Button>
+      ) : (
+        action
+      )}
+      {(ready || sources.length > 0) && (
+        <DropdownMenu modal={false}>
+          <Tooltip title={t('common.more')} asChild>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-8 text-muted-foreground"
+                disabled={removing}
+                aria-label={`${name} · ${t('common.more')}`}>
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="end">
+            {ready && versions?.runtimeUpdate && (
+              <DropdownMenuItem disabled={busy || pending} onSelect={() => void manage('local_model.update_runtime')}>
+                <RefreshCw />
+                {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
+              </DropdownMenuItem>
+            )}
+            {ready && isChat && (
+              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                <SlidersHorizontal />
+                {t('common.settings')}
+              </DropdownMenuItem>
+            )}
+            {sources.length > 0 && (
+              <>
+                <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                  {t('settings.dependencies.localModels.sources')}
+                </DropdownMenuLabel>
+                {sources.map((repo) => (
+                  <DropdownMenuItem key={repo} asChild>
+                    <a href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer" title={repo}>
+                      <ExternalLink />
+                      <span className="truncate">{repo}</span>
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
+            {ready && (
+              <>
+                {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
+                <DropdownMenuItem
+                  disabled={isChat && (pending || Boolean(state && busy))}
+                  variant="destructive"
+                  onSelect={async () => {
+                    if (await uninstall({ speechRecognition: task === 'asr' })) refresh('installation')
+                  }}>
+                  <Trash2 />
+                  {t('settings.dependencies.localModels.uninstall')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {settingsOpen && ready && (
+        <LocalModelSettingsDrawer
+          modelId={id}
+          name={name}
+          onClose={() => {
+            setSettingsOpen(false)
+            refresh('catalog')
+          }}
+        />
+      )}
+    </div>
+  )
+  return (
+    <LocalModelDetail
+      model={{ id, task, display, name, summary, versions, weightBytes, card }}
+      release={release}
+      variants={variants}
+      actions={actions}
+      select={select}>
+      <div className="flex flex-wrap items-center gap-2">
+        {fit && !ready && <FitBadge fit={fit} />}
+        <div className="min-w-0 grow">{progress}</div>
+      </div>
+    </LocalModelDetail>
   )
 })
 
-/**
- * Local model download rows, one per installable bundle as reported by the registry.
- * Language models come first; each remaining task renders in its own group.
- */
-const LocalModelsSection: FC = () => {
+const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string }> = ({
+  initialCategory = 'llm',
+  initialId
+}) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
@@ -769,19 +718,48 @@ const LocalModelsSection: FC = () => {
     },
     [reload, refreshInstallation, refreshSession]
   )
-  const [tab, setTab] = useState<CategoryTab>('all')
+  const [tab, setTab] = useState<CategoryTab>(initialCategory)
+  const [local, setLocal] = useState(false)
+  const [selected, select] = useState<string | undefined>(
+    initialId === 'voice-resources' ? 'funasr-nano-int8' : initialId
+  )
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const statuses = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
     Object.fromEntries(models.map(({ id }) => [id, snapshots?.[id]?.status ?? 'not_downloaded']))
   )
-  const available = useMemo(() => rankCatalog(models, statuses), [models, statuses])
-  const { categories, activeTab, byCategory, count, sections, hiddenCount, showReveal, empty, firstDownloaded } =
-    useMemo(
-      () => filterCatalog(available, statuses, tab, query, showIncompatible, host?.gpuVendor),
-      [available, statuses, tab, query, showIncompatible, host?.gpuVendor]
-    )
-  const unsupported = models.length > 0 && available.length === 0
+  const localIds = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
+    local
+      ? models
+          .filter(({ id, versions }) => {
+            const snapshot = snapshots?.[id]
+            return snapshot
+              ? snapshot.status === 'ready' ||
+                  snapshot.status === 'downloading' ||
+                  Boolean(snapshot.keptBytes) ||
+                  Boolean(snapshot.hintCode)
+              : versions?.installed || versions?.pending
+          })
+          .map((m) => m.id)
+      : undefined
+  )
+  const available = useMemo(
+    () => rankCatalog(localIds ? models.filter((m) => localIds.includes(m.id)) : models, statuses),
+    [models, statuses, localIds]
+  )
+  const {
+    categories,
+    activeTab,
+    models: visibleModels,
+    hiddenCount,
+    showReveal,
+    empty,
+    firstDownloaded
+  } = useMemo(
+    () => filterCatalog(available, statuses, tab, query, local || showIncompatible, host?.gpuVendor),
+    [available, statuses, tab, query, local, showIncompatible, host?.gpuVendor]
+  )
+  const unsupported = !local && models.length > 0 && available.length === 0
 
   const onCreateAgent = useCallback(
     (modelId: UniqueModelId, name: string) => {
@@ -798,27 +776,26 @@ const LocalModelsSection: FC = () => {
     setTab('all')
     setQuery('')
     if (!firstDownloaded) return
-    const targetId = firstDownloaded === 'funasr-nano-int8' ? 'voice-resources' : firstDownloaded
-    requestAnimationFrame(() =>
-      document.getElementById(targetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-    )
+    setLocal(true)
+    select(firstDownloaded)
   }, [firstDownloaded])
-  const renderRows = (list: ModelEntry[]) =>
-    list.map((model) => (
-      <ModelRow
-        key={model.id}
-        {...model}
-        state={residency?.id === model.id ? residency.state : undefined}
-        busy={model.task === 'llm' && (residency?.state === 'loading' || residency?.state === 'running')}
-        refresh={refresh}
-        showTask={activeTab === 'audio'}
-        onCreateAgent={onCreateAgent}
-        onFreeSpace={onFreeSpace}
-      />
-    ))
+  const renderRow = (model: ModelEntry, variants: ModelEntry[]) => (
+    <ModelRow
+      key={model.id}
+      {...model}
+      variants={variants}
+      select={select}
+      state={residency?.id === model.id ? residency.state : undefined}
+      busy={model.task === 'llm' && (residency?.state === 'loading' || residency?.state === 'running')}
+      refresh={refresh}
 
-  const revealRow = showReveal && (
-    <div className="flex items-center justify-center gap-2 py-3 text-muted-foreground text-xs">
+      onCreateAgent={onCreateAgent}
+      onFreeSpace={onFreeSpace}
+    />
+  )
+
+  const revealRow = !local && showReveal && (
+    <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
         <span>{t('settings.dependencies.localModels.hiddenIncompatible', { count: hiddenCount })}</span>
       )}
@@ -838,13 +815,41 @@ const LocalModelsSection: FC = () => {
   )
 
   return (
-    <div className="min-w-0">
-      <SettingsPageHeader
-        title={t('settings.dependencies.localModels.title')}
-        help={t('settings.dependencies.localModels.description')}
-        action={host && !unsupported ? <MachineButton host={host} session={residency?.session} /> : null}
-        actionLayout="toolbar"
-      />
+    <div className="flex h-full min-w-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-start gap-x-4 pe-4">
+        <SettingsPageHeader
+          actionLayout="toolbar"
+          title={t('settings.dependencies.localModels.title')}
+          help={t('settings.dependencies.localModels.description')}
+          action={
+            data &&
+            !unsupported && (
+              <Tabs
+                variant="underline"
+                value={local ? 'local' : 'discover'}
+                onValueChange={(value) => {
+                  setLocal(value === 'local')
+                  setShowIncompatible(false)
+                  setQuery('')
+                  setTab(value === 'local' ? 'all' : 'llm')
+                  select(undefined)
+                }}
+                className="shrink-0">
+                <TabsList>
+                  <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
+                  <TabsTrigger value="local">{t('settings.skills.source.local')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )
+          }
+        />
+        {host && !unsupported && (
+          <div className="ms-auto mb-4 flex min-h-9 min-w-0 flex-wrap items-center gap-2">
+            <RuntimeButton session={residency?.session} />
+            <MachineButton host={host} session={residency?.session} />
+          </div>
+        )}
+      </div>
       {error && (
         <div role="alert" className="flex items-center gap-2 px-4 py-2">
           {t('common.error')}
@@ -886,78 +891,40 @@ const LocalModelsSection: FC = () => {
         </SettingGroup>
       ) : (
         <>
-          <div className="mb-5 flex flex-wrap items-center gap-2 px-4">
-            <SegmentedControl<CategoryTab>
-              size="sm"
-              value={activeTab}
-              onValueChange={setTab}
-              options={[
-                {
-                  value: 'all',
-                  label: (
-                    <>
-                      {t('common.all')}
-                      <span className="ml-1 text-foreground-tertiary tabular-nums">{count}</span>
-                    </>
-                  )
-                },
-                ...categories.map((category) => ({
-                  value: category,
-                  label: (
-                    <>
-                      {t(CATEGORY_LABEL_KEYS[category])}
-                      <span className="ml-1 text-foreground-tertiary tabular-nums">
-                        {byCategory[category]?.length ?? 0}
-                      </span>
-                    </>
-                  )
-                }))
-              ]}
-            />
-            <InputGroup className="ml-auto h-8 w-56 max-w-full min-w-0">
-              <InputGroupAddon>
-                <Search className="size-3.5" aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                placeholder={t('models.search.placeholder')}
-                aria-label={t('models.search.placeholder')}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </InputGroup>
-          </div>
+          <LocalModelBrowser
+            models={visibleModels}
+            statuses={statuses}
+            local={local}
+            searching={!!query.trim() || showIncompatible}
+            loaded={residency?.id}
+            selected={selected}
+            select={select}
+            query={query}
+            setQuery={setQuery}
+            categories={categories}
+            category={activeTab}
+            setCategory={setTab}
+            footer={revealRow}
+            renderDetail={renderRow}
+          />
           {empty ? (
             <SettingGroup variant="plain" className={standaloneGroupClassName}>
               <SettingDivider aria-hidden="true" className={rowDividerClassName} />
               <p className="py-10 text-center text-muted-foreground text-sm">
-                {t('settings.dependencies.localModels.noMatches')}
+                {local && !query && !available.length ? (
+                  <span className="flex flex-col items-center gap-3">
+                    {t('settings.dependencies.localModels.emptyLocal')}
+                    <Button variant="outline" onClick={() => setLocal(false)}>
+                      {t('extensions.nav.discover')}
+                    </Button>
+                  </span>
+                ) : (
+                  t('settings.dependencies.localModels.noMatches')
+                )}
               </p>
               <SettingDivider aria-hidden="true" className={rowDividerClassName} />
             </SettingGroup>
-          ) : (
-            <div>
-              {sections.map((section) => {
-                const showReveal = section.key === 'llm' && Boolean(revealRow)
-                if (section.models.length === 0 && !showReveal) return null
-                return (
-                  <SettingGroup key={section.key} variant="plain" className={flatGroupClassName}>
-                    {section.title && (
-                      <h3 className="mb-2 font-semibold text-foreground text-sm leading-5">{t(section.title)}</h3>
-                    )}
-                    <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-                    {section.models.length > 0 && <div role="list">{renderRows(section.models)}</div>}
-                    {showReveal && (
-                      <>
-                        {revealRow}
-                        <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-                      </>
-                    )}
-                  </SettingGroup>
-                )
-              })}
-            </div>
-          )}
+          ) : null}
         </>
       )}
       {agentModel && (

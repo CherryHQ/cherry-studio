@@ -487,7 +487,12 @@ it('lists independent releases and refreshes metadata only for matching weights 
   }
   const renamed = { ...release, name: 'New label', priority: 5, repoLinks: ['new/repo'] }
   const same = await list([renamed])
-  expect(same.display?.name).toBe(renamed.name)
+  expect(same.display).toMatchObject({
+    name: renamed.name,
+    modelId: release.modelId,
+    format: release.format,
+    files: release.files.map(({ relPath, sizeBytes }) => ({ relPath, sizeBytes }))
+  })
   expect(same.priority).toBe(5)
   expect(same.versions?.installed?.releaseId).toMatch(/^[a-f0-9]{64}$/)
   expect(same.versions?.available).toEqual(same.versions?.installed)

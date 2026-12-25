@@ -126,6 +126,14 @@ export const localModelRequestSchemas = {
               name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
               summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
               vendor: z.string().optional(),
+              modelId: z.string().optional(),
+              format: z.string().optional(),
+              adaptedBy: z.string().optional(),
+              modelScope: z.object({ repo: z.string(), revision: z.string() }).optional(),
+              repository: z.string().optional(),
+              revision: z.string().optional(),
+              license: z.string().optional(),
+              files: z.array(z.object({ relPath: z.string(), sizeBytes: z.number() })).optional(),
               quant: z.string().optional(),
               repoLinks: z.array(z.string()).optional()
             })
