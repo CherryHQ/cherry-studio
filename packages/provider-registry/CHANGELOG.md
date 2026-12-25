@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.2
+
+### Patch Changes
+
+- [#30106](https://github.com/CherryHQ/cherry-studio/pull/30106) [`d9480b3`](https://github.com/CherryHQ/cherry-studio/commit/d9480b3afc719eaf287f58681b84aa794802e337) Thanks [@ousugo](https://github.com/ousugo)! - Use the Vercel AI Gateway native endpoint for AI SDK 6 in the bundled provider preset.
+
 ## 0.13.1
 
 ### Patch Changes
