@@ -46,7 +46,7 @@ const CodeToolButton = ({ tool }: CodeToolButtonProps) => {
             </ToolWrapper>
           </DropdownMenuTrigger>
         </Tooltip>
-        <DropdownMenuContent align="end" className="w-auto min-w-36 p-1">
+        <DropdownMenuContent align="end" className="w-auto min-w-36">
           {tool.children.map((child) => (
             <DropdownMenuItem key={child.id} textValue={child.tooltip} onSelect={() => child.onClick?.()}>
               {child.icon}

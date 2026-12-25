@@ -3,6 +3,7 @@ import { ipcApi } from '@renderer/ipc'
 import { type FileEntryId, translateHistorySourceType } from '@shared/data/types/file'
 import type { TranslateHistory } from '@shared/data/types/translate'
 import type { AbsoluteFilePath } from '@shared/types/file'
+import { createFilePathHandle } from '@shared/utils/file'
 
 /** A file a `kind='file'` history row points at. `path` is `null` once the entry is gone. */
 export interface TranslationFile {
@@ -59,7 +60,10 @@ export function isPdfTranslation(history: TranslateHistory): boolean {
 
 /** Copy a translated file to a user-chosen location via the save dialog. */
 export async function saveTranslationFileAs(path: AbsoluteFilePath, fileName: string): Promise<void> {
-  const content = await window.api.fs.read(path)
+  const { content } = await ipcApi.request('file.read', {
+    handle: createFilePathHandle(path),
+    options: { mode: 'full', encoding: 'binary' }
+  })
   const ext = fileName.split('.').pop()
   const filters = ext && ext !== fileName ? [{ name: ext.toUpperCase(), extensions: [ext] }] : []
   await window.api.file.save(fileName, content, { filters })

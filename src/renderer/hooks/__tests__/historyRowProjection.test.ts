@@ -7,7 +7,9 @@ import { expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { createSWRTestWrapper, installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
+import { mergeLiveReplies } from '@renderer/utils/message/mergeMessagesById'
 import type { TopicView } from '@renderer/utils/message/projectedReplies'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { Message } from '@shared/data/types/message'
 
@@ -44,7 +46,6 @@ it.each([20, 20_000])('renders a saved reply without reading unrelated rows in a
     modelId: null,
     messageSnapshot: null,
     stats: null,
-    runtimeResumeToken: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z'
   })
@@ -143,6 +144,101 @@ it('preserves a later edit when an older read of the same reply finishes last', 
   })
   expect(hook.result.current.uiMessages[0].parts).toEqual(row('edited').data.parts)
 })
+
+it.each(['partial history', 'unavailable history', 'another model awaiting approval'])(
+  'removes a deleted Chat reply after a failed stream handoff with %s',
+  async (scenario) => {
+    const { Wrapper } = createSWRTestWrapper()
+    const reply = { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'Streamed reply' }] } as const
+    const user = { id: 'user', topicId: 'topic', role: 'user', status: 'success', data: { parts: [] } }
+    const saved = { ...user, id: reply.id, role: reply.role, parentId: user.id, data: { parts: reply.parts } }
+    const terminal: TopicView = {
+      kind: 'topic',
+      topicId: 'topic',
+      revision: 1,
+      executions: [
+        { executionId: 'p::m', attemptId: 1, messageId: reply.id, status: 'done', savedMessageId: reply.id }
+      ],
+      messages: [{ ...reply, parts: [...reply.parts] }]
+    }
+    const withApproval: TopicView = {
+      ...terminal,
+      revision: 2,
+      executions: [
+        ...terminal.executions,
+        { executionId: 'p::other', attemptId: 2, messageId: 'approval', status: 'active' }
+      ],
+      messages: [
+        ...terminal.messages,
+        { id: 'approval', role: 'assistant', parts: [{ type: 'text', text: 'Approval' }] }
+      ]
+    }
+    let historyAvailable = true
+    let deleted = false
+    mockDataApiService.get.mockImplementation(async (url) => {
+      if (url === '/topics/topic/messages') {
+        if (!historyAvailable) throw new Error('History page temporarily unavailable')
+        return {
+          items: (deleted ? [user] : [user, saved]).map((message) => ({ message })),
+          activeNodeId: deleted ? user.id : reply.id,
+          nextCursor: 'older'
+        }
+      }
+      if (url !== '/messages/reply') throw new Error('Unexpected route ' + url)
+      if (deleted) throw DataApiErrorFactory.notFound('Message', reply.id)
+      if (!historyAvailable) return saved
+      throw new Error('History detail temporarily unavailable')
+    })
+
+    const { result, rerender } = renderHook(
+      ({ stage }: { stage: 'initial' | 'done' | 'awaiting-approval' }) => {
+        const history = useTopicMessages('topic')
+        const projection = stage === 'initial' ? null : stage === 'done' ? terminal : withApproval
+        const live = useHistoryReplies(projection, [], history.replyHistory, stage === 'initial' ? undefined : stage)
+        return {
+          history: history.uiMessages,
+          writeCache: history.writeCache,
+          messages: mergeLiveReplies(history.uiMessages, live, history.displayIndex, 'append')
+        }
+      },
+      { wrapper: Wrapper, initialProps: { stage: 'initial' } }
+    )
+    await waitFor(() => expect(result.current.history.map(({ id }) => id)).toEqual(['user', 'reply']))
+    await act(async () => rerender({ stage: 'done' }))
+    expect(result.current.messages.some(({ id }) => id === reply.id)).toBe(true)
+
+    if (scenario === 'another model awaiting approval') rerender({ stage: 'awaiting-approval' })
+    if (scenario === 'unavailable history') {
+      historyAvailable = false
+      // A group delete removes the cached row before the database commits the deletion.
+      await act(async () =>
+        result.current.writeCache((pages) =>
+          pages?.map((page) => ({
+            ...page,
+            activeNodeId: user.id,
+            items: page.items.filter(({ message }) => message.id !== reply.id)
+          }))
+        )
+      )
+      expect(result.current.history.map(({ id }) => id)).toEqual(['user'])
+      expect(result.current.messages.map(({ id }) => id)).toEqual(['user', 'reply'])
+    }
+    deleted = true
+    await act(async () =>
+      mockDataApiService._emitDataChange([
+        {
+          endpoint: '/topics/:topicId/messages',
+          kind: 'membership',
+          routeParams: { topicId: 'topic' },
+          entityIds: [reply.id]
+        }
+      ])
+    )
+    await waitFor(() => expect(result.current.history.map(({ id }) => id)).toEqual(['user']))
+    const expected = scenario === 'another model awaiting approval' ? ['user', 'approval'] : ['user']
+    await waitFor(() => expect(result.current.messages.map(({ id }) => id)).toEqual(expected))
+  }
+)
 
 it.each(
   ['Agent', 'Home'].flatMap((kind) => ['selected', 'queued', 'sibling', 'partial'].map((branch) => ({ kind, branch })))

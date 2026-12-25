@@ -32,11 +32,17 @@ for await (const line of createInterface({ input: process.stdin })) {
           ? { levels: ['off'] }
           : request.type === 'get_session_stats'
             ? { contextUsage: { tokens: 7000, contextWindow: model.contextWindow } }
-            : {}
+            : request.type === 'compact'
+              ? { summary: '## Retained Pi workspace', tokensBefore: 8100 }
+              : {}
   emit({ type: 'response', id: request.id, command: request.type, success: true, data })
   if (request.type === 'abort') emit({ type: 'agent_settled' })
   if (request.type === 'prompt') {
     const outcome = request.message
+    if (outcome === 'auto-compact') {
+      emit({ type: 'compaction_start', reason: 'threshold' })
+      emit({ type: 'compaction_end', reason: 'threshold', result: { summary: '## Automatic Pi summary' } })
+    }
     if (outcome === 'input' || outcome === 'editor') {
       emit({
         type: 'extension_ui_request',

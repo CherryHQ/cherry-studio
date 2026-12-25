@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { ENDPOINT_TYPE, type EndpointType, type Model, MODEL_CAPABILITY, SERVER_TOOL } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { resolveWebToolRoutes } from '@shared/utils/provider'
 
+import { makeProvider } from '../../__tests__/fixtures/provider'
 import { buildCapabilityProviderOptions } from '../options'
 import { buildProviderBuiltinWebSearchConfig, getWebSearchParams } from '../websearch'
 
@@ -13,6 +15,58 @@ const model = (partial: Partial<Model>): Model => partial as Model
 /** Canonical preset provider (id === preset id) and a user-copied one that keeps its own id. */
 const preset = (presetProviderId: string): Provider => ({ id: presetProviderId, presetProviderId }) as Provider
 const copyOf = (presetProviderId: string): Provider => ({ id: 'user-copy-1', presetProviderId }) as Provider
+
+describe('qwen-token-plan built-in web search', () => {
+  const plan = bundledCatalog.providers.providers.find(({ id }) => id === 'qwen-token-plan')!
+  const provider = makeProvider({
+    id: plan.id,
+    presetProviderId: plan.presetProviderId,
+    defaultChatEndpoint: plan.defaultChatEndpoint ?? undefined,
+    serverTools: plan.serverTools
+  })
+  const planModel = (endpointType: EndpointType, apiModelId = 'qwen3.8-max') =>
+    model({
+      id: `qwen-token-plan::${apiModelId}`,
+      providerId: provider.id,
+      apiModelId,
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+      endpointTypes: [endpointType]
+    })
+
+  it('does not borrow Qwen Cloud Responses eligibility for a model absent from the plan search list', () => {
+    const m = planModel(ENDPOINT_TYPE.OPENAI_RESPONSES, 'deepseek-v4-pro')
+    expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, provider)).toBeUndefined()
+  })
+
+  it('emits a bare Responses tool config without OpenAI-only searchContextSize', () => {
+    const m = planModel(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(
+      resolveWebToolRoutes(m, provider, {
+        webSearchEnabled: true,
+        modelToolsPreferred: true,
+        clientSearchAvailable: true,
+        clientFetchAvailable: false,
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
+      }).webSearch
+    ).toBe('server')
+    expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, provider)).toEqual({ openai: {} })
+  })
+
+  it('uses Qwen Cloud Chat search parameters on the subscription host', () => {
+    const m = planModel(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    expect(
+      resolveWebToolRoutes(m, provider, {
+        webSearchEnabled: true,
+        modelToolsPreferred: true,
+        clientSearchAvailable: true,
+        clientFetchAvailable: false,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      }).webSearch
+    ).toBe('server')
+    expect(getWebSearchParams(m, provider)).toEqual({ enable_search: true, search_options: { forced_search: true } })
+    expect(buildProviderBuiltinWebSearchConfig('openai-compatible', webSearchConfig, m, provider)).toEqual({})
+  })
+})
 
 describe('buildProviderBuiltinWebSearchConfig', () => {
   it('emits a bare openai config for doubao so only {type:"web_search"} reaches Ark', () => {
@@ -265,7 +319,7 @@ describe('qwencloud built-in web search: enable_search + agent strategy subset',
   })
 
   // Siblings a broad family prefix would have claimed; the closed declaration keeps their search
-  // off entirely — the exact bug the anchored pattern + eligibility gate exist to prevent.
+  // off entirely — the exact bug the endpoint eligibility checks exist to prevent.
   it.each(['deepseek-v4-flash-vision-exp', 'glm-5-2-fast', 'glm-5.2-fast-preview'])(
     'injects nothing on chat for off-table sibling %s',
     (apiModelId) => {
@@ -363,6 +417,17 @@ describe('moonshot formula credentials', () => {
 })
 
 describe('preset-derived (copied) providers deliver like their preset', () => {
+  it('emits the Perplexity web search tool for the preset and its copy', () => {
+    expect(
+      [preset('perplexity'), copyOf('perplexity')].map((provider) =>
+        getWebSearchParams(
+          model({ id: `${provider.id}::perplexity/sonar`, providerId: provider.id, apiModelId: 'perplexity/sonar' }),
+          provider
+        )
+      )
+    ).toEqual([{ tools: [{ type: 'web_search' }] }, { tools: [{ type: 'web_search' }] }])
+  })
+
   it('emits the zhipu marker for a copied Zhipu provider', () => {
     const params = getWebSearchParams(
       model({ id: 'user-copy-1::glm-5', providerId: 'user-copy-1', apiModelId: 'glm-5' }),
@@ -395,6 +460,40 @@ describe('getWebSearchParams (zhipu chat)', () => {
     const params = getWebSearchParams(
       model({ id: 'zhipu::glm-5', providerId: 'zhipu', apiModelId: 'glm-5' }),
       preset('zhipu')
+    )
+    expect(params).toEqual({
+      web_search: { enable: true, search_engine: 'search_pro', search_result: true }
+    })
+  })
+})
+
+describe('getWebSearchParams (zai global chat)', () => {
+  it('emits search_pro_jina for the global endpoint, not the domestic search_pro', () => {
+    const zaiPreset = { id: 'zai', presetProviderId: 'zhipu' } as Provider
+    const params = getWebSearchParams(
+      model({ id: 'zai::glm-5-3', providerId: 'zai', apiModelId: 'glm-5-3' }),
+      zaiPreset
+    )
+    expect(params).toEqual({
+      web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true }
+    })
+  })
+
+  it.each(['glm-5-3-flash', 'glm-5-3-flashx', 'glm-5-4'])(
+    'emits the global engine for newly eligible %s',
+    (apiModelId) => {
+      const zaiPreset = { id: 'zai', presetProviderId: 'zhipu' } as Provider
+      const params = getWebSearchParams(model({ id: `zai::${apiModelId}`, providerId: 'zai', apiModelId }), zaiPreset)
+      expect(params).toEqual({
+        web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true }
+      })
+    }
+  )
+
+  it('keeps the domestic engine for a copied Zhipu provider', () => {
+    const params = getWebSearchParams(
+      model({ id: 'user-copy-1::glm-5', providerId: 'user-copy-1', apiModelId: 'glm-5' }),
+      copyOf('zhipu')
     )
     expect(params).toEqual({
       web_search: { enable: true, search_engine: 'search_pro', search_result: true }

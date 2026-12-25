@@ -11,10 +11,9 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
-import { type CodeEditorHandles } from '@cherrystudio/ui'
+import { type CodeEditorHandles, ErrorBoundary } from '@cherrystudio/ui'
 import { codeBlockHighlightStyle } from '@cherrystudio/ui/code-block'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -489,7 +488,7 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
         'code-block relative w-full min-w-0 overflow-clip rounded-lg',
         isInSpecialView ? 'bg-transparent' : 'border-[0.5px] border-border bg-background-subtle',
         '[&_.code-toolbar]:transform-gpu [&_.code-toolbar]:opacity-0 [&_.code-toolbar]:transition-opacity [&_.code-toolbar]:duration-200 [&_.code-toolbar]:ease-in-out [&_.code-toolbar]:will-change-[opacity]',
-        '[&_.code-toolbar.show]:opacity-100 [&:hover_.code-toolbar]:opacity-100',
+        '[&_.code-toolbar.show]:opacity-100 [&:hover_.code-toolbar]:opacity-100 [&_.code-toolbar:focus-within]:opacity-100',
         isInSpecialView
           ? '[&_.code-toolbar]:rounded-none [&_.code-toolbar]:bg-transparent'
           : '[&_.code-toolbar]:rounded-[4px] [&_.code-toolbar]:bg-muted'
@@ -501,7 +500,11 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
         <StatusBar>
           {executionResult.text}
           {executionResult.image && (
-            <ImageViewer src={executionResult.image} alt="Matplotlib plot" style={{ cursor: 'pointer' }} />
+            <ImageViewer
+              src={executionResult.image}
+              alt={t('code_block.execution.plot_alt')}
+              style={{ cursor: 'pointer' }}
+            />
           )}
         </StatusBar>
       )}

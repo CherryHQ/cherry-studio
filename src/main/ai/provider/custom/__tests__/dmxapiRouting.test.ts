@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { resolveDmxapiChatFamily, resolveDmxapiChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
+import { resolveDmxapiNativeImageFamily } from '../dmxapi/dmxapiImageRouting'
+
 describe('resolveDmxapiChatFamily', () => {
   it.each([
     ['claude-opus-4-6', 'anthropic'],
@@ -25,5 +27,20 @@ describe('resolveDmxapiChatRoute', () => {
     ['qwen3.5-plus', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'dmxapi']
   ] as const)('maps %s → %s / %s', (modelId, endpointType, providerOptionsKey) => {
     expect(resolveDmxapiChatRoute(modelId)).toEqual({ endpointType, providerOptionsKey })
+  })
+})
+
+describe('resolveDmxapiNativeImageFamily', () => {
+  it.each([
+    ['imagen-4.0-generate-001', 'gemini-native'],
+    ['gemini-3-pro-image-preview', 'gemini-native'],
+    ['gemini-nano-banana-3', 'gemini-native'],
+    ['nano-banana-pro', 'gemini-native'],
+    ['nano-banana', 'gemini-native'],
+    ['gpt-image-1', 'openai-native'],
+    ['nano-bananas', 'openai-compat-image'],
+    ['qwen-image', 'openai-compat-image']
+  ] as const)('routes %s → %s', (modelId, family) => {
+    expect(resolveDmxapiNativeImageFamily(modelId)).toBe(family)
   })
 })

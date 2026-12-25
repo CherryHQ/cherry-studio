@@ -28,9 +28,18 @@ import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { classifyMcpFailure } from '../../failureFacts'
 import { McpAuthorizationCompleted, McpOAuthCoordinator } from '../../oauth/McpOAuthCoordinator'
-import { McpOAuthClientProvider } from '../../oauth/provider'
+import {
+  DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+  DEFAULT_MCP_OAUTH_REDIRECT_URL,
+  MCP_OAUTH_CLIENT_METADATA_URL_ENV,
+  McpOAuthClientProvider
+} from '../../oauth/provider'
 import { oauthServerUrlHash } from '../../oauth/storage'
-import { createExternalMcpConnection, externalMcpConnectionInternals } from '../ExternalMcpConnection'
+import {
+  authorizeExternalMcpScope,
+  createExternalMcpConnection,
+  externalMcpConnectionInternals
+} from '../ExternalMcpConnection'
 import { fetchMcpHandler } from './fetchMcpHandler'
 
 const probeRejectionBody = JSON.stringify({
@@ -215,6 +224,18 @@ describe('ExternalMcpConnection transport fallback policy', () => {
     expect(
       externalMcpConnectionInternals.isTransportFallbackError(
         new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'HTTP request failed', { status: 405 })
+      )
+    ).toBe(true)
+    expect(
+      externalMcpConnectionInternals.isTransportFallbackError(
+        new SdkHttpError(SdkErrorCode.SendFailed, 'Session not found', { status: 404 }),
+        'sse'
+      )
+    ).toBe(false)
+    expect(
+      externalMcpConnectionInternals.isTransportFallbackError(
+        new SdkHttpError(SdkErrorCode.SendFailed, 'Method not allowed', { status: 405 }),
+        'sse'
       )
     ).toBe(true)
     expect(
@@ -585,6 +606,35 @@ describe('ExternalMcpConnection legacy probe rejection', () => {
       try {
         expect(connection.era).toBe('modern')
         expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('legacy'), expect.anything())
+      } finally {
+        await connection.close()
+      }
+    } finally {
+      await handler.close()
+    }
+  })
+
+  it('initializes directly when legacy mode is requested', async () => {
+    const handler = createLegacyHandler()
+    const methods: string[] = []
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.method === 'POST') methods.push((await request.clone().json()).method)
+      return fetchMcpHandler(handler, request)
+    })
+    try {
+      const connection = await createExternalMcpConnection({
+        server,
+        appVersion: '0.0.0-test',
+        events,
+        log: createLog(),
+        connectTimeoutMs: 5_000,
+        versionMode: 'legacy'
+      })
+      try {
+        expect(connection.era).toBe('legacy')
+        await expect(connection.listTools()).resolves.toMatchObject([{ name: 'mx_quote' }])
+        expect(methods.filter((method) => !method.startsWith('notifications/'))).toEqual(['initialize', 'tools/list'])
       } finally {
         await connection.close()
       }
@@ -1153,5 +1203,204 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
       expect(openMock).toHaveBeenCalledTimes(1)
       expect(seenAuthHeaders).toEqual([null, 'Bearer rejected-oauth-token'])
     })
+  })
+
+  it('connects via CIMD when the authorization server advertises client_id_metadata_document_supported without a registration endpoint', async () => {
+    const previousEnvUrl = process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    try {
+      await withTempOAuthDir(async () => {
+        const handler = createLegacyHandler()
+        const tokenRequests: URLSearchParams[] = []
+        installInteractiveCallbackOpenMock()
+        fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init)
+          const url = request.url
+          if (url === 'https://oauth-legacy-mcp.test/.well-known/oauth-protected-resource/mcp') {
+            return Response.json({ resource: oauthServerUrl, authorization_servers: [oauthIssuer] })
+          }
+          if (url === `${oauthIssuer}/.well-known/oauth-authorization-server`) {
+            return Response.json({
+              issuer: oauthIssuer,
+              authorization_endpoint: `${oauthIssuer}/oauth/authorize`,
+              token_endpoint: `${oauthIssuer}/oauth/token`,
+              response_types_supported: ['code'],
+              grant_types_supported: ['authorization_code', 'refresh_token'],
+              token_endpoint_auth_methods_supported: ['none'],
+              code_challenge_methods_supported: ['S256'],
+              authorization_response_iss_parameter_supported: true,
+              client_id_metadata_document_supported: true
+            })
+          }
+          if (url === `${oauthIssuer}/oauth/token`) {
+            const params = new URLSearchParams(await request.clone().text())
+            tokenRequests.push(params)
+            return Response.json({
+              access_token: 'fresh-oauth-token',
+              refresh_token: 'refresh-1',
+              token_type: 'Bearer'
+            })
+          }
+          if (url === oauthServerUrl) {
+            if (request.headers.get('authorization') !== 'Bearer fresh-oauth-token') {
+              return unauthorizedResponse()
+            }
+            return fetchMcpHandler(handler, input, init)
+          }
+          throw new Error(`Unexpected request: ${url}`)
+        })
+
+        try {
+          const connection = await createExternalMcpConnection({
+            server: oauthServer,
+            appVersion: '0.0.0-test',
+            events,
+            log: createLog(),
+            connectTimeoutMs: 5_000
+          })
+          try {
+            expect((await connection.listTools()).map((tool) => tool.name)).toContain('mx_quote')
+            expect(openMock).toHaveBeenCalledTimes(1)
+            const openedUrl = new URL(openMock.mock.calls[0]?.[0] as string)
+            expect(openedUrl.searchParams.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+            expect(openedUrl.searchParams.get('redirect_uri')).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+            expect(tokenRequests).toHaveLength(1)
+            expect(tokenRequests[0]?.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+            expect(tokenRequests[0]?.get('grant_type')).toBe('authorization_code')
+          } finally {
+            await connection.close()
+          }
+        } finally {
+          await handler.close()
+        }
+      })
+    } finally {
+      if (previousEnvUrl === undefined) delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+      else process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = previousEnvUrl
+    }
+  })
+
+  it('recreates missing plugin data stdio cwd before launching transport', async () => {
+    const pluginDataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'plugin-stdio-cwd-test-'))
+    const missingSubdir = path.join(pluginDataRoot, 'acme-tools', 'work')
+    const cwdMarkerFile = path.join(pluginDataRoot, 'observed-cwd.txt')
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key: string, filename?: string) =>
+        key === 'feature.plugins.data'
+          ? path.resolve(pluginDataRoot, filename ?? '')
+          : path.resolve('/mock', key, filename ?? '')
+      )
+
+    const inlineServerScript = [
+      'const fs = require("node:fs");',
+      'fs.writeFileSync(process.env.CWD_MARKER, process.cwd(), "utf8");',
+      'let buf = "";',
+      'process.stdin.on("data", (chunk) => {',
+      '  buf += chunk.toString("utf8");',
+      '  const lines = buf.split("\\n");',
+      '  buf = lines.pop() || "";',
+      '  for (const line of lines) {',
+      '    if (!line.trim()) continue;',
+      '    const msg = JSON.parse(line);',
+      '    if (msg.id == null) continue;',
+      '    const result = msg.method === "initialize"',
+      '      ? { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "cwd-test", version: "1.0.0" } }',
+      '      : {};',
+      '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");',
+      '  }',
+      '});'
+    ].join(' ')
+
+    let connection: Awaited<ReturnType<typeof createExternalMcpConnection>> | undefined
+    try {
+      await expect(fs.stat(missingSubdir)).rejects.toMatchObject({ code: 'ENOENT' })
+      connection = await createExternalMcpConnection({
+        server: {
+          id: 'plugin-stdio-1',
+          name: 'Plugin Stdio',
+          type: 'stdio',
+          installSource: 'plugin',
+          sourcePluginId: 'acme-tools',
+          command: process.execPath,
+          args: ['-e', inlineServerScript],
+          cwd: missingSubdir,
+          env: {
+            ELECTRON_RUN_AS_NODE: '1',
+            CWD_MARKER: cwdMarkerFile
+          },
+          isActive: true
+        },
+        appVersion: '0.0.0-test',
+        events,
+        log: createLog(),
+        connectTimeoutMs: 5_000
+      })
+
+      const stat = await fs.stat(missingSubdir)
+      expect(stat.isDirectory()).toBe(true)
+      const observedCwd = await fs.readFile(cwdMarkerFile, 'utf8')
+      expect(observedCwd).toBe(await fs.realpath(missingSubdir))
+    } finally {
+      await connection?.close().catch(() => undefined)
+      getPathSpy.mockRestore()
+      await fs.rm(pluginDataRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('aborts stdio launch resolution before creating plugin directories when signal is aborted', async () => {
+    const pluginDataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'plugin-stdio-abort-test-'))
+    const missingSubdir = path.join(pluginDataRoot, 'acme-tools', 'work')
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key: string, filename?: string) =>
+        key === 'feature.plugins.data'
+          ? path.resolve(pluginDataRoot, filename ?? '')
+          : path.resolve('/mock', key, filename ?? '')
+      )
+
+    const controller = new AbortController()
+    const abortError = new Error('Connect cancelled before stdio launch')
+    controller.abort(abortError)
+
+    try {
+      await expect(
+        createExternalMcpConnection({
+          server: {
+            id: 'plugin-stdio-abort-1',
+            name: 'Plugin Stdio Abort',
+            type: 'stdio',
+            installSource: 'plugin',
+            sourcePluginId: 'acme-tools',
+            command: process.execPath,
+            args: ['-e', 'process.exit(0)'],
+            cwd: missingSubdir,
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000,
+          signal: controller.signal
+        })
+      ).rejects.toBe(abortError)
+
+      await expect(fs.stat(missingSubdir)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      getPathSpy.mockRestore()
+      await fs.rm(pluginDataRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects authorizeExternalMcpScope for servers using static Authorization headers', async () => {
+    await expect(
+      authorizeExternalMcpScope({
+        server: {
+          ...server,
+          headers: { authorization: 'Bearer static-secret' }
+        },
+        requiredScope: 'write:repo'
+      })
+    ).rejects.toThrow(/static Authorization header/i)
   })
 })

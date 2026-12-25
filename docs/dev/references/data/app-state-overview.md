@@ -85,9 +85,10 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `seedRunner:bootstrapCompleted` | `SeedRunner` | `{ completedAt: number }` | Bootstrap-window marker — set after the first fully-successful seeding pass; `bootstrap-only` seeders never run once present. Done-event key (see Disposability exception): never rename once shipped. |
 | `fileManager:contentMetadataGeneration` | `FileManager` | `{ version: number }` | Trust generation for internal-file `size` / `contentHash`; a version change atomically invalidates old hashes before background reconciliation. |
 | `migration_v2_status` | `migrationStatus.ts` (read-only) | historical conversion status  | **Grandfathered exception.** Bare key predating the `<scope>:` convention. Do not rename and do not model new keys on it. |
-| `agent-runtime-migration:<sessionId>` | `retiredAgentRuntimeMigration` | `{ sessionId: string, resumeToken: string }` | Pending DSH-to-Pi session-history migration. Retained for retry on failure; removed atomically after the imported Pi history and checkpoints are committed. |
+| `agent-runtime-migration:<sessionId>` | `retiredAgentRuntimeMigration` | `{ sessionId: string, resumeToken: string }` | Historical DSH-to-Pi migration queue key; cleared on startup by `RetiredAgentRuntimeSeeder`. |
 | `conversation-import:session:<sessionId>` | `importedSessionHistory` | `{ version: 1, metadata: { source, originalSessionId }, initialization?: { nativeSessionId, status, messageCount } }` | Required import identity and retry state; never disposable. |
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
+| `agentSession:toolMediaBackfill` | `ai/agentSession` (`toolMediaBackfillJobHandler`) | `{ version: number, scanCursor?: string \| null, pendingFailures?: Array<{ messageId: string, sessionId: string, attempts: number }> }` | One-shot startup backfill that externalizes legacy inline tool media to `*_ref`. A present `scanCursor` resumes an interrupted scan; `pendingFailures` retries only failed messages (bounded attempts); bare `{ version: 1 }` records completion. |
 
 ## Related Source Code
 
@@ -96,6 +97,7 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `src/main/data/db/schemas/appState.ts`                | Table schema                  |
 | `src/main/data/db/seeding/SeedRunner.ts`              | `seed:*` owner                |
 | `src/main/data/migration/migrationStatus.ts`  | `migration_v2_status` owner   |
+| `src/main/ai/agentSession/tasks/toolMediaBackfillJobHandler.ts` | `agentSession:toolMediaBackfill` owner |
 
 ## Related Documentation
 

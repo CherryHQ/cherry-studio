@@ -1,4 +1,4 @@
-import { formatApiHost, formatVertexApiHost, isWithTrailingSharp } from '@renderer/utils/api'
+import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
 import { formatOllamaApiHost } from '@shared/utils/api'
@@ -67,7 +67,10 @@ export function buildHostEndpointPreviews(params: {
     return formattedHost
   })()
 
-  const anthropicHostPreview = `${formatApiHost(anthropicApiHost || providerAnthropicHost)}/messages`
+  const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
+    (host) => host.trim() && validateApiHost(host)
+  )
+  const anthropicHostPreview = previewAnthropicHost ? `${formatApiHost(previewAnthropicHost)}/messages` : ''
 
   return {
     hostPreview,

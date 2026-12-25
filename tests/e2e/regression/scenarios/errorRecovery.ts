@@ -13,9 +13,10 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { findListeningPid, MAIN_INSPECTOR_PORT } from '../../../../scripts/e2e/regression/process'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
+import { failResponse } from '../fixtures/responseError'
 import { sendChatMarker } from '../helpers/chat'
 import { dismissTransientDialogs } from '../helpers/navigation'
-import { closeSettings, openSettingsSection } from '../helpers/settings'
+import { closeSettings, openMcpServers } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 import { prepareScenario } from '../setup'
 
@@ -81,8 +82,7 @@ export async function errorRecovery(app: RegressionApp, page: Page, testInfo: Te
       if (response.body) for await (const chunk of response.body) res.write(chunk)
       res.end()
     })().catch(() => {
-      res.writeHead(500)
-      res.end('MP17 fixture transport failed')
+      failResponse(res, 'MP17 fixture transport failed')
     })
   })
   let assistantId: string | undefined
@@ -339,8 +339,8 @@ export async function errorRecovery(app: RegressionApp, page: Page, testInfo: Te
     )
     expect(createdMcp.status).toBe(201)
     mcpId = (createdMcp.data as { id: string }).id
-    await openSettingsSection(page, 'MCP')
-    await page.getByText('MP17 offline MCP', { exact: true }).first().click()
+    const extensions = await openMcpServers(page)
+    await extensions.locator('[data-slot="mcp-server-row"]').getByText('MP17 offline MCP', { exact: true }).click()
     await expect(page.locator('#mcp-settings-form').getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
       'MP17 offline MCP'
     )

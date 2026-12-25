@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-03-cherry-cloud-global-notifications.md
+2026-12-03-cherry-cloud-global-notifications.md: 03d98ea37b12cdf93aec82aea247d549bbef8965
+2026-12-03-cherry-cloud-global-notifications.zh.md: ad348f05cd871b7d7bf595aaf51a1273f3fa3bed

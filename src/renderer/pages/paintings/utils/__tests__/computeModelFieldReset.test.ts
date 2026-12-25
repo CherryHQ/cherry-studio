@@ -29,6 +29,37 @@ describe('computeModelFieldReset', () => {
     prefetchMock.mockReset()
   })
 
+  it.each([undefined, '1024x1024'])(
+    'preserves an explicit size but leaves an untouched size unset through a model round trip (%s)',
+    async (size) => {
+      mockSupportPerModel({
+        'gpt-image': generateSupport({
+          size: { type: 'enum', options: ['auto', '1024x1024'], default: '1024x1024' }
+        }),
+        'dall-e-3': generateSupport({
+          size: { type: 'enum', options: ['1024x1024'], default: '1024x1024' }
+        })
+      })
+      let params: Record<string, unknown> = { size }
+      for (const [oldModelId, newModelId] of [
+        ['gpt-image', 'dall-e-3'],
+        ['dall-e-3', 'gpt-image']
+      ]) {
+        params = {
+          ...params,
+          ...(await computeModelFieldReset({
+            providerId: 'openai',
+            oldModelId,
+            newModelId,
+            mode: 'generate',
+            currentValues: params
+          }))
+        }
+      }
+      expect(params.size).toBe(size)
+    }
+  )
+
   it('populates the new model defaults on first model selection (oldModelId undefined)', async () => {
     mockSupportPerModel({
       'qwen-image': generateSupport({
@@ -44,7 +75,6 @@ describe('computeModelFieldReset', () => {
       mode: 'generate'
     })
     expect(patch).toEqual({
-      size: '1328x1328',
       numImages: 1,
       promptExtend: true
     })
@@ -75,9 +105,7 @@ describe('computeModelFieldReset', () => {
       newModelId: 'gpt-image-1',
       mode: 'generate'
     })
-    // size + numImages have defaults; quality enum has no default → skipped
     expect(patch).toEqual({
-      size: '1024x1024',
       numImages: 1
     })
   })
@@ -111,7 +139,6 @@ describe('computeModelFieldReset', () => {
     // Cleared (in V_3 but not in gpt-image-1):
     //   aspectRatio, negativePrompt, seed, magicPromptOption, styleType, renderingSpeed
     // Populated defaults (gpt-image-1 fields not provided in currentValues):
-    //   size → '1024x1024' (enum default)
     //   numImages → 1 (range min)
     //   quality, background → no default → skipped
     expect(patch).toEqual({
@@ -121,7 +148,6 @@ describe('computeModelFieldReset', () => {
       magicPromptOption: undefined,
       styleType: undefined,
       renderingSpeed: undefined,
-      size: '1024x1024',
       numImages: 1
     })
   })
@@ -149,7 +175,7 @@ describe('computeModelFieldReset', () => {
     expect(patch).toEqual({})
   })
 
-  it('resets a stale shared enum value to the new model default', async () => {
+  it('clears a size rejected by the new model so its default remains implicit', async () => {
     mockSupportPerModel({
       'jimeng-txt2img-v3.1': generateSupport({
         size: { type: 'enum', options: ['1328x1328', '2048x2048'], default: '1328x1328', render: 'chips' }
@@ -172,7 +198,7 @@ describe('computeModelFieldReset', () => {
       currentValues: { size: '1328x1328' }
     })
 
-    expect(patch).toEqual({ size: '2048x2048' })
+    expect(patch).toStrictEqual({ size: undefined })
   })
 
   it('resets an out-of-range slider value carried from the previous model', async () => {
@@ -254,5 +280,50 @@ describe('computeModelFieldReset', () => {
     // default → reset to undefined (previously skipped because the field
     // had no `initialValue`, leaking 'vivid' to the wire).
     expect(patch).toEqual({ style: undefined })
+  })
+
+  it('diffs the same model across providers instead of early-returning', async () => {
+    prefetchMock.mockImplementation(async (_path: string, options?: unknown) => {
+      const params = (options as PrefetchCallOptions | undefined)?.params
+      if (params?.providerId === 'gemini') {
+        return generateSupport({
+          size: { type: 'enum', options: ['1024x1024'], default: '1024x1024' }
+        })
+      }
+      return generateSupport({
+        size: { type: 'enum', options: ['2048x2048'], default: '2048x2048' }
+      })
+    })
+
+    const patch = await computeModelFieldReset({
+      oldProviderId: 'gemini',
+      newProviderId: 'aggregator',
+      oldModelId: 'gemini-2.5-flash-image',
+      newModelId: 'gemini-2.5-flash-image',
+      mode: 'generate',
+      currentValues: { size: '1024x1024' }
+    })
+
+    expect(prefetchMock).toHaveBeenCalledTimes(2)
+    expect(patch).toStrictEqual({ size: undefined })
+  })
+
+  it('keeps compatible params for the same model across providers', async () => {
+    prefetchMock.mockImplementation(async () =>
+      generateSupport({
+        size: { type: 'enum', options: ['1024x1024', '2048x2048'], default: '1024x1024' }
+      })
+    )
+
+    const patch = await computeModelFieldReset({
+      oldProviderId: 'gemini',
+      newProviderId: 'aggregator',
+      oldModelId: 'gemini-2.5-flash-image',
+      newModelId: 'gemini-2.5-flash-image',
+      mode: 'generate',
+      currentValues: { size: '1024x1024' }
+    })
+
+    expect(patch).toEqual({})
   })
 })

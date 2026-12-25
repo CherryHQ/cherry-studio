@@ -88,7 +88,7 @@ Build test cases from the PR description and changed files:
 
 Consider UI rendering, interactions, persistence, light/dark themes, relevant
 window sizes, i18n, empty states, and rapid interaction only when in scope.
-Make the report's screenshots and recordings with the `capture-ui` skill.
+Make the report's screenshots and recordings with [UI capture](../../verification/references/ui-capture.md).
 
 Store screenshots and the report under `.context/cherry-electron-dev/pr-<NUMBER>/`:
 
@@ -163,4 +163,7 @@ was started or borrowed, final process state, and restored branch>
 ```
 
 Do not post the report or submit a GitHub review unless the user explicitly
-asks. To post it with its screenshots, follow the `gh-attach` skill.
+asks. For authorized publication, strip local runtime identifiers and paths
+and follow [PR verification](../../verification/SKILL.md#publish-pr-verification).
+Use a separate `electron-review` artifact for an independent review report
+to preserve the author's verification report.

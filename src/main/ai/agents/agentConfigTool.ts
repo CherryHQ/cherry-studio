@@ -21,6 +21,12 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  SelfUpdateToolInputSchema,
+  UpdateAgentToolInputSchema
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,
@@ -34,13 +40,15 @@ import {
   buildInitialAgentFormState,
   diffAgentUpdate
 } from '@shared/ai/agentForm'
-import { clampHeartbeatIntervalMinutes, normalizeHeartbeatTimeoutMinutes } from '@shared/ai/agentHeartbeat'
+import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
@@ -49,16 +57,17 @@ import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
 import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import {
+  type CherryIpColorId,
+  type CherryIpOutfitId,
+  isCherryIpColorId,
+  parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar
+} from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema,
-  UpdateAgentToolInputSchema
-} from './agentConfigToolSchemas'
 import { createAgent } from './createAgent'
 
 const logger = loggerService.withContext('AgentConfigTool')
@@ -67,10 +76,10 @@ const logger = loggerService.withContext('AgentConfigTool')
 const NEW_AGENT_TYPE: AgentType = 'pi-durable'
 const SUMMARY_TEXT_MAX_LENGTH = 60
 export const CREATE_AGENT_TOOL_DESCRIPTION =
-  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first. Omit model to use the default model.'
 
 export const CREATE_ASSISTANT_TOOL_DESCRIPTION =
-  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first. Omit model to use the default model.'
 
 type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string }
 
@@ -165,7 +174,11 @@ function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
 }
 
 function builtinToolIds(agentType: AgentType): Set<string> {
-  return new Set(AGENT_RUNTIME_CAPABILITIES[agentType].builtinTools(process.platform).map((tool) => tool.id))
+  const native = getAgentNativeTools(agentType, process.platform).map((tool) => tool.id)
+  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => entry.exposure === 'user').map((entry) =>
+    buildRawMcpToolName(entry.server, entry.tool)
+  )
+  return new Set([...native, ...plugin])
 }
 
 function unique(ids: readonly string[]): string[] {
@@ -198,7 +211,7 @@ function applySettingsInput(
   if (input.emoji !== undefined) {
     const emoji = toAvatarEmoji(input.emoji)
     if (!emoji && !creating) throw new Error(`'emoji' must be a single emoji (got "${input.emoji}").`)
-    patch.avatar = emoji ?? DEFAULT_AGENT_CREATE_AVATAR
+    patch.avatar = emoji ?? pickRandomCherryIpAvatar()
   }
   if (input.model !== undefined) patch.model = resolveModel(input.model, agentType)
   if (input.permissionMode !== undefined) patch.permissionMode = resolvePermissionMode(input.permissionMode, agentType)
@@ -224,7 +237,7 @@ function applySettingsInput(
     patch.mcps = unique(input.mcpServerIds)
   }
   if (input.disabledTools !== undefined) {
-    const isPi = agentType === 'pi' || agentType === 'pi-durable'
+    const isPi = agentType === 'pi-durable'
     const requested = input.disabledTools.map((id) => (isPi ? normalizePiDisabledToolId(id) : id))
     const catalog = builtinToolIds(agentType)
     assertKnownIds(
@@ -239,13 +252,6 @@ function applySettingsInput(
     const language = parseLanguage(input.language)
     patch.languageMode = language.mode
     patch.languageCustom = language.mode === 'custom' ? language.language : ''
-  }
-  if (input.heartbeat !== undefined) {
-    requireCapability(caps.heartbeat, 'heartbeat', agentType)
-    const { enabled, intervalMinutes, timeoutMinutes } = input.heartbeat
-    if (enabled !== undefined) patch.heartbeatEnabled = enabled
-    if (intervalMinutes !== undefined) patch.heartbeatInterval = clampHeartbeatIntervalMinutes(intervalMinutes)
-    if (timeoutMinutes !== undefined) patch.heartbeatTimeoutMinutes = normalizeHeartbeatTimeoutMinutes(timeoutMinutes)
   }
 
   return applyAgentFormPatch(base, patch)
@@ -269,7 +275,6 @@ type SummaryField =
   | 'mcpServers'
   | 'disabledTools'
   | 'language'
-  | 'heartbeat'
   | 'webSearch'
 
 const SUMMARY_FIELDS: readonly SummaryField[] = [
@@ -285,8 +290,7 @@ const SUMMARY_FIELDS: readonly SummaryField[] = [
   'knowledgeBases',
   'mcpServers',
   'disabledTools',
-  'language',
-  'heartbeat'
+  'language'
 ]
 
 const FIELD_LABEL: Record<SummaryField, () => string> = {
@@ -303,7 +307,6 @@ const FIELD_LABEL: Record<SummaryField, () => string> = {
   mcpServers: () => t('agent.config_tool.field.mcp_servers'),
   disabledTools: () => t('agent.config_tool.field.disabled_tools'),
   language: () => t('agent.config_tool.field.language'),
-  heartbeat: () => t('agent.config_tool.field.heartbeat'),
   webSearch: () => t('agent.config_tool.field.web_search')
 }
 
@@ -357,8 +360,6 @@ function rawValue(field: SummaryField, form: AgentFormState): unknown {
       return form.disabledTools
     case 'language':
       return form.languageMode === 'custom' ? form.languageCustom : form.languageMode
-    case 'heartbeat':
-      return [form.heartbeatEnabled, form.heartbeatInterval, form.heartbeatTimeoutMinutes]
     case 'webSearch':
       return false
   }
@@ -405,10 +406,45 @@ function differingExcerpts(before: string, after: string): [string, string] {
   return collapsed[0] === collapsed[1] ? excerpts(before, after, (text) => JSON.stringify(text)) : collapsed
 }
 
+const AVATAR_OUTFIT_LABEL: Record<CherryIpOutfitId, () => string> = {
+  sprout: () => t('agent.config_tool.value.avatar_outfits.sprout'),
+  flame: () => t('agent.config_tool.value.avatar_outfits.flame'),
+  whale: () => t('agent.config_tool.value.avatar_outfits.whale'),
+  orbit: () => t('agent.config_tool.value.avatar_outfits.orbit'),
+  spirit: () => t('agent.config_tool.value.avatar_outfits.spirit'),
+  ghost: () => t('agent.config_tool.value.avatar_outfits.ghost'),
+  spark: () => t('agent.config_tool.value.avatar_outfits.spark'),
+  mochi: () => t('agent.config_tool.value.avatar_outfits.mochi'),
+  visor: () => t('agent.config_tool.value.avatar_outfits.visor'),
+  fox: () => t('agent.config_tool.value.avatar_outfits.fox'),
+  cloud: () => t('agent.config_tool.value.avatar_outfits.cloud')
+}
+
+const AVATAR_COLOR_LABEL: Record<CherryIpColorId, () => string> = {
+  cherry: () => t('agent.config_tool.value.avatar_colors.cherry'),
+  cobalt: () => t('agent.config_tool.value.avatar_colors.cobalt'),
+  ink: () => t('agent.config_tool.value.avatar_colors.ink'),
+  emerald: () => t('agent.config_tool.value.avatar_colors.emerald'),
+  amber: () => t('agent.config_tool.value.avatar_colors.amber'),
+  violet: () => t('agent.config_tool.value.avatar_colors.violet'),
+  cyan: () => t('agent.config_tool.value.avatar_colors.cyan'),
+  pink: () => t('agent.config_tool.value.avatar_colors.pink')
+}
+
+function formatAvatarDisplayValue(avatar: string): string {
+  if (!avatar) return t('agent.config_tool.value.none')
+  const spec = parseCherryIpAvatarSpec(avatar)
+  if (!spec) return avatar
+  return t('agent.config_tool.value.avatar_preset', {
+    outfit: AVATAR_OUTFIT_LABEL[spec.outfit](),
+    color: isCherryIpColorId(spec.color) ? AVATAR_COLOR_LABEL[spec.color]() : spec.color.toUpperCase()
+  })
+}
+
 function displayValue(field: SummaryField, form: AgentFormState): string {
   switch (field) {
     case 'avatar':
-      return form.avatar || t('agent.config_tool.value.none')
+      return formatAvatarDisplayValue(form.avatar)
     case 'name':
     case 'description':
     case 'instructions':
@@ -432,14 +468,6 @@ function displayValue(field: SummaryField, form: AgentFormState): string {
       if (form.languageMode === 'inherit') return t('agent.config_tool.value.language_inherit')
       if (form.languageMode === 'off') return t('agent.config_tool.value.language_off')
       return form.languageCustom
-    case 'heartbeat': {
-      const schedule = t('agent.config_tool.value.heartbeat_on', {
-        minutes: form.heartbeatInterval,
-        timeout: form.heartbeatTimeoutMinutes
-      })
-      // The schedule stays visible while off, so a schedule-only change still reads as one.
-      return form.heartbeatEnabled ? schedule : `${t('agent.config_tool.value.heartbeat_off')} · ${schedule}`
-    }
     case 'webSearch':
       return t('agent.config_tool.value.enabled')
   }
@@ -514,11 +542,7 @@ function describeCreated(blank: AgentFormState, created: AgentFormState): string
 }
 
 function agentHighlights(form: AgentFormState): string[] {
-  return [
-    displayValue('model', form),
-    displayValue('permissionMode', form),
-    ...(form.heartbeatEnabled ? [FIELD_LABEL.heartbeat()] : [])
-  ]
+  return [displayValue('model', form), displayValue('permissionMode', form)]
 }
 
 function assistantHighlights(form: AgentFormState, webSearch: boolean | undefined): string[] {
@@ -566,7 +590,7 @@ function planAgentCreate(input: z.infer<typeof CreateAgentToolInputSchema>, fall
     ...form,
     model,
     permissionMode: form.permissionMode || caps.createDefaults.permissionMode,
-    avatar: form.avatar || DEFAULT_AGENT_CREATE_AVATAR
+    avatar: form.avatar || pickRandomCherryIpAvatar()
   }
   return { blank, created, model }
 }
@@ -607,9 +631,6 @@ async function executeAgentCreate({
       agentSettings: {
         languageMode: created.languageMode,
         languageCustom: created.languageCustom,
-        heartbeatEnabled: created.heartbeatEnabled,
-        heartbeatInterval: created.heartbeatInterval,
-        heartbeatTimeoutMinutes: created.heartbeatTimeoutMinutes,
         envVarsText: ''
       }
     })

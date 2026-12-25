@@ -81,10 +81,8 @@ describe('popup message OAuth flows', () => {
     mocks.getLanguageCode.mockResolvedValue('en-US')
     mocks.decrypt.mockResolvedValue(JSON.stringify({ api_keys: [{ value: 'aihubmix-key' }] }))
 
-    Object.defineProperty(window, 'api', {
-      configurable: true,
-      value: { aes: { decrypt: mocks.decrypt } }
-    })
+    vi.mocked(ipcApi.request).mockImplementation(((route: string, input: unknown) =>
+      route === 'aes.decrypt' ? mocks.decrypt(input) : Promise.resolve(undefined)) as never)
     vi.spyOn(window, 'open').mockImplementation(() => createPopup() as unknown as Window)
   })
 
@@ -252,7 +250,7 @@ describe('popup message OAuth flows', () => {
     })
     await vi.waitFor(() => expect(setAihubmixKey).toHaveBeenCalledWith('aihubmix-key'))
 
-    expect(mocks.decrypt).toHaveBeenCalledWith('ciphertext', 'iv', '')
+    expect(mocks.decrypt).toHaveBeenCalledWith({ encryptedData: 'ciphertext', iv: 'iv', secretKey: '' })
 
     const setAiOnlyKey = vi.fn()
     await oauthWithAiOnly(setAiOnlyKey)

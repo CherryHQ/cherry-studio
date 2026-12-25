@@ -45,7 +45,7 @@ vi.mock('../ActionResultContent', () => {
 })
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useStreamCommands: (id: string, onError?: (error: Error) => void) => {
+  useProjectedStream: (id: string, onError?: (error: Error) => void) => {
     state.useChatIds.push(id)
     state.onError = onError
     return {
@@ -204,7 +204,11 @@ describe('ActionGeneral', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createCustomAction({ prompt, selectedText })} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.sendMessage).toHaveBeenCalledWith({ text: `Before ${selectedText} / ${selectedText} after` })
+    // One-shot: the window cannot send a follow-up, so main leaves out inline UI.
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      { text: `Before ${selectedText} / ${selectedText} after` },
+      { body: { oneShot: true } }
+    )
   })
 
   it('waits for a configured assistant before leasing and sending', async () => {

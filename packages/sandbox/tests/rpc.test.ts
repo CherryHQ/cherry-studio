@@ -130,4 +130,74 @@ describe.skipIf(!nativeTestsEnabled)('MXC stdio RPC', () => {
       await errors
     }
   })
+
+  it('streams more than 1.5 MiB over stdio RPC without hitting the 64 KiB outputBytes limit', async () => {
+    const manager = new SandboxManager()
+    const value = request()
+    value.limits.outputBytes = 65536
+    const scriptPath = join(value.command.cwd, 'examples/streamGuest.mjs')
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(
+      scriptPath,
+      `import { connectSandboxRpc } from '@cherrystudio/sandbox/rpc'
+void connectSandboxRpc((peer) => {
+  peer.handleStream('stream.bytes', async ({ chunks, size }, sink) => {
+    const payload = 'a'.repeat(Number(size))
+    for (let i = 0; i < Number(chunks); i++) {
+      await sink.push({ i, payload })
+    }
+    return { sent: Number(chunks) }
+  })
+})
+`
+    )
+    value.command.args = [...value.command.args.slice(0, -1), scriptPath]
+    const instance = manager.start(value, {
+      rpc: {
+        configure() {},
+        authorize: async () => false
+      }
+    })
+    const errors = readAll(instance.stderr)
+    try {
+      await instance.ready
+      const stream = instance.rpc.requestStream('stream.bytes', { chunks: 48, size: 32768 }, { creditWindow: 8 })
+      let totalChars = 0
+      let count = 0
+      for await (const chunk of stream) {
+        count++
+        totalChars += String((chunk as { payload: string }).payload).length
+      }
+      expect(count).toBe(48)
+      expect(totalChars).toBe(48 * 32768)
+      expect(await stream.done).toEqual({ sent: 48 })
+      const completion = await instance.stop()
+      expect(completion).toMatchObject({ target: { status: 'exited', exitCode: 0 }, cleanup: 'complete' })
+    } finally {
+      await manager.dispose()
+      await errors
+    }
+  })
+
+  it('fails instance.ready with START_TIMEOUT when a stdio guest never completes sandbox.hello/sandbox.ready', async () => {
+    const manager = new SandboxManager()
+    const value = request()
+    value.limits.startupTimeoutMs = 400
+    value.command.args = ['-e', 'setInterval(() => {}, 1000)']
+    const instance = manager.start(value, {
+      rpc: {
+        configure() {},
+        authorize: async () => false
+      }
+    })
+    const errors = readAll(instance.stderr)
+    try {
+      await expect(instance.ready).rejects.toMatchObject({ code: 'START_TIMEOUT' })
+      const completion = await instance.completion
+      expect(completion.reason).toBe('startup-error')
+    } finally {
+      await manager.dispose()
+      await errors
+    }
+  })
 })

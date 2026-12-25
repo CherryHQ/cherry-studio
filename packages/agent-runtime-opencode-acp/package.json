@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime-opencode-acp",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.2.1",
   "description": "opencode ACP integration for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-opencode-acp"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -15,9 +23,12 @@
       "default": "./dist/cli.mjs"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown src/adapter.ts src/cli.ts --format esm --dts --clean",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-opencode-acp/tsconfig.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/agent-runtime-opencode-acp/tsconfig.json"
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
@@ -26,7 +37,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.4",
-    "tsdown": "^0.22.14",
-    "typescript": "npm:@typescript/typescript6@6.0.2"
+    "tsdown": "0.23.8",
+    "typescript": "7.1.2"
   }
 }

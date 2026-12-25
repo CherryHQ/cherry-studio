@@ -1,6 +1,12 @@
 import { deferred } from './deferred.js'
 import { SandboxError } from './SandboxError.js'
 
+export interface ByteQueueBackpressure {
+  highWaterBytes: number
+  onHighWater(): void
+  onLowWater(): void
+}
+
 export class ByteQueue implements AsyncIterable<Uint8Array> {
   private readonly drainedSignal = deferred<void>()
   readonly drained = this.drainedSignal.promise
@@ -8,11 +14,13 @@ export class ByteQueue implements AsyncIterable<Uint8Array> {
   private bytes = 0
   private ended = false
   private subscribed = false
+  private paused = false
   private wake?: () => void
 
   constructor(
     private readonly limit: number,
-    private readonly overflow: () => void
+    private readonly overflow: () => void,
+    private readonly backpressure?: ByteQueueBackpressure
   ) {}
 
   push(chunk: Uint8Array) {
@@ -23,6 +31,10 @@ export class ByteQueue implements AsyncIterable<Uint8Array> {
     }
     this.chunks.push(Uint8Array.from(chunk))
     this.bytes += chunk.byteLength
+    if (this.backpressure && !this.paused && this.bytes >= this.backpressure.highWaterBytes) {
+      this.paused = true
+      this.backpressure.onHighWater()
+    }
     this.wake?.()
   }
 
@@ -47,6 +59,10 @@ export class ByteQueue implements AsyncIterable<Uint8Array> {
       const chunk = this.chunks.shift()
       if (chunk) {
         this.bytes -= chunk.byteLength
+        if (this.backpressure && this.paused && this.bytes <= Math.floor(this.backpressure.highWaterBytes / 2)) {
+          this.paused = false
+          this.backpressure.onLowWater()
+        }
         if (this.ended && !this.bytes) this.drainedSignal.resolve()
         yield chunk
       } else if (this.ended) return

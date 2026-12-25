@@ -5,7 +5,8 @@ import type { ContentBlockParam, MessageParam } from '@anthropic-ai/sdk/resource
 
 import type { ClaudeCodeReplayState } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
-import { selectToolContinuation, ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import { decideContinuationRoute, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
+import { type ActiveToolStep, maxReplayBinding, readReplayBinding, type ReplayBinding } from '@main/ai/replay/types'
 import type { EndpointType } from '@shared/data/types/model'
 
 export interface ClaudeCodeReplayBlock {
@@ -54,13 +55,35 @@ function blockKeys(blocks: readonly ContentBlockParam[]): Array<string | undefin
   })
 }
 
+const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g
+
+function hasVisibleUserText(text: string): boolean {
+  return text.replace(SYSTEM_REMINDER_RE, '').trim().length > 0
+}
+
+function isUserTurnMessage({ role, content }: MessageParam): boolean {
+  if (role !== 'user') return false
+  if (typeof content === 'string') return hasVisibleUserText(content)
+  return content.some((block) =>
+    block.type === 'tool_result' ? false : block.type === 'text' ? hasVisibleUserText(block.text) : true
+  )
+}
+
 export function saveClaudeCodeReplay(
   sessionId: string,
   modelAddress: string,
   endpointType: EndpointType | undefined,
   blocks: readonly ClaudeCodeReplayBlock[]
 ): void {
-  const required = blocks.find(({ metadata }) => metadata?.cherry?.replayRequiresRoute === true)?.metadata?.cherry
+  let required: SharedV3ProviderMetadata['cherry'] | undefined
+  let strongest: ReplayBinding = 'none'
+  for (const { metadata } of blocks) {
+    const binding = readReplayBinding(metadata?.cherry)
+    if (binding !== 'none' && maxReplayBinding(strongest, binding) !== strongest) {
+      strongest = binding
+      required = metadata?.cherry
+    }
+  }
   const keys = blockKeys(blocks.map(({ block }) => block))
   const entries = blocks.flatMap<[string, ClaudeCodeReplayState | null]>(({ block, metadata }, index) => {
     const key = keys[index]
@@ -81,7 +104,12 @@ export function saveClaudeCodeReplay(
   if (entries.length) agentSessionContextService.saveClaudeCodeReplay(sessionId, entries)
 }
 
-export function readClaudeCodeReplay(sessionId: string, messages: readonly MessageParam[]) {
+export function readClaudeCodeReplay(
+  sessionId: string,
+  messages: readonly MessageParam[],
+  options?: { targetRequiresPlainReasoning?: boolean }
+) {
+  const targetRequiresPlainReasoning = options?.targetRequiresPlainReasoning ?? true
   const incomingKeys = new Map<ContentBlockParam, string>()
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -104,40 +132,38 @@ export function readClaudeCodeReplay(sessionId: string, messages: readonly Messa
     const state = states?.[key]
     return state && repeated.has(key) ? 'ambiguous' : state
   }
-  const currentTurn = messages.findLastIndex(
-    ({ role, content }) =>
-      role === 'user' &&
-      (typeof content === 'string'
-        ? content.trim().length > 0
-        : content.some((block) => block.type !== 'text' || block.text.trim()) &&
-          !content.some((block) => block.type === 'tool_result'))
-  )
+  const currentTurn = messages.findLastIndex(isUserTurnMessage)
   const completed = new Set<string>()
   for (const { role, content } of messages.slice(currentTurn + 1)) {
     if (role === 'user' && Array.isArray(content)) {
       for (const block of content) if (block.type === 'tool_result') completed.add(block.tool_use_id)
     }
   }
-  const steps = messages.slice(currentTurn + 1).flatMap(({ role, content }) => {
-    if (role !== 'assistant' || typeof content === 'string') return []
-    const toolCallIds = content.flatMap((block) => (block.type === 'tool_use' ? [block.id] : []))
-    return content.flatMap((block) => {
-      const source = getState(block)
-      if (source === 'ambiguous') {
-        if (block.type === 'tool_use' && completed.has(block.id)) throw new ToolContinuationRouteError()
-        return []
-      }
-      const cherry = source?.metadata.cherry
-      return source && typeof cherry?.replayRouteId === 'string' && cherry.replayRequiresRoute === true
-        ? [{ source, toolCallIds, requiredRoutes: [cherry.replayRouteId] }]
-        : []
+  const steps: ActiveToolStep<ClaudeCodeReplayState>[] = messages
+    .slice(currentTurn + 1)
+    .flatMap(({ role, content }) => {
+      if (role !== 'assistant' || typeof content === 'string') return []
+      const toolCallIds = content.flatMap((block) => (block.type === 'tool_use' ? [block.id] : []))
+      return content.flatMap((block) => {
+        const source = getState(block)
+        if (source === 'ambiguous') {
+          if (block.type === 'tool_use' && completed.has(block.id)) throw new ToolContinuationRouteError()
+          return []
+        }
+        const cherry = source?.metadata.cherry
+        const routeId = cherry?.replayRouteId
+        const binding = readReplayBinding(cherry)
+        return source && typeof routeId === 'string' && binding !== 'none'
+          ? [{ routeId, binding, toolCallIds, target: source }]
+          : []
+      })
     })
-  })
+  const decision = decideContinuationRoute({ steps, completedToolCallIds: completed, targetRequiresPlainReasoning })
   return {
     getMetadata: (block: ContentBlockParam) => {
       const state = getState(block)
       return state === 'ambiguous' ? null : state?.metadata
     },
-    continuation: selectToolContinuation(steps, completed)
+    continuation: decision.kind === 'pin-origin' ? { source: decision.target, routeId: decision.routeId } : undefined
   }
 }

@@ -3,26 +3,41 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
-import { ToolContinuationRouteError } from '@main/ai/provider/replayRoute'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEndpointProviderOptionsKey
+} from '@main/ai/provider/endpoint'
+import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
+import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
-import { type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
+import { type GatewayIncoming, type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
 import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
 import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
+import {
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
+  upstreamBodyLimit
+} from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
 
-export async function prepareGatewayMessage(config: MessageConfig) {
-  const incoming = readGatewayRequest(config)
+export async function prepareGatewayMessage(
+  config: MessageConfig,
+  incoming: GatewayIncoming = readGatewayRequest(config)
+) {
   const { params, inputFormat, outputFormat, isInternalAnthropicAgentRequest, agentSessionId, asClientError } = incoming
   let effectiveParams = params
   const normalization = isInternalAnthropicAgentRequest
@@ -47,13 +62,37 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 
   const claudeCodeSession =
     isInternalAnthropicAgentRequest && outputFormat === 'anthropic' && !config.agentContext ? agentSessionId : undefined
+  let resolvedTarget: ResolvedGatewayModelAddress | undefined
+  let targetRequiresPlainReasoning = true
+  if (claudeCodeSession) {
+    resolvedTarget = await resolveGatewayModelAddress(incoming.modelString, incoming.isInternalRequest).catch(
+      () => undefined
+    )
+    if (resolvedTarget) {
+      const targetProvider = config.provider ?? resolvedTarget.provider
+      const targetEndpoint = resolveEffectiveEndpoint(
+        targetProvider,
+        resolvedTarget.model,
+        incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+      )
+      targetRequiresPlainReasoning = needsPlainToolReasoning(
+        targetEndpoint.endpointType,
+        resolvedTarget.model,
+        targetProvider
+      )
+    }
+  }
   const replay = claudeCodeSession
-    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages)
+    ? readClaudeCodeReplay(claudeCodeSession, (effectiveParams as MessageCreateParams).messages, {
+        targetRequiresPlainReasoning
+      })
     : undefined
-  const request = await resolveGatewayRequest(config, incoming, replay?.continuation).catch((error: unknown) => {
-    if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
-    throw error
-  })
+  const request = await resolveGatewayRequest(config, incoming, replay?.continuation, resolvedTarget).catch(
+    (error: unknown) => {
+      if (replay?.continuation) throw asClientError(new ToolContinuationRouteError())
+      throw error
+    }
+  )
   const { provider, model, endpoint, reasoning, modelId, modelAddress, logContext } = request
   const internal = request.isInternalRequest
   if (inputFormat === 'anthropic' && endpoint.endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
@@ -75,10 +114,17 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   })
 
   // 2. Build converter and extract messages / tools / sampling / provider options.
-  const converter = MessageConverterFactory.create(
-    inputFormat,
-    replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }
-  )
+  const cacheControlTtl =
+    isInternalAnthropicAgentRequest &&
+    endpoint.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+    resolveEndpointProviderOptionsKey(provider, endpoint) === 'anthropic' &&
+    resolveAnthropicCacheSettings(provider).enabled
+      ? provider.settings?.cacheControl?.ttl
+      : undefined
+  const converter = MessageConverterFactory.create(inputFormat, {
+    ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
+    ...(cacheControlTtl ? { cacheControlTtl } : {})
+  })
 
   const adapter = resolveAiSdkProviderId(provider, endpoint.endpointType)
   // These adapters derive instructions from messages and ignore the provider option.
@@ -120,9 +166,32 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
+  // Stateless body-limit safety net for internal CLI/agent gateway traffic; native pi-durable
+  // compaction & offloading runs upstream in `durableMediaExtension`. Runs before the synthetic
+  // continuation so the real latest user message keeps its images.
+  const bodyLimit = upstreamBodyLimit(provider)
+  const compacted = internal ? await compactOutboundMedia(positionedMessages, { bodyLimit }) : undefined
+  if (compacted?.reencodedCount) {
+    logger.info('Compacted oversized outbound images', {
+      ...logContext,
+      reencodedCount: compacted.reencodedCount,
+      savedBytes: compacted.savedBytes
+    })
+  }
+  const imageBudget = compacted
+    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model))
+    : undefined
+  if (imageBudget?.omittedCount) {
+    logger.info('Omitted historical outbound media over request budget', {
+      ...logContext,
+      omittedCount: imageBudget.omittedCount,
+      omittedBytes: imageBudget.omittedBytes
+    })
+  }
+  const budgetedMessages = imageBudget?.messages ?? positionedMessages
   const messages = isInternalAnthropicAgentRequest
-    ? appendInternalAgentContinuation(positionedMessages)
-    : positionedMessages
+    ? appendInternalAgentContinuation(budgetedMessages)
+    : budgetedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
@@ -162,8 +231,11 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     const key = resolveEndpointProviderOptionsKey(provider, endpoint)
     extractedProviderOptions[key] = { ...extractedProviderOptions[key], instructions: responsesInstructions }
   }
-  const providerOptions = agentSessionId
-    ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, agentSessionId)
+  const conversationId = isCodexProviderId(provider.id)
+    ? (config.agentContext?.cacheSessionId ?? agentSessionId)
+    : agentSessionId
+  const providerOptions = conversationId
+    ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
@@ -192,11 +264,16 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   }
   return {
     ...request,
+    conversationId,
     messages,
     convertedMessages,
     callOverrides,
     adapterOptions,
     internal,
+    idleTimeoutMs: config.idleTimeoutMs,
+    maxRetries: config.maxRetries,
+    allowCallerFallbacks: config.allowCallerFallbacks,
+    continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
 }
@@ -204,7 +281,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 export function gatewayPromptOptions(
   request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
   usageContext: InProcessUsageContext | undefined,
-  idleTimeoutMs = GATEWAY_STREAM_IDLE_TIMEOUT_MS
+  idleTimeoutMs = request.idleTimeoutMs ?? GATEWAY_STREAM_IDLE_TIMEOUT_MS
 ) {
   return {
     ...request.turnOptions,
@@ -215,9 +292,10 @@ export function gatewayPromptOptions(
     contextOwner: 'caller' as const,
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
+    ...(request.allowCallerFallbacks && { allowCallerFallbacks: true }),
     ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
+    ...(request.agentSessionId ? { conversationId: request.conversationId, tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
-    maxRetries: 0 as const
+    maxRetries: request.maxRetries ?? (0 as const)
   }
 }

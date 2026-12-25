@@ -9,6 +9,7 @@ import * as z from 'zod'
 
 import { AssistantIdSchema } from '../../types/assistant'
 import { ConversationListSortBySchema, ConversationListSortLocaleSchema } from '../../types/conversationList'
+import { GroupIdSchema } from '../../types/group'
 import { type Topic, TopicNameSchema, TopicSchema } from '../../types/topic'
 import type { CursorPaginationResponse } from '../types'
 import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
@@ -22,7 +23,10 @@ import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
  */
 export const CreateTopicSchema = TopicSchema.pick({
   name: true,
-  assistantId: true
+  assistantId: true,
+  groupId: true,
+  createdAt: true,
+  lastActivityAt: true
 }).partial()
 export type CreateTopicDto = z.infer<typeof CreateTopicSchema>
 
@@ -39,13 +43,15 @@ export const UpdateTopicSchema = TopicSchema.pick({
 })
   .partial()
   .extend({
-    assistantId: z.string().nullable().optional()
+    assistantId: z.string().nullable().optional(),
+    groupId: GroupIdSchema.nullable().optional()
   })
 export type UpdateTopicDto = z.infer<typeof UpdateTopicSchema>
 
-/** Atomically update a topic's assistant and global order. */
+/** Atomically update a topic's assistant, custom group, and/or global order. */
 export const MoveTopicSchema = z.strictObject({
-  assistantId: AssistantIdSchema,
+  assistantId: AssistantIdSchema.optional(),
+  groupId: GroupIdSchema.nullable().optional(),
   order: OrderRequestSchema
 })
 export type MoveTopicDto = z.infer<typeof MoveTopicSchema>

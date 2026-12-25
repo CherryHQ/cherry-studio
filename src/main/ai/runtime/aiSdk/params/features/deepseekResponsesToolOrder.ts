@@ -4,7 +4,7 @@ import { definePlugin } from '@cherrystudio/ai-core'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 
-import { getReplayEndpoint } from '../../../../provider/replayRoute'
+import { getReplayEndpoint } from '../../../../replay/routePolicy'
 import type { RequestFeature } from '../feature'
 
 function createDeepseekResponsesToolOrderMiddleware(): LanguageModelMiddleware {
@@ -57,7 +57,7 @@ export const deepseekResponsesToolOrderFeature: RequestFeature = {
   name: 'deepseek-responses-tool-order',
   applies: (scope) =>
     getReplayEndpoint(scope.endpointType, scope.sdkConfig) === ENDPOINT_TYPE.OPENAI_RESPONSES &&
-    isDeepSeekModel(scope.model),
+    isDeepSeekModel(scope.model, scope.provider),
   contributeModelAdapters: () => [
     definePlugin({
       name: 'deepseek-responses-tool-order',

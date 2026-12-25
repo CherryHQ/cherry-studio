@@ -75,7 +75,7 @@ export async function installLocalMiniApp(app: RegressionApp, page: Page, testIn
   }
 
   try {
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     const before = await readApps()
     await openPicker()
     await page.locator('[data-ui~="mini-apps.install-dropzone"]').click()
@@ -125,7 +125,7 @@ export async function installLocalMiniApp(app: RegressionApp, page: Page, testIn
       )
     await screenshot('MP-100 granted write works and denied delete is blocked')
 
-    await openLaunchpadApp(page, 'MiniApp')
+    await openLaunchpadApp(page, 'Mini Apps')
     await openPicker()
     const installed = await readApps()
     const dropzone = page.locator('[data-ui~="mini-apps.install-dropzone"]')

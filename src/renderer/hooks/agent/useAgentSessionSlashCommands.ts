@@ -29,6 +29,7 @@ export function useAgentSessionSlashCommands(sessionId: string | undefined): Nor
       command: `/${command.name}`,
       description: command.description,
       builtin: command.builtin,
+      ...(command.skill && { skill: command.skill }),
       ...(command.aliases && { aliases: command.aliases }),
       ...(command.subcommands && { subcommands: command.subcommands }),
       ...(command.goalStatus && { goalStatus: command.goalStatus })

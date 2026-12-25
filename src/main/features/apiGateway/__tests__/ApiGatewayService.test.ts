@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
@@ -102,6 +103,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: { isInternalRequest: (headers: Headers) => captured.gatewayService?.isInternalRequest(headers) },
     AgentSessionRuntimeService: { getActiveUsageContext: mockGetActiveUsageContext },
     RemoteAccessService: {
+      getRelayEndpoint: vi.fn(() => null),
       updateDirectEndpoint: vi.fn(),
       closeIngress: vi.fn(),
       createInvitation: vi.fn(async () => ({
@@ -364,6 +366,22 @@ describe('ApiGatewayService internal gateway', () => {
     expect(service.isInternalRequest(headers(first.apiKey))).toBe(false)
     expect(service.getCredentialScope(headers(first.apiKey))).toBeUndefined()
     expect(service.isInternalRequest(headers(second.apiKey))).toBe(true)
+  })
+
+  it('changes only the model of a live credential and cannot update a revoked credential', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const scope = { ...CHAT_SCOPE, agentSessionId: 'session-1' }
+    const first = await service.createScopedCredential(scope)
+    const second = await service.createScopedCredential({ ...scope, agentSessionId: 'session-2' })
+    const headers = new Headers({ authorization: `Bearer ${first.apiKey}` })
+    const model = 'cherryai-subscription:qwen3.8-flash'
+    expect(first.setModel(model)).toBe(true)
+    expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
+    expect(service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))?.model).toBe(scope.model)
+    first.dispose()
+    expect(first.setModel(scope.model)).toBe(false)
+    expect(service.getCredentialScope(headers)).toBeUndefined()
   })
 
   // A delayed summary request must retain its initiator when the active turn changes.
@@ -938,4 +956,13 @@ describe('ApiGatewayService running-state publication', () => {
     expect(service.isActivated).toBe(false)
     expect(mockStop).toHaveBeenCalledTimes(1)
   })
+})
+
+it('creates a Relay-only invitation without starting the local gateway or LAN listener', async () => {
+  const service = new ApiGatewayService()
+  const remote = application.get('RemoteAccessService')
+  const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
+  vi.mocked(remote.getRelayEndpoint).mockReturnValueOnce(relay)
+  await expect(service.createRemoteInvitation()).resolves.toMatchObject({ relay, endpoints: [], addresses: [] })
+  expect(mockStart).not.toHaveBeenCalled()
 })

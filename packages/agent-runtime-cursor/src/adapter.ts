@@ -8,14 +8,17 @@ import {
   type SDKAgent,
   type SDKModel,
   type SDKUserMessage,
-  type SendOptions
+  type SendOptions,
+  type ToolCall
 } from '@cursor/sdk'
 
+import { leaseResource, resolvePlacement, type PlacementRequest } from '@cherrystudio/agent-runtime'
 import type {
   CompactThread,
   InputDraft,
   RuntimeAccountAccess,
   RuntimeAccountResult,
+  RuntimeCapabilities,
   SubmitInput
 } from '@cherrystudio/agent-runtime'
 
@@ -24,6 +27,10 @@ import { cursorApiKeyMethod, cursorLoginMethod, type CursorPermissionMode } from
 
 export type { Run, SDKAgent, SDKUserMessage } from '@cursor/sdk'
 export { cursorCommandCatalog } from './commands'
+
+export const cursorRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['stdio', 'http']
+}
 
 export async function listCursorModels(
   env: CursorEnvironment,
@@ -126,6 +133,7 @@ async function readCursorAccount(apiKey?: string): Promise<RuntimeAccountResult>
 }
 
 export async function openCursorSession(input: {
+  placement?: PlacementRequest
   env: CursorEnvironment
   readShellEnv: ReadShellEnvironment
   credential?: CursorCredentialSelection
@@ -136,6 +144,7 @@ export async function openCursorSession(input: {
   browser?: Extract<McpServerConfig, { url: string }>
   signal?: AbortSignal
 }) {
+  resolvePlacement(input.placement, 'in-process', ['in-process'])
   const options: AgentOptions = {
     apiKey: await requireSelectedCursorKey(input.env, input.readShellEnv, input.credential, input.signal),
     model: { id: input.model },
@@ -148,11 +157,12 @@ export async function openCursorSession(input: {
       input.agentId ? Agent.resume(input.agentId, options) : Agent.create(options),
       input.headless ? [] : effortCatalog(options.apiKey)
     ])
+    const lease = leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
     if (signal?.aborted) {
-      agent.close()
+      await lease.release()
       signal.throwIfAborted()
     }
-    return { agent, effort: bindEffort(models, agent.model ?? { id: input.model }) }
+    return { agent, lease, effort: bindEffort(models, agent.model ?? { id: input.model }) }
   }
   return signal ? readCursorResult(signal, open) : open()
 }
@@ -164,12 +174,33 @@ export function sendCursorTurn(
   host: {
     modelCallCompleted(modelCallId: string, inputTokens: number): void
     append(kind: 'text' | 'reasoning', text: string): void
-    toolStarted(id: string, name: string, args: Record<string, unknown>): void
-    toolCompleted(id: string, output: unknown, failed: boolean): void
+    toolStarted(id: string, name: string, args: Record<string, unknown>, toolCall: ToolCall): void
+    toolCompleted(id: string, output: unknown, failed: boolean, toolCall: ToolCall): void
+    compactionStarted?(): void
+    compactionFinished?(result: { failed: boolean; fallback: boolean; summary?: string }): void
   },
   model?: ModelSelection
 ) {
+  let summary: string | undefined
   const onDelta: NonNullable<SendOptions['onDelta']> = ({ update }) => {
+    if (update.type === 'summary-started') {
+      summary = undefined
+      host.compactionStarted?.()
+      return
+    }
+    if (update.type === 'summary') {
+      summary = update.summary
+      return
+    }
+    if (update.type === 'summary-completed') {
+      host.compactionFinished?.({
+        failed: update.failed === true,
+        fallback: update.fallback === true,
+        ...(summary && { summary })
+      })
+      summary = undefined
+      return
+    }
     if (update.type === 'model-call-completed') {
       host.modelCallCompleted(update.modelCallId, update.usage.inputTokens)
       return
@@ -181,16 +212,17 @@ export function sendCursorTurn(
     if (tool.type === 'mcp') {
       const { providerIdentifier, toolName, args } = tool.args
       const name = providerIdentifier && toolName ? `mcp__${providerIdentifier}__${toolName}` : (toolName ?? 'MCP')
-      host.toolStarted(update.callId, name, args ?? {})
+      host.toolStarted(update.callId, name, args ?? {}, tool)
     } else {
-      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args)
+      host.toolStarted(update.callId, tool.type.charAt(0).toUpperCase() + tool.type.slice(1), tool.args, tool)
     }
     if (update.type === 'tool-call-completed' && tool.result) {
       const result = tool.result
       host.toolCompleted(
         update.callId,
         result.status === 'success' ? result.value : result.error,
-        result.status === 'error' || ('isError' in result.value && result.value.isError === true)
+        result.status === 'error' || ('isError' in result.value && result.value.isError === true),
+        tool
       )
     }
   }
@@ -226,19 +258,22 @@ export function bindCursorSteer(
   }
 }
 
-export async function completeCursorCompaction(run: Run): ReturnType<CompactThread> {
+export async function completeCursorCompaction(run: Pick<Run, 'id' | 'stream' | 'wait'>): ReturnType<CompactThread> {
   let summaryCompleted = false
+  let fallback = false
   const observe = async () => {
     for await (const message of run.stream()) {
-      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed')
+      if (message.type === 'summary' && message.run_id === run.id && message.status === 'completed') {
         summaryCompleted = true
+        fallback = message.fallback === true
+      }
     }
   }
   const [terminal, summary] = await Promise.allSettled([run.wait(), observe()])
   if (terminal.status === 'rejected') throw terminal.reason
   const result = terminal.value
   if (result.status === 'finished' && summary.status === 'fulfilled' && summaryCompleted)
-    return { status: 'confirmed', value: undefined }
+    return { status: 'confirmed', value: !fallback && result.result?.trim() ? { summary: result.result } : undefined }
   const cancelled = result.status === 'cancelled'
   return {
     status: result.status === 'finished' ? 'unknown' : 'rejected',

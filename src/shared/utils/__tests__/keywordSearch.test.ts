@@ -9,8 +9,8 @@ function buildSingleKeywordRegex(term: string, matchMode: KeywordMatchMode) {
 
 describe('keywordSearch', () => {
   describe('splitKeywordsToTerms', () => {
-    it('splits by whitespace and lowercases', () => {
-      expect(splitKeywordsToTerms('  Foo\tBAR \n baz  ')).toEqual(['foo', 'bar', 'baz'])
+    it('preserves the spelling of search terms when splitting by whitespace', () => {
+      expect(splitKeywordsToTerms('  Foo\tİstanbul \n baz  ')).toEqual(['Foo', 'İstanbul', 'baz'])
     })
 
     it('returns empty array for empty input', () => {

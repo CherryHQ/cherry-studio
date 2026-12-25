@@ -5,7 +5,6 @@ import { definePlugin } from '@cherrystudio/ai-core'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { RequestFeature } from '../feature'
-import { createProviderStateReplayMiddleware } from './providerStateReplay'
 
 function getReasoningDetails(metadata: ProviderMetadata | undefined) {
   const details = metadata?.openrouter?.reasoning_details
@@ -32,7 +31,7 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
         if (part.type === 'reasoning' && part.text.includes(REDACTED_BLOCK)) {
           return {
             ...part,
-            text: part.text.replace(REDACTED_BLOCK, '')
+            text: part.text.replaceAll(REDACTED_BLOCK, '')
           }
         }
         return part
@@ -65,7 +64,7 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
               if (chunk.type === 'reasoning-delta' && chunk.delta.includes(REDACTED_BLOCK)) {
                 controller.enqueue({
                   ...chunk,
-                  delta: chunk.delta.replace(REDACTED_BLOCK, '')
+                  delta: chunk.delta.replaceAll(REDACTED_BLOCK, '')
                 })
               } else {
                 controller.enqueue(chunk)
@@ -83,25 +82,12 @@ function createOpenrouterReasoningMiddleware(): LanguageModelMiddleware {
 export const openrouterReasoningFeature: RequestFeature = {
   name: 'openrouter-reasoning',
   applies: (scope) => scope.sdkConfig.providerId === SystemProviderIds.openrouter,
-  contributeModelAdapters: ({ request, replayRouteId }) => [
+  contributeModelAdapters: () => [
     definePlugin({
       name: 'openrouter-reasoning',
       enforce: 'pre',
       configureContext: (context) => {
         context.middlewares ??= []
-        if (request.contextOwner !== 'caller') {
-          context.middlewares.push(
-            createProviderStateReplayMiddleware({
-              routeId: replayRouteId,
-              hasState: (metadata) => getReasoningDetails(metadata) !== undefined,
-              omitState: (part) => {
-                const openrouter = { ...part.providerOptions?.openrouter }
-                delete openrouter.reasoning_details
-                return { ...part, providerOptions: { ...part.providerOptions, openrouter } }
-              }
-            })
-          )
-        }
         context.middlewares.push(createOpenrouterReasoningMiddleware())
       }
     })

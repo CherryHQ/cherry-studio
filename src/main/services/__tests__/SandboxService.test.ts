@@ -1,77 +1,156 @@
-import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
 
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { SandboxSpec } from '@cherrystudio/sandbox/types'
 import { BaseService } from '@main/core/lifecycle'
-import { sandboxRequestSchemas } from '@shared/ipc/schemas/sandbox'
+import { getDependencies } from '@main/core/lifecycle/decorators'
 
 import { SandboxService } from '../SandboxService'
 
-const { launch } = vi.hoisted(() => ({ launch: vi.fn() }))
+const { startMock, probeMock, disposeMock, getHostSupportMock } = vi.hoisted(() => ({
+  startMock: vi.fn(),
+  probeMock: vi.fn(),
+  disposeMock: vi.fn(async () => []),
+  getHostSupportMock: vi.fn(() => ({
+    supported: true as const,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: [] as string[]
+  }))
+}))
+
 vi.mock('@cherrystudio/sandbox', () => ({
   SandboxManager: class {
-    start = launch
+    start = startMock
+    probe = probeMock
+    dispose = disposeMock
+    getHostSupport = getHostSupportMock
   }
 }))
 
 afterEach(() => {
   vi.restoreAllMocks()
-  launch.mockReset()
+  startMock.mockReset()
+  probeMock.mockReset()
+  disposeMock.mockReset().mockResolvedValue([])
+  getHostSupportMock.mockReset().mockReturnValue({
+    supported: true,
+    platform: process.platform,
+    osRelease: '10.0.26100',
+    limitations: []
+  })
   BaseService.resetInstances()
 })
 
-it('executes maximum-size source from a workspace file and removes it after completion', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'sandbox-service-'))
-  vi.mocked(application.getPath).mockImplementation((key) => {
-    if (key === 'feature.sandbox.temp') return root
-    if (key === 'app.exe_file') return process.execPath
-    throw new Error(`Unexpected path: ${key}`)
+describe('SandboxService', () => {
+  it('declares no WindowManager dependency so headless services can depend on it safely', () => {
+    expect(getDependencies(SandboxService)).toEqual([])
   })
-  const body = 'process.stdout.write(JSON.stringify({value:42,commonjs:typeof require}))\n//'
-  const code = body + '"'.repeat(32768 - body.length)
-  const input = sandboxRequestSchemas['sandbox.run'].input.parse({ code, timeoutMs: 10000 })
-  let script = ''
-  launch.mockImplementation((spec: SandboxSpec) => {
-    expect(spec.command.args).not.toContain('-e')
-    expect(spec.command.args.join(' ').length).toBeLessThan(1024)
-    script = spec.command.args.at(-1)!
-    expect(readFileSync(script, 'utf8')).toBe(code)
-    expect(path.dirname(script)).toBe(spec.command.cwd)
-    const result = promisify(execFile)(process.execPath, [...spec.command.args], {
-      cwd: spec.command.cwd,
-      timeout: 10000
+
+  it('rejects start before init, delegates once ready, and disposes owned instances on stop', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sandbox-service-headless-'))
+    vi.mocked(application.getPath).mockImplementation((key) => {
+      if (key === 'feature.sandbox.temp') return root
+      if (key === 'app.exe_file') return process.execPath
+      throw new Error(`Unexpected path: ${key}`)
     })
-    return {
-      ready: Promise.resolve(),
-      completion: result.then(() => ({ tree: 'unverified', cleanup: 'complete' })),
-      stdout: {
-        async *[Symbol.asyncIterator]() {
-          yield Buffer.from((await result).stdout)
-        }
-      },
-      stderr: {
-        async *[Symbol.asyncIterator]() {
-          yield Buffer.from((await result).stderr)
-        }
-      }
+    try {
+      const service = new SandboxService()
+      const spec = await service.createNodeSpec({
+        ownerId: 'plugin-a',
+        cwd: root,
+        args: ['runner.mjs'],
+        channel: 'stdio',
+        env: { PLUGIN_ID: 'plugin-a' }
+      })
+
+      expect(spec.channel).toBe('stdio')
+      expect(spec.command.env).toEqual({
+        PLUGIN_ID: 'plugin-a',
+        ELECTRON_RUN_AS_NODE: '1',
+        TEMP: root,
+        TMP: root
+      })
+      expect(spec.limits.lifetimeMs).toBeUndefined()
+      expect(spec.limits.outputBytes).toBeUndefined()
+      expect(spec.limits.stopGraceMs).toBe(2000)
+
+      expect(() =>
+        service.start(spec, {
+          rpc: { configure: () => undefined, authorize: async () => false }
+        })
+      ).toThrow('Sandbox service is not ready')
+
+      await service._doInit()
+      const fakeInstance = { id: 'inst-1' }
+      startMock.mockReturnValue(fakeInstance)
+      const instance = service.start(spec, {
+        rpc: { configure: () => undefined, authorize: async () => false }
+      })
+      expect(instance).toBe(fakeInstance)
+      expect(startMock).toHaveBeenCalledWith(spec, expect.objectContaining({ rpc: expect.any(Object) }))
+
+      await service._doStop()
+      expect(disposeMock).toHaveBeenCalledTimes(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
     }
   })
-  try {
+
+  it('probes with a default Electron-Node spec when none is passed', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sandbox-service-probe-'))
+    vi.mocked(application.getPath).mockImplementation((key) => {
+      if (key === 'feature.sandbox.temp') return root
+      if (key === 'app.exe_file') return process.execPath
+      throw new Error(`Unexpected path: ${key}`)
+    })
+    probeMock.mockResolvedValue({ status: 'ready', backend: { id: 'mxc', version: '1.2.0' } })
+    try {
+      const service = new SandboxService()
+      await service._doInit()
+      const assessment = await service.probe()
+      expect(assessment.status).toBe('ready')
+      expect(probeMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ownerId: 'probe',
+          channel: 'none',
+          network: { mode: 'deny' },
+          command: expect.objectContaining({
+            executable: process.execPath,
+            env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' })
+          })
+        })
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('returns unavailable on probe() without reading runtime files when host OS is unsupported', async () => {
+    const unsupportedReason = 'This adapter requires Windows 11 23H2 or newer; MXC officially supports 24H2+'
+    getHostSupportMock.mockReturnValue({
+      supported: false,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+      code: 'UNSUPPORTED_OS_VERSION',
+      reason: unsupportedReason
+    } as never)
+
     const service = new SandboxService()
-    const result = await service['execute'](input, 'window', new AbortController().signal)
-    expect(result.stdout).toBe('{"value":42,"commonjs":"function"}')
-    expect(result.stderr).toBe('')
-    expect(script).not.toBe('')
-    expect(existsSync(script)).toBe(false)
-    expect(await readdir(root)).toEqual([])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+    await service._doInit()
+    const assessment = await service.probe()
+
+    expect(assessment).toEqual({
+      environment: { id: 'native', kind: 'native', os: 'win32' },
+      backend: null,
+      status: 'unavailable',
+      checks: [{ feature: 'host-os', status: 'unsupported', reason: unsupportedReason }],
+      requirements: []
+    })
+    expect(probeMock).not.toHaveBeenCalled()
+    expect(application.getPath).not.toHaveBeenCalledWith('app.exe_file')
+  })
 })

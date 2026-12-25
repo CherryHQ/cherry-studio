@@ -16,6 +16,17 @@ export function parseAgentSlashCommand(text: string) {
   return match && { name: match[1], args: match[2]?.trim() ?? '' }
 }
 
+export function findAgentSlashCommand<T>(
+  commands: readonly (T & { aliases?: readonly string[] })[] | undefined,
+  name: string,
+  commandName: (command: NoInfer<T>) => string
+): T | undefined {
+  return (
+    commands?.find((command) => commandName(command) === name) ??
+    commands?.find((command) => command.aliases?.includes(name))
+  )
+}
+
 export function isAgentSkillName(name: string) {
-  return /^skill:[\w-]+$/.test(name)
+  return /^skill:[\w.-]+(?::[\w.-]+)*$/.test(name)
 }

@@ -110,6 +110,7 @@ Your final summary (inside <summary></summary> tags) should be structured, conci
 
 1. Task Overview
    The user's core request and success criteria. Any clarifications or constraints specified.
+   Preserve methods the user explicitly required or excluded for the active task, including user-invoked skills. Do not infer a requirement from tool availability or an assistant's choice. Record changes to these instructions and any outcome still awaiting verification.
 
 2. Current State
    What has been completed so far. Key outputs, artifacts, or findings produced. Any state or identifiers that need to persist (file paths, URLs, ticket IDs, etc.) — preserve these verbatim.

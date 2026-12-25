@@ -124,6 +124,19 @@ describe('buildDiagnosticReportDescription', () => {
     ).toBe(['Location: Agent conversation', 'Error message: failed'].join('\r\n'))
   })
 
+  it('prefills a provider summary without copying a response envelope into an unselected report', () => {
+    const response = '400: {"error":{"message":"Model not available"},"access_token":"synthetic-secret"}'
+    const description = buildDiagnosticReportDescription({
+      error: { name: 'Error', message: response, stack: null },
+      localizedErrorMessage: response,
+      labels,
+      location: 'Work conversation'
+    })
+    expect(description).toContain('Model not available')
+    expect(description).not.toContain('access_token')
+    expect(description).not.toContain('synthetic-secret')
+  })
+
   it('truncates multibyte descriptions within the normalized UTF-8 byte budget', () => {
     const description = buildDiagnosticReportDescription({
       error: { name: 'ProviderError', message: '故障\n'.repeat(2_000), stack: null },

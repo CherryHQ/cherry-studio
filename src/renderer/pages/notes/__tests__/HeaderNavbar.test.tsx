@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { HTMLAttributes } from 'react'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,7 +101,7 @@ describe('HeaderNavbar accessibility', () => {
     await user.tab()
     expect(moreButton).toHaveFocus()
     await user.keyboard('{Enter}')
-    expect(await screen.findByRole('button', { name: 'Copy Content' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Copy Content' })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(moreButton).toHaveFocus()
@@ -136,6 +136,42 @@ describe('HeaderNavbar accessibility', () => {
     await user.tab()
 
     expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, 'Keep me')
+  })
+
+  it.each([
+    ['Enter', { isComposing: true }],
+    ['Enter', { keyCode: 229 }],
+    ['Escape', { isComposing: true }],
+    ['Escape', { keyCode: 229 }]
+  ] as const)('ignores %s during IME composition (%j)', async (key, imeEvent) => {
+    const note: NotesTreeNode = {
+      id: '/notes/note.md',
+      name: 'note',
+      type: 'file',
+      treePath: '/note',
+      externalPath: '/notes/note.md',
+      createdAt: '',
+      updatedAt: ''
+    }
+    notesQueryMock.activeNode = note
+    const onRenameNode = vi.fn(async (): Promise<NoteRenameResult> => ({ ok: true, name: '笔记' }))
+    const user = userEvent.setup()
+    render(<HeaderNavbar notesTree={[note]} activeFilePath={note.externalPath} onRenameNode={onRenameNode} />)
+    const title = screen.getByRole('textbox')
+
+    await user.clear(title)
+    await user.type(title, 'biji')
+    fireEvent.keyDown(title, { key, ...imeEvent })
+
+    expect(title).toHaveFocus()
+    expect(title).toHaveValue('biji')
+    expect(onRenameNode).not.toHaveBeenCalled()
+
+    await user.clear(title)
+    await user.type(title, '笔记')
+    await user.keyboard('{Enter}')
+
+    expect(onRenameNode).toHaveBeenCalledExactlyOnceWith(note.id, '笔记')
   })
 
   it.each([

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-03-desktop-official-relay.md
+2026-12-03-desktop-official-relay.md: 853e1f11c089882755d81a4a37a37b11cb1e014b
+2026-12-03-desktop-official-relay.zh.md: 9c2f1cbbd561c6994a1869d77792d2ec78e4840b

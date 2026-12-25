@@ -11,6 +11,18 @@ export interface SandboxLimits {
   processCount?: number
 }
 
+export interface RpcLimits {
+  maxFrameBytes: number
+  maxHeaderBytes: number
+  maxBufferedBytes: number
+  maxActiveRequests: number
+  maxActiveHandlers: number
+  maxNotificationsPerSecond: number
+  defaultRequestTimeoutMs: number
+  defaultHandlerTimeoutMs: number
+  frameTimeoutMs: number
+}
+
 export interface SandboxSpec {
   ownerId: string
   environmentId: string
@@ -25,7 +37,7 @@ export interface SandboxSpec {
   mounts?: readonly { source: string; target: string; access: 'read' | 'read-write' }[]
   network:
     | { mode: 'deny' }
-    | { mode: 'proxy'; targets: readonly { host: string; port: number }[] }
+    | { mode: 'proxy'; targets: readonly { host: string; port: number }[]; upstreamProxyUrl?: string }
     | { mode: 'unrestricted' }
   channel: 'none' | 'dedicated' | 'stdio'
   limits: SandboxLimits
@@ -41,6 +53,21 @@ export interface EffectivePolicy {
   limits: SandboxLimits
   channel: SandboxSpec['channel']
 }
+
+export type SandboxHostSupport =
+  | {
+      supported: true
+      platform: string
+      osRelease: string
+      limitations: readonly string[]
+    }
+  | {
+      supported: false
+      platform: string
+      osRelease: string
+      code: 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_OS_VERSION' | 'UNSUPPORTED_NODE_VERSION'
+      reason: string
+    }
 
 export type SandboxProbe = {
   environment: { id: string; kind: 'native'; os: string }
@@ -71,6 +98,35 @@ export interface SandboxCompletion {
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 export type JsonObject = { [key: string]: JsonValue }
 
+export type RpcOutcome = 'not-dispatched' | 'unknown' | 'response-received'
+
+export type RpcLocalErrorCode =
+  | 'NOT_READY'
+  | 'INVALID_INPUT'
+  | 'INVALID_RESULT'
+  | 'SERIALIZATION_FAILED'
+  | 'TIMEOUT'
+  | 'CANCELLED'
+  | 'DISCONNECTED'
+  | 'BUSY'
+  | 'PROTOCOL_ERROR'
+
+export interface RpcStreamSink {
+  push(chunk: JsonValue): Promise<void>
+}
+
+export interface RpcStream extends AsyncIterable<JsonValue> {
+  readonly id: string
+  readonly done: Promise<JsonValue>
+  cancel(): void
+}
+
+export interface RpcStreamOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+  creditWindow?: number
+}
+
 export interface RpcPeer {
   request(
     method: string,
@@ -78,11 +134,25 @@ export interface RpcPeer {
     options?: { timeoutMs?: number; signal?: AbortSignal }
   ): Promise<JsonValue>
   handle(method: string, handler: (params: JsonObject, signal: AbortSignal) => Promise<JsonValue>): { dispose(): void }
+  notify(method: string, params: JsonObject): Promise<void>
+  on(method: string, listener: (params: JsonObject) => void): { dispose(): void }
+  requestStream(method: string, params: JsonObject, options?: RpcStreamOptions): RpcStream
+  handleStream(
+    method: string,
+    handler: (params: JsonObject, sink: RpcStreamSink, signal: AbortSignal) => Promise<JsonValue | void>
+  ): { dispose(): void }
 }
 
 export interface HostRpcBinding {
+  limits?: Partial<RpcLimits>
   configure(peer: RpcPeer): undefined
-  authorize(context: { instanceId: string; ownerId: string; method: string; params: JsonObject }): Promise<boolean>
+  authorize(context: {
+    instanceId: string
+    ownerId: string
+    kind: 'request' | 'notification'
+    method: string
+    params: JsonObject
+  }): Promise<boolean>
 }
 
 export interface SandboxInstanceBase {

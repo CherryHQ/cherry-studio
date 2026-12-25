@@ -61,14 +61,25 @@ vi.mock('@renderer/utils/platform', async (importOriginal) => ({
   }
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => {
+await vi.hoisted(async () => {
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
-  return {
-    ...(await importOriginal<typeof CherryStudioUI>()),
+  const { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } = await import('@cherrystudio/ui')
+  const actual = await vi.importActual<typeof CherryStudioUI>('@cherrystudio/ui')
+  vi.doMock('@cherrystudio/ui', () => ({
+    ...actual,
     ...MockCherrystudioUI,
-    Checkbox: (await importOriginal<typeof CherryStudioUI>()).Checkbox
-  }
+    ContextMenu,
+    ContextMenuTrigger,
+    ContextMenuContent,
+    ContextMenuItem,
+    Checkbox: actual.Checkbox
+  }))
 })
+
+function openRowMenu(title: HTMLElement) {
+  fireEvent.contextMenu(title)
+  return title.closest('[data-testid="context-menu"]')
+}
 
 vi.mock('@renderer/components/VirtualList', () => ({
   DynamicVirtualList: <T,>({
@@ -420,8 +431,7 @@ function createAssistant(overrides: Partial<Assistant> = {}): Assistant {
       mcpMode: 'auto',
       maxToolCalls: 20,
       enableMaxToolCalls: true,
-      enableWebSearch: false,
-      customParameters: []
+      enableWebSearch: false
     },
     modelId: null,
     mcpServerIds: [],
@@ -1259,7 +1269,7 @@ describe('HistoryRecordsView assistant mode', () => {
     const user = userEvent.setup()
     setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Clear messages' }))
 
@@ -1276,7 +1286,7 @@ describe('HistoryRecordsView assistant mode', () => {
   it('pins a topic from the history row context menu without selecting the row', async () => {
     const { onClose, onRecordSelect } = setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Pin Conversation' }))
     await act(async () => {
@@ -1370,7 +1380,7 @@ describe('HistoryRecordsView assistant mode', () => {
     )
     const { onClose, onRecordSelect } = setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Edit conversation name' }))
     await act(async () => {
@@ -1415,7 +1425,7 @@ describe('HistoryRecordsView assistant mode', () => {
 
     setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Edit conversation name' }))
     await act(async () => {
@@ -1449,7 +1459,7 @@ describe('HistoryRecordsView assistant mode', () => {
     })
 
     const getRenameAction = (name: string) => {
-      const menu = screen.getByText(name).closest('[data-testid="context-menu"]')
+      const menu = openRowMenu(screen.getByText(name))
       const content = menu?.querySelector<HTMLElement>('[data-testid="context-menu-content"]')
       if (!content) throw new Error(`Missing context menu for ${name}`)
       return within(content).getByRole('button', { name: 'Generate conversation name' })
@@ -1470,7 +1480,7 @@ describe('HistoryRecordsView assistant mode', () => {
     )
     setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await act(async () => {
       fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Generate conversation name' }))
@@ -1499,7 +1509,7 @@ describe('HistoryRecordsView assistant mode', () => {
   it('does not persist empty or unchanged topic names from history rename dialog', async () => {
     const { unmount } = setupAssistantHistory()
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Edit conversation name' }))
     await act(async () => {
@@ -1516,7 +1526,7 @@ describe('HistoryRecordsView assistant mode', () => {
     hookMocks.updateTopic.mockClear()
     setupAssistantHistory()
 
-    const nextAlphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const nextAlphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const nextMenuContent = nextAlphaMenu?.querySelector('[data-testid="context-menu-content"]')
     fireEvent.click(within(nextMenuContent as HTMLElement).getByRole('button', { name: 'Edit conversation name' }))
     await act(async () => {
@@ -1544,7 +1554,7 @@ describe('HistoryRecordsView assistant mode', () => {
 
     render(<HistoryRecordsView mode="assistant" open onClose={vi.fn()} onRecordSelect={vi.fn()} />)
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1580,7 +1590,7 @@ describe('HistoryRecordsView assistant mode', () => {
       />
     )
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1598,7 +1608,7 @@ describe('HistoryRecordsView assistant mode', () => {
   it('clears the only active topic through the context menu without opening a conversation', async () => {
     const user = userEvent.setup()
     const { onActiveRecordChange, onRecordSelect, onClose } = setupAssistantHistory({ activeRecordId: 'topic-alpha' })
-    const menu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const menu = openRowMenu(screen.getByText('Alpha topic'))
     const content = menu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(content as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1646,7 +1656,7 @@ describe('HistoryRecordsView assistant mode', () => {
       />
     )
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1682,7 +1692,7 @@ describe('HistoryRecordsView assistant mode', () => {
       />
     )
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1720,7 +1730,7 @@ describe('HistoryRecordsView assistant mode', () => {
       />
     )
 
-    const alphaMenu = screen.getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const alphaMenu = openRowMenu(screen.getByText('Alpha topic'))
     const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
     await act(async () => {
@@ -1738,10 +1748,9 @@ describe('HistoryRecordsView assistant mode', () => {
       topics: [createTopic(), createTopic({ id: 'topic-beta', name: 'Beta topic' })]
     })
 
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     expect(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' })).toBeEnabled()
     expect(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ })).toBeEnabled()
@@ -1750,10 +1759,9 @@ describe('HistoryRecordsView assistant mode', () => {
   it('does not permanently delete a history topic before confirmation or on cancel', async () => {
     const user = userEvent.setup()
     setupAssistantHistory()
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1818,10 +1826,9 @@ describe('HistoryRecordsView assistant mode', () => {
       await action()
       return true
     })
-    const menuContent = screen
-      .getByText('Active topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Active topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1842,10 +1849,9 @@ describe('HistoryRecordsView assistant mode', () => {
         pending.push(id)
       }
     })
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1867,10 +1873,9 @@ describe('HistoryRecordsView assistant mode', () => {
       activeRecordId: 'topic-alpha',
       topics: [createTopic(), createTopic({ id: 'topic-beta', name: 'Beta topic' })]
     })
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1923,10 +1928,9 @@ describe('HistoryRecordsView assistant mode', () => {
       })
       return { deletedIds: ['topic-alpha'], deletedCount: 1 }
     })
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1969,10 +1973,9 @@ describe('HistoryRecordsView assistant mode', () => {
       })
       return { deletedIds: ['topic-alpha'], deletedCount: 1 }
     })
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
@@ -1993,10 +1996,9 @@ describe('HistoryRecordsView assistant mode', () => {
     )
     setupAssistantHistory()
 
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
 
     expect(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ })).toBeDisabled()
     expect(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' })).toBeDisabled()
@@ -2006,10 +2008,9 @@ describe('HistoryRecordsView assistant mode', () => {
   it('disables history permanent deletion when generation starts after the row rendered', async () => {
     setupAssistantHistory()
     const permanentDeleteButton = () => {
-      const menuContent = screen
-        .getByText('Alpha topic')
-        .closest('[data-testid="context-menu"]')
-        ?.querySelector('[data-testid="context-menu-content"]')
+      const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+        '[data-testid="context-menu-content"]'
+      )
       return within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ })
     }
 
@@ -2039,10 +2040,9 @@ describe('HistoryRecordsView assistant mode', () => {
     const view = setupAssistantHistory({
       topics: [createTopic(), createTopic({ id: 'topic-beta', name: 'Beta topic' })]
     })
-    const menuContent = screen
-      .getByText('Alpha topic')
-      .closest('[data-testid="context-menu"]')
-      ?.querySelector('[data-testid="context-menu-content"]')
+    const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+      '[data-testid="context-menu-content"]'
+    )
     await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
     await act(async () => {
       await flushCommandMenuAction()
@@ -2101,10 +2101,9 @@ describe('HistoryRecordsView assistant mode', () => {
       }
     })
     const openPermanentDelete = async () => {
-      const menuContent = screen
-        .getByText('Alpha topic')
-        .closest('[data-testid="context-menu"]')
-        ?.querySelector('[data-testid="context-menu-content"]')
+      const menuContent = openRowMenu(screen.getByText('Alpha topic'))?.querySelector(
+        '[data-testid="context-menu-content"]'
+      )
       await user.click(within(menuContent as HTMLElement).getByRole('button', { name: /Delete Permanently/ }))
       await act(async () => {
         await flushCommandMenuAction()

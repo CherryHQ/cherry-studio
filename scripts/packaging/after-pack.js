@@ -3,7 +3,11 @@ const fs = require('fs')
 const { createRequire } = require('node:module')
 const path = require('path')
 
-const { readProjectBuildMetadata, replacePackagedBetterSqlite3 } = require('../linux-native/compat')
+const {
+  readProjectBuildMetadata,
+  replacePackagedBetterSqlite3,
+  verifyPackagedExternalApp
+} = require('../linux-native/compat')
 
 function installComputerUseRuntime(context) {
   const platform = context.electronPlatformName
@@ -49,8 +53,15 @@ function installComputerUseRuntime(context) {
 }
 exports.installComputerUseRuntime = installComputerUseRuntime
 
-exports.default = async function (context) {
-  installComputerUseRuntime(context)
+exports.default = async function (
+  context,
+  {
+    installRuntime = installComputerUseRuntime,
+    readMetadata = readProjectBuildMetadata,
+    replaceBetterSqlite3 = replacePackagedBetterSqlite3
+  } = {}
+) {
+  installRuntime(context)
   const platform = context.packager.platform.name
   if (platform === 'windows') {
     fs.rmSync(path.join(context.appOutDir, 'LICENSE.electron.txt'), { force: true })
@@ -60,15 +71,20 @@ exports.default = async function (context) {
     if (!arch) throw new Error(`Unsupported Linux packaging architecture: ${context.arch}`)
 
     const projectRoot = path.join(__dirname, '../..')
-    const { destination, manifest } = replacePackagedBetterSqlite3({
+    const { destination, manifest } = replaceBetterSqlite3({
       projectRoot,
       appOutDir: context.appOutDir,
       arch,
-      metadata: readProjectBuildMetadata(projectRoot)
+      metadata: readMetadata(projectRoot)
     })
+    const { addonPath, inspection } = verifyPackagedExternalApp({ appOutDir: context.appOutDir, arch })
     process.stdout.write(
       `Installed GLIBC-compatible better-sqlite3 for linux-${arch} at ${destination} ` +
         `(ABI ${manifest.electronAbi}, ${JSON.stringify(manifest.requirements)})\n`
+    )
+    process.stdout.write(
+      `Verified GLIBC-compatible external-app.node for linux-${arch} at ${addonPath} ` +
+        `(${JSON.stringify(inspection.requirements)})\n`
     )
   }
 }

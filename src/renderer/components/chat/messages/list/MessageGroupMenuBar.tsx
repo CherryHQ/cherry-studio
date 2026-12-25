@@ -62,7 +62,7 @@ const MessageGroupMenuBar: FC<Props> = ({
 }) => {
   const { t } = useTranslation()
   const partsMap = usePartsMap()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const foldDisplayMode = renderConfig.multiModelFoldDisplayMode
   const isCompactFoldDisplay = foldDisplayMode === 'compact'
@@ -136,7 +136,7 @@ const MessageGroupMenuBar: FC<Props> = ({
   } as const
 
   return (
-    <GroupMenuBar $layout={multiModelMessageStyle} className="group-menu-bar">
+    <GroupMenuBar $layout={multiModelMessageStyle}>
       <RowFlex className="min-w-0 flex-1 items-center gap-1 overflow-hidden">
         <LayoutContainer>
           {(['fold', 'vertical', 'horizontal', 'grid'] as const).map((layout) => (
@@ -177,12 +177,13 @@ const MessageGroupMenuBar: FC<Props> = ({
                   size="icon-sm"
                   type="button"
                   aria-label={foldToggleLabel}
+                  className="text-muted-foreground"
                   onClick={() =>
                     actions.updateRenderConfig?.({
                       multiModelFoldDisplayMode: isCompactFoldDisplay ? 'expanded' : 'compact'
                     })
                   }>
-                  {isCompactFoldDisplay ? <Expand size={14} /> : <Shrink size={14} />}
+                  {isCompactFoldDisplay ? <Expand className="size-3.5" /> : <Shrink className="size-3.5" />}
                 </Button>
               </Tooltip>
             )}
@@ -198,20 +199,21 @@ const MessageGroupMenuBar: FC<Props> = ({
               size="sm"
               aria-label={t('message.group.retry_failed')}
               onClick={handleRetryAll}
-              className="size-7 min-w-7 p-0">
-              <RotateCcw size={14} />
+              className="size-7 min-w-7 p-0 text-muted-foreground">
+              <RotateCcw className="size-3.5" />
             </Button>
           </Tooltip>
         )}
         {actions.deleteMessageGroupWithConfirm && (
-          <Tooltip content={deleteDisabledReason ?? t('common.delete')}>
+          <Tooltip content={deleteDisabledReason}>
             <Button
               variant="ghost"
               size="sm"
+              aria-label={t('common.delete')}
               disabled={isDeleteDisabled}
               onClick={handleDeleteGroup}
-              className="size-7 min-w-7 p-0">
-              <Trash2 size={14} className="text-error" />
+              className="size-7 min-w-7 p-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive">
+              <Trash2 className="size-3.5" />
             </Button>
           </Tooltip>
         )}
@@ -225,7 +227,6 @@ const GroupMenuBar = ({
   $layout,
   ...props
 }: React.ComponentPropsWithoutRef<'div'> & { $layout: MultiModelMessageStyle }) => {
-  void $layout
   return (
     <div
       className={[

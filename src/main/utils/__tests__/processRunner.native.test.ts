@@ -14,12 +14,36 @@ describe('executeCommand', () => {
     await expect(executeCommand(process.execPath, printStdout, { env: process.env })).resolves.toBe('command output')
   })
 
+  it('spawns cleanly when options.env contains embedded NUL bytes', async () => {
+    const poisonedEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CHERRY_TEST_NUL: 'before\0after',
+      'CHERRY_BAD\0KEY': 'dropped'
+    }
+    await expect(
+      executeCommand(process.execPath, ['-e', 'process.stdout.write(process.env.CHERRY_TEST_NUL ?? "")'], {
+        env: poisonedEnv
+      })
+    ).resolves.toBe('beforeafter')
+  })
+
   it('can include status written to stderr without changing default stdout capture', async () => {
     const args = ['-e', "process.stderr.write('account status')"]
     await expect(executeCommand(process.execPath, args, { env: process.env, includeStderr: true })).resolves.toContain(
       'account status'
     )
     await expect(executeCommand(process.execPath, args, { env: process.env })).resolves.toBe('')
+  })
+
+  it('decodes a UTF-8 character whose bytes arrive in separate chunks', async () => {
+    const writeSplit = (stream: string) =>
+      `const b = Buffer.from('中'); process.${stream}.write(b.subarray(0, 2), () => setTimeout(() => process.${stream}.write(b.subarray(2)), 50))`
+    await expect(executeCommand(process.execPath, ['-e', writeSplit('stdout')], { env: process.env })).resolves.toBe(
+      '中'
+    )
+    await expect(
+      executeCommand(process.execPath, ['-e', writeSplit('stderr')], { env: process.env, includeStderr: true })
+    ).resolves.toBe('中')
   })
 
   it('discards stdout when capture is explicitly disabled', async () => {

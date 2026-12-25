@@ -60,6 +60,138 @@ describe('LoggerService file output', () => {
     flags.dev = false
   })
 
+  it('masks credential-shaped strings in the message and data but keeps other detail', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const key = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+    loggerService.withContext('MaskTest').info(`calling vendor with ${key}`, {
+      note: `use ${key} for vendor`,
+      promptTokens: 123,
+      url: 'https://api.example.com/v1'
+    })
+
+    const line = await readLine()
+    expect(String(line.message)).toBe('calling vendor with sk****6789')
+    expect(line.note).toBe('use sk****6789 for vendor')
+    expect(line.promptTokens).toBe(123)
+    expect(line.url).toBe('https://api.example.com/v1')
+    expect(lines[0]).not.toContain(key)
+  })
+
+  it('masks credential-shaped strings on the Error path', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const key = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+    loggerService.withContext('MaskTest').error('vendor call failed', new Error(`vendor rejected ${key}`))
+
+    const line = await readLine()
+    expect(line.errorMessage).toBe(`vendor rejected sk****6789`)
+    expect(String(line.stack)).not.toContain(key)
+    expect(lines[0]).not.toContain(key)
+  })
+
+  it('masks Basic authorization credentials in renderer-forwarded file logs while keeping status 401 readable', async () => {
+    const { readLine, lines } = await loadLogger()
+    const calls = vi.mocked(ipcMain.handle).mock.calls
+    const handler = calls.filter(([channel]) => channel === IpcChannel.App_LogToMain).at(-1)?.[1] as (
+      event: unknown,
+      source: LogSourceWithContext,
+      level: string,
+      message: string,
+      data: unknown[]
+    ) => void
+    expect(handler).toBeDefined()
+
+    const cred = ['dGVzdHVzZXI6', 'dGVzdHBhc3M='].join('')
+    handler(
+      null,
+      { process: 'renderer', window: 'main', module: 'MCV' },
+      'info',
+      `MCV_LOG_1797760489810 Authorization: Basic ${cred}`,
+      [{ status: 401 }]
+    )
+
+    const line = await readLine()
+    expect(line.process).toBe('renderer')
+    expect(line.window).toBe('main')
+    expect(line.module).toBe('MCV')
+    expect(line.status).toBe(401)
+    expect(String(line.message)).toBe('MCV_LOG_1797760489810 Authorization: Basic dG****c3M=')
+    expect(lines[0]).not.toContain(cred)
+  })
+
+  it.each([
+    ['requiresAuthorization', 'Basic authentication'],
+    ['policy-Proxy-Authorization', 'bearer token required'],
+    ['需要Authorization', 'Basic authentication']
+  ])('preserves the policy description for %s in both object and serialized log data', async (key, description) => {
+    const { loggerService, readLine } = await loadLogger()
+    const policy = { [key]: description, status: 401 }
+    const serialized = JSON.stringify(policy)
+
+    loggerService.withContext('MaskTest').info('Provider policy diagnostics', { policy, serialized })
+
+    const line = await readLine()
+    expect(line.policy).toEqual(policy)
+    expect(line.serialized).toBe(serialized)
+  })
+
+  it('masks Basic auth across header objects, serialized strings, primitive args, URLs, and Errors while preserving 401', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const base64Cred = ['dXNlcj', 'pwYXNz'].join('')
+    const syntheticCred = ['synthetic', '_basic_token'].join('')
+    const urlCred = ['alice', 's3cr3tp4ss'].join(':')
+    const logger = loggerService.withContext('MaskTest')
+
+    const calls = vi.mocked(ipcMain.handle).mock.calls
+    const handler = calls.filter(([channel]) => channel === IpcChannel.App_LogToMain).at(-1)?.[1] as (
+      event: unknown,
+      source: LogSourceWithContext,
+      level: string,
+      message: string,
+      data: unknown[]
+    ) => void
+    expect(handler).toBeDefined()
+
+    logger.warn('upstream rejected request', {
+      status: 401,
+      headers: {
+        Authorization: `Basic ${base64Cred}`,
+        authorization: `basic ${syntheticCred}`
+      },
+      tupleHeaders: [['Proxy-Authorization', `basic ${syntheticCred}`]],
+      serialized: JSON.stringify({ Authorization: `Basic ${base64Cred}`, status: 401 }),
+      url: `https://${urlCred}@api.example.com/v1`
+    })
+    handler(
+      null,
+      { process: 'renderer', window: 'main', module: 'MaskTest' },
+      'warn',
+      'primitive metadata auth failure',
+      [`Authorization: Basic ${base64Cred} status=401`, { status: 401 }]
+    )
+    logger.error('auth error', new Error(`HTTP 401 Authorization: Basic ${base64Cred}`))
+
+    const objLine = await readLine(0)
+    expect(objLine.status).toBe(401)
+    expect(objLine.headers).toEqual({
+      Authorization: 'Basic dX****YXNz',
+      authorization: 'basic sy****oken'
+    })
+    expect(objLine.tupleHeaders).toEqual([['Proxy-Authorization', 'basic sy****oken']])
+    expect(objLine.serialized).toBe('{"Authorization":"Basic dX****YXNz","status":401}')
+    expect(objLine.url).toBe('https://<redacted>@api.example.com/v1')
+    expect(lines[0]).not.toContain(base64Cred)
+    expect(lines[0]).not.toContain(syntheticCred)
+    expect(lines[0]).not.toContain(urlCred)
+
+    const primLine = await readLine(1)
+    expect(primLine.data).toEqual(['Authorization: Basic dX****YXNz status=401', { status: 401 }])
+    expect(lines[1]).not.toContain(base64Cred)
+
+    const errLine = await readLine(2)
+    expect(String(errLine.errorMessage)).toContain('401')
+    expect(lines[2]).not.toContain(base64Cred)
+  })
+
   it('keeps module/process when the call carries data arguments', async () => {
     const { loggerService, lines, readLine } = await loadLogger()
     const error = Object.assign(new Error('io fail'), { code: 'EFAKE' })

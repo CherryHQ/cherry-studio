@@ -12,6 +12,7 @@ import {
   readAskUserQuestionDraftCache,
   writeAskUserQuestionDraftCache
 } from '@renderer/components/composer/variants/askUserQuestionDraftCache'
+import { cacheService } from '@renderer/data/CacheService'
 import type * as AgentSessionPartsModule from '@renderer/hooks/useAgentSessionParts'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import type * as TurnControllerModule from '@renderer/hooks/useConversationTurnController'
@@ -286,7 +287,6 @@ describe('useAgentChatRuntimeState', () => {
               messageSnapshot: null,
               stats: null,
               searchableText: id,
-              runtimeResumeToken: null,
               createdAt: '2026-01-01T00:00:00.000Z',
               updatedAt: '2026-01-01T00:00:00.000Z'
             })
@@ -321,7 +321,6 @@ describe('useAgentChatRuntimeState', () => {
         messageSnapshot: null,
         stats: null,
         searchableText: id,
-        runtimeResumeToken: null,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z'
       }))
@@ -698,7 +697,7 @@ describe('useAgentChatRuntimeState', () => {
   it.each([
     { agentType: 'local', liveCommands: undefined, canCompact: false },
     { agentType: 'claude-code', liveCommands: undefined, canCompact: true },
-    { agentType: 'pi', liveCommands: undefined, canCompact: true },
+    { agentType: 'pi-durable', liveCommands: undefined, canCompact: true },
     {
       agentType: 'local',
       liveCommands: [{ name: 'compact', description: 'Compact context', argumentHint: '' }],
@@ -1326,6 +1325,57 @@ describe('useAgentChatRuntimeState', () => {
       expect.objectContaining({ text: 'Choose logger\nWinston\nor a thin wrapper' })
     )
     expect(result.current.optimisticAskUserQuestionInputsByToolCallId).toEqual({})
+  })
+
+  it.each(['steer', 'followUp'] as const)('sends one %s after an accepted denial', async (denialDelivery) => {
+    mocks.respondToolApproval.mockResolvedValueOnce({ ok: true })
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const key = 'topic.stream.statuses.agent-session:session-1'
+    const turn = { turnId: 'turn-1', activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, status: 'awaiting-approval' })
+    await act(async () => {
+      const response = result.current.respondToolApproval({
+        match: makeAskUserQuestionApproval().match,
+        approved: false,
+        reason: 'Only inspect',
+        denialDelivery
+      })
+      await Promise.resolve()
+      if (denialDelivery === 'followUp') {
+        expect(mocks.sendTurn).not.toHaveBeenCalled()
+        cacheService.setShared(key, { ...turn, status: 'aborted' })
+      }
+      await response
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Only inspect' }))
+  })
+
+  it('keeps the instruction in the draft if a different turn replaces the cancelled one', async () => {
+    takeAgentDraftHandoffs('session-1')
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const key = 'topic.stream.statuses.agent-session:session-1'
+    const turn = { activeExecutions: [], awaitingApprovalAnchors: [] }
+    cacheService.setShared(key, { ...turn, turnId: 'first', status: 'awaiting-approval' })
+    mocks.respondToolApproval.mockImplementationOnce(async () => {
+      cacheService.setShared(key, { ...turn, turnId: 'second', status: 'done' })
+      return { ok: true }
+    })
+    await act(async () => {
+      await expect(
+        result.current.respondToolApproval({
+          match: makeAskUserQuestionApproval().match,
+          approved: false,
+          reason: 'Only inspect',
+          denialDelivery: 'followUp'
+        })
+      ).rejects.toThrow()
+    })
+    expect(mocks.sendTurn).not.toHaveBeenCalled()
+    expect(takeAgentDraftHandoffs('session-1')).toEqual([expect.objectContaining({ text: 'Only inspect' })])
   })
 
   it('does not replay an approval already answered in another window', async () => {

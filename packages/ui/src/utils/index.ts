@@ -8,6 +8,7 @@
  */
 
 export { DIALOG_CLOSE_DURATION_MS, DIALOG_UNMOUNT_DELAY_MS } from './dialog'
+export { formatErrorDetails } from './error-details'
 
 /**
  * Converts `null` to `undefined`, otherwise returns the input value.

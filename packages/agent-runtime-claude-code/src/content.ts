@@ -135,10 +135,10 @@ export function projectBlock(block: NativeBlock, partial: boolean): ProjectedBlo
             part: filePart(mediaType, `data:${mediaType};base64,${Buffer.from(source.data).toString('base64')}`)
           }
         case 'content':
+        case 'file':
           return undefined
         default: {
-          const exhaustive: never = source
-          void exhaustive
+          source satisfies never
           return undefined
         }
       }
@@ -147,10 +147,11 @@ export function projectBlock(block: NativeBlock, partial: boolean): ProjectedBlo
     case 'search_result':
     case 'container_upload':
     case 'compaction':
+    case 'fallback':
+    case 'mcp_tool_listing':
       return undefined
     default: {
-      const exhaustive: never = block
-      void exhaustive
+      block satisfies never
       return undefined
     }
   }

@@ -8,12 +8,14 @@ import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
+import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
   LocalAgentAccountSchema,
   LocalAgentConfigurationSchema,
   LocalAgentLaunchSettingsSchema,
   LocalAgentInstallResultSchema,
   LocalAgentModelCatalogSchema,
+  LocalAgentTerminalLoginSchema,
   LocalAgentUninstallResultSchema,
   LocalAgentUninstallComponentSchema,
   LocalAgentCheckResultSchema,
@@ -53,12 +55,14 @@ import {
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
+  AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
-  AgentWorkspaceNameSchema
+  CreateEmptyAgentWorkspaceSchema,
+  RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
+import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -68,7 +72,7 @@ import {
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
   LOCAL_AGENT_WEB_UI_IDS,
   type ManagedToolStatusState,
@@ -76,6 +80,7 @@ import {
 } from '@shared/types/managedTool'
 
 import { defineRoute } from '../define'
+import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
 
 /**
@@ -99,15 +104,6 @@ import { ImageBytesSchema } from './entityImage'
  * `output`, and these are built by trusted main, so a field mirror buys nothing
  * (see ipc-migration-guide.md).
  */
-
-export const HeartbeatDocumentSchema = z.strictObject({
-  content: z.string(),
-  version: FileVersionSchema,
-  contentHash: ContentHashSchema
-})
-export type HeartbeatDocument = z.infer<typeof HeartbeatDocumentSchema>
-export const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
-export type HeartbeatRunResult = z.infer<typeof HeartbeatRunResultSchema>
 
 const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })
 
@@ -142,21 +138,24 @@ export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 const agentTaskFormSchema = z.strictObject({
   name: JobScheduleNameAtomSchema,
   prompt: z.string().min(1),
-  trigger: TriggerSchema,
+  trigger: TimeTriggerSchema,
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
-  /**
-   * Continue one sticky session across fires instead of creating a fresh one.
-   * Defaults to off. To start a clean conversation, disable and save, then
-   * enable and save in a separate update.
-   */
+  /** Start every run from a fork of one bound conversation instead of empty context. Defaults to off. */
   reuseSession: z.boolean().optional(),
+  /**
+   * The Agent's conversation to bind when `reuseSession` is on. Omitted, the first run creates one; on
+   * update, `null` drops the binding so the next run creates one.
+   */
+  reuseSessionId: z.string().min(1).optional(),
   channelIds: z.array(z.string()).optional()
 })
 export type AgentTaskForm = z.infer<typeof agentTaskFormSchema>
 
 /** Edit-save patch: form fields only — pause/resume are separate commands, so no `enabled` here. */
-const agentTaskPatchSchema = agentTaskFormSchema.partial()
+const agentTaskPatchSchema = agentTaskFormSchema.partial().extend({
+  reuseSessionId: z.string().min(1).nullable().optional()
+})
 export type AgentTaskPatch = z.infer<typeof agentTaskPatchSchema>
 
 /** Task identity carried by every by-id command; `agentId` doubles as the ownership guard input. */
@@ -255,6 +254,78 @@ const predictionRequest = z.strictObject({
   replyId: z.string().min(1),
   requestId: z.uuid()
 })
+
+const composerFollowupItemInput = z.strictObject({
+  topicId: z.string().min(1),
+  id: z.uuid()
+})
+const composerFollowupDraftSchema = z.strictObject({
+  text: z.string(),
+  tokens: z.array(
+    z.strictObject({
+      id: z.string(),
+      kind: z.string(),
+      label: z.string(),
+      icon: z.string().optional(),
+      description: z.string().optional(),
+      sourceMessageId: z.string().optional(),
+      promptText: z.string().optional(),
+      payload: z.unknown().optional(),
+      index: z.number(),
+      textOffset: z.number()
+    })
+  )
+})
+const composerQueuedAttachmentSchema = z.strictObject({
+  fileTokenSourceId: z.string().min(1),
+  path: AbsoluteFilePathSchema.optional(),
+  data: uint8ArraySchema.optional(),
+  previewUrl: z.string().optional(),
+  name: z.string(),
+  origin_name: z.string(),
+  ext: z.string(),
+  size: z.number().nonnegative(),
+  type: FileTypeSchema,
+  composerFileKind: z.literal('pasted-text').optional()
+})
+const composerMessagePartSchema = z.custom<CherryMessagePart>(
+  (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',
+  { message: 'Expected a message part object' }
+)
+
+const composerFollowupPayloadSchema = z.strictObject({
+  text: z.string(),
+  userMessageParts: z.array(composerMessagePartSchema),
+  attachments: z.array(composerQueuedAttachmentSchema).optional(),
+  mentionedModels: mentionedModelIdsSchema,
+  reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  reasoningEffortSelection: ReasoningEffortOptionSchema.optional(),
+  serviceTier: ServiceTierSelectionSchema.optional(),
+  fastMode: z.boolean().optional(),
+  chatTarget: z
+    .strictObject({
+      parentAnchorId: z.string().nullable(),
+      mode: z.enum(['active-path', 'reserved-branch'])
+    })
+    .optional()
+})
+const composerFollowupEditOutgoingSchema = z.strictObject({
+  id: z.uuid(),
+  draft: composerFollowupDraftSchema,
+  payload: composerFollowupPayloadSchema
+})
+
+const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('inherit') }),
+  z.strictObject({
+    kind: z.literal('provision'),
+    pluginId: z.string().trim().min(1),
+    provisionerId: z.string().trim().min(1),
+    options: z.json()
+  })
+])
+
+export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
@@ -409,6 +480,7 @@ export const aiRequestSchemas = {
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
           followUp: z.boolean().optional(),
+          oneShot: z.boolean().optional(),
           resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
@@ -441,6 +513,40 @@ export const aiRequestSchemas = {
   'ai.stream.abort': defineRoute({
     input: z.strictObject({ topicId: z.string().min(1) }),
     output: z.void()
+  }),
+
+  // ── Composer follow-up queue (main-process memory) ──
+  'ai.followups.enqueue': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      statusTopicId: z.string().min(1).optional(),
+      draft: composerFollowupDraftSchema,
+      payload: composerFollowupPayloadSchema,
+      consumeEditId: z.uuid().optional()
+    }),
+    output: z.custom<ComposerFollowupQueueItem>()
+  }),
+  'ai.followups.remove': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.reorder': defineRoute({
+    input: z.strictObject({
+      topicId: z.string().min(1),
+      before: z.array(z.uuid()),
+      after: z.array(z.uuid())
+    }),
+    output: z.boolean()
+  }),
+  'ai.followups.set_paused': defineRoute({
+    input: z.strictObject({ topicId: z.string().min(1), paused: z.boolean() }),
+    output: z.boolean()
+  }),
+  'ai.followups.send': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.begin_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
+    output: z.custom<ComposerFollowupQueueItem>().nullable()
+  }),
+  'ai.followups.release_edit': defineRoute({
+    input: composerFollowupItemInput.extend({ consume: z.boolean().optional() }),
+    output: z.boolean()
   }),
 
   // ── Tool calls: deferred results + approval decisions. Spans two owners
@@ -518,6 +624,10 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
   }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
+  }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
@@ -538,7 +648,12 @@ export const aiRequestSchemas = {
   }),
   'ai.local_agents.version': defineRoute({
     input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
-    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+    output: z.object({
+      current: z.string().optional(),
+      latest: z.string().optional(),
+      canUpgrade: z.boolean(),
+      upgradeHint: z.string().optional()
+    })
   }),
   'ai.local_agents.install': defineRoute({
     input: z.object({
@@ -549,7 +664,11 @@ export const aiRequestSchemas = {
     output: LocalAgentInstallResultSchema
   }),
   'ai.local_agents.subscription_usage': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1), sessionId: z.string().min(1).optional() }),
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      sessionId: z.string().min(1).optional(),
+      force: z.boolean().optional()
+    }),
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
@@ -616,6 +735,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -628,9 +751,7 @@ export const aiRequestSchemas = {
   'ai.local_agents.models': defineRoute({ input: localAgentRequestConfigSchema, output: LocalAgentModelCatalogSchema }),
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
-      login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
-        .optional(),
+      login: LocalAgentTerminalLoginSchema.optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()
     }),
@@ -696,9 +817,15 @@ export const aiRequestSchemas = {
   'ai.agent.session.fork': defineRoute({
     input: z.strictObject({
       sourceSessionId: z.uuid(),
-      messageId: z.uuid()
+      messageId: z.uuid(),
+      operationId: z.uuid().optional(),
+      targetEnvironment: AgentSessionForkTargetEnvironmentSchema.optional()
     }),
     output: z.strictObject({ sessionId: z.uuid() })
+  }),
+  'ai.agent.session.fork.cancel': defineRoute({
+    input: z.strictObject({ operationId: z.uuid() }),
+    output: z.boolean()
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
@@ -730,10 +857,6 @@ export const aiRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'ai.agent.session.set_pending_input_count': defineRoute({
-    input: z.strictObject({ sessionId: z.uuid(), count: z.number().int().nonnegative() }),
-    output: z.void()
-  }),
   'ai.agent.session.edit_resend': defineRoute({
     input: z.strictObject({
       sessionId: z.uuid(),
@@ -752,8 +875,16 @@ export const aiRequestSchemas = {
     }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
+  'ai.agent.session.workspace.set': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), workspace: AgentSessionWorkspaceSourceSchema }),
+    output: AgentSessionEntitySchema
+  }),
   'ai.agent.session.restore': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: AgentSessionEntitySchema
+  }),
+  'ai.agent.session.reassign': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), agentId: z.string().min(1) }),
     output: AgentSessionEntitySchema
   }),
   'ai.agent.session.delete_permanently': defineRoute({
@@ -765,10 +896,15 @@ export const aiRequestSchemas = {
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
   'ai.agent.workspace.register': defineRoute({
-    input: z.strictObject({
-      path: z.string().trim().pipe(AbsoluteFilePathSchema),
-      name: AgentWorkspaceNameSchema.optional()
-    }),
+    input: RegisterAgentWorkspaceSchema,
+    output: AgentWorkspaceEntitySchema
+  }),
+  'ai.agent.workspace.get_create_defaults': defineRoute({
+    input: z.void(),
+    output: AgentWorkspaceCreateDefaultsSchema
+  }),
+  'ai.agent.workspace.create_empty': defineRoute({
+    input: CreateEmptyAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({
@@ -792,6 +928,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({
       accepted: z.boolean(),
       unrecognized: z.literal(true).optional(),
+      submitAsMessage: z.literal(true).optional(),
       commandName: z.string().optional(),
       generation: z.string().optional(),
       notice: z
@@ -834,18 +971,6 @@ export const aiRequestSchemas = {
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──
   // Mixed-effect mutations (schedule row + channel subscriptions + timer) belong on
   // IpcApi, not DataApi — the Job DataApi is GET-only (api-design-guidelines.md).
-  'ai.agent.heartbeat.read': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.write': defineRoute({
-    input: HeartbeatDocumentSchema.extend({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.run': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatRunResultSchema
-  }),
   'ai.agent.task.create': defineRoute({
     input: agentTaskFormSchema.extend({ agentId: z.string().min(1) }),
     // Commands return the authoritative committed read model so the caller
@@ -865,7 +990,8 @@ export const aiRequestSchemas = {
     output: ScheduledTaskEntitySchema
   }),
   'ai.agent.task.delete': defineRoute({
-    input: agentTaskRefSchema,
+    // deleteConversations also moves the task's related conversations to the Recycle Bin.
+    input: agentTaskRefSchema.extend({ deleteConversations: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.task.run': defineRoute({
@@ -888,6 +1014,10 @@ export type AiEventSchemas = {
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }
+  'ai.local_agents.subscription_usage_updated': {
+    agentId: string
+    usage: SubscriptionUsageResult
+  }
   'ai.local_agents.session_updated': LocalAgentSessionView & {
     sessionId: string
     restoreUnavailable?: boolean

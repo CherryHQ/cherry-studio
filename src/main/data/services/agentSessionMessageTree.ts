@@ -1,6 +1,5 @@
 import { isToolUIPart } from 'ai'
 import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
-import { v7 as uuidv7 } from 'uuid'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -13,13 +12,59 @@ import {
   agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { LocalInvariantError } from '@main/utils/LocalInvariantError'
+import { MessagePartBody } from '@main/utils/MessagePartBody'
+import { isDeferredToolOutput, toolResultValue } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { messageProvenanceSql } from './importedSessionHistory'
 
 const SQLITE_INARRAY_CHUNK = 500
+
+export type AgentSessionPartInvariantKind =
+  | 'duplicate-part-id'
+  | 'part-outside-order'
+  | 'part-wrong-message'
+  | 'part-length-mismatch'
+
+export interface AgentSessionPartInvariantContext {
+  readonly sessionId?: string
+  readonly messageId?: string
+  readonly partId?: string
+}
+
+const INVARIANT_HEADLINES: Record<AgentSessionPartInvariantKind, string> = {
+  'duplicate-part-id': 'Agent session message part IDs must be unique',
+  'part-outside-order': 'Agent session message part is outside the message order',
+  'part-wrong-message': 'Agent session message part ID belongs to a different message',
+  'part-length-mismatch': 'Agent session message part IDs must parallel its parts'
+}
+
+function formatInvariantMessage(
+  kind: AgentSessionPartInvariantKind,
+  context: AgentSessionPartInvariantContext
+): string {
+  // Prose avoids `session:` / `session=` because `redactSecretText` scrubs key-value pairs to end-of-line.
+  const location = [
+    context.sessionId !== undefined ? `session "${context.sessionId}"` : undefined,
+    context.messageId !== undefined ? `message "${context.messageId}"` : undefined,
+    context.partId !== undefined ? `part "${context.partId}"` : undefined
+  ].filter((part): part is string => part !== undefined)
+  const suffix = location.length > 0 ? ` in ${location.join(', ')}` : ''
+  return `${INVARIANT_HEADLINES[kind]}${suffix}`
+}
+
+/** Agent-session-specific persistence invariant violation preserving local error attribution. */
+export class AgentSessionPartInvariantError extends LocalInvariantError {
+  constructor(
+    override readonly kind: AgentSessionPartInvariantKind,
+    readonly context: AgentSessionPartInvariantContext = {}
+  ) {
+    super(kind, formatInvariantMessage(kind, context))
+    this.name = 'AgentSessionPartInvariantError'
+  }
+}
 
 /** Message data assembled from the container row and its ordered part rows. */
 export type AgentSessionMessageData = AgentSessionMessageStoredData & { parts?: CherryMessagePart[] }
@@ -150,8 +195,13 @@ export function writeAgentSessionMessagePartsTx(
     }
     ids = stored
   } else ids = order
-  const seqById = new Map(ids.map((id, seq) => [id, seq]))
-  if (seqById.size !== ids.length) throw new Error('Agent session message part IDs must be unique')
+  const seqById = new Map<string, number>()
+  for (const [seq, id] of ids.entries()) {
+    if (seqById.has(id)) {
+      throw new AgentSessionPartInvariantError('duplicate-part-id', { sessionId, messageId, partId: id })
+    }
+    seqById.set(id, seq)
+  }
   let textChanged = [...parts.values()].some((part) => part.type === 'text')
   const removed = existing.filter((row) => !seqById.has(row.id))
   const moved = existing.filter((row) => seqById.has(row.id) && seqById.get(row.id) !== row.seq)
@@ -183,7 +233,9 @@ export function writeAgentSessionMessagePartsTx(
   let lastPos = 0
   for (const [id, part] of parts) {
     const seq = seqById.get(id)
-    if (seq === undefined) throw new Error('Agent session message part is outside the message order')
+    if (seq === undefined) {
+      throw new AgentSessionPartInvariantError('part-outside-order', { sessionId, messageId, partId: id })
+    }
     const stored = existingById.get(id)
     const pos = stored?.pos ?? positions?.get(id)
     if (stored?.pos == null && pos !== undefined) lastPos = Math.max(lastPos, pos)
@@ -210,7 +262,9 @@ export function writeAgentSessionMessagePartsTx(
         )
       })
       .run()
-    if (!result.changes && !stored) throw new Error('Agent session message part ID belongs to a different message')
+    if (!result.changes && !stored) {
+      throw new AgentSessionPartInvariantError('part-wrong-message', { sessionId, messageId, partId: id })
+    }
   }
   if (lastPos > 0) advanceAgentSessionPositionTx(db, sessionId, lastPos)
   if (!textChanged) return
@@ -230,28 +284,29 @@ export function writeAgentSessionMessagePartsTx(
     .run()
 }
 
+export type ReplaceAgentSessionMessagePartsInput = {
+  sessionId: string
+  messageId: string
+  timestampMs: number
+} & (
+  | { body: MessagePartBody; parts?: never; partIds?: never; positions?: never }
+  | { parts: readonly CherryMessagePart[]; body?: never; partIds?: never; positions?: never }
+)
+
 /**
  * Replaces a message's ordered body and its searchable text; the message row must already exist.
- * `partIds` keep stored identities, so unchanged parts are not rewritten; without them every part
- * gets a new ID.
+ * `body` keeps stored identities, so unchanged parts are not rewritten; passing `parts` without
+ * `body` assigns fresh IDs.
  */
-export function replaceAgentSessionMessagePartsTx(
-  db: DbOrTx,
-  input: {
-    sessionId: string
-    messageId: string
-    parts: readonly CherryMessagePart[]
-    partIds?: readonly string[]
-    positions?: ReadonlyMap<string, number>
-    timestampMs: number
-  }
-): void {
-  const { parts, partIds = parts.map(() => uuidv7()) } = input
-  if (partIds.length !== parts.length) throw new Error('Agent session message part IDs must parallel its parts')
+export function replaceAgentSessionMessagePartsTx(db: DbOrTx, input: ReplaceAgentSessionMessagePartsInput): void {
+  const body = input.body ?? MessagePartBody.fromFreshParts(input.parts)
   writeAgentSessionMessagePartsTx(db, {
-    ...input,
-    order: partIds,
-    parts: new Map(partIds.map((id, index) => [id, parts[index]]))
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    order: body.partIds(),
+    parts: body.toPartsMap(),
+    positions: body.positions(),
+    timestampMs: input.timestampMs
   })
 }
 
@@ -288,10 +343,16 @@ function hydrateResult(part: TerminalTool, output: unknown): CherryMessagePart {
   return restored
 }
 
+function deferredToolRefPartId(part: TerminalTool): string | undefined {
+  const result = toolResultValue(part)
+  return isDeferredToolOutput(result) ? result.$deferredToolResult.partId : undefined
+}
+
 export function hydrateAgentSessionMessageDataTx<T extends AgentSessionMessageData>(
   db: DbOrTx,
   messageId: string,
-  data: T
+  data: T,
+  partIds?: readonly string[]
 ): T {
   const parts = data.parts
   if (!parts?.length) return data
@@ -301,26 +362,32 @@ export function hydrateAgentSessionMessageDataTx<T extends AgentSessionMessageDa
   const stored = db
     .select({
       toolCallId: toolOutputs.toolCallId,
+      partId: toolOutputs.partId,
       output: toolOutputs.output
     })
     .from(toolOutputs)
     .where(eq(toolOutputs.messageId, messageId))
     .all()
   if (stored.length === 0) return data
-  const outputsByCallId = new Map(stored.map((item) => [item.toolCallId, item.output]))
+  const outputsByKey = new Map(stored.map((item) => [`${item.toolCallId}\0${item.partId}`, item.output]))
   let hydratedParts: typeof parts | undefined
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]
     if (!hasDeferredResult(part)) continue
-    if (!outputsByCallId.has(part.toolCallId)) continue
+    const refPartId = deferredToolRefPartId(part) ?? partIds?.[index]
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
     hydratedParts ??= [...parts]
-    hydratedParts[index] = hydrateResult(part, outputsByCallId.get(part.toolCallId))
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
   }
   return hydratedParts ? { ...data, parts: hydratedParts } : data
 }
 
 export function hydrateAgentSessionMessageRowsTx<
-  T extends { id: string; data: AgentSessionMessageStoredData & { parts: CherryMessagePart[] } }
+  T extends { id: string; data: AgentSessionMessageStoredData & { parts: CherryMessagePart[] }; partIds?: string[] }
 >(db: DbOrTx, rows: T[]): T[] {
   const deferredMessageIds: string[] = []
   for (const row of rows) {
@@ -338,13 +405,14 @@ export function hydrateAgentSessionMessageRowsTx<
       .select({
         messageId: toolOutputs.messageId,
         toolCallId: toolOutputs.toolCallId,
+        partId: toolOutputs.partId,
         output: toolOutputs.output
       })
       .from(toolOutputs)
       .where(inArray(toolOutputs.messageId, deferredMessageIds.slice(index, index + SQLITE_INARRAY_CHUNK)))
       .all()
     for (const item of stored) {
-      outputsByKey.set(`${item.messageId}\0${item.toolCallId}`, item.output)
+      outputsByKey.set(`${item.messageId}\0${item.toolCallId}\0${item.partId}`, item.output)
     }
   }
   if (outputsByKey.size === 0) return rows
@@ -356,13 +424,62 @@ export function hydrateAgentSessionMessageRowsTx<
     for (let index = 0; index < parts.length; index += 1) {
       const part = parts[index]
       if (!hasDeferredResult(part)) continue
-      const key = `${row.id}\0${part.toolCallId}`
-      if (!outputsByKey.has(key)) continue
+      const refPartId = deferredToolRefPartId(part) ?? row.partIds?.[index]
+      const specificKey = refPartId ? `${row.id}\0${part.toolCallId}\0${refPartId}` : undefined
+      const legacyKey = `${row.id}\0${part.toolCallId}\0`
+      const key =
+        specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+      if (!key) continue
       hydratedParts ??= [...parts]
       hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
     }
     return hydratedParts ? { ...row, data: { ...row.data, parts: hydratedParts } } : row
   })
+}
+
+export function hydrateAgentSessionMessagePartRefsTx(
+  db: DbOrTx,
+  messageId: string,
+  parts: CherryMessagePart[],
+  partIds: readonly string[] | undefined,
+  shouldHydratePart: (part: CherryMessagePart) => boolean
+): CherryMessagePart[] {
+  const candidates: Array<{ index: number; part: TerminalTool; refPartId: string }> = []
+  for (const [index, part] of parts.entries()) {
+    if (!hasDeferredResult(part) || !shouldHydratePart(part)) continue
+    candidates.push({ index, part, refPartId: deferredToolRefPartId(part) ?? partIds?.[index] ?? '' })
+  }
+  if (candidates.length === 0) return parts
+
+  const toolCallIds = [...new Set(candidates.map((c) => c.part.toolCallId))]
+  const outputsByKey = new Map<string, unknown>()
+  for (let i = 0; i < toolCallIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const rows = db
+      .select({ toolCallId: toolOutputs.toolCallId, partId: toolOutputs.partId, output: toolOutputs.output })
+      .from(toolOutputs)
+      .where(
+        and(
+          eq(toolOutputs.messageId, messageId),
+          inArray(toolOutputs.toolCallId, toolCallIds.slice(i, i + SQLITE_INARRAY_CHUNK))
+        )
+      )
+      .all()
+    for (const row of rows) {
+      outputsByKey.set(`${row.toolCallId}\0${row.partId}`, row.output)
+    }
+  }
+
+  let hydratedParts: CherryMessagePart[] | undefined
+  for (const { index, part, refPartId } of candidates) {
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
+    hydratedParts ??= [...parts]
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
+  }
+  return hydratedParts ?? parts
 }
 
 export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string {
@@ -482,4 +599,181 @@ export function advanceAgentSessionHeadTx(db: DbOrTx, sessionId: string, parentI
     .set({ activeNodeId: messageId })
     .where(and(eq(sessions.id, sessionId), eq(sessions.activeNodeId, parentId)))
     .run()
+}
+
+interface VerifiedBranchEntry {
+  readonly token: string
+  readonly head: string
+  readonly ancestors: Set<string>
+  /** Oldest boundary ID of a verified `pos`-isolated suffix -> minimum `pos` strictly above that boundary. */
+  readonly posSuffixMinByBoundary: Map<string, number>
+}
+
+const VERIFIED_BRANCH_CACHE_LIMIT = 16
+const verifiedBranchCache = new WeakMap<object, Map<string, VerifiedBranchEntry>>()
+
+export function readBranchCacheToken(db: DbOrTx): string | null {
+  const [row] = db.all<{ tc: number; dv: number }>(
+    sql`SELECT total_changes() AS tc, (SELECT data_version FROM pragma_data_version) AS dv`
+  )
+  return row && typeof row.tc === 'number' && typeof row.dv === 'number' ? `${row.tc}:${row.dv}` : null
+}
+
+function getOrCreateVerifiedBranch(db: DbOrTx, sessionId: string, head: string, token: string): VerifiedBranchEntry {
+  let bySession = verifiedBranchCache.get(db)
+  if (!bySession) {
+    bySession = new Map()
+    verifiedBranchCache.set(db, bySession)
+  }
+  const existing = bySession.get(sessionId)
+  if (existing && existing.token === token && existing.head === head) {
+    return existing
+  }
+  if (bySession.size >= VERIFIED_BRANCH_CACHE_LIMIT) {
+    const oldestKey = bySession.keys().next().value
+    if (oldestKey !== undefined) bySession.delete(oldestKey)
+  }
+  const created: VerifiedBranchEntry = {
+    token,
+    head,
+    ancestors: new Set(),
+    posSuffixMinByBoundary: new Map()
+  }
+  bySession.set(sessionId, created)
+  return created
+}
+
+export function getVerifiedBranchEntry(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  token?: string | null
+): VerifiedBranchEntry | undefined {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return undefined
+  const entry = verifiedBranchCache.get(db)?.get(sessionId)
+  return entry && entry.token === resolvedToken && entry.head === head ? entry : undefined
+}
+
+export function recordVerifiedBranchAncestors(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  ids: Iterable<string>,
+  token?: string | null
+): void {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return
+  const entry = getOrCreateVerifiedBranch(db, sessionId, head, resolvedToken)
+  for (const id of ids) entry.ancestors.add(id)
+}
+
+export function recordVerifiedPosSuffix(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  boundaryId: string,
+  minPosAbove: number,
+  token?: string | null
+): void {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  if (!resolvedToken) return
+  const entry = getOrCreateVerifiedBranch(db, sessionId, head, resolvedToken)
+  entry.posSuffixMinByBoundary.set(boundaryId, minPosAbove)
+}
+
+export interface AgentSessionPathWalkRow {
+  readonly id: string
+  readonly parentId: string | null
+  readonly role: string
+  readonly createdAt: number
+}
+
+/**
+ * Walks at most `maxNodes` rows backward along `parent_id` without materializing the full branch.
+ * Stops early at `root`/missing parent; deduplicates in order so corrupt cycles still terminate.
+ */
+export function walkAgentSessionPathOrderChunk(
+  db: DbOrTx,
+  sessionId: string,
+  startId: string,
+  maxNodes: number,
+  requireStartNotStaged: boolean
+): { rows: AgentSessionPathWalkRow[]; reachedEnd: boolean } {
+  if (maxNodes <= 0) return { rows: [], reachedEnd: false }
+  const startFilter = requireStartNotStaged ? sql`AND json_extract(data, '$.stagedFollowup') IS NULL` : sql``
+  const raw = db.all<AgentSessionPathWalkRow>(sql`
+    WITH RECURSIVE walk(id, parent_id, role, created_at, depth) AS (
+      SELECT id, parent_id, role, created_at, 0
+      FROM agent_session_message
+      WHERE session_id = ${sessionId} AND id = ${startId} ${startFilter}
+      UNION ALL
+      SELECT m.id, m.parent_id, m.role, m.created_at, w.depth + 1
+      FROM walk w
+      JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+      WHERE w.parent_id IS NOT NULL AND w.depth < ${maxNodes - 1}
+    )
+    SELECT id, parent_id AS parentId, role, created_at AS createdAt FROM walk
+  `)
+  if (raw.length === 0) return { rows: [], reachedEnd: true }
+  const seen = new Set<string>()
+  const rows: AgentSessionPathWalkRow[] = []
+  let hitCycle = false
+  for (const row of raw) {
+    if (seen.has(row.id)) {
+      hitCycle = true
+      break
+    }
+    seen.add(row.id)
+    rows.push(row)
+  }
+  const last = rows.at(-1)
+  // Reaching fewer than `maxNodes` rows means the last parent link was NULL or dangling.
+  const reachedEnd = hitCycle || !last || last.parentId === null || raw.length < maxNodes
+  return { rows, reachedEnd }
+}
+
+/** Checks whether `targetId` lies on `head`'s non-staged path within `maxSteps` parent hops. */
+export function isAncestorOnAgentSessionPath(
+  db: DbOrTx,
+  sessionId: string,
+  head: string,
+  targetId: string,
+  maxSteps: number,
+  token?: string | null
+): 'ancestor' | 'not-ancestor' | 'unknown' {
+  const resolvedToken = token === undefined ? readBranchCacheToken(db) : token
+  const cached = getVerifiedBranchEntry(db, sessionId, head, resolvedToken)
+  if (cached?.ancestors.has(targetId)) return 'ancestor'
+  const raw = db.all<{ id: string; parentId: string | null }>(sql`
+    WITH RECURSIVE walk(id, parent_id, depth) AS (
+      SELECT id, parent_id, 0
+      FROM agent_session_message
+      WHERE session_id = ${sessionId} AND id = ${head}
+        AND json_extract(data, '$.stagedFollowup') IS NULL
+      UNION ALL
+      SELECT m.id, m.parent_id, w.depth + 1
+      FROM walk w
+      JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+      WHERE w.id != ${targetId} AND w.parent_id IS NOT NULL AND w.depth < ${maxSteps}
+    )
+    SELECT id, parent_id AS parentId FROM walk
+  `)
+  if (raw.length === 0) return 'not-ancestor'
+  const seen = new Set<string>()
+  for (const row of raw) {
+    if (seen.has(row.id)) {
+      recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+      return 'not-ancestor'
+    }
+    seen.add(row.id)
+    if (row.id === targetId) {
+      recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+      return 'ancestor'
+    }
+  }
+  recordVerifiedBranchAncestors(db, sessionId, head, seen, resolvedToken)
+  const last = raw.at(-1)!
+  if (last.parentId === null || raw.length <= maxSteps) return 'not-ancestor'
+  return 'unknown'
 }

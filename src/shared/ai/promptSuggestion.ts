@@ -1,3 +1,11 @@
+export type PromptSuggestionCapability =
+  | { source: 'sdk' | 'acp' }
+  | { source: 'unavailable' | 'retired'; reason: string }
+
+export function supportsPromptSuggestion(capability: PromptSuggestionCapability | undefined): boolean {
+  return capability?.source === 'sdk' || capability?.source === 'acp'
+}
+
 /** Validate a display candidate without rewriting the text the runtime supplied. */
 export function promptSuggestionForDisplay(value: unknown): string {
   if (typeof value !== 'string' || value.length > 262_144) return ''

@@ -1,6 +1,7 @@
 import { loggerService } from '@logger'
 import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
 import type { NotesTreeNode } from '@renderer/types/note'
+import { readTextFile } from '@renderer/utils/file'
 
 const logger = loggerService.withContext('NotesSearchService')
 
@@ -91,7 +92,7 @@ export async function searchFileContent(
       return null
     }
 
-    const content = await window.api.file.readExternal(node.externalPath)
+    const content = await readTextFile(node.externalPath)
 
     if (!content) {
       return null

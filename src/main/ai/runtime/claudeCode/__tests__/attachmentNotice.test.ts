@@ -46,7 +46,7 @@ vi.mock('../claudeContext', () => ({
   claudeBranchQueryIdentity: () => ({ sessionId: '11111111-1111-4111-8111-111111111111' }),
   prepareClaudeBranch: () => ({
     id: 'context',
-    backendId: 'backend',
+    durableStoreId: 'backend',
     nativeThreadId: '11111111-1111-4111-8111-111111111111'
   })
 }))

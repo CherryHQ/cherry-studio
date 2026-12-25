@@ -34,7 +34,7 @@ Clearly specify which files are read-only, where outputs are stored, which opera
 {% step %}
 ### 3. Have the Agent List a Plan First
 
-For high-risk tasks, use [Plan Only]. After confirming the file list and steps, switch to an editing-enabled mode to execute.
+For high-risk tasks, use [Plan Mode]. After confirming the file list and steps, switch to an editing-enabled mode to execute.
 {% endstep %}
 
 {% step %}

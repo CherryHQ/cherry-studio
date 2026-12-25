@@ -34,6 +34,7 @@ export type {
   AiToolResultResponse,
   ApprovalDecision,
   ComposerChatTarget,
+  ComposerQueuedAttachment,
   ComposerQueuedMessagePayload,
   StreamChunkPayload,
   StreamDonePayload,

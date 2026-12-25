@@ -10,7 +10,7 @@ Submitting an ordinary problem report could attach chat history from unrelated c
 
 ## Decision
 
-Omit chat history from ordinary reports. From a message error, offer an unchecked option to attach the affected conversation's last 24 hours. The upload request carries the selected topic ID only after opt-in, and the main process restricts collection to that topic or Agent session.
+Omit chat history from ordinary reports. Keep message-error attachments off by default and scope them to the affected conversation. The [session context attachment](../feature/2026-11-29-error-report-session-context.md) supersedes the original 24-hour message history scope.
 
 ## Alternatives considered
 
@@ -18,7 +18,7 @@ Omit chat history from ordinary reports. From a message error, offer an unchecke
 
 ## Consequences
 
-Logs and traces remain diagnostic sources. Local diagnostic exports retain their own source selection.
+Local diagnostic exports retain their own source selection.
 
 ## Verification
 

@@ -8,7 +8,7 @@ Use a conversation for one topic, and an agent to choose its model and reusable 
 
 ## Start a conversation or change models
 
-Choose **New chat** in the sidebar, select an agent and model, then send a message. A new conversation starts as a draft; sending the first message creates its history.
+Tap **Chat** at the bottom, open the sidebar at the top left and choose **New chat**, select an agent and model, then send a message. A new conversation starts as a draft; sending the first message creates its history.
 
 A single model choice updates the current agent for the next request without rewriting history. The picker also supports parallel text-model selection without replacing the agent default; see [multiple models and branches](conversation-branches.md).
 
@@ -23,11 +23,6 @@ Put lasting preferences, such as “Give the conclusion before the steps,” in 
 
 Search locates the whole message without highlighting every keyword; it does not search every phone file. Tablets, foldables, and wide windows can keep the sidebar/files beside chat. The header can collapse the sidebar, while rotation/window changes retain the current conversation. See [branches](conversation-branches.md) for tree/flat presentation.
 
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/search.webp"><img src="../../../assets/mobile/en/search.webp" alt="Search matches titles and message text; tap a result to jump to it"></a><figcaption><p><strong>iPhone walkthrough</strong> · Search matches titles and message text; tap a result to jump to it</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/batch-delete.webp"><img src="../../../assets/mobile/en/batch-delete.webp" alt="Long-press to multi-select; batch deletion asks for confirmation"></a><figcaption><p><strong>iPhone walkthrough</strong> · Long-press to multi-select; batch deletion asks for confirmation</p></figcaption></figure>
-</div>
-
 ## Add images
 
 Tap **＋** beside the input to choose photos, take a picture, or add an image through Files. For visual understanding, select a vision model using the Vision filter. On supported devices, text-only models can instead receive on-device OCR text; recognizing writing does not provide full image understanding.
@@ -39,10 +34,6 @@ Supported formats are JPEG, PNG, GIF, and WebP, with a **30 MiB** per-image limi
 Some larger JPEG, PNG, and WebP images are resized on import. GIFs, generated images, and images that cannot be re-encoded may remain unchanged. Do not assume an oversized failed request will be recompressed and retried.
 
 Before sending, open an image attachment to crop, rotate, mirror, straighten, or adjust perspective, with undo, redo, and original comparison. Saving uses the edited result and retains the original; cancellation leaves the current attachment unchanged.
-
-<div data-mobile-gallery="single">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/attach-photo.webp"><img src="../../../assets/mobile/en/attach-photo.webp" alt="Add a photo, describe the task, switch to a vision model if needed, then send"></a><figcaption><p><strong>iPhone walkthrough</strong> · Add a photo, describe the task, switch to a vision model if needed, then send</p></figcaption></figure>
-</div>
 
 ## Attach documents or existing files
 

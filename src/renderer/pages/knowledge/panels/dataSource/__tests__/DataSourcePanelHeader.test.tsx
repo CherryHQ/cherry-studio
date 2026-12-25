@@ -15,15 +15,22 @@ vi.mock('@cherrystudio/ui', () => ({
       {children}
     </button>
   ),
-  MenuItem: ({ label, ...props }: { label: string; [key: string]: unknown }) => (
-    <button type="button" {...props}>
-      {label}
+  DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuContent: ({ children }: { children: ReactNode }) => <div role="menu">{children}</div>,
+  DropdownMenuItem: ({
+    children,
+    onSelect,
+    ...props
+  }: {
+    children: ReactNode
+    onSelect?: () => void
+    [key: string]: unknown
+  }) => (
+    <button type="button" role="menuitem" onClick={onSelect} {...props}>
+      {children}
     </button>
   ),
-  MenuList: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>
+  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 
 vi.mock('react-i18next', () => ({

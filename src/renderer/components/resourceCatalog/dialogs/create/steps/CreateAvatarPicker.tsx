@@ -7,6 +7,13 @@ import { prepareAvatarImage } from '@renderer/components/resourceCatalog/dialogs
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { blobToDataUrl } from '@renderer/utils/image'
+import {
+  type CherryIpColor,
+  type CherryIpOutfitId,
+  DEFAULT_CHERRY_IP_COLOR,
+  parseCherryIpAvatarSpec,
+  tagCherryIpAvatar
+} from '@shared/utils/cherryIpAvatar'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 
@@ -29,6 +36,10 @@ export function CreateAvatarPicker({ form, fallbackAvatar, onPendingChange, ...d
   const [pending, setPending] = useState(false)
   const [avatar, avatarImage] = useWatch({ control: form.control, name: ['avatar', 'avatarImage'] })
   const mountedRef = useRef(true)
+  const parsedSpec = parseCherryIpAvatarSpec(avatar)
+  const selectedPreset = parsedSpec?.outfit
+  const selectedColor: CherryIpColor = parsedSpec?.color ?? DEFAULT_CHERRY_IP_COLOR
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -58,17 +69,27 @@ export function CreateAvatarPicker({ form, fallbackAvatar, onPendingChange, ...d
     }
   }
 
+  const selectAvatar = (value: string) => {
+    form.setValue('avatar', value, { shouldDirty: true, shouldTouch: true })
+    form.setValue('avatarImage', null, { shouldDirty: true })
+  }
+
+  const selectPreset = (outfit: CherryIpOutfitId, keepOpen = false, color: CherryIpColor = selectedColor) => {
+    selectAvatar(tagCherryIpAvatar(outfit, color))
+    if (!keepOpen) setOpen(false)
+  }
+
   return (
     <AvatarPicker
       {...display}
       emoji={avatar || fallbackAvatar}
       imageSrc={avatarImage?.previewUrl}
+      selectedPreset={selectedPreset}
+      selectedColor={selectedColor}
       open={open}
       onOpenChange={setOpen}
-      onEmojiChange={(emoji) => {
-        form.setValue('avatar', emoji, { shouldDirty: true })
-        form.setValue('avatarImage', null, { shouldDirty: true })
-      }}
+      onEmojiChange={selectAvatar}
+      onPresetSelect={selectPreset}
       onUpload={(file) => void upload(file)}
       onReset={() => {
         form.setValue('avatarImage', null, { shouldDirty: true })

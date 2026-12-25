@@ -17,11 +17,14 @@ import MessageGroupModelList from '../MessageGroupModelList'
 
 vi.mock('@cherrystudio/ui', async (original) => original<typeof Ui>())
 
+const CONTEXT_TIP = 'In this group of messages, this message will be selected to join the context'
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
       (
         ({
+          'chat.message.useful.tip': CONTEXT_TIP,
           'message.message.multi_model_style.fold.expand': 'Switch to expanded tabs',
           'message.message.multi_model_style.fold.compress': 'Switch to compact tabs'
         }) as Record<string, string>
@@ -74,14 +77,16 @@ function FoldGroup() {
 it('updates fold tab names when the display toggle changes the list configuration', async () => {
   const user = userEvent.setup()
   render(<FoldGroup />)
-  expect(screen.getByText('gpt-5')).toBeVisible()
+  expect(screen.getByText('gpt-5')).not.toHaveClass('sr-only')
 
   await user.click(screen.getByRole('button', { name: 'Switch to compact tabs' }))
-  expect(screen.queryByText('gpt-5')).not.toBeInTheDocument()
-  expect(screen.getByText('glm-5')).toBeVisible()
+  expect(screen.getByRole('radio', { name: 'gpt-5' })).toBeInTheDocument()
+  // vitest.config.ts disables Tailwind in jsdom, so check the visually hidden utility directly.
+  expect(screen.getByText('gpt-5')).toHaveClass('sr-only')
+  expect(screen.getByText('glm-5')).not.toHaveClass('sr-only')
 
   await user.click(screen.getByRole('button', { name: 'Switch to expanded tabs' }))
-  expect(screen.getByText('gpt-5')).toBeVisible()
+  expect(screen.getByText('gpt-5')).not.toHaveClass('sr-only')
 })
 
 it('keeps compact replies identifiable on hover and selectable', async () => {
@@ -99,10 +104,88 @@ it('keeps compact replies identifiable on hover and selectable', async () => {
   const selectedTab = screen.getByRole('radio', { name: 'glm-5' })
   expect(selectedTab).toHaveAttribute('aria-checked', 'true')
 
-  const unselectedTab = screen.getAllByRole('radio')[1]
-  expect(within(unselectedTab).queryByText('gpt-5')).not.toBeInTheDocument()
+  const unselectedTab = screen.getByRole('radio', { name: 'gpt-5' })
+  expect(unselectedTab).toHaveAttribute('aria-checked', 'false')
+  expect(within(unselectedTab).getByText('gpt-5')).toHaveClass('sr-only')
   await user.hover(within(unselectedTab).getByTestId('model-avatar'))
   expect(await screen.findByRole('tooltip')).toHaveTextContent('gpt-5')
   await user.click(unselectedTab)
   expect(setSelectedMessage).toHaveBeenCalledWith(messages[1])
+})
+
+it.each(['expanded', 'compact'] as const)(
+  'keeps the context indicator on the active branch while browsing in %s mode',
+  async (displayMode) => {
+    const user = userEvent.setup()
+    const [glm5, gpt5] = messages
+
+    function BrowsableModelList({ replies }: { replies: MessageListItem[] }) {
+      const [selectMessageId, setSelectMessageId] = useState('glm-5')
+      return (
+        <MessageGroupModelList
+          messages={replies}
+          selectMessageId={selectMessageId}
+          setSelectedMessage={(message) => setSelectMessageId(message.id)}
+          displayMode={displayMode}
+        />
+      )
+    }
+
+    function expectTab(name: string, checked: boolean, hasContextIndicator: boolean) {
+      const tab = screen.getByRole('radio', { name })
+      expect(tab).toHaveAttribute('aria-checked', String(checked))
+      const indicator = within(tab).queryByTestId('fold-context-indicator')
+      if (hasContextIndicator) {
+        expect(indicator).toBeVisible()
+      } else {
+        expect(indicator).not.toBeInTheDocument()
+      }
+    }
+
+    const { rerender } = render(
+      <BrowsableModelList
+        replies={[
+          { ...glm5, isActiveBranch: true },
+          { ...gpt5, isActiveBranch: false }
+        ]}
+      />
+    )
+    expectTab(`glm-5 ${CONTEXT_TIP}`, true, true)
+    expectTab('gpt-5', false, false)
+
+    await user.click(screen.getByRole('radio', { name: 'gpt-5' }))
+    expectTab(`glm-5 ${CONTEXT_TIP}`, false, true)
+    expectTab('gpt-5', true, false)
+
+    rerender(
+      <BrowsableModelList
+        replies={[
+          { ...glm5, isActiveBranch: false },
+          { ...gpt5, isActiveBranch: true }
+        ]}
+      />
+    )
+    expectTab('glm-5', false, false)
+    expectTab(`gpt-5 ${CONTEXT_TIP}`, true, true)
+
+    await user.click(screen.getByRole('radio', { name: 'glm-5' }))
+    expectTab('glm-5', true, false)
+    expectTab(`gpt-5 ${CONTEXT_TIP}`, false, true)
+  }
+)
+
+it('renders no context indicator when no reply is marked as the active branch', () => {
+  const [glm5, gpt5] = messages
+  render(
+    <MessageGroupModelList
+      messages={[{ ...glm5, isActiveBranch: false }, { ...gpt5 }]}
+      selectMessageId="glm-5"
+      setSelectedMessage={() => {}}
+      displayMode="expanded"
+    />
+  )
+
+  expect(screen.getByRole('radio', { name: 'glm-5' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: 'gpt-5' })).toBeInTheDocument()
+  expect(screen.queryByTestId('fold-context-indicator')).not.toBeInTheDocument()
 })

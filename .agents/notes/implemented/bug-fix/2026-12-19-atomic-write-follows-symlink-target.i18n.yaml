@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-atomic-write-follows-symlink-target.md
+2026-12-19-atomic-write-follows-symlink-target.md: 4e348e88e07aff1454d22bacca758f55011ed132
+2026-12-19-atomic-write-follows-symlink-target.zh.md: 15a3df48d7a521ad8e4bb352b97db1d4b65b3dd4
