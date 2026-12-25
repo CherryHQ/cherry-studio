@@ -13,15 +13,15 @@ beforeAll(async () => {
 
 describe('NavigateToolInline', () => {
   it.each([
-    [`/settings/scheduled-tasks/${id}`, '⏰ Scheduled Tasks'],
-    [`/settings/plugins/${id}`, '🧩 Plugins'],
-    ['/settings/prompts', '⚡ Prompts'],
-    ['/settings/local-agents', '💻 Agents'],
-    ['/settings/file-processing', '📄 Doc Parsing'],
-    ['/app/local-agents?id=codex', '💻 Agents'],
-    ['/settings/provider?id=p1', '🔑 Model Provider'],
-    ['/settings/mcp/settings/srv-1', '⚙️ System'],
-    [`/unknown/${id}`, '📍 Open']
+    [`/settings/scheduled-tasks/${id}`, 'Scheduled Tasks'],
+    [`/settings/plugins/${id}`, 'Plugins'],
+    ['/settings/prompts', 'Prompts'],
+    ['/settings/local-agents', 'Agents'],
+    ['/settings/file-processing', 'Doc Parsing'],
+    ['/app/local-agents?id=codex', 'Agents'],
+    ['/settings/provider?id=p1', 'Model Provider'],
+    ['/settings/mcp/settings/srv-1', 'System'],
+    [`/unknown/${id}`, 'Open']
   ])('labels %s without exposing the destination', (path, name) => {
     render(<NavigateToolInline input={{ path }} />)
     expect(screen.getByRole('button')).toHaveAccessibleName(name)
@@ -34,7 +34,7 @@ describe('NavigateToolInline', () => {
       render(
         <NavigateToolInline input={{ path, query: { from: 'QA audit' } }}>{`${path}?from=${value}`}</NavigateToolInline>
       )
-      expect(screen.getByRole('button')).toHaveAccessibleName('⚙️ General')
+      expect(screen.getByRole('button')).toHaveAccessibleName('General')
     }
   )
 
@@ -52,15 +52,15 @@ describe('NavigateToolInline', () => {
         </NavigateToolInline>
       </>
     )
-    expect(screen.getAllByRole('button', { name: '⚙️ General' })).toHaveLength(2)
-    expect(screen.getByRole('button', { name: '⚙️ /settings/general?' })).toBeVisible()
-    expect(screen.getByRole('button', { name: '⚙️ Open General QA' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'General' })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: '/settings/general?' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open General QA' })).toBeVisible()
   })
 
   it('uses the last embedded value and applies explicit query overrides', () => {
     const input = { path: '/app/local-agents?id=old&id=中&flag=old', query: { flag: '' } }
     render(<NavigateToolInline input={input}>/app/local-agents?flag&amp;id=中</NavigateToolInline>)
-    expect(screen.getByRole('button')).toHaveAccessibleName('💻 Agents')
+    expect(screen.getByRole('button')).toHaveAccessibleName('Agents')
   })
 
   it.each(['', '/app/local-agents', '/app/local-agents?flag&id=中(a)'])(
@@ -69,7 +69,7 @@ describe('NavigateToolInline', () => {
       render(
         <NavigateToolInline input={{ path: '/app/local-agents?id=%E4%B8%AD%28a%29&flag=' }}>{text}</NavigateToolInline>
       )
-      expect(screen.getByRole('button')).toHaveAccessibleName('💻 Agents')
+      expect(screen.getByRole('button')).toHaveAccessibleName('Agents')
     }
   )
 
@@ -87,7 +87,7 @@ describe('NavigateToolInline', () => {
           query: { flag: '' }
         }}>{`/settings/plugins/${text}?flag`}</NavigateToolInline>
     )
-    expect(screen.getByRole('button')).toHaveAccessibleName(`🧩 ${name}`)
+    expect(screen.getByRole('button')).toHaveAccessibleName(name)
   })
 
   it('shows a localized page name for every Cherry Assistant route', () => {
@@ -98,8 +98,28 @@ describe('NavigateToolInline', () => {
     expect(buttons).toHaveLength(paths.length)
     for (const button of buttons) {
       expect(button).toHaveTextContent(/[A-Za-z]/)
-      expect(button).not.toHaveTextContent(/[/$.]|📍/)
+      expect(button).not.toHaveTextContent(/[/$.]/)
+      expect(button).not.toHaveTextContent(/^Open$/)
       expect(button).not.toHaveTextContent(id)
     }
+  })
+
+  it('renders the card variant with the success checkmark while keeping the inline variant lightweight', () => {
+    render(
+      <>
+        <NavigateToolInline input={{ path: '/app/chat' }} output="Navigate link created: /app/chat" />
+        <NavigateToolInline
+          variant="card"
+          input={{ path: '/app/agents' }}
+          output="Navigate link created: /app/agents"
+        />
+      </>
+    )
+
+    const inlineButton = screen.getByRole('button', { name: 'Conversations' })
+    const cardButton = screen.getByRole('button', { name: 'Agents ✓' })
+    expect(inlineButton).toHaveClass('inline')
+    expect(inlineButton).not.toHaveClass('bg-card')
+    expect(cardButton).toHaveClass('bg-card')
   })
 })
