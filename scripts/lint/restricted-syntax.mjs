@@ -24,7 +24,11 @@ const mcpEntries = {
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
   },
-  mcpApproval: { approveLocalAutomation: ['ai/mcp/servers/automationRepl'], bindSkillRead: ['ai/mcp/servers/skills'] },
+  mcpApproval: {
+    approveLocalAutomation: ['ai/mcp/servers/automationRepl'],
+    approveLocalRedaction: ['ai/mcp/servers/redactionServer'],
+    bindSkillRead: ['ai/mcp/servers/skills']
+  },
   piToolGate: {
     createPiInteractionPorts: ['ai/runtime/piDurable/piBehaviorHost'],
     PiInteractionOptions: ['ai/runtime/piDurable/piBehaviorHost'],

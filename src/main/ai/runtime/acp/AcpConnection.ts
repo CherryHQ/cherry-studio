@@ -103,7 +103,8 @@ import {
   isHostBrowserControlAllowed,
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentMcpLease } from '../../mcp/localAgentMcpLease'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -321,7 +322,8 @@ const acquireSharedAcp = desktopRuntimePool<{
 export class AcpConnection extends LocalConnection {
   private gatewayLease?: AcpChatGateway
   private authorizedGatewayModel?: string
-  private browserLease?: LocalAgentBrowserLease
+  private browserLease?: LocalAgentMcpLease
+  private redactionLease?: LocalAgentMcpLease
   private readonly process = new AcpProcess()
   private promptCapabilities: AcpPromptCapabilities = {}
   private commandReply?: { opened: boolean }
@@ -677,17 +679,25 @@ export class AcpConnection extends LocalConnection {
       !preset?.acquireGateway &&
       !this.launchBypass
     const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
-    const acquireBrowser = () =>
-      acquireLocalAgentBrowserLease({
+    const acquireLeases = async () => {
+      if (preset?.sessionMcp === 'unsupported') return
+      const params = {
         sessionId: this.sessionId,
         agentId: this.agentId,
-        config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
         permissionMode: () => this.hostPermissionMode
-      })
-    if (canShare) this.browserLease = await acquireBrowser()
-    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
+      }
+      this.browserLease = await acquireLocalAgentBrowserLease({ ...params, config: this.config })
+      this.redactionLease = await acquireLocalAgentMcpLease(params, (bridge, input) =>
+        bridge.issueRedactionLease(input)
+      )
+    }
+    if (canShare) await acquireLeases()
+    const shared =
+      canShare &&
+      !resumeNeedsFreshProcess &&
+      (sharing !== 'without-mcp' || (!this.browserLease && !this.redactionLease))
     let client: ReturnType<typeof connectAcpStdio>
     if (shared) {
       const { agentId, config, harness } = this
@@ -791,8 +801,8 @@ export class AcpConnection extends LocalConnection {
     this.promptCapabilities = response.agentCapabilities?.promptCapabilities ?? {}
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
-    if (!canShare && preset?.sessionMcp !== 'unsupported') this.browserLease = await acquireBrowser()
-    const mcpServers = this.buildBrowserMcpServers(
+    if (!canShare) await acquireLeases()
+    const mcpServers = this.buildSessionMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
       shared && sharing === 'unique-session-mcp'
     )
@@ -1422,28 +1432,21 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private buildBrowserMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
-    if (!this.browserLease) return []
-    // AGY aliases duplicate names and Vibe can lose access to the first server.
-    const name = uniqueName
-      ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
-      : LOCAL_AGENT_AUTOMATION_SERVER_NAME
-    if (supportsHttp) {
-      return [
-        {
-          type: 'http',
-          name,
-          url: this.browserLease.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${this.browserLease.token}` }]
-        }
-      ]
+  private buildSessionMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
+    const servers: AcpMcpServer[] = []
+    const add = (base: string, lease?: LocalAgentMcpLease) => {
+      if (!lease) return
+      // AGY aliases duplicate names and Vibe can lose access to the first server.
+      const name = uniqueName ? `${base}_${randomUUID().replaceAll('-', '')}` : base
+      servers.push(
+        supportsHttp
+          ? { type: 'http', name, url: lease.url, headers: [{ name: 'Authorization', value: `Bearer ${lease.token}` }] }
+          : { name, ...buildStdioHttpMcpShimConfig(lease.url, lease.token) }
+      )
     }
-    return [
-      {
-        name,
-        ...buildStdioHttpMcpShimConfig(this.browserLease.url, this.browserLease.token)
-      }
-    ]
+    add(LOCAL_AGENT_AUTOMATION_SERVER_NAME, this.browserLease)
+    add('cherry_redaction', this.redactionLease)
+    return servers
   }
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
@@ -3002,6 +3005,8 @@ export class AcpConnection extends LocalConnection {
     this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
+    void this.redactionLease?.dispose().catch(() => {})
+    this.redactionLease = undefined
     void this.gatewayLease?.dispose()
     this.gatewayLease = undefined
     super.dispose()

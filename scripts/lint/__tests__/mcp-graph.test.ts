@@ -272,6 +272,7 @@ it('reviews new and missing approval, dispatch and response edges together', () 
     'src/main/ai/mcp/mcpAppLaunch.ts': 'getResource settings.resolveExternal',
     'src/main/ai/mcp/resourcePreview.ts': 'getResource',
     'src/main/ai/mcp/servers/automationRepl.ts': 'mcpApproval.approveLocalAutomation',
+    'src/main/ai/mcp/servers/redactionServer.ts': 'mcpApproval.approveLocalRedaction',
     'src/main/ai/mcp/servers/skills.ts': 'getResource mcpApproval.bindSkillRead',
     'src/main/ai/mcp/tasks/McpTaskService.ts': 'callToolOrTask',
     'src/main/ai/runtime/LocalConnection.ts': 'registry.register',

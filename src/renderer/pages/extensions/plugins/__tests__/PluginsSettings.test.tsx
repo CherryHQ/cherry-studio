@@ -563,6 +563,45 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     error.mockRestore()
   })
 
+  it('lists redaction tools but offers no auto-approval switch for global changes', async () => {
+    const id = 'builtin.app'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'App' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'mcp',
+          name: 'app',
+          type: 'inMemory',
+          sourceFile: id,
+          tools: ['redaction_status', 'redaction_overview', 'redaction_update']
+        }
+      ]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.access.get')
+        return {
+          disabledSkills: [],
+          servers: { app: { enabled: true, toolSettings: { redaction_update: { autoApprove: true } } } }
+        }
+      return undefined
+    }) as typeof ipcApi.request)
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('switch', { name: /enable.*redaction_update/i })).toBeEnabled()
+    expect(screen.queryByRole('switch', { name: /auto approve.*redaction_update/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Approval required')).toBeVisible()
+    expect(screen.getByRole('switch', { name: /auto approve.*redaction_status/i })).toBeEnabled()
+  })
+
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
     const settings = {
       enabled: true,

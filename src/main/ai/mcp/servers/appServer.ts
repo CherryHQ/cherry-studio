@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/server'
 
 import { registerAppHostTools } from '@main/ai/mcp/servers/assistant'
 import { registerDoctorTools } from '@main/ai/mcp/servers/doctor'
-import { type AppHostToolName, DOCTOR_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { registerRedactionTools } from '@main/ai/mcp/servers/registerRedactionTools'
+import { type AppHostToolName, DOCTOR_TOOL_NAMES, REDACTION_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { getAppLanguage } from '@main/i18n'
 import { appMcp, doctorInstructions } from '@main/services/plugins/builtin/app/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
@@ -14,12 +15,14 @@ export interface AppServerOptions {
   sessionId: string
   hostAppTools: readonly AppHostToolName[]
   doctor: boolean
+  redaction?: boolean
   allowedTools?: ReadonlySet<string>
   resolvedGuidance?: string
 }
 
 export function createAppServer(options: AppServerOptions): McpServer {
   const hostSet = new Set<string>(options.hostAppTools)
+  if (options.redaction) for (const name of REDACTION_TOOL_NAMES) hostSet.add(name)
   const inScope = (tool: string) =>
     (options.doctor && DOCTOR_TOOL_SET.has(tool) ? true : hostSet.has(tool)) &&
     (!options.allowedTools || options.allowedTools.has(tool))
@@ -38,6 +41,7 @@ export function createAppServer(options: AppServerOptions): McpServer {
       options.hostAppTools.filter((tool) => inScope(tool))
     )
   }
+  if (options.redaction) registerRedactionTools(server)
   if (options.doctor) registerDoctorTools(server, options.sessionId)
   return withComponentPreferences(server, CHERRY_MCP_SERVER.APP, { scope: inScope })
 }
