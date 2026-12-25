@@ -555,3 +555,25 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
 export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'
+
+export type {
+  RedactionAuditRecord,
+  RedactionAuditStatus,
+  RedactionCategory,
+  RedactionCustomRule,
+  RedactionDistinctValueItem,
+  RedactionFailureMode,
+  RedactionFlowEdge,
+  RedactionLayer,
+  RedactionLayersConfig,
+  RedactionLiveEvent,
+  RedactionOverviewStats,
+  RedactionRequestSourceType,
+  RedactionRetentionDays,
+  RedactionSettings,
+  RedactionSourceSummary,
+  RedactionStorageMode,
+  RedactionTimelineBucket,
+  RedactionValueHitRecord,
+  RedactionWhitelistItem
+} from '../types/redaction'
