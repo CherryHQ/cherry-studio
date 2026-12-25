@@ -1,5 +1,5 @@
 import { Copy, FileText, Save } from 'lucide-react'
-import { createContext, memo, type ReactNode, use, useCallback, useMemo, useState } from 'react'
+import { createContext, memo, type ReactNode, type Ref, use, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -33,21 +33,33 @@ import { createFilePathHandle } from '@shared/utils/file'
 import { useOptionalMessageFileActions } from '../../MessageListProvider'
 import { TOOL_LINK_CLASS } from './toolActionStyles'
 
-interface FilePathContextValue {
+export interface FilePathState {
   path: string
   targetPath: string
   location?: FileLocation
   canOpen: boolean
   hasMoreActions: boolean
+  menuOpen: boolean
+}
+
+export interface FilePathActions {
   open: (e?: React.MouseEvent | React.KeyboardEvent) => Promise<void>
   onKeyDown: (e: React.KeyboardEvent) => void
+  setMenuOpen: (open: boolean) => void
+  notifySuccess?: (message: string) => void
+  notifyError?: (message: string) => void
+}
+
+export interface FilePathContextValue {
+  state: FilePathState
+  actions: FilePathActions
 }
 
 const FilePathContext = createContext<FilePathContextValue | null>(null)
 
 function useFilePathContext(componentName: string): FilePathContextValue {
   const context = use(FilePathContext)
-  if (!context) throw new Error(`${componentName} must be used within FilePathAction`)
+  if (!context) throw new Error(`${componentName} must be used within FilePath.Root`)
   return context
 }
 
@@ -55,16 +67,17 @@ export function useIsInsideFilePath(): boolean {
   return use(FilePathContext) !== null
 }
 
-function FilePathContextMenuContent({ open }: { open: boolean }) {
+function FilePathContextMenuContent() {
   const { t } = useTranslation()
-  const { targetPath, open: handleOpen } = useFilePathContext('FilePathContextMenuContent')
-  const actions = useOptionalMessageFileActions()
-  const notifyError = actions?.notifyError
+  const {
+    state: { targetPath, menuOpen },
+    actions: { open: handleOpen, notifyError, notifySuccess }
+  } = useFilePathContext('FilePath.ContextMenu')
   const { isLoading, targets, openTarget } = useExternalOpenTargets(targetPath, 'file', {
-    enabled: open
+    enabled: menuOpen
   })
   const { data: metadata } = useSWR(
-    open ? ['file-context-metadata', targetPath] : null,
+    menuOpen ? ['file-context-metadata', targetPath] : null,
     ([, path]) => ipcApi.request('file.get_metadata', createFilePathHandle(AbsoluteFilePathSchema.parse(path))),
     { shouldRetryOnError: false }
   )
@@ -79,7 +92,7 @@ function FilePathContextMenuContent({ open }: { open: boolean }) {
     try {
       const text = content ? await readTextFile(targetPath, { detectEncoding: true }) : targetPath
       await navigator.clipboard.writeText(text)
-      actions?.notifySuccess?.(t('message.copy.success'))
+      notifySuccess?.(t('message.copy.success'))
     } catch {
       notifyError?.(t('message.copy.failed'))
     }
@@ -101,7 +114,7 @@ function FilePathContextMenuContent({ open }: { open: boolean }) {
       })
       const fileName = targetPath.split(/[/\\]/).at(-1) ?? targetPath
       const savedPath = await window.api.file.save(fileName, content)
-      if (savedPath) actions?.notifySuccess?.(t('common.saved'))
+      if (savedPath) notifySuccess?.(t('common.saved'))
     } catch {
       notifyError?.(t('common.save_failed'))
     }
@@ -164,7 +177,7 @@ function FilePathContextMenuContent({ open }: { open: boolean }) {
   )
 }
 
-export interface FilePathActionProps {
+export interface FilePathRootProps {
   /** Decoded filesystem path (home-expanded when applicable), without inline location suffixes. */
   path: string
   /** Structured source coordinates (`line`, `column`, `endLine`). */
@@ -175,24 +188,25 @@ export interface FilePathActionProps {
   children: ReactNode
 }
 
-export const FilePathAction = memo(function FilePathAction({
+const FilePathRoot = memo(function FilePathRoot({
   path,
   location,
   interactive = true,
   onOpen,
   children
-}: FilePathActionProps) {
+}: FilePathRootProps) {
   const { t } = useTranslation()
-  const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
-  const actions = useOptionalMessageFileActions()
-  const resolvePath = actions?.resolvePath
+  const [menuOpen, setMenuOpen] = useState(false)
+  const fileActions = useOptionalMessageFileActions()
+  const resolvePath = fileActions?.resolvePath
   const targetPath = useMemo(() => resolvePath?.(path) ?? path, [path, resolvePath])
   const openFilePreviewTab = useOptionalOpenFilePreviewTab()
-  const openArtifactFile = interactive ? actions?.openArtifactFile : undefined
-  const openPath = interactive ? actions?.openPath : undefined
-  const isDirectory = interactive ? actions?.isDirectory : undefined
+  const openArtifactFile = interactive ? fileActions?.openArtifactFile : undefined
+  const openPath = interactive ? fileActions?.openPath : undefined
+  const isDirectory = interactive ? fileActions?.isDirectory : undefined
   const customOpen = interactive ? onOpen : undefined
-  const notifyError = actions?.notifyError
+  const notifyError = fileActions?.notifyError
+  const notifySuccess = fileActions?.notifySuccess
   const hasAbsoluteTargetPath = AbsoluteFilePathSchema.safeParse(targetPath).success
   const canOpen = Boolean(
     customOpen ||
@@ -261,23 +275,39 @@ export const FilePathAction = memo(function FilePathAction({
 
   const contextValue = useMemo<FilePathContextValue>(
     () => ({
-      path,
-      targetPath,
-      location,
-      canOpen,
-      hasMoreActions,
-      open: handleOpen,
-      onKeyDown: handleKeyDown
+      state: {
+        path,
+        targetPath,
+        location,
+        canOpen,
+        hasMoreActions,
+        menuOpen
+      },
+      actions: {
+        open: handleOpen,
+        onKeyDown: handleKeyDown,
+        setMenuOpen,
+        notifySuccess,
+        notifyError
+      }
     }),
-    [canOpen, handleKeyDown, handleOpen, hasMoreActions, location, path, targetPath]
+    [
+      canOpen,
+      handleKeyDown,
+      handleOpen,
+      hasMoreActions,
+      location,
+      menuOpen,
+      notifyError,
+      notifySuccess,
+      path,
+      targetPath
+    ]
   )
 
   return (
     <FilePathContext value={contextValue}>
-      <ContextMenu onOpenChange={setActionsMenuOpen}>
-        {children}
-        {hasMoreActions && <FilePathContextMenuContent open={actionsMenuOpen} />}
-      </ContextMenu>
+      <ContextMenu onOpenChange={setMenuOpen}>{children}</ContextMenu>
     </FilePathContext>
   )
 })
@@ -285,10 +315,14 @@ export const FilePathAction = memo(function FilePathAction({
 export interface FilePathTriggerProps {
   children: ReactNode
   className?: string
+  ref?: Ref<HTMLSpanElement>
 }
 
-export function FilePathTrigger({ children, className }: FilePathTriggerProps) {
-  const { targetPath, canOpen, hasMoreActions, open, onKeyDown } = useFilePathContext('FilePathTrigger')
+function FilePathTrigger({ children, className, ref }: FilePathTriggerProps) {
+  const {
+    state: { targetPath, canOpen, hasMoreActions },
+    actions: { open, onKeyDown }
+  } = useFilePathContext('FilePath.Trigger')
 
   return (
     <Tooltip asChild content={targetPath} delay={500}>
@@ -297,6 +331,7 @@ export function FilePathTrigger({ children, className }: FilePathTriggerProps) {
         disabled={!hasMoreActions}
         onContextMenu={hasMoreActions ? (e) => e.stopPropagation() : undefined}>
         <span
+          ref={ref}
           role={canOpen ? 'link' : undefined}
           tabIndex={canOpen ? 0 : undefined}
           onClick={canOpen ? open : undefined}
@@ -318,21 +353,23 @@ export interface FilePathIconProps {
   className?: string
 }
 
-export function FilePathIcon({ path, className }: FilePathIconProps) {
-  const context = useFilePathContext('FilePathIcon')
+function FilePathIcon({ path, className }: FilePathIconProps) {
+  const { state } = useFilePathContext('FilePath.Icon')
 
   return (
     <FileIcon
       aria-hidden="true"
-      path={path ?? context.path}
+      path={path ?? state.path}
       className={cn('mr-1 inline-block align-text-top', className)}
       style={{ fontSize: '1.1em' }}
     />
   )
 }
 
-export function FilePathLocation({ className }: { className?: string }) {
-  const { location } = useFilePathContext('FilePathLocation')
+function FilePathLocation({ className }: { className?: string }) {
+  const {
+    state: { location }
+  } = useFilePathContext('FilePath.Location')
   if (!location) return null
 
   return (
@@ -342,3 +379,20 @@ export function FilePathLocation({ className }: { className?: string }) {
     </span>
   )
 }
+
+function FilePathContextMenu() {
+  const {
+    state: { hasMoreActions }
+  } = useFilePathContext('FilePath.ContextMenu')
+  if (!hasMoreActions) return null
+
+  return <FilePathContextMenuContent />
+}
+
+export const FilePath = {
+  Root: FilePathRoot,
+  Trigger: FilePathTrigger,
+  Icon: FilePathIcon,
+  Location: FilePathLocation,
+  ContextMenu: FilePathContextMenu
+} as const

@@ -3,15 +3,11 @@ import type { Element } from 'hast'
 import React, { useMemo } from 'react'
 
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
-import {
-  FilePathAction,
-  FilePathIcon,
-  FilePathTrigger
-} from '@renderer/components/chat/messages/tools/shared/FilePathAction'
+import { FilePath } from '@renderer/components/chat/messages/tools/shared/FilePathAction'
 import { MarkdownLinkRenderer } from '@renderer/components/markdown'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import type { Citation } from '@renderer/types/message'
-import { parseFileLinkTarget } from '@renderer/utils/filePath'
+import { type FileLinkTarget, parseFileLinkTarget } from '@renderer/utils/filePath'
 import { findCitationInChildren } from '@renderer/utils/markdownLight'
 import { getNodeText } from '@renderer/utils/reactNodeText'
 import { cn } from '@renderer/utils/style'
@@ -76,6 +72,31 @@ function resolveFileLinkLabel(
   return getNodeText(children).trim() ? children : fallbackPath
 }
 
+function MarkdownFileLink({
+  target,
+  node,
+  openFilePath,
+  className,
+  children
+}: {
+  target: FileLinkTarget
+  node?: Element
+  openFilePath: (path: string, location?: FileLocation) => void | Promise<void>
+  className?: string
+  children: React.ReactNode
+}) {
+  const label = resolveFileLinkLabel(node, children, target.path)
+  return (
+    <FilePath.Root path={target.path} location={target.location} onOpen={openFilePath}>
+      <FilePath.Trigger className={className}>
+        <FilePath.Icon />
+        {label}
+      </FilePath.Trigger>
+      <FilePath.ContextMenu />
+    </FilePath.Root>
+  )
+}
+
 const Link: React.FC<LinkProps> = (props) => {
   const openExternalUrl = useOptionalMarkdownActions()?.openExternalUrl
   const citationData = useMemo(() => {
@@ -138,14 +159,14 @@ const Link: React.FC<LinkProps> = (props) => {
 
   const fileTarget = props.openFilePath ? parseFileLinkTarget(props.href) : null
   if (fileTarget && props.openFilePath && !hasImageChild(props.node)) {
-    const label = resolveFileLinkLabel(props.node, props.children, fileTarget.path)
     return (
-      <FilePathAction path={fileTarget.path} location={fileTarget.location} onOpen={props.openFilePath}>
-        <FilePathTrigger className={props.className}>
-          <FilePathIcon />
-          {label}
-        </FilePathTrigger>
-      </FilePathAction>
+      <MarkdownFileLink
+        target={fileTarget}
+        node={props.node}
+        openFilePath={props.openFilePath}
+        className={props.className}>
+        {props.children}
+      </MarkdownFileLink>
     )
   }
 
