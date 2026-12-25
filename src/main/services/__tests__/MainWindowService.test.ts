@@ -255,6 +255,7 @@ interface MockBrowserWindow extends EventEmitter {
     removeListener: ReturnType<typeof vi.fn>
     reload: ReturnType<typeof vi.fn>
     setZoomFactor: ReturnType<typeof vi.fn>
+    setBackgroundThrottling: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
     once: ReturnType<typeof vi.fn>
     setWindowOpenHandler: ReturnType<typeof vi.fn>
@@ -291,6 +292,7 @@ function createMockWindow(): MockBrowserWindow {
     removeListener: vi.fn(),
     reload: vi.fn(),
     setZoomFactor: vi.fn(),
+    setBackgroundThrottling: vi.fn(),
     // capture render-process-gone listener for crash-recovery tests
     on: vi.fn(),
     once: vi.fn(),
@@ -1758,8 +1760,60 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+      expect(rebuilt.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
       // WindowManager owns the Dock; showing it here would override a Dock hold.
       expect(dockShowMock).not.toHaveBeenCalled()
+    })
+
+    it.each(['content-first', 'paint-first'] as const)(
+      'enables background throttling once both ready-to-show and painted settle (%s)',
+      async (order) => {
+        const { created } = await bootWith(false)
+        const main = createMockWindow()
+        windowManagerMock.getWindow.mockReturnValue(main)
+        created({ window: main })
+
+        if (order === 'content-first') svc.reportStartupState('main', 'painted')
+        else main.emit('ready-to-show')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+
+        if (order === 'content-first') main.emit('ready-to-show')
+        else svc.reportStartupState('main', 'painted')
+        await Promise.resolve()
+        expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+      }
+    )
+
+    it('enables background throttling for a hidden launch-to-tray window once initial paint finishes and does not repeat on show', async () => {
+      const { created } = await bootWith(true)
+      const main = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      main.emit('ready-to-show')
+      expect(main.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      svc.reportStartupState('main', 'painted')
+      await Promise.resolve()
+      expect(main.show).not.toHaveBeenCalled()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(true)
+
+      svc.showMainWindow()
+      await Promise.resolve()
+      expect(main.show).toHaveBeenCalledOnce()
+      expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledOnce()
+    })
+
+    it('skips enabling background throttling if the window or webContents is destroyed before ready-to-show', async () => {
+      const { created } = await bootWith(false)
+      const { win: main, contents, markDestroyed } = createDestroyableMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(main)
+      created({ window: main })
+
+      svc.reportStartupState('main', 'painted')
+      markDestroyed({ window: false, webContents: true })
+      expect(() => main.emit('ready-to-show')).not.toThrow()
+      expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
     })
 
     it('dismisses the upgrade panel immediately when launching hidden to tray', async ({ onTestFinished }) => {
