@@ -143,7 +143,13 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
+import {
+  AddressedShellRun,
+  ToolBlockGroupContent,
+  ToolBlockGroupRow,
+  ToolStretchFold,
+  ToolSubFold
+} from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
@@ -420,6 +426,7 @@ interface RenderGroupedEntryOptions {
   onTextPlayoutSettledChange?: (partId: string, settled: boolean) => void
   onTextPartExpandedChange?: (partId: string, expanded: boolean) => void
   reasoningDisplay?: 'content' | 'disclosure'
+  foldToolStretches?: boolean
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
@@ -1382,6 +1389,13 @@ function renderNestedHistory(
     return (
       <React.Fragment key={item.key}>
         {groups.map((entry) => {
+          if (options.foldToolStretches && Array.isArray(entry) && isToolUIPart(entry[0].part)) {
+            const toolItems = buildToolRenderItems(entry, message.id, options.settleActiveTools)
+            if (toolItems.length > 1) {
+              const groupKey = entry.map((e) => e.partId ?? `${message.id}-part-${e.index}`).join('-')
+              return <ToolStretchFold key={`tool-stretch-${groupKey}`} items={toolItems} />
+            }
+          }
           return renderGroupedEntry(entry, message, false, {
             ...options,
             enableAnimation: false,
@@ -1519,7 +1533,8 @@ function ProcessHistory({
     renderNestedHistory(entries, message, {
       ...options,
       settleStreamingReasoning: !live,
-      settleActiveTools: !running
+      settleActiveTools: !running,
+      foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part))
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
@@ -1535,7 +1550,8 @@ function ProcessHistory({
     ? renderNestedHistory([latestEntry], message, {
         ...options,
         settleStreamingReasoning: !live,
-        settleActiveTools: !running
+        settleActiveTools: !running,
+        foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part))
       })
     : null
   return (
@@ -2493,6 +2509,7 @@ function useAddressedMessageParts(
         const report = !!view && isReportArtifactsToolResponse(view)
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
+        const isProcessCommentary = !hideProcessDetails && role === 'process' && part.type === 'text'
         const historyKind = getPartHistoryKind(part, report)
         const kind = hideProcessDetails && historyKind === 'process' ? 'content' : historyKind
         const visible = !blank && !report && visiblePart(part, partId)
@@ -2501,7 +2518,7 @@ function useAddressedMessageParts(
           kind,
           !report && role === 'inline',
           tool,
-          isSubagentMsg,
+          isSubagentMsg || isProcessCommentary,
           visible && kind !== 'barrier',
           isBackgroundPart
         )
@@ -2529,7 +2546,10 @@ function useAddressedMessageParts(
             layout: result,
             beforeProcess: ellipsis && part.state !== 'streaming' ? { lastBody: partId } : undefined
           }
-        const meaningful = part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg ? 'process' : 'content'
+        const meaningful =
+          part.type === 'reasoning' || isToolUIPart(part) || isSubagentMsg || isProcessCommentary
+            ? 'process'
+            : 'content'
         return { layout: result, first: meaningful, last: meaningful }
       }),
     [
