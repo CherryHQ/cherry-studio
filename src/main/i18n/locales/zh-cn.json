@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI 未能在 {{seconds}} 秒内响应",
   "paintings.comfyui.workflow_failed": "ComfyUI 工作流执行失败：",
   "paintings.comfyui.workflow_rejected": "ComfyUI 拒绝了该工作流（HTTP {{status}}）",
+  "paintings.edit.animated_image_unsupported": "暂不支持编辑动图。请使用静态 PNG、JPEG 或 WebP 图片。",
+  "paintings.edit.unsupported_image_format": "暂不支持编辑此格式的图片。请使用静态 PNG、JPEG 或 WebP 图片。",
   "paintings.generate_failed": "生成图像失败",
   "paintings.image_download_failed": "图像已生成，但下载失败。",
   "paintings.image_mix_failed": "图像混合失败",

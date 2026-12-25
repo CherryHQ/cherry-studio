@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI не ответил за {{seconds}} с",
   "paintings.comfyui.workflow_failed": "Сбой рабочего процесса ComfyUI:",
   "paintings.comfyui.workflow_rejected": "ComfyUI отклонил рабочий процесс (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Анимированные изображения нельзя редактировать. Используйте статичное изображение в формате PNG, JPEG или WebP.",
+  "paintings.edit.unsupported_image_format": "Изображения этого формата нельзя редактировать. Используйте статичное изображение в формате PNG, JPEG или WebP.",
   "paintings.generate_failed": "Не удалось сгенерировать изображение",
   "paintings.image_download_failed": "Изображение было создано, но скачать его не удалось.",
   "paintings.image_mix_failed": "Не удалось объединить изображения",

@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI は {{seconds}} 秒以内に応答しませんでした",
   "paintings.comfyui.workflow_failed": "ComfyUI ワークフローの実行に失敗しました:",
   "paintings.comfyui.workflow_rejected": "ComfyUI がワークフローを拒否しました（HTTP {{status}}）",
+  "paintings.edit.animated_image_unsupported": "アニメーション画像は編集できません。PNG、JPEG、または WebP 形式の静止画像を使用してください。",
+  "paintings.edit.unsupported_image_format": "この形式の画像は編集できません。PNG、JPEG、または WebP 形式の静止画像を使用してください。",
   "paintings.generate_failed": "画像の生成に失敗しました",
   "paintings.image_download_failed": "画像は生成されましたが、ダウンロードできませんでした。",
   "paintings.image_mix_failed": "画像の混合に失敗しました",

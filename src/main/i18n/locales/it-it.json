@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI non ha risposto entro {{seconds}}s",
   "paintings.comfyui.workflow_failed": "Esecuzione del flusso di lavoro ComfyUI non riuscita:",
   "paintings.comfyui.workflow_rejected": "ComfyUI ha rifiutato il flusso di lavoro (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Non è possibile modificare immagini animate. Usa un’immagine statica in formato PNG, JPEG o WebP.",
+  "paintings.edit.unsupported_image_format": "Non è possibile modificare immagini in questo formato. Usa un’immagine statica in formato PNG, JPEG o WebP.",
   "paintings.generate_failed": "Generazione dell'immagine non riuscita",
   "paintings.image_download_failed": "L’immagine è stata generata, ma non è stato possibile scaricarla.",
   "paintings.image_mix_failed": "Fusione delle immagini non riuscita",

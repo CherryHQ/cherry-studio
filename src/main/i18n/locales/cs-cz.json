@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI neodpověděl do {{seconds}} s",
   "paintings.comfyui.workflow_failed": "Pracovní postup ComfyUI selhal:",
   "paintings.comfyui.workflow_rejected": "ComfyUI odmítl pracovní postup (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Animované obrázky nelze upravovat. Použijte statický obrázek ve formátu PNG, JPEG nebo WebP.",
+  "paintings.edit.unsupported_image_format": "Tento formát obrázku nelze upravovat. Použijte statický obrázek ve formátu PNG, JPEG nebo WebP.",
   "paintings.generate_failed": "Generování obrázku selhalo",
   "paintings.image_download_failed": "Obrázek byl vygenerován, ale nepodařilo se ho stáhnout.",
   "paintings.image_mix_failed": "Míchání obrázků selhalo",

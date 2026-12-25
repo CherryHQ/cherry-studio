@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI nie odpowiedział w ciągu {{seconds}} s",
   "paintings.comfyui.workflow_failed": "Przepływ pracy ComfyUI nie powiódł się:",
   "paintings.comfyui.workflow_rejected": "ComfyUI odrzucił przepływ pracy (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Nie można edytować animowanych obrazów. Użyj statycznego obrazu w formacie PNG, JPEG lub WebP.",
+  "paintings.edit.unsupported_image_format": "Nie można edytować obrazów w tym formacie. Użyj statycznego obrazu w formacie PNG, JPEG lub WebP.",
   "paintings.generate_failed": "Nie udało się wygenerować obrazu",
   "paintings.image_download_failed": "Obraz został wygenerowany, ale nie udało się go pobrać.",
   "paintings.image_mix_failed": "Nie udało się połączyć obrazów",

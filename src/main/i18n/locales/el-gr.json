@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "Το ComfyUI δεν απάντησε μέσα σε {{seconds}}s",
   "paintings.comfyui.workflow_failed": "Αποτυχία ροής εργασίας ComfyUI:",
   "paintings.comfyui.workflow_rejected": "Το ComfyUI απέρριψε τη ροή εργασίας (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Δεν υποστηρίζεται η επεξεργασία κινούμενων εικόνων. Χρησιμοποιήστε μια στατική εικόνα PNG, JPEG ή WebP.",
+  "paintings.edit.unsupported_image_format": "Δεν υποστηρίζεται η επεξεργασία εικόνων αυτής της μορφής. Χρησιμοποιήστε μια στατική εικόνα PNG, JPEG ή WebP.",
   "paintings.generate_failed": "Αποτυχία δημιουργίας εικόνας",
   "paintings.image_download_failed": "Η εικόνα δημιουργήθηκε, αλλά δεν ήταν δυνατή η λήψη της.",
   "paintings.image_mix_failed": "Αποτυχία ανάμειξης εικόνων",

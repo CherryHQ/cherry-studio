@@ -5,6 +5,8 @@ import { generateImage } from 'ai'
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
+import { t } from '@main/i18n'
+
 import { normalizeImageEditInputs } from '../normalizeImageEditInputs'
 
 function dataUrl(bytes: Buffer, mediaType = 'image/jpeg'): string {
@@ -38,6 +40,120 @@ function orientedWebp(orientation: number) {
 }
 
 describe('normalizeImageEditInputs', () => {
+  const animatedError = {
+    name: 'PaintingGenerateError',
+    code: 'REMOTE_ERROR',
+    message: t('paintings.edit.animated_image_unsupported')
+  }
+  // Two 1x1 frames, red then green, with acTL before the first IDAT.
+  const apng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEACgAAWn8w0AAAAAxJREFUeJxj+M/AAAADAQEAyf6S7wAAABpmY1RMAAAAAQAAAAEAAAABAAAAAAAAAAAAAQAKAADBDNoEAAAAEGZkQVQAAAACeJxjYPjPAAACAgEAGz+uYAAAAABJRU5ErkJggg=='
+
+  it.each([false, true])(
+    'keeps GIF pixels and dimensions in a PNG reference (transparent: %s)',
+    async (transparent) => {
+      const gif = await sharp(Buffer.from([255, 0, 0, 255, 0, 255, 0, transparent ? 0 : 255]), {
+        raw: { width: 2, height: 1, channels: 4 }
+      })
+        .gif()
+        .toBuffer()
+      const png = dataUrl(await photo().png().toBuffer(), 'image/png')
+      const original = dataUrl(gif, 'image/gif')
+      const inputs = [png, original]
+      const [base, reference] = await normalizeImageEditInputs(inputs, undefined, true)
+      expect(base).toBe(png)
+      expect(reference).toMatch(/^data:image\/png;base64,/)
+      const output = sharp(decodeDataUrl(reference))
+      expect(await output.metadata()).toMatchObject({ format: 'png', width: 2, height: 1 })
+      expect(await output.ensureAlpha().raw().toBuffer()).toEqual(await sharp(gif).ensureAlpha().raw().toBuffer())
+      expect(inputs).toEqual([png, original])
+      if (transparent) {
+        const [flat] = await normalizeImageEditInputs([original], undefined, true)
+        expect(await sharp(decodeDataUrl(flat)).raw().toBuffer()).toEqual(Buffer.from([255, 0, 0, 255, 255, 255]))
+      }
+    }
+  )
+
+  it.each(['image/gif', 'image/png', 'application/octet-stream'])('checks GIF frames declared as %s', async (mime) => {
+    const gif = await photo().gif().toBuffer()
+    const animated = await sharp(Buffer.from([255, 0, 0, 0, 255, 0]), {
+      raw: { width: 1, height: 2, pageHeight: 1, channels: 3 }
+    })
+      .gif({ delay: [100, 100] })
+      .toBuffer()
+    const png = dataUrl(await photo().png().toBuffer(), 'image/png')
+    await expect(normalizeImageEditInputs([png, dataUrl(animated, mime)])).rejects.toMatchObject(animatedError)
+    const [converted] = await normalizeImageEditInputs([dataUrl(gif, mime)])
+    expect(await sharp(decodeDataUrl(converted)).metadata()).toMatchObject({ format: 'png' })
+  })
+
+  it('reports animation even when the combined frame area exceeds the pixel limit', async () => {
+    // Enlarge the logical screen and both frame descriptors without allocating 120 million pixels.
+    const gif = Buffer.from(
+      'R0lGODlhAQABAIAAAExpcf8AACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFCgAAACwAAAAAAQABAAACAkwBACH5BAUKAAAALAAAAAABAAEAgExpcQD/AAICTAEAOw==',
+      'base64'
+    )
+    for (const offset of [6, gif.indexOf(0x2c) + 5, gif.lastIndexOf(0x2c) + 5]) {
+      gif.writeUInt16LE(10000, offset)
+      gif.writeUInt16LE(6000, offset + 2)
+    }
+    expect(await sharp(gif).metadata()).toMatchObject({ width: 10000, height: 6000, pages: 2 })
+    await expect(normalizeImageEditInputs([dataUrl(gif, 'image/gif')])).rejects.toMatchObject(animatedError)
+  })
+
+  it('rejects APNG and animated WebP but preserves static WebP and remote GIF URLs', async () => {
+    const webp = await photo().webp().toBuffer()
+    const inputs = [dataUrl(webp, 'image/webp'), 'https://example.com/photo.gif']
+    expect(await normalizeImageEditInputs(inputs)).toEqual(inputs)
+    const animated = await sharp([webp, await photo().negate().png().toBuffer()], { join: { animated: true } })
+      .webp()
+      .toBuffer()
+    await expect(normalizeImageEditInputs([dataUrl(animated, 'image/webp')])).rejects.toMatchObject(animatedError)
+    await expect(normalizeImageEditInputs([apng])).rejects.toMatchObject(animatedError)
+  })
+
+  it.each(['png', 'jpeg', 'webp'] as const)('corrects a GIF label on %s without re-encoding', async (format) => {
+    const bytes = await photo().toFormat(format).toBuffer()
+    expect(await normalizeImageEditInputs([dataUrl(bytes, 'IMAGE/GIF')])).toEqual([dataUrl(bytes, 'image/' + format)])
+  })
+
+  it('rejects unreadable and unsupported GIF attachments locally', async () => {
+    for (const bytes of [Buffer.from('GIF89a'), Buffer.alloc(0), await photo().tiff().toBuffer()]) {
+      await expect(normalizeImageEditInputs([dataUrl(bytes, 'image/gif')])).rejects.toMatchObject({
+        name: 'PaintingGenerateError',
+        code: 'REMOTE_ERROR',
+        message: t('paintings.edit.unsupported_image_format')
+      })
+    }
+  })
+
+  it('uploads static GIF as PNG through the CherryIN edits endpoint', async () => {
+    const gif = await photo().gif().toBuffer()
+    const png = await photo().png().toBuffer()
+    const requests: Request[] = []
+    const model = new OpenAICompatibleImageModel('openai/gpt-image-2.6-flare', {
+      provider: 'cherryin',
+      url: ({ path }) => `https://open.cherryin.net/v1${path}`,
+      headers: () => ({}),
+      fetch: async (url, init) => {
+        requests.push(new Request(url, init))
+        return Response.json({ data: [{ b64_json: png.toString('base64') }] })
+      }
+    })
+    await generateImage({
+      model,
+      prompt: { text: 'Edit', images: await normalizeImageEditInputs([dataUrl(gif, 'image/gif')]) },
+      maxRetries: 0
+    })
+    expect(requests).toHaveLength(1)
+    expect(new URL(requests[0].url).pathname).toBe('/v1/images/edits')
+    const uploaded = (await requests[0].formData()).get('image') as File
+    expect(uploaded.type).toBe('image/png')
+    const output = sharp(Buffer.from(await uploaded.arrayBuffer()))
+    expect(await output.metadata()).toMatchObject({ format: 'png', width: 32, height: 24 })
+    expect(await output.raw().toBuffer()).toEqual(await sharp(gif).raw().toBuffer())
+  })
+
   it('does not start reading an image when the request is already cancelled', async () => {
     const signal = AbortSignal.abort()
     const invalidJpeg = dataUrl(Buffer.from([0xff, 0xd8, 0xff, 0xe1]))
@@ -219,6 +335,7 @@ describe('normalizeImageEditInputs', () => {
     const metadata = vi.spyOn(sharp.prototype, 'metadata')
     try {
       await expect(normalizeImageEditInputs(['data:image/png;base64,AAAA'], signal, true)).rejects.toBe(signal.reason)
+      await expect(normalizeImageEditInputs(['data:image/gif;base64,R0lGODlh'], signal)).rejects.toBe(signal.reason)
       expect(metadata).not.toHaveBeenCalled()
     } finally {
       metadata.mockRestore()

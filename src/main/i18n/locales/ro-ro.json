@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI nu a răspuns în {{seconds}}s",
   "paintings.comfyui.workflow_failed": "Fluxul de lucru ComfyUI a eșuat:",
   "paintings.comfyui.workflow_rejected": "ComfyUI a respins fluxul de lucru (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Imaginile animate nu pot fi editate. Folosește o imagine statică în format PNG, JPEG sau WebP.",
+  "paintings.edit.unsupported_image_format": "Imaginile în acest format nu pot fi editate. Folosește o imagine statică în format PNG, JPEG sau WebP.",
   "paintings.generate_failed": "Nu s-a putut genera imaginea",
   "paintings.image_download_failed": "Imaginea a fost generată, dar nu a putut fi descărcată.",
   "paintings.image_mix_failed": "Nu s-au putut combina imaginile",

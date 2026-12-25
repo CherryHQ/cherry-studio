@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI가 {{seconds}}초 내에 응답하지 않았습니다",
   "paintings.comfyui.workflow_failed": "ComfyUI 워크플로 실패:",
   "paintings.comfyui.workflow_rejected": "ComfyUI가 워크플로를 거부했습니다(HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "움직이는 이미지는 편집할 수 없습니다. PNG, JPEG 또는 WebP 형식의 정지 이미지를 사용하세요.",
+  "paintings.edit.unsupported_image_format": "이 형식의 이미지는 편집할 수 없습니다. PNG, JPEG 또는 WebP 형식의 정지 이미지를 사용하세요.",
   "paintings.generate_failed": "이미지 생성에 실패했습니다",
   "paintings.image_download_failed": "이미지가 생성되었지만 다운로드할 수 없습니다.",
   "paintings.image_mix_failed": "이미지 혼합에 실패했습니다",

@@ -2175,7 +2175,7 @@ describe('AiService', () => {
     })
   })
 
-  describe('Nano Banana 3 through the real @ai-sdk/google image model', () => {
+  describe('Image editing through provider image models', () => {
     type ImagePart = {
       inlineData?: { mimeType: string; data: string }
       imageMetadata?: { referenceType: string }
@@ -2320,6 +2320,79 @@ describe('AiService', () => {
 
     afterEach(() => {
       mockGenerateImage.mockReset()
+    })
+
+    describe.each([
+      'openai/gpt-image-2.5-flare',
+      'openai/gpt-image-2.5-sunburst',
+      'openai/gpt-image-2.6-flare',
+      'openai/gpt-image-2.6-sunburst'
+    ])('CherryIN %s', (modelId) => {
+      function setupEdit() {
+        const { generate, resolveTransport } = setupImageModel(modelId, 'cherryin')
+        resolveTransport.mockResolvedValue({
+          sdkConfig: {
+            providerId: 'openai-compatible',
+            providerOptionsKey: 'cherryin',
+            modelId,
+            providerSettings: { name: 'cherryin', baseURL: 'https://open.cherryin.net/v1' }
+          }
+        })
+        const fetch = vi.fn<FetchFunction>(async () => Response.json({ data: [{ b64_json: pngBase64 }] }))
+        mockGenerateImage.mockImplementation(
+          (_provider, settings, options: Omit<Parameters<typeof generateImage>[0], 'model'> & { model: string }) =>
+            generateImage({
+              ...options,
+              model: createOpenAICompatible({ ...settings, fetch }).imageModel(options.model)
+            })
+        )
+        return { generate, resolveTransport, fetch }
+      }
+
+      it('sends GIF as PNG and preserves PNG and mask bytes', async () => {
+        const { generate, fetch } = setupEdit()
+        const gif = await sharp(Buffer.from(pngBase64, 'base64')).gif().toBuffer()
+        for (const input of [`data:image/gif;base64,${gif.toString('base64')}`, dataUrl]) {
+          await expect(generate({ ...maskedEdit, inputImages: [input] })).resolves.toMatchObject({ files: [fileEntry] })
+          const [url, init] = fetch.mock.calls.at(-1)!
+          expect(url).toBe('https://open.cherryin.net/v1/images/edits')
+          const form = await new Request(url, init).formData()
+          expect(form.get('model')).toBe(modelId)
+          const file = form.get('image') as File
+          expect(file.type).toBe('image/png')
+          const bytes = Buffer.from(await file.arrayBuffer())
+          expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 1, height: 1 })
+          if (input === dataUrl) expect(bytes.toString('base64')).toBe(pngBase64)
+          expect(Buffer.from(await (form.get('mask') as File).arrayBuffer()).toString('base64')).toBe(pngBase64)
+        }
+        expect(fetch).toHaveBeenCalledTimes(2)
+      })
+
+      it('rejects animation before transport resolution or fetch', async () => {
+        const { generate, resolveTransport, fetch } = setupEdit()
+        const frames = sharp(Buffer.from([255, 0, 0, 0, 255, 0]), {
+          raw: { width: 1, height: 2, pageHeight: 1, channels: 3 }
+        })
+        const gif = await frames
+          .clone()
+          .gif({ delay: [100, 100] })
+          .toBuffer()
+        const webp = await frames.webp({ delay: [100, 100] }).toBuffer()
+        for (const input of [
+          `data:image/gif;base64,${gif.toString('base64')}`,
+          `data:image/webp;base64,${webp.toString('base64')}`,
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAEACgAAWn8w0AAAAAxJREFUeJxj+M/AAAADAQEAyf6S7wAAABpmY1RMAAAAAQAAAAEAAAABAAAAAAAAAAAAAQAKAADBDNoEAAAAEGZkQVQAAAACeJxjYPjPAAACAgEAGz+uYAAAAABJRU5ErkJggg=='
+        ]) {
+          await expect(generate({ mode: 'edit', inputImages: [input] })).rejects.toMatchObject({
+            name: 'PaintingGenerateError',
+            code: 'REMOTE_ERROR',
+            message: t('paintings.edit.animated_image_unsupported')
+          })
+        }
+        expect(resolveTransport).not.toHaveBeenCalled()
+        expect(mockGenerateImage).not.toHaveBeenCalled()
+        expect(fetch).not.toHaveBeenCalled()
+      })
     })
 
     it('sends an opaque BASE_IMAGE for a masked NB3 edit and preserves the reference and MASK bytes', async () => {

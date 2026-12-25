@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI không phản hồi trong vòng {{seconds}}s",
   "paintings.comfyui.workflow_failed": "Quy trình làm việc ComfyUI thất bại:",
   "paintings.comfyui.workflow_rejected": "ComfyUI đã từ chối quy trình làm việc (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Không thể chỉnh sửa ảnh động. Hãy dùng ảnh tĩnh ở định dạng PNG, JPEG hoặc WebP.",
+  "paintings.edit.unsupported_image_format": "Không thể chỉnh sửa ảnh ở định dạng này. Hãy dùng ảnh tĩnh ở định dạng PNG, JPEG hoặc WebP.",
   "paintings.generate_failed": "Không thể tạo hình ảnh",
   "paintings.image_download_failed": "Ảnh đã được tạo nhưng không thể tải xuống.",
   "paintings.image_mix_failed": "Không thể trộn các hình ảnh",

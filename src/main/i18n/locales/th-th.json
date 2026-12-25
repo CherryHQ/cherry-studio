@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI ไม่ตอบกลับภายใน {{seconds}} วินาที",
   "paintings.comfyui.workflow_failed": "เวิร์กโฟลว์ ComfyUI ล้มเหลว:",
   "paintings.comfyui.workflow_rejected": "ComfyUI ปฏิเสธเวิร์กโฟลว์ (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "ไม่รองรับการแก้ไขภาพเคลื่อนไหว โปรดใช้ภาพนิ่งในรูปแบบ PNG, JPEG หรือ WebP",
+  "paintings.edit.unsupported_image_format": "ไม่รองรับการแก้ไขภาพรูปแบบนี้ โปรดใช้ภาพนิ่งในรูปแบบ PNG, JPEG หรือ WebP",
   "paintings.generate_failed": "ไม่สามารถสร้างรูปภาพได้",
   "paintings.image_download_failed": "สร้างภาพแล้ว แต่ไม่สามารถดาวน์โหลดได้",
   "paintings.image_mix_failed": "ไม่สามารถผสมรูปภาพได้",

@@ -386,6 +386,8 @@
   "paintings.comfyui.request_timeout": "ComfyUI {{seconds}} sn içinde yanıt vermedi",
   "paintings.comfyui.workflow_failed": "ComfyUI iş akışı başarısız oldu:",
   "paintings.comfyui.workflow_rejected": "ComfyUI iş akışını reddetti (HTTP {{status}})",
+  "paintings.edit.animated_image_unsupported": "Hareketli görseller düzenlenemez. PNG, JPEG veya WebP biçiminde sabit bir görsel kullanın.",
+  "paintings.edit.unsupported_image_format": "Bu biçimdeki görseller düzenlenemez. PNG, JPEG veya WebP biçiminde sabit bir görsel kullanın.",
   "paintings.generate_failed": "Görüntü oluşturulamadı",
   "paintings.image_download_failed": "Görsel oluşturuldu ancak indirilemedi.",
   "paintings.image_mix_failed": "Görüntüler harmanlanamadı",
