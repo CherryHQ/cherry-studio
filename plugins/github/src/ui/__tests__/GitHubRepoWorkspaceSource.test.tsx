@@ -194,7 +194,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     )
 
     await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
-    expect(draftRef.current?.canSubmit).toBe(false)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(false))
     expect(screen.getByText('workspace.source.github_repo.added')).toBeTruthy()
     expect(screen.getByText('workspace.source.github_repo.cloned')).toBeTruthy()
     expect(screen.getByText('workspace.source.github_repo.private')).toBeTruthy()
@@ -209,12 +209,14 @@ describe('GitHubRepoWorkspaceSource', () => {
     const targetOption = screen.getByRole('option', { name: /octocat\/secret-notes/ })
     fireEvent.click(targetOption)
 
-    expect(draftRef.current).toMatchObject({
-      canSubmit: true,
-      suggestedName: 'secret-notes',
-      suggestedIcon: 'url:https://avatars.githubusercontent.com/u/583231?s=64',
-      targetPathPreview: '/Users/jd/.cherrystudio/repos/octocat/secret-notes'
-    })
+    await waitFor(() =>
+      expect(draftRef.current).toMatchObject({
+        canSubmit: true,
+        suggestedName: 'secret-notes',
+        suggestedIcon: 'url:https://avatars.githubusercontent.com/u/583231?s=64',
+        targetPathPreview: '/Users/jd/.cherrystudio/repos/octocat/secret-notes'
+      })
+    )
 
     const controller = new AbortController()
     const prepared = await draftRef.current!.prepare(controller.signal)
@@ -231,7 +233,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     // Switching back to a repo without ownerAvatarUrl clears suggestedIcon.
     fireEvent.change(searchInput, { target: { value: '' } })
     fireEvent.click(screen.getByRole('option', { name: /CherryHQ\/cherry-studio/ }))
-    expect(draftRef.current?.suggestedIcon).toBeUndefined()
+    await waitFor(() => expect(draftRef.current?.suggestedIcon).toBeUndefined())
 
     fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
     await waitFor(() =>
@@ -284,7 +286,7 @@ describe('GitHubRepoWorkspaceSource', () => {
 
     // Selecting from the stale cache works immediately while background refresh runs.
     fireEvent.click(cachedOption)
-    expect(draftRef.current?.canSubmit).toBe(true)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
 
     resolveBg({
       viewerLogin: 'octocat',
@@ -295,7 +297,7 @@ describe('GitHubRepoWorkspaceSource', () => {
       endCursor: null
     })
     expect(await screen.findByRole('option', { name: /octocat\/secret-notes/ })).toBeTruthy()
-    expect(draftRef.current?.canSubmit).toBe(true)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
 
     // Transient background SWR failure keeps cached items visible and selectable.
     cleanup()
@@ -331,7 +333,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     )
     expect(screen.getByRole('option', { name: /CherryHQ\/cherry-studio/ })).toBeTruthy()
     expect(screen.queryByText('Temporary upstream timeout')).toBeNull()
-    expect(draftRef.current?.canSubmit).toBe(true)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
 
     // Auth failure during background SWR clears stale repos, disables canSubmit, and shows login card.
     cleanup()
@@ -364,7 +366,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     rejectAuth(new PluginError('GH_UNAUTHENTICATED', 'not logged in'))
     expect(await screen.findByText('setup.login_title')).toBeTruthy()
     expect(screen.queryByRole('option')).toBeNull()
-    expect(draftRef.current?.canSubmit).toBe(false)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(false))
   })
 
   it('restores an edit selection only when its page arrives, even after a pagination retry', async () => {
@@ -411,7 +413,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     )
 
     await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
-    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: false }))
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: false })))
     const loadMoreBtn = screen.getByRole('button', { name: 'workspace.source.github_repo.load_more' })
     fireEvent.click(loadMoreBtn)
 
@@ -426,7 +428,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     expect((await screen.findByRole('option', { name: /octocat\/archive-tool/ })).getAttribute('aria-selected')).toBe(
       'true'
     )
-    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: true }))
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: true })))
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(screen.queryByRole('button', { name: 'workspace.source.github_repo.load_more' })).toBeNull()
     expect(screen.queryByText('Pagination timeout')).toBeNull()
@@ -521,7 +523,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
 
     expect(await screen.findByText('Network offline')).toBeTruthy()
-    expect(draftRef.current?.canSubmit).toBe(false)
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(false))
   })
 
   it('restores initialState selection, runs preflight, and forwards GITHUB_CLONE_PROGRESS_EVENT with cleanup', async () => {
@@ -538,11 +540,13 @@ describe('GitHubRepoWorkspaceSource', () => {
 
     const option = await screen.findByRole('option', { name: /octocat\/secret-notes/ })
     expect(option.getAttribute('aria-selected')).toBe('true')
-    expect(draftRef.current).toMatchObject({
-      canSubmit: true,
-      executionMode: 'background',
-      formState: { nameWithOwner: 'octocat/secret-notes' }
-    })
+    await waitFor(() =>
+      expect(draftRef.current).toMatchObject({
+        canSubmit: true,
+        executionMode: 'background',
+        formState: { nameWithOwner: 'octocat/secret-notes' }
+      })
+    )
 
     expect(await draftRef.current!.preflight!(new AbortController().signal)).toEqual({ status: 'background' })
 
