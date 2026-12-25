@@ -142,6 +142,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
     <>
       {branch && (
         <GitRefPickerPopover
+          pinActiveRef={false}
           parentPath={workspacePath}
           side="top"
           loadInitialBranch={false}

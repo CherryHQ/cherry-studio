@@ -46,10 +46,26 @@ describe('Git picker reads', () => {
     const first = reader.listRefs(LIST_INPUT)
     pending.resolve('refs/heads/main\tmain\t\n')
     expect(await first).toMatchObject({ currentBranch: 'main', totalCount: 1 })
-    expect(reader.getCachedRefs(LIST_INPUT)).toEqual(await first)
+    expect(reader.getCachedRefs(LIST_INPUT)).toEqual({ ...(await first), shouldRevalidate: true })
     expect(await reader.listRefs(LIST_INPUT)).toEqual(await first)
     expect(scan).toHaveBeenCalledTimes(1)
-    expect(head).toHaveBeenCalledTimes(1)
+    expect(head).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks HEAD even when reopening a fresh list and promotes a newly current branch from another page', async () => {
+    const { reader, scan, head } = setup()
+    using clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+    scan.mockResolvedValue('refs/heads/main\tmain\t\nrefs/heads/feature/two\tfeature/two\t\n')
+    const input = { ...LIST_INPUT, limit: 1 }
+    const initial = await reader.listRefs(input)
+    clock.mockReturnValue(4_999)
+    head.mockResolvedValue('refs/heads/feature/two')
+    expect.soft(reader.getCachedRefs(input)).toEqual({ ...initial, shouldRevalidate: true })
+    expect(await reader.listRefs(input)).toMatchObject({
+      currentBranch: 'feature/two',
+      items: [{ name: 'feature/two', local: { isCurrent: true } }]
+    })
+    expect(scan).toHaveBeenCalledTimes(2)
   })
 
   it('keeps idle rows visible while a shared refresh replaces them', async () => {
@@ -57,7 +73,7 @@ describe('Git picker reads', () => {
     using clock = vi.spyOn(Date, 'now').mockReturnValue(0)
     const initial = await reader.listRefs(LIST_INPUT)
     clock.mockReturnValue(4_999)
-    expect(reader.getCachedRefs(LIST_INPUT)).toEqual(initial)
+    expect(reader.getCachedRefs(LIST_INPUT)).toEqual({ ...initial, shouldRevalidate: true })
     clock.mockReturnValue(5_000)
     const stale = { ...initial, shouldRevalidate: true }
     expect(reader.getCachedRefs(LIST_INPUT)).toEqual(stale)
@@ -75,7 +91,7 @@ describe('Git picker reads', () => {
     const updated = await opening
     expect(updated.items.map((item) => item.name)).toEqual(['main', 'added'])
     expect(scan).toHaveBeenCalledTimes(2)
-    expect(reader.getCachedRefs(LIST_INPUT)).toEqual(updated)
+    expect(reader.getCachedRefs(LIST_INPUT)).toEqual({ ...updated, shouldRevalidate: true })
   })
 
   it('does not scan for a read-only pill or outside a worktree', async () => {
@@ -95,9 +111,9 @@ describe('Git picker reads', () => {
     for (const parentPath of ['/b', '/c', '/d']) {
       await reader.listRefs({ ...LIST_INPUT, parentPath })
     }
-    expect(reader.getCachedRefs(LIST_INPUT)).toEqual(first)
+    expect(reader.getCachedRefs(LIST_INPUT)).toEqual({ ...first, shouldRevalidate: true })
     await reader.listRefs({ ...LIST_INPUT, parentPath: '/e' })
-    expect(reader.getCachedRefs(LIST_INPUT)).toEqual(first)
+    expect(reader.getCachedRefs(LIST_INPUT)).toEqual({ ...first, shouldRevalidate: true })
     expect(reader.getCachedRefs({ ...LIST_INPUT, parentPath: '/b' })).toBeNull()
   })
 

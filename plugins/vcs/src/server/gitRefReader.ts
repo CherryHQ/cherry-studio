@@ -151,9 +151,13 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
     let entry = initial
     for (let attempt = 0; attempt < 2; attempt++) {
       caller?.signal?.throwIfAborted()
-      // A preload may have completed between getCachedRefs and this call.
-      const hit = snapshot(entry, limit)
-      if (hit && !hit.shouldRevalidate) return hit
+      // An external checkout can change HEAD even while the ref enumeration is fresh.
+      if (freshSnapshot(entry, limit)) {
+        const branch = await probe(entry).head
+        caller?.signal?.throwIfAborted()
+        const hit = freshSnapshot(entry, limit)
+        if (hit && cache.get(key) === entry && !entry.probe && entry.branch === branch) return hit
+      }
       const result = await scan(entry, limit)
       // A newer HEAD probe can start while this caller waits for a shared scan.
       if (entry.probe) await entry.probe.head
@@ -166,11 +170,16 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
     throw checkoutConflict()
   }
 
+  function freshSnapshot(entry: WorkspaceRefState, limit: number) {
+    const list = entry.list
+    if (list?.limit === limit && list.snapshot && Date.now() < list.snapshot.freshUntil) return list.snapshot.refs
+    return undefined
+  }
+
   function snapshot(entry: WorkspaceRefState, limit: number): CachedRefsResult {
     const list = entry.list
     if (list?.limit !== limit || !list.snapshot) return null
-    const { refs, freshUntil } = list.snapshot
-    return entry.probe || Date.now() >= freshUntil ? { ...refs, shouldRevalidate: true } : refs
+    return { ...list.snapshot.refs, shouldRevalidate: true }
   }
 
   return {

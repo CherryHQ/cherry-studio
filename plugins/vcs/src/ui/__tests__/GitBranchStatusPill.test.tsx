@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CurrentBranchInput } from '../../server/rpcContract'
+import type { BranchPage, CurrentBranchInput } from '../../server/rpcContract'
 import { REF_LIST_LIMIT } from '../../shared/refList'
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
@@ -30,6 +30,26 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
 
+function branchPage(currentBranch: string): BranchPage {
+  const names = ['main', 'feature/two']
+  return {
+    currentBranch,
+    totalCount: names.length,
+    items: names.map((name) => ({
+      name,
+      remotes: [],
+      local: {
+        ref: 'refs/heads/' + name,
+        name,
+        kind: 'local',
+        isCurrent: name === currentBranch,
+        isDefault: name === 'main',
+        isWorktree: false
+      }
+    }))
+  }
+}
+
 describe('GitBranchStatusPill', () => {
   beforeEach(() => {
     // jsdom has no layout, so give the virtualizer the popover viewport height.
@@ -44,8 +64,61 @@ describe('GitBranchStatusPill', () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
+
+  it.each(['before reopening', 'while open'])(
+    'follows an external checkout %s without rescanning unchanged refs',
+    async (when) => {
+      vi.useFakeTimers()
+      const initial = branchPage('main')
+      const next = branchPage('feature/two')
+      const onReopen = when === 'before reopening'
+      mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+      mockListRefs.mockResolvedValueOnce(initial)
+      render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+      await act(async () => {})
+      const trigger = screen.getByTestId('git-branch-switcher-trigger')
+      const toggle = () =>
+        act(async () => {
+          fireEvent.click(trigger)
+        })
+      await toggle()
+      expect(screen.getByTitle('main').textContent).toContain('worktree.ref.current')
+      await toggle()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      const pending = Promise.withResolvers<BranchPage>()
+      mockGetCachedRefs.mockResolvedValueOnce({ ...initial, shouldRevalidate: true })
+      mockListRefs.mockReturnValueOnce(pending.promise).mockResolvedValue(next)
+      if (onReopen) mockGetCurrentBranch.mockResolvedValue({ branch: next.currentBranch })
+      await toggle()
+      expect(screen.getByTitle('main').textContent).toContain('worktree.ref.current')
+      expect.soft(screen.queryByText('common.loading')).toBeNull()
+      await act(async () => {
+        pending.resolve(onReopen ? next : initial)
+      })
+      if (onReopen) expect(trigger.textContent).toBe('feature/two')
+      else mockGetCurrentBranch.mockResolvedValue({ branch: next.currentBranch })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6100)
+      })
+      expect(trigger.textContent).toBe('feature/two')
+      expect(screen.getByTitle('feature/two').getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByTitle('feature/two').textContent).toContain('worktree.ref.current')
+      expect(screen.getByTitle('main').textContent).not.toContain('worktree.ref.current')
+      expect(mockListRefs).toHaveBeenCalledTimes(onReopen ? 2 : 3)
+      expect(mockListRefs.mock.calls[1][0].activeRef).toBeUndefined()
+      await toggle()
+      mockGetCurrentBranch.mockClear()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6100)
+      })
+      expect(mockGetCurrentBranch).not.toHaveBeenCalled()
+    }
+  )
 
   it('requests a preload and replaces the cached branch with a live read without opening the menu', async () => {
     const fresh = Promise.withResolvers<{ branch: string }>()
