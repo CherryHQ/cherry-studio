@@ -38,7 +38,11 @@ const logger = loggerService.withContext('WindowManager')
 /** GC tick interval in ms — minute-grained precision is sufficient for decay/inactivity. */
 const WARMUP_GC_INTERVAL = 60_000
 
-// Electron ignores Dock hide calls for one second after show; allow a scheduling margin.
+/**
+ * @quirk electron-macos-dock-hide-cooldown: Defer app.dock.hide() until 1100ms after the latest app.dock.show() request
+ * @why Electron 45.2.2 silently ignores DockHide() during the first second after DockShow(), leaving the Dock icon stuck visible after rapid show/close
+ * @revisit Remove cooldown if Electron stops dropping DockHide() within 1s of DockShow() (verify with WindowManager.quirks.test.ts)
+ */
 const DOCK_HIDE_COOLDOWN = 1_100
 
 /**
