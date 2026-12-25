@@ -10,6 +10,7 @@ import { openCodeSelfUpgrade } from '@cherrystudio/agent-runtime-opencode-acp/cl
 import { traeCli, traeInstall } from '@cherrystudio/agent-runtime-trae-acp/cli'
 import { vibeCli, vibeInstall } from '@cherrystudio/agent-runtime-vibe-acp/cli'
 import type { CliInstaller, CliInstallPlan, CliSelfUpgrade } from '@cherrystudio/agent-runtime/cli'
+import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 const makiInstaller = {
   executable: 'maki',
@@ -71,6 +72,22 @@ export const cliSelfUpgraders: ReadonlyMap<string, CliSelfUpgrade> = new Map<str
       installer.upgrade ? [[installer.executable, { executable: installer.executable, ...installer.upgrade }]] : []
   )
 ])
+
+export function isAgentHostRunning(presetId: string): boolean {
+  const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === presetId)
+  if (webUiId && application.get('LocalAgentWebUiService').isRunning(webUiId)) return true
+  switch (presetId) {
+    case openClawCli.id:
+      return application.get('OpenClawService').isRunning()
+    case dshCli.id:
+      return application.get('DeepSeekHarnessService').isRunning()
+    case codeBuddyCli.id:
+      return application.get('CodeBuddyWebUiService').isRunning()
+    case hermesCli.id:
+      return application.get('HermesDashboardService').isRunning()
+  }
+  return false
+}
 
 export async function stopAgentHostForUninstall(presetId: string): Promise<boolean> {
   switch (presetId) {
