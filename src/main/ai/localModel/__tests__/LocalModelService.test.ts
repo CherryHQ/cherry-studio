@@ -399,6 +399,35 @@ async function stubRadeonHost(
   })
 }
 
+it('keeps the shipped engine and hardware plan when an older catalog rebinds the same GGUF to the embedded engine', async ({
+  onTestFinished
+}) => {
+  await stubRadeonHost(onTestFinished, { gpuName: 'Radeon 890M', platform: 'linux', total: 58, free: 36 })
+  const id = 'lfm2.5-1.2b-q4_k_m'
+  const current = bundledLocalModels.models.find((model) => model.id === id)!
+  const legacy = LocalModelReleaseSchema.parse({ ...current, engine: 'node-llama-cpp' })
+  const catalog = vi.spyOn(providerRegistryService, 'getLocalModels')
+  onTestFinished(() => catalog.mockRestore())
+  const extra = { ...current, id: 'new-release', modelId: 'another-family', preset: false }
+  const models = bundledLocalModels.models.map((model) => (model.id === id ? legacy : model))
+  const profile = bundledLocalModels.officialProfiles.find((entry) => entry.profileId === 'amd-890m-64g')!
+  const older = { ...profile, models: [{ id: 'qwen3.6-35b-a3b-iq4_xs', fit: 'not_recommended' as const }] }
+  catalog.mockReturnValue({ version: 'before', models: [...models, extra], officialProfiles: [older] })
+  const list = async () =>
+    localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels()).models
+  const initial = await list()
+  expect(initial.find((model) => model.id === id)?.versions?.available?.engine).toBe('llama-server')
+  expect(initial.some((model) => model.id === extra.id)).toBe(true)
+  expect(initial.find((model) => model.id === 'qwen3.6-35b-a3b-iq4_xs')?.priority).toBeUndefined()
+  expect(initial.find((model) => model.id === 'qwen3.5-9b-q4_0')?.priority).toBe(3)
+
+  catalog.mockReturnValue({ version: 'current', models: [current], officialProfiles: [] })
+  expect((await list()).find((model) => model.id === 'qwen3.5-9b-q4_0')?.priority).toBeUndefined()
+  const changed = LocalModelReleaseSchema.parse({ ...legacy, files: [{ ...legacy.files[0], sha256: 'a'.repeat(64) }] })
+  catalog.mockReturnValue({ version: 'next', models: [changed], officialProfiles: [] })
+  expect(chatCandidates().get(id)?.bundle.release.files[0].sha256).toBe('a'.repeat(64))
+})
+
 it.for([
   {
     gpuName: 'Strix [Radeon 880M / 890M]',
