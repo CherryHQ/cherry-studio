@@ -328,6 +328,7 @@ releaseInfo:
     - [Agent] Migrate the codemode tool card to the agent timeline tool-row style.
     - [Agent] Session tool calls now stay inside the collapsed process group, and session search/read rows show their inputs and structured results.
     - [Diffs] Align the diff review panel metadata font and weight hierarchy.
+    - [Work] Show the project creation action before the first project is added.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -402,6 +403,7 @@ releaseInfo:
     - [智能体] 将 codemode 工具卡片迁移为 Agent 时间线的工具行样式。
     - [智能体] 会话工具调用现在会收进折叠的处理过程组，会话搜索/读取行会显示输入和结构化结果。
     - [差异面板] 统一差异审阅面板元信息的字体与字重层级。
+    - [工作] 按项目分组时，尚无项目也能从侧栏创建首个项目。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
