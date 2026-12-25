@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.0
+
+### Minor Changes
+
+- [#30011](https://github.com/CherryHQ/cherry-studio/pull/30011) [`865eca5`](https://github.com/CherryHQ/cherry-studio/commit/865eca5e6e0e25ecf1ba04b4c40720d8234d7632) Thanks [@DeJeune](https://github.com/DeJeune)! - Support optional platform-specific Ryzen Hybrid Bridge releases in the local model catalog.
+
 ## 0.12.1
 
 ### Patch Changes
