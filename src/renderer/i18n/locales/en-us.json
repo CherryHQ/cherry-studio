@@ -165,7 +165,6 @@
   "agent.diff.hunk_section_label": "Change {{index}} of {{total}}",
   "agent.diff.load_full_diff": "Load full diff",
   "agent.diff.loading": "Loading changes...",
-  "agent.diff.no_file_selected": "Select a changed file to inspect its diff.",
   "agent.diff.no_matching_files": "No changed files match your search",
   "agent.diff.no_net_changes": "No net changes",
   "agent.diff.no_patch_content": "No textual diff content available for this change.",

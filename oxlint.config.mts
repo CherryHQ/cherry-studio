@@ -5,6 +5,7 @@ import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
 import { overrides as chatRowLayoutOverrides } from './scripts/lint/chat-row-layout.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
+import { overrides as derivedStateOverrides } from './scripts/lint/derived-state.mjs'
 import { overrides as filepathBrandOverrides } from './scripts/lint/filepath-brand.mjs'
 import { overrides as highlightBoundaryOverrides } from './scripts/lint/highlight-boundary.mjs'
 import { overrides as i18nOverrides } from './scripts/lint/i18n.mjs'
@@ -39,6 +40,7 @@ export default defineConfig({
     './scripts/lint/chat-row-layout.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
+    './scripts/lint/derived-state.mjs',
     './scripts/lint/filepath-brand.mjs',
     './scripts/lint/highlight-boundary.mjs',
     './scripts/lint/i18n.mjs',
@@ -96,6 +98,7 @@ export default defineConfig({
     ...chatRowLayoutOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,
+    ...derivedStateOverrides,
     ...filepathBrandOverrides,
     ...highlightBoundaryOverrides,
     ...i18nOverrides,
