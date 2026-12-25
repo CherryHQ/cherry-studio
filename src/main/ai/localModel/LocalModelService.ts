@@ -2,7 +2,8 @@ import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { currentLoad } from 'systeminformation'
+import { powerMonitor } from 'electron'
+import { currentLoad, cpuTemperature, fsStats } from 'systeminformation'
 
 import { application } from '@application'
 import type { ModelTask } from '@cherrystudio/provider-registry'
@@ -27,6 +28,8 @@ import {
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
+import { installedArtifactDir, installedArtifactVersion } from './acquisition/runtimeStorage'
+import { artifactRegistryOrder } from './acquisition/tarballArtifact'
 import { resolveChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
 import { type ChatModelHost, assessChatMemory } from './capabilities/llm/memoryFit'
 import {
@@ -81,12 +84,12 @@ function availableBackends(): ChatBackend[] {
 }
 
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
-async function freeBytesForChatModels(): Promise<number | undefined> {
+async function modelVolume() {
   let dir = application.getPath('feature.llm.models')
   for (;;) {
     try {
       const space = await statfs(dir)
-      return space.bavail * space.bsize
+      return { diskFreeBytes: space.bavail * space.bsize, diskTotalBytes: space.blocks * space.bsize }
     } catch {
       const parent = path.dirname(dir)
       if (parent === dir) return undefined
@@ -243,7 +246,7 @@ export class LocalModelService extends BaseService {
     const [gpu, npu, diskFreeBytes, metalWorkingSetBytes, profiles] = await Promise.all([
       readGpu(preferred),
       readNpuName(),
-      freeBytesForChatModels(),
+      modelVolume().then((volume) => volume?.diskFreeBytes),
       process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined),
       Promise.all(
         Object.values(engineDefinitions).map(
@@ -549,30 +552,82 @@ export class LocalModelService extends BaseService {
   }
 
   async sampleHardware() {
-    const [load, graphics, diskFreeBytes] = await Promise.all([
+    const apple = process.platform === 'darwin'
+    const [load, graphics, disk, io, temperature] = await Promise.all([
       currentLoad().catch(() => undefined),
       sampleGpu().catch(() => undefined),
-      freeBytesForChatModels()
+      modelVolume(),
+      process.platform === 'win32' ? undefined : fsStats().catch(() => undefined),
+      apple ? undefined : cpuTemperature().catch(() => undefined)
     ])
-    const percent = (value?: number) => (value !== undefined && value >= 0 && value <= 100 ? value : undefined)
+    const nonnegative = (value?: number | null) =>
+      value != null && Number.isFinite(value) && value >= 0 ? value : undefined
+    const percent = (value?: number) => (value !== undefined && value <= 100 ? nonnegative(value) : undefined)
     return {
-      ...graphics,
+      ...disk,
+      readBps: nonnegative(io?.rx_sec),
+      writeBps: nonnegative(io?.wx_sec),
       cpu: percent(load?.currentLoad),
+      cpuUser: percent(load?.currentLoadUser),
+      cpuSystem: percent(load?.currentLoadSystem),
+      cores: load?.cpus.length,
       gpu: percent(graphics?.gpu),
-      availableBytes: process.availableMemory(),
-      diskFreeBytes
+      gpuBytes: graphics?.gpuBytes,
+      vramFreeBytes: graphics?.vramFreeBytes,
+      cpuTemp: nonnegative(temperature?.main),
+      gpuTemp: nonnegative(graphics?.gpuTemp),
+      thermal: apple ? powerMonitor.getCurrentThermalState() : undefined,
+      availableBytes: process.availableMemory()
     }
   }
 
   getRuntimeInfo() {
     return {
       onnxProvider: resolveLocalInferenceProfile(true).id,
-      runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => ({
-        id,
-        installed: runtimeArtifactManager.isReady(id),
-        version: getSharedArtifact(id).version
-      }))
+      runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => {
+        const artifact = getSharedArtifact(id)
+        const ready = runtimeArtifactManager.isReady(id)
+        const installedVersion = ready ? artifact.version : installedArtifactVersion(artifact)
+        return {
+          id,
+          installed: ready || installedVersion !== undefined,
+          version: installedVersion ?? artifact.version,
+          ...(!ready && installedVersion !== undefined && { availableVersion: artifact.version })
+        }
+      })
     }
+  }
+
+  async updateSharedRuntime(
+    id: (typeof LOCAL_INFERENCE_RUNTIMES)[number],
+    resolvePreference: ResolveDownloadSourcePreference
+  ): Promise<void> {
+    if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
+    const artifact = getSharedArtifact(id)
+    if (!isArtifactSupported(artifact)) throw new Error(`Unsupported runtime: ${id}`)
+    const preferred = id === 'node-llama-cpp' || id === 'llama-server' ? await detectLlamaAcceleration() : undefined
+    const plans = runtimeArtifactManager.plan([id], preferred)
+    if (plans.length > 0) {
+      const llm = application.get('LlmInferenceService')
+      const residency = llm.residency()
+      if (residency?.session?.engine === id) await llm.unload(residency.id)
+      const registryOrder = artifactRegistryOrder(await resolvePreference())
+      await runtimeArtifactManager.ensure(plans[0], new AbortController().signal, undefined, registryOrder)
+    }
+    await localModelStorageService.syncRuntimeVersion(id, artifact.version)
+    this.refreshCatalogStatuses([...builtinModelRecords, ...this.chats()])
+    this.syncRegistration()
+  }
+
+  resolveModelOpenTarget(id: LocalModelBundleId): { kind: 'dir' | 'file'; path: string } | null {
+    const bundle = localModelStorageService.getInstallation(id)?.bundle ?? findBuiltinBundle(id)
+    return bundle ? localModelStorageService.resolveOpenTarget(bundle) : null
+  }
+
+  resolveRuntimeOpenDir(id: (typeof LOCAL_INFERENCE_RUNTIMES)[number]): string | null {
+    const artifact = getSharedArtifact(id)
+    if (!runtimeArtifactManager.isReady(id) && installedArtifactVersion(artifact) === undefined) return null
+    return installedArtifactDir(artifact) ?? null
   }
 
   private statusBundle(id: LocalModelBundleId) {

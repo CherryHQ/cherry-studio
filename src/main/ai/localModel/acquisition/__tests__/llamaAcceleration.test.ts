@@ -8,7 +8,7 @@ const { graphics, execFile } = vi.hoisted(() => ({ graphics: vi.fn(), execFile: 
 vi.mock('systeminformation', () => ({ graphics }))
 vi.mock('node:child_process', () => ({ execFile }))
 
-const { hasWindowsCudaLibraries, readGpu } = await import('../llamaAcceleration')
+const { hasWindowsCudaLibraries, readGpu, sampleGpu } = await import('../llamaAcceleration')
 
 /** `readMetalWorkingSetBytes` caches per-run results, so each case needs a fresh module. */
 async function freshModule() {
@@ -172,5 +172,20 @@ it('reads macOS Metal recommendedMaxWorkingSetSize when positive and ignores inv
     expect(execFile).toHaveBeenCalledTimes(3)
   } finally {
     Object.defineProperty(process, 'platform', originalPlatform)
+  }
+})
+
+it('distinguishes an idle GPU from missing Apple driver counters', async () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    execFile.mockImplementationOnce((_cmd, _args, _opts, cb) =>
+      cb(null, '"Device Utilization %"=0,"In use system memory (driver)"=1,"In use system memory"=1234', '')
+    )
+    expect(await sampleGpu()).toEqual({ gpu: 0, gpuBytes: 1234 })
+    execFile.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(new Error('timeout'), '', ''))
+    expect((await sampleGpu()).gpu).toBeUndefined()
+  } finally {
+    Object.defineProperty(process, 'platform', original)
   }
 })

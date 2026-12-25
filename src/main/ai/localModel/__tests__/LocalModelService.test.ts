@@ -45,6 +45,10 @@ const {
   chatDownloadSize,
   keptBundleBytes,
   isArtifactReady,
+  installedArtifactVersion,
+  installedArtifactDir,
+  resolveOpenTarget,
+  syncRuntimeVersion,
   removeArtifactIfUnused,
   sweepStaleDownloads
 } = vi.hoisted(() => ({
@@ -55,6 +59,10 @@ const {
   chatDownloadSize: vi.fn(),
   keptBundleBytes: vi.fn(() => 0),
   isArtifactReady: vi.fn(),
+  installedArtifactVersion: vi.fn((_artifact: { id: string }): string | undefined => undefined),
+  installedArtifactDir: vi.fn((_artifact: { id: string }): string | undefined => undefined),
+  resolveOpenTarget: vi.fn((): { kind: 'dir' | 'file'; path: string } | null => null),
+  syncRuntimeVersion: vi.fn(async () => {}),
   removeArtifactIfUnused: vi.fn(),
   sweepStaleDownloads: vi.fn()
 }))
@@ -119,6 +127,8 @@ vi.mock('../installation/LocalModelStorageService', async (importOriginal) => {
       scanBundleFiles,
       keptBundleBytes,
       sweepStaleDownloads,
+      resolveOpenTarget,
+      syncRuntimeVersion,
       bundleInstallDir: () => '/install',
       bundleRootDir: () => '/install',
       pendingBundleFiles: () => []
@@ -132,6 +142,8 @@ vi.mock('../installation/modelResources', async (importOriginal) => ({
 }))
 vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
   ...(await importOriginal<typeof RuntimeStorageModule>()),
+  installedArtifactVersion,
+  installedArtifactDir,
   removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
 }))
 vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
@@ -163,6 +175,9 @@ beforeEach(() => {
   chatDownloadSize.mockReset()
   localInstallationIds.mockReset()
   getInstallation.mockReset()
+  installedArtifactVersion.mockReset()
+  installedArtifactDir.mockReset()
+  resolveOpenTarget.mockReset()
   getPendingInstallation.mockReset()
   MockMainCacheServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.resetMocks()
@@ -308,6 +323,31 @@ it('reports only supported inference runtimes and checks installations independe
     installed: false,
     version: expect.any(String)
   })
+})
+
+it('reports availableVersion and resolves folders for installed runtimes and models', () => {
+  installedArtifactVersion.mockImplementation((artifact: { id: string }) =>
+    artifact.id === 'sherpa-onnx' ? '0.0.1-old' : undefined
+  )
+  installedArtifactDir.mockImplementation((artifact: { id: string }) =>
+    artifact.id === 'sherpa-onnx' ? '/runtimes/sherpa-onnx' : undefined
+  )
+  isArtifactReady.mockReturnValue(false)
+  const info = localModelRequestSchemas['local_model.get_runtime_info'].output.parse(localModelService.getRuntimeInfo())
+  const sherpa = info.runtimes.find((r) => r.id === 'sherpa-onnx')
+  expect(sherpa).toMatchObject({
+    id: 'sherpa-onnx',
+    installed: true,
+    version: '0.0.1-old',
+    availableVersion: expect.any(String)
+  })
+  expect(localModelService.resolveRuntimeOpenDir('sherpa-onnx')).toBe('/runtimes/sherpa-onnx')
+  expect(localModelService.resolveRuntimeOpenDir('llama-server')).toBeNull()
+
+  resolveOpenTarget.mockReturnValueOnce({ kind: 'dir', path: '/models/embedding' })
+  expect(localModelService.resolveModelOpenTarget(EMBEDDING)).toEqual({ kind: 'dir', path: '/models/embedding' })
+  resolveOpenTarget.mockReturnValueOnce(null)
+  expect(localModelService.resolveModelOpenTarget(EMBEDDING)).toBeNull()
 })
 
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {

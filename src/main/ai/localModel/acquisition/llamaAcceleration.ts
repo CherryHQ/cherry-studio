@@ -52,6 +52,7 @@ export function availableLlamaAccelerators(): readonly RuntimeAccelerator[] {
 
 export interface GpuInfo {
   utilization?: number
+  temperature?: number
   name: string
   vendor?: LocalModelHardwareVendor
   memory?: ChatModelHost['gpuMemory']
@@ -93,24 +94,28 @@ export async function readGpu(backend: RuntimeAccelerator | undefined): Promise<
   return {
     name: device.model.trim(),
     utilization: device.utilizationGpu,
+    temperature: device.temperatureGpu,
     vendor: gpuVendor(device.vendor, device.model),
     memory:
       candidates.length === 1 && (backend !== 'cuda' || matches.length === 1) ? controllerMemory(device) : undefined
   }
 }
 
-export async function sampleGpu() {
+type GpuSample = { gpu?: number; gpuBytes?: number; gpuTemp?: number; vramFreeBytes?: number }
+export async function sampleGpu(): Promise<GpuSample> {
   if (process.platform === 'darwin') {
-    return new Promise<{ gpu?: number }>((resolve) => {
+    return new Promise<GpuSample>((resolve) => {
       execFile('/usr/sbin/ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1'], { timeout: 1500 }, (error, stdout) => {
         const value = !error && /"Device Utilization %"=(\d+)/.exec(stdout)
-        resolve(value ? { gpu: Number(value[1]) } : {})
+        const memory = !error && /"In use system memory"=(\d+)/.exec(stdout)
+        resolve({ gpu: value ? Number(value[1]) : undefined, gpuBytes: memory ? Number(memory[1]) : undefined })
       })
     })
   }
   const device = await readGpu(await detectLlamaAcceleration())
   return {
     gpu: device?.utilization,
+    gpuTemp: device?.temperature,
     vramFreeBytes: device?.memory?.kind === 'dedicated' ? device.memory.freeBytes : undefined
   }
 }

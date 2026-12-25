@@ -8,6 +8,7 @@ import {
   Download,
   Ellipsis,
   ExternalLink,
+  FolderOpen,
   MessageSquareText,
   Minus,
   RefreshCw,
@@ -393,6 +394,14 @@ const ModelRow = memo(function ModelRow({
       refresh(route === 'local_model.update_runtime' ? 'installation' : 'session')
     }
   }
+  const openFolder = async () => {
+    try {
+      await ipcApi.request('local_model.open_folder', { id })
+    } catch (error) {
+      logger.warn('Failed to open local model folder', error as Error)
+      toast.error(t('library.skill_detail.open_folder_failed'))
+    }
+  }
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
@@ -566,6 +575,12 @@ const ModelRow = memo(function ModelRow({
         </Button>
       )}
       {advanced && ready && (
+        <Button type="button" variant="outline" size="sm" onClick={() => void openFolder()}>
+          <FolderOpen />
+          {t('library.skill_detail.open_folder')}
+        </Button>
+      )}
+      {advanced && ready && (
         <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
           <SlidersHorizontal />
           {t('common.settings')}
@@ -605,6 +620,12 @@ const ModelRow = memo(function ModelRow({
               <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                 <SlidersHorizontal />
                 {t('common.settings')}
+              </DropdownMenuItem>
+            )}
+            {ready && (
+              <DropdownMenuItem onSelect={() => void openFolder()}>
+                <FolderOpen />
+                {t('library.skill_detail.open_folder')}
               </DropdownMenuItem>
             )}
             {sources.length > 0 && (
@@ -874,7 +895,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             <>
               <section className="space-y-4">
                 <h3 className="font-semibold text-base">{t('settings.dependencies.localModels.machine.runtimes')}</h3>
-                <RuntimeList session={residency?.session} />
+                <RuntimeList session={residency?.session} onUpdated={() => refresh('installation')} />
               </section>
               {installed.length > 0 && (
                 <section className="space-y-2 border-border-subtle border-t pt-5">

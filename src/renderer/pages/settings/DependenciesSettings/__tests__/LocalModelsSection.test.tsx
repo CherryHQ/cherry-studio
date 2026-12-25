@@ -794,9 +794,57 @@ describe('LocalModelsSection', () => {
     expect(await screen.findByText('v1.2.3')).toBeInTheDocument()
     expect(screen.getByText(/settings.dependencies.localModels.idleUnloadMinutes/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common.settings' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'library.skill_detail.open_folder' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.open_folder', { id })
     await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.load' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.load', { id })
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_monitor')
+  })
+
+  it('updates outdated shared runtimes and opens installed runtime and model folders', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    let updated = false
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info')
+        return {
+          onnxProvider: 'cpu',
+          runtimes: [
+            {
+              id: 'mlx-node',
+              installed: true,
+              version: updated ? '1.3.0' : '1.2.3',
+              ...(updated ? {} : { availableVersion: '1.3.0' })
+            },
+            { id: 'llama-server', installed: false, version: '0.1.0' }
+          ]
+        }
+      if (route === 'local_model.update_shared_runtime') {
+        updated = true
+        return undefined
+      }
+      if (route === 'local_model.open_folder' || route === 'local_model.open_runtime_folder') return undefined
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection()
+
+    await userEvent.click(await screen.findByRole('button', { name: /common\.more/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'library.skill_detail.open_folder' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.open_folder', { id })
+
+    await userEvent.click(
+      await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    )
+    expect(await screen.findByText('v1.2.3 → v1.3.0')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /llama-server.*open_folder/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'MLX · library.skill_detail.open_folder' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.open_runtime_folder', { id: 'mlx-node' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.updateRuntime' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.update_shared_runtime', { id: 'mlx-node' })
+    expect(await screen.findByText('v1.3.0')).toBeInTheDocument()
   })
 
   it('loads and releases a downloaded model without removing its files', async () => {
@@ -1353,8 +1401,49 @@ describe('LocalModelsSection', () => {
     expect(await screen.findByText('150 ms')).toBeInTheDocument()
     expect(screen.getByText('350 ms')).toBeInTheDocument()
     expect(screen.queryByText('777 ms')).not.toBeInTheDocument()
-    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'GPU' })).toHaveTextContent('0%')
     expect(screen.getByRole('progressbar', { name: 'agent.right_pane.info.context' })).toHaveAttribute('value', '30')
+  })
+
+  it('shows system thermal pressure without inventing sensor temperatures or NPU utilization', async () => {
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { ...LISTED_MODELS, host: { ...HOST, npu: 'Apple Neural Engine' } }
+      if (route === 'local_model.get_monitor')
+        return {
+          thermal: 'fair',
+          cpu: 42,
+          cpuUser: 30,
+          cpuSystem: 12,
+          availableBytes: 1024,
+          readBps: 0,
+          writeBps: 1024,
+          recent: []
+        }
+      return null
+    })
+    renderSection()
+    await openMonitor(userEvent.setup())
+    const card = (key: string) =>
+      screen.getByRole('region', { name: 'settings.dependencies.localModels.machine.' + key })
+    expect(
+      screen.queryByRole('region', { name: 'settings.dependencies.localModels.machine.temperature' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(/settings.dependencies.localModels.machine.fair/)).toBeInTheDocument()
+    expect(screen.queryByText(/°C/)).not.toBeInTheDocument()
+    expect(card('npu')).toHaveTextContent('Apple Neural Engine')
+    expect(card('npu')).not.toHaveTextContent('%')
+    expect(card('storage')).toHaveTextContent('settings.dependencies.localModels.machine.write')
+    expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('30%')
+  })
+
+  it('places temperature readings on the corresponding processor cards', async () => {
+    mockRoutes((route) =>
+      route === 'local_model.get_monitor' ? { availableBytes: 1024, cpuTemp: 63, gpuTemp: 52, recent: [] } : undefined
+    )
+    renderSection()
+    await openMonitor(userEvent.setup())
+    expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('63 °C')
+    expect(screen.getByRole('region', { name: 'GPU' })).toHaveTextContent('52 °C')
   })
 
   it('only samples memory while visible, without reloading the model list or overlapping requests', async () => {

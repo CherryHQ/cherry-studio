@@ -244,6 +244,37 @@ export class LocalModelStorageService {
     )
   }
 
+  /** Updates recorded shared-runtime versions in installed chat manifests after a shared runtime upgrade. */
+  async syncRuntimeVersion(id: SharedArtifactId, version: string): Promise<void> {
+    for (const record of this.installed.values()) {
+      if (!record.manifest.runtimes.some((runtime) => runtime.id === id && runtime.version !== version)) continue
+      const manifest: Manifest = {
+        ...record.manifest,
+        runtimes: record.manifest.runtimes.map((runtime) => (runtime.id === id ? { ...runtime, version } : runtime))
+      }
+      await atomicWriteFile(
+        AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(record.bundle), 'manifest.json')),
+        JSON.stringify(manifest)
+      )
+      record.manifest = manifest
+    }
+  }
+
+  /** Resolves the local folder or file to reveal in the OS file manager for an installed bundle. */
+  resolveOpenTarget(bundle: ModelBundle): { kind: 'dir' | 'file'; path: string } | null {
+    const dir = this.resolveInstalledDir(bundle)
+    if (!dir) return null
+    if (bundle.task === 'llm' && bundle.files.length === 1) {
+      const filePath = this.bundleFilePath(bundle, bundle.files[0], dir)
+      if (filePath !== path.join(dir, bundle.files[0].relPath) && fs.existsSync(filePath)) {
+        return { kind: 'file', path: filePath }
+      }
+    }
+    if (fs.existsSync(dir)) return { kind: 'dir', path: dir }
+    const root = this.bundleRootDir(bundle)
+    return fs.existsSync(root) ? { kind: 'dir', path: root } : null
+  }
+
   /** The bundle's own root — what removal deletes. Wider than the model directory when
    * a loader dictates a nested layout, so no empty parent chain is left behind. */
   bundleRootDir(bundle: ModelBundle): string {

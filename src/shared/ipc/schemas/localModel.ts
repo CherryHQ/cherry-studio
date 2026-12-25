@@ -28,6 +28,7 @@ import { defineRoute } from '../define'
 /** Input shared by routes that target one installable bundle. */
 const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
 const bundleInput = z.object({ id: bundleIdSchema })
+const runtimeInput = z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES) })
 
 const chatRelease = z.object({
   runtimeVersion: z.string().optional(),
@@ -61,6 +62,9 @@ export const localModelRequestSchemas = {
       .nullable()
   }),
   'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
+  'local_model.update_shared_runtime': defineRoute({ input: runtimeInput, output: z.void() }),
+  'local_model.open_folder': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.open_runtime_folder': defineRoute({ input: runtimeInput, output: z.void() }),
   'local_model.get_chat_settings': defineRoute({
     input: bundleInput,
     output: z.object({
@@ -80,6 +84,16 @@ export const localModelRequestSchemas = {
       availableBytes: z.number().nonnegative(),
       diskFreeBytes: z.number().nonnegative().optional(),
       vramFreeBytes: z.number().nonnegative().optional(),
+      diskTotalBytes: z.number().nonnegative().optional(),
+      readBps: z.number().nonnegative().optional(),
+      writeBps: z.number().nonnegative().optional(),
+      cpuUser: z.number().min(0).max(100).optional(),
+      cpuSystem: z.number().min(0).max(100).optional(),
+      cores: z.number().optional(),
+      gpuBytes: z.number().nonnegative().optional(),
+      cpuTemp: z.number().optional(),
+      gpuTemp: z.number().optional(),
+      thermal: z.enum(['unknown', 'nominal', 'fair', 'serious', 'critical']).optional(),
       cpu: z.number().min(0).max(100).optional(),
       gpu: z.number().min(0).max(100).optional(),
       recent: z.array(
@@ -98,7 +112,14 @@ export const localModelRequestSchemas = {
     input: z.void(),
     output: z.object({
       onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
-      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean(), version: z.string() }))
+      runtimes: z.array(
+        z.object({
+          id: z.enum(LOCAL_INFERENCE_RUNTIMES),
+          installed: z.boolean(),
+          version: z.string(),
+          availableVersion: z.string().optional()
+        })
+      )
     })
   }),
   // Everything installable, in catalog order. `task` is what the cards render

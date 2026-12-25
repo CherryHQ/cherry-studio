@@ -1,3 +1,5 @@
+import { shell } from 'electron'
+
 import { application } from '@application'
 import { getLocalChatSettings, resolveDownloadSourcePreference, setLocalChatSettings } from '@main/ai/localModel'
 import { regionService } from '@main/services/RegionService'
@@ -12,6 +14,26 @@ export const localModelHandlers: IpcHandlersFor<typeof localModelRequestSchemas>
   'local_model.get_loaded_models': async () => application.get('LlmInferenceService').residency(),
   'local_model.update_runtime': async ({ id }) =>
     application.get('LocalModelService').download(id, () => resolveDownloadSourcePreference(regionService), true),
+  'local_model.update_shared_runtime': async ({ id }) =>
+    application.get('LocalModelService').updateSharedRuntime(id, () => resolveDownloadSourcePreference(regionService)),
+  'local_model.open_folder': async ({ id }, { senderId }) => {
+    if (!senderId) throw new Error('Local model folders can only be opened from a managed window')
+    const target = application.get('LocalModelService').resolveModelOpenTarget(id)
+    if (!target) throw new Error(`Local model is not installed: ${id}`)
+    if (target.kind === 'file') {
+      shell.showItemInFolder(target.path)
+      return
+    }
+    const errorMessage = await shell.openPath(target.path)
+    if (errorMessage) throw new Error(`Failed to open local model folder: ${errorMessage}`)
+  },
+  'local_model.open_runtime_folder': async ({ id }, { senderId }) => {
+    if (!senderId) throw new Error('Runtime folders can only be opened from a managed window')
+    const dir = application.get('LocalModelService').resolveRuntimeOpenDir(id)
+    if (!dir) throw new Error(`Runtime is not installed: ${id}`)
+    const errorMessage = await shell.openPath(dir)
+    if (errorMessage) throw new Error(`Failed to open runtime folder: ${errorMessage}`)
+  },
   'local_model.get_chat_settings': async ({ id }) => {
     const result = getLocalChatSettings(id)
     const effectiveContextSize = application
