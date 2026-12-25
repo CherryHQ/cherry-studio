@@ -75,13 +75,13 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
-  15 px attachment compatibility target are padded with opaque white before
-  the request bytes leave the main process; stored FileEntry and persisted message
-  part bytes remain unchanged. Compliant images and inputs outside the strict
+  Locally decoded PNG, JPEG, WebP, and GIF images whose longest edge exceeds the
+  8192 px compatibility limit are resized to fit within 2000 px before the request bytes leave the
+  main process, preserving format and animation; images with a short edge below
+  the 15 px attachment compatibility target are then padded with opaque white.
+  Stored FileEntry and persisted message part bytes remain unchanged. Compliant images and inputs outside the strict
   decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
+  that cannot be padded are also sent unchanged. Except for replacement URLs over 64 KiB, each decision is cached by a SHA-256 digest of the data URL in a bounded 512-entry
   LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
