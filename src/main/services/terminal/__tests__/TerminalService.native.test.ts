@@ -1032,21 +1032,25 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created).toHaveLength(2)
   })
 
-  it('returns a known refusal at Host capacity and replays it', async () => {
+  it('does not cap live Hosts across conversations', async () => {
+    const kinds: string[] = []
     for (let i = 0; i < 9; i++) {
       const lease = await service.attachRuntime({
         conversationId: 'capacity-' + i,
         contextId: 'runtime',
         bindingId: 'connection'
       })
-      const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') }
-      const receipt = await service.start(request)
-      if (i < 8) expect(receipt.kind).toBe('resource')
-      else {
-        expect(receipt).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
-        expect(await service.start(request)).toEqual(receipt)
-      }
+      const receipt = await service.start({
+        lease,
+        replayKey: 'one',
+        turnId: 'turn',
+        launch: launch('sleep 30')
+      })
+      kinds.push(receipt.kind)
     }
+    expect(kinds.every((kind) => kind === 'resource')).toBe(true)
+    expect(created).toHaveLength(9)
+    expect(stopRequests).toBe(0)
   })
 
   it('seals startup admission before waiting for the Host handshake', async () => {
@@ -1133,7 +1137,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 
-  it('reclaims exhausted pipe capacity on explicit retry without stopping sibling jobs', async () => {
+  it('admits more than four active pipes and reclaims unconfirmed cleanup on explicit retry', async () => {
     const lease = await service.attachRuntime({ conversationId: 'scope', contextId: 'agent', bindingId: 'binding' })
     const start = async (key: string, script: string) => {
       const result = await service.start({ lease, replayKey: key, turnId: 'turn', launch: launch(script) })
@@ -1141,13 +1145,12 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       return result.resource
     }
     const jobs = await Promise.all(
-      Array.from({ length: 4 }, (_, i) => start(String(i), 'set -m; sleep 18 & sleep 18 & exit 0'))
+      Array.from({ length: 5 }, (_, i) => start(String(i), 'set -m; sleep 18 & sleep 18 & exit 0'))
     )
-    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId).length, { timeout: 8000 }).toBe(4)
-    expect(await service.start({ lease, replayKey: 'full', turnId: 'turn', launch: launch('true') })).toEqual({
-      kind: 'rejected',
-      reason: 'capacity_exceeded'
-    })
+    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId).length, { timeout: 8000 }).toBe(5)
+    const next = await start('next', 'printf recovered')
+    await service.wait({ host: next.host, id: next.id }, {})
+    expect(service.readText({ host: next.host, id: next.id }).output).toBe('recovered')
     const retry = async ({ host, id, controlRevision, cancelRevision }: (typeof jobs)[number]) => {
       const receipt = await service.mutate(
         { host, id },
@@ -1158,12 +1161,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
         resource: { cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0 } }
       })
     }
-    await retry(jobs[0])
-    expect(storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(3)
-    const next = await start('next', 'printf recovered')
-    await service.wait({ host: next.host, id: next.id }, {})
-    expect(service.readText({ host: next.host, id: next.id }).output).toBe('recovered')
-    await Promise.all(jobs.slice(1).map(retry))
+    await Promise.all(jobs.map(retry))
     expect(storage.cleanupStatus().count).toBe(0)
   }, 25000)
 
@@ -1194,7 +1192,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
     }
     expect(storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(4)
-    expect(await start('next')).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
+    expect((await start('next')).kind).toBe('resource')
   })
 
   it('recovers all four slots on observation loss without inventing command results', async () => {
