@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "启用后请保持 Cherry Studio 运行，外部 CLI 才能连接到它托管的网关。",
   "code.api_gateway.title": "统一网关",
   "code.apply_failed": "写入 CLI 配置到系统文件失败",
+  "code.cli_config.dotenv_value_incompatible": "该值无法保存，因为其他 CLI 可能会读取到不同的内容。请更换该值。",
   "code.cli_config.format_failed": "格式化失败，请检查文件格式",
   "code.cli_config.invalid_model_list": "{{tool}} 配置中的 {{field}} 必须是列表，请检查 CLI 配置文件。",
   "code.cli_config.missing_credentials": "{{tool}} 缺少 API 密钥或 API 地址。",

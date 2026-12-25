@@ -153,6 +153,7 @@
   "chat.cherry_cloud.auto_model_name": "Implicit",
   "chat.cherryai.sign_in_required": "Conectează-te la Cherry AI pentru a folosi acest model",
   "chat.conversation.new": "Conversație nouă",
+  "code.cli_config.dotenv_value_incompatible": "Această valoare nu poate fi salvată deoarece un alt CLI ar putea-o citi diferit. Folosește o altă valoare.",
   "code.cli_config.invalid_model_list": "{{field}} din configurația {{tool}} trebuie să fie o listă. Verificați fișierul de configurare CLI.",
   "code.cli_config.missing_credentials": "Lipsește o cheie API sau un punct final API pentru {{tool}}.",
   "code.cli_config.model_conflict": "{{tool}} are deja un model personalizat cu acest ID. Editați mai întâi configurația CLI.",

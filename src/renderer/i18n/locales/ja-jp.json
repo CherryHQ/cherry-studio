@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "有効化後、Cherry Studio を実行し続けてください — 外部 CLI は、Cherry Studio がホストするゲートウェイに接続します。",
   "code.api_gateway.title": "統合ゲートウェイ",
   "code.apply_failed": "システムファイルへのCLI設定の書き込みに失敗しました",
+  "code.cli_config.dotenv_value_incompatible": "別の CLI が異なる内容として読み取る可能性があるため、この値は保存できません。別の値を使用してください。",
   "code.cli_config.format_failed": "フォーマットに失敗しました。ファイルの構文を確認してください。",
   "code.cli_config.invalid_model_list": "{{tool}} の設定では {{field}} をリストにする必要があります。CLI 設定ファイルを確認してください。",
   "code.cli_config.missing_credentials": "{{tool}} の API キーまたは API エンドポイントがありません。",

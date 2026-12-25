@@ -1681,6 +1681,7 @@
   "code.api_gateway.requires_running": "Оставьте Cherry Studio запущенным после включения — внешний CLI подключается к размещённому им шлюзу.",
   "code.api_gateway.title": "Единый шлюз",
   "code.apply_failed": "Не удалось записать конфигурацию CLI в системный файл",
+  "code.cli_config.dotenv_value_incompatible": "Это значение нельзя сохранить, так как другой CLI может прочитать его иначе. Используйте другое значение.",
   "code.cli_config.format_failed": "Ошибка формата. Проверьте синтаксис файла.",
   "code.cli_config.invalid_model_list": "Поле {{field}} в конфигурации {{tool}} должно быть списком. Проверьте файл конфигурации CLI.",
   "code.cli_config.missing_credentials": "Для {{tool}} не указан ключ API или адрес API.",

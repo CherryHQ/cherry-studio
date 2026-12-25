@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Gardez Cherry Studio en cours d'exécution après l'activation — l'interface CLI externe se connecte à la passerelle qu'il héberge.",
   "code.api_gateway.title": "Passerelle unifiée",
   "code.apply_failed": "Échec de l'écriture de la configuration CLI dans le fichier système",
+  "code.cli_config.dotenv_value_incompatible": "Cette valeur ne peut pas être enregistrée car une autre CLI pourrait la lire différemment. Utilisez une autre valeur.",
   "code.cli_config.format_failed": "Le formatage a échoué. Vérifiez la syntaxe du fichier.",
   "code.cli_config.invalid_model_list": "{{field}} dans la configuration de {{tool}} doit être une liste. Vérifiez le fichier de configuration CLI.",
   "code.cli_config.missing_credentials": "Il manque une clé API ou un point de terminaison API pour {{tool}}.",
