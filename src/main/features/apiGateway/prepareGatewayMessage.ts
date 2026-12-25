@@ -241,7 +241,8 @@ export async function prepareGatewayMessage(
   if (config.agentContext && provider.id === LOCAL_LLM_PROVIDER_ID) {
     providerOptions[LOCAL_LLM_PROVIDER_ID] = {
       ...providerOptions[LOCAL_LLM_PROVIDER_ID],
-      agentSessionId: config.agentContext.agentSessionId
+      agentSessionId: config.agentContext.agentSessionId,
+      ...(config.agentContext.agentContextId && { agentContextId: config.agentContext.agentContextId })
     }
   }
 

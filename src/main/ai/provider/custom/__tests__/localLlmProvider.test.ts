@@ -428,15 +428,18 @@ describe('local-llm language model', () => {
     expect(generate).toHaveBeenCalledTimes(1)
   })
 
-  it('stops a local decline without feedback before another inference can contradict it', async () => {
-    vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState).mockReturnValueOnce({
-      currentTurn: 'interactive',
-      userResponse: 'stream',
-      localToolRefusal: 'stop'
+  it.each(['selected', 'recovered'])('stops only the branch with a refused tool (%s)', async (denied) => {
+    generate.mockResolvedValue(RESULT)
+    const state = vi.mocked(application.get('AgentSessionRuntimeService').getInteractionState)
+    const interaction = (_sessionId: string, contextId = 'selected') => ({
+      currentTurn: 'interactive' as const,
+      userResponse: 'stream' as const,
+      localToolRefusal: contextId === denied ? ('stop' as const) : undefined
     })
-    const parts = await readStream(
+    state.mockImplementationOnce(interaction)
+    const continuation = (agentContextId: string) =>
       callOptions({
-        providerOptions: { 'local-llm': { agentSessionId: 'active' } },
+        providerOptions: { 'local-llm': { agentSessionId: 'active', agentContextId } },
         prompt: [
           { role: 'user', content: [{ type: 'text', text: 'Submit the update for approval' }] },
           {
@@ -456,8 +459,11 @@ describe('local-llm language model', () => {
           }
         ]
       })
-    )
+    const parts = await readStream(continuation(denied))
     expect(generate).not.toHaveBeenCalled()
+    state.mockImplementationOnce(interaction)
+    await readStream(continuation(denied === 'selected' ? 'recovered' : 'selected'))
+    expect(generate).toHaveBeenCalledTimes(1)
     expect(parts.map((part) => part.type)).toEqual(['stream-start', 'finish'])
     expect(parts.at(-1)).toMatchObject({
       finishReason: { unified: 'stop' },

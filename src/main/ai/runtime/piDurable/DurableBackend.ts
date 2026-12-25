@@ -349,7 +349,7 @@ export class DurableBackend {
         const name = `cherry-gateway/${createHash('sha256').update(frozen).digest('hex')}`
         const aliases = checkpoints.filter((ref) => ref.modelId === modelId).map((ref) => ref.provider)
         return createPiGatewayModelBinding(
-          input,
+          { ...input, agentContextId: context.id },
           provider,
           model,
           (...args) => host.sink?.usage?.(...args),

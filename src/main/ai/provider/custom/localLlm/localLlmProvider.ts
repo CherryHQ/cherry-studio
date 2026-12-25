@@ -65,10 +65,14 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   ): Promise<LanguageModelV3GenerateResult> {
     const model = resolveLocalLlmModel(this.modelId)
     const warnings = unsupportedOptionWarnings(options, model)
-    const sessionId = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]?.agentSessionId
+    const localOptions = options.providerOptions?.[LOCAL_LLM_PROVIDER_ID]
+    const sessionId = localOptions?.agentSessionId
+    const contextId = localOptions?.agentContextId
     const refusal =
       !this.utilityTask && typeof sessionId === 'string'
-        ? application.get('AgentSessionRuntimeService').getInteractionState(sessionId).localToolRefusal
+        ? application
+            .get('AgentSessionRuntimeService')
+            .getInteractionState(sessionId, typeof contextId === 'string' ? contextId : undefined).localToolRefusal
         : undefined
     // The approval card already records the result. A second inference can contradict a final refusal.
     if (refusal === 'stop' && options.prompt.at(-1)?.role === 'tool') {
@@ -104,7 +108,6 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     }
     if (withoutToolSupport && tools?.length) warnings.push({ type: 'unsupported', feature: 'tools' })
     const { abortSignal, headers: _headers, ...call } = options
-    const localOptions = call.providerOptions?.[LOCAL_LLM_PROVIDER_ID]
     const input = {
       ...call,
       ...(this.utilityTask && { utilityTask: true }),

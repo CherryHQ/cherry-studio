@@ -117,7 +117,7 @@ async function resolveRequest(): Promise<Record<string, Record<string, unknown>>
 
 describe('processMessage internal Agent prompt cache key', () => {
   it.each(['local-llm', PROVIDER_ID])(
-    'routes progress to the active Agent session only on local calls (%s)',
+    'passes the Agent session and branch only to the local provider (%s)',
     async (id) => {
       mockGetProvider.mockReturnValue({ ...mockGetProvider(), id })
       mockListModels.mockReturnValue([
@@ -133,6 +133,7 @@ describe('processMessage internal Agent prompt cache key', () => {
         ...common,
         agentContext: {
           agentSessionId: 'active',
+          agentContextId: 'recovered',
           cacheSessionId: 'thread',
           reasoningEffort: 'default',
           fastMode: false,
@@ -141,6 +142,9 @@ describe('processMessage internal Agent prompt cache key', () => {
       })
       expect(request.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBe(
         id === 'local-llm' ? 'active' : undefined
+      )
+      expect(request.callOverrides.providerOptions?.['local-llm']?.agentContextId).toBe(
+        id === 'local-llm' ? 'recovered' : undefined
       )
       const external = await prepareGatewayMessage(common)
       expect(external.callOverrides.providerOptions?.['local-llm']?.agentSessionId).toBeUndefined()

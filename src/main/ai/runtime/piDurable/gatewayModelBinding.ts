@@ -44,7 +44,9 @@ import {
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
 type PiStreamSimple = NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['streamSimple']>
-type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>
+type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'> & {
+  agentContextId?: string
+}
 interface BindingOptions {
   nativeProviders?: readonly [string, ...string[]]
   transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
