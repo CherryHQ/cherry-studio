@@ -349,23 +349,125 @@ describe('worktree provisioner', () => {
     expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
   })
 
-  it('uses the git plugin project mode for new-session defaults', async () => {
-    let mode: 'current' | 'worktree' = 'current'
+  it('prefers the repository default remote branch over an incidental feature branch upstream when starting from remote', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+
+    // Check out a feature branch that also tracks origin/feat/wip.
+    sh(repo, 'checkout', '-b', 'feat/wip')
+    await writeFile(path.join(repo, 'wip.txt'), 'wip')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'wip')
+    sh(repo, 'push', '-u', 'origin', 'feat/wip')
+
+    // Advance origin/main remotely so we verify the live fetch hits origin/main, not origin/feat/wip.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'main', remote, publisher)
+    await writeFile(path.join(publisher, 'main-update.txt'), 'latest-main')
+    sh(publisher, 'add', '.')
+    sh(publisher, 'commit', '-m', 'main remote update')
+    const latestMain = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'main')
+
     const configured = createWorktreeProvisioner({
       git,
       worktreesRoot: root,
       logger,
-      readProjectMode: async () => mode,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: true })
+    })
+    const created = await configured.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latestMain)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+  })
+
+  it('persists per-project mode and remembered worktree base, falling back cleanly when a remembered ref is deleted', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'checkout', '-b', 'feat/temp')
+    sh(repo, 'push', '-u', 'origin', 'feat/temp')
+
+    let saved: {
+      mode: 'current' | 'worktree'
+      defaultBase?: { baseRef?: string; fetchRemote?: string; fetchRef?: string; preferRemote?: boolean }
+    } = { mode: 'current' }
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectSettings: async () => saved,
       writeProjectMode: async (_workspaceId, next) => {
-        mode = next
-        return mode
+        saved = { ...saved, mode: next }
+        return next
+      },
+      writeProjectDefaultBase: async (_workspaceId, next) => {
+        saved = { ...saved, defaultBase: next }
+        return next
       }
     })
+
+    // Mode off -> null.
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+
+    // Enabling worktree mode without a saved base resolves to the repository default branch (main), not feat/temp.
     await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
-    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({})
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main'
+    })
+
+    // Remembering origin/main survives switching back to current checkout and re-enabling worktree mode.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/main',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/main',
+          preferRemote: true
+        }
+      },
+      call()
+    )
     await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: null }, call())
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+
+    // Deleting a remembered feature branch falls back to origin/main while preserving preferRemote=true.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/feat/temp',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/feat/temp',
+          preferRemote: true
+        }
+      },
+      call()
+    )
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'feat/temp')
+    sh(repo, 'update-ref', '-d', 'refs/remotes/origin/feat/temp')
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
   })
 
   it('reports uncommitted and unpushed work as release risks', async () => {
