@@ -2,7 +2,7 @@
   "engineModels": [
     {
       "contextWindow": 32768,
-      "engine": "external",
+      "engine": "ryzen-hybrid-bridge",
       "files": [
         {
           "relPath": "model.gguf",
@@ -30,26 +30,25 @@
           ]
         }
       ],
-      "format": "engine-v1",
+      "format": "gguf",
+      "functionCall": true,
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64",
       "inputModalities": ["text"],
       "modelId": "qwen3-5-4b",
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
-      "plugin": {
-        "id": "ryzen",
-        "sha256": "5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0",
-        "sizeBytes": 110174099,
-        "target": "linux-x64",
-        "version": "0.1.2"
-      },
       "quant": "UD-IQ2_XXS",
+      "runtime": {
+        "compatible": "0.1",
+        "target": "linux-x64"
+      },
+      "template": "qwen3.5",
       "thinkingToggle": true,
       "vendor": "Qwen"
     },
     {
       "contextWindow": 32768,
-      "engine": "external",
+      "engine": "ryzen-hybrid-bridge",
       "files": [
         {
           "relPath": "model.gguf",
@@ -77,20 +76,19 @@
           ]
         }
       ],
-      "format": "engine-v1",
+      "format": "gguf",
+      "functionCall": true,
       "group": "Ryzen Hybrid Bridge",
       "id": "ryzen-qwen3.5-4b-ud-iq2_xxs-win32-x64",
       "inputModalities": ["text"],
       "modelId": "qwen3-5-4b",
       "name": "Qwen3.5 4B (Ryzen Vulkan)",
-      "plugin": {
-        "id": "ryzen",
-        "sha256": "0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17",
-        "sizeBytes": 70387649,
-        "target": "win32-x64",
-        "version": "0.1.2"
-      },
       "quant": "UD-IQ2_XXS",
+      "runtime": {
+        "compatible": "0.1",
+        "target": "win32-x64"
+      },
+      "template": "qwen3.5",
       "thinkingToggle": true,
       "vendor": "Qwen"
     }
@@ -99,6 +97,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 32768,
+      "engine": "node-llama-cpp",
       "files": [
         {
           "key": "weights",
@@ -159,6 +158,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 131072,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -242,6 +242,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 131072,
+      "engine": "node-llama-cpp",
       "files": [
         {
           "key": "weights",
@@ -302,6 +303,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -408,6 +410,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -500,6 +503,233 @@
     {
       "contextSize": 65536,
       "contextWindow": 262144,
+      "engine": "llama-server",
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-4B-Q4_0.gguf",
+          "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
+          "sizeBytes": 2583221408,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sizeBytes": 672423616,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            }
+          ]
+        }
+      ],
+      "format": "gguf",
+      "functionCall": true,
+      "group": "Qwen",
+      "id": "qwen3.5-4b-q4_0",
+      "inputModalities": ["text", "image", "video"],
+      "modelId": "qwen3-5-4b",
+      "name": "Qwen3.5 4B Q4_0",
+      "preset": true,
+      "provenance": {
+        "license": {
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE"
+        },
+        "upstream": {
+          "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+          "url": "https://huggingface.co/Qwen/Qwen3.5-4B"
+        }
+      },
+      "quant": "Q4_0",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "sampling": {
+        "presencePenalty": 1.5,
+        "temperature": 1,
+        "topK": 20,
+        "topP": 0.95
+      },
+      "summary": {
+        "en-US": "Qwen3.5 4B in Q4_0, measured faster on AMD Radeon graphics.",
+        "zh-CN": "Qwen3.5 4B 的 Q4_0 版本，在 AMD Radeon 显卡上实测更快。"
+      },
+      "thinkingToggle": true,
+      "tunedFor": "amd",
+      "vendor": "Qwen"
+    },
+    {
+      "contextSize": 32768,
+      "contextWindow": 262144,
+      "engine": "llama-server",
+      "files": [
+        {
+          "relPath": "Qwen3.5-4B-UD-IQ3_XXS.gguf",
+          "sha256": "00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40",
+          "sizeBytes": 1949047968,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sizeBytes": 672423616,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            }
+          ]
+        }
+      ],
+      "format": "gguf",
+      "functionCall": true,
+      "group": "Qwen",
+      "id": "qwen3.5-4b-ud-iq3_xxs",
+      "inputModalities": ["text", "image", "video"],
+      "modelId": "qwen3-5-4b",
+      "name": {
+        "en-US": "Qwen3.5 4B",
+        "zh-CN": "Qwen3.5 4B"
+      },
+      "quant": "UD-IQ3_XXS",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "summary": {
+        "en-US": "Compact 3-bit dynamic quant tuned for thin-and-light laptops like Radeon 880M.",
+        "zh-CN": "极轻量 3-bit 动态量化版本，在 Radeon 880M 等轻薄本上响应迅速。"
+      },
+      "thinkingToggle": true,
+      "vendor": "Qwen"
+    },
+    {
+      "contextSize": 32768,
+      "contextWindow": 262144,
+      "engine": "llama-server",
+      "files": [
+        {
+          "relPath": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+          "sha256": "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7",
+          "sizeBytes": 2912109728,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sizeBytes": 672423616,
+          "sources": [
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "source": "modelscope"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "hf-mirror"
+            },
+            {
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "source": "huggingface"
+            }
+          ]
+        }
+      ],
+      "format": "gguf",
+      "functionCall": true,
+      "group": "Qwen",
+      "id": "qwen3.5-4b-ud-q4_k_xl",
+      "inputModalities": ["text", "image", "video"],
+      "modelId": "qwen3-5-4b",
+      "name": {
+        "en-US": "Qwen3.5 4B",
+        "zh-CN": "Qwen3.5 4B"
+      },
+      "quant": "UD-Q4_K_XL",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "summary": {
+        "en-US": "Higher-precision Unsloth Dynamic 4B quant balancing accuracy and speed.",
+        "zh-CN": "4B 高精度 Unsloth Dynamic 量化版，兼顾画质与响应速度。"
+      },
+      "thinkingToggle": true,
+      "vendor": "Qwen"
+    },
+    {
+      "contextSize": 65536,
+      "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -592,91 +822,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 262144,
-      "files": [
-        {
-          "key": "weights",
-          "relPath": "Qwen3.5-4B-Q4_0.gguf",
-          "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
-          "sizeBytes": 2583221408,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
-          "sizeBytes": 672423616,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen3.5-4b-q4_0",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen3-5-4b",
-      "name": "Qwen3.5 4B Q4_0",
-      "preset": true,
-      "provenance": {
-        "license": {
-          "spdx": "Apache-2.0",
-          "url": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE"
-        },
-        "upstream": {
-          "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
-          "url": "https://huggingface.co/Qwen/Qwen3.5-4B"
-        }
-      },
-      "quant": "Q4_0",
-      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
-      "sampling": {
-        "presencePenalty": 1.5,
-        "temperature": 1,
-        "topK": 20,
-        "topP": 0.95
-      },
-      "summary": {
-        "en-US": "Qwen3.5 4B in Q4_0, measured faster on AMD Radeon graphics.",
-        "zh-CN": "Qwen3.5 4B 的 Q4_0 版本，在 AMD Radeon 显卡上实测更快。"
-      },
-      "thinkingToggle": true,
-      "tunedFor": "amd",
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 65536,
-      "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -762,6 +908,7 @@
     {
       "contextSize": 65536,
       "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "key": "weights",
@@ -847,6 +994,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 1048576,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
@@ -938,6 +1086,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 1048576,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
@@ -1029,6 +1178,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 1048576,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
@@ -1120,144 +1270,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 262144,
-      "files": [
-        {
-          "relPath": "Qwen3.5-4B-UD-IQ3_XXS.gguf",
-          "sha256": "00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40",
-          "sizeBytes": 1949047968,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
-          "sizeBytes": 672423616,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen3.5-4b-ud-iq3_xxs",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen3-5-4b",
-      "name": {
-        "en-US": "Qwen3.5 4B",
-        "zh-CN": "Qwen3.5 4B"
-      },
-      "quant": "UD-IQ3_XXS",
-      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
-      "summary": {
-        "en-US": "Compact 3-bit dynamic quant tuned for thin-and-light laptops like Radeon 880M.",
-        "zh-CN": "极轻量 3-bit 动态量化版本，在 Radeon 880M 等轻薄本上响应迅速。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
-      "contextWindow": 262144,
-      "files": [
-        {
-          "relPath": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
-          "sha256": "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7",
-          "sizeBytes": 2912109728,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
-          "sizeBytes": 672423616,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "167b4afc359863325cb4164418c715421b4e9118",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen3.5-4B-GGUF",
-              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen3.5-4b-ud-q4_k_xl",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen3-5-4b",
-      "name": {
-        "en-US": "Qwen3.5 4B",
-        "zh-CN": "Qwen3.5 4B"
-      },
-      "quant": "UD-Q4_K_XL",
-      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
-      "summary": {
-        "en-US": "Higher-precision Unsloth Dynamic 4B quant balancing accuracy and speed.",
-        "zh-CN": "4B 高精度 Unsloth Dynamic 量化版，兼顾画质与响应速度。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
-      "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "Qwen3.6-27B-Q4_K_M.gguf",
@@ -1327,6 +1340,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 262144,
+      "engine": "node-llama-cpp",
       "files": [
         {
           "relPath": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
@@ -1373,6 +1387,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "gemma-4-12b-it-Q4_K_M.gguf",
@@ -1442,6 +1457,7 @@
     {
       "contextSize": 32768,
       "contextWindow": 262144,
+      "engine": "llama-server",
       "files": [
         {
           "relPath": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
@@ -1723,7 +1739,10 @@
   ],
   "officialProfiles": [
     {
-      "label": "Radeon 880M · 32GB（如 联想小新 Pro 16 GT）",
+      "label": {
+        "en-US": "Radeon 880M · 32GB (e.g. Lenovo Xiaoxin Pro 16 GT)",
+        "zh-CN": "Radeon 880M · 32GB（如联想小新 Pro 16 GT）"
+      },
       "match": {
         "arch": "x64",
         "gpuPattern": "880M",
@@ -1736,25 +1755,31 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-ud-iq3_xxs",
+          "modelId": "qwen3-5-4b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-9b-q4_0",
+          "modelId": "qwen3-5-9b",
           "priority": 2
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "minicpm5-15b-a2.5b-q4_k_m",
+          "modelId": "minicpm5-15b-a2-5b",
           "priority": 3
         }
       ],
       "profileId": "amd-880m-32g"
     },
     {
-      "label": "Radeon 890M · 64GB（如 极摩客 EVO-X1 Pro）",
+      "label": {
+        "en-US": "Radeon 890M · 64GB (e.g. GMKtec EVO-X1 Pro)",
+        "zh-CN": "Radeon 890M · 64GB（如极摩客 EVO-X1 Pro）"
+      },
       "match": {
         "arch": "x64",
         "gpuPattern": "890M",
@@ -1766,19 +1791,24 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-35b-a3b-iq4_xs",
+          "modelId": "qwen3-6-35b-a3b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-ud-q4_k_xl",
+          "modelId": "qwen3-5-4b",
           "priority": 2
         }
       ],
       "profileId": "amd-890m-64g"
     },
     {
-      "label": "Radeon 8060S · 128GB（如 玲珑星核 AMD 395）",
+      "label": {
+        "en-US": "Radeon 8060S · 128GB (e.g. Linglong Xinghe AMD 395)",
+        "zh-CN": "Radeon 8060S · 128GB（如玲珑星核 AMD 395）"
+      },
       "match": {
         "arch": "x64",
         "gpuPattern": "8060S",
@@ -1790,12 +1820,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-9b-q4_0",
+          "modelId": "qwen3-5-9b",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.5-4b-q4_0",
+          "modelId": "qwen3-5-4b",
           "priority": 2
         }
       ],
@@ -1815,12 +1847,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-12b-it-q4_k_m",
+          "modelId": "gemma-4-12b-it",
           "priority": 2
         }
       ],
@@ -1837,19 +1871,24 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "modelId": "gemma-4-26b-a4b-it",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 2
         }
       ],
       "profileId": "nvidia-rtx-spark-128g"
     },
     {
-      "label": "Apple M5 Ultra · 256GB（如 Mac Studio）",
+      "label": {
+        "en-US": "Apple M5 Ultra · 256GB (e.g. Mac Studio)",
+        "zh-CN": "Apple M5 Ultra · 256GB（如Mac Studio）"
+      },
       "match": {
         "arch": "arm64",
         "cpuPattern": "M5 Ultra",
@@ -1861,12 +1900,14 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "modelId": "gemma-4-26b-a4b-it",
           "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "modelId": "qwen3-4b-instruct-2507",
           "priority": 2
         }
       ],
@@ -1884,11 +1925,12 @@
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-27b-q4_k_m",
+          "modelId": "qwen3-6-27b",
           "priority": 1
         }
       ],
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "0974bc13a343fd2c"
+  "version": "f378098e8318a2d3"
 }
