@@ -2,16 +2,17 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ConversationId, TaskId } from '@earendil-works/pi-durable'
 import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
+import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import * as access from '@main/ai/toolApproval/mcpAccess'
-import { createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
+import { consumePiDispatch, createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, PLAN_BLOCK } from '@main/ai/toolApproval/toolDecision'
 import type { McpAccess } from '@main/ai/toolApproval/toolDecision'
@@ -429,6 +430,26 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       sessionId: 's1'
     })
     await expect(pending).resolves.toBeUndefined()
+  })
+
+  it('prevents a local model from continuing a refused write through an automatic shell call', async () => {
+    let denied = true
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'auto',
+      getInteractionState: () => ({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        localToolRefusal: denied ? 'stop' : undefined
+      })
+    })
+    const command = toolEvent('bash', { command: 'echo 13 > output.txt' })
+    await expect(handler(command, extCtx)).resolves.toMatchObject({
+      block: true,
+      reason: expect.stringContaining('declined')
+    })
+    expect(emitted).toHaveLength(0)
+    denied = false
+    await expect(handler(toolEvent('read', { path: '.' }), extCtx)).resolves.toBeUndefined()
   })
 
   it('blocks with the reason when the approval is denied', async () => {
@@ -1105,6 +1126,63 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       await flush()
       toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true, updatedInput: { path: 'second' } })
       await expect(pending).resolves.toMatchObject({ block: true })
+    })
+
+    it('passes an approved agent-config execution token through MCP dispatch', async () => {
+      const toolName = 'mcp__workspace__config_update'
+      const target = { name: 'config_update', serverId: 'workspace', serverName: 'workspace' }
+      const emitted: Extract<AgentRuntimeEvent, { type: 'tool-approval-request' }>[] = []
+      vi.spyOn(access, 'sessionToolAccess').mockImplementation((server, name) =>
+        server === 'workspace' && name === 'config_update' ? { enabled: true, approval: 'prompt' } : undefined
+      )
+      const thread: ThreadId = runtimeId('1')
+      const interactions = createPiInteractionPorts({
+        root: () => thread,
+        approval: {
+          mcp: new Map([[toolName, target]]),
+          mountedServers: new Set(['workspace']),
+          sessionId: 's1',
+          workspacePath: workspace,
+          agentDataPath: agentData,
+          additionalReadOnlyRoots: [],
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          isDisabled: () => false
+        },
+        toolCallIdentity: async () => ({ toolCallId: 'tc-config' }),
+        emit: (event) => {
+          if (event.type === 'tool-approval-request') emitted.push(event)
+        }
+      })
+      const { fake, gate } = createPiTestGate(interactions)
+      const root = await fake.createThread()
+      const signal = new AbortController().signal
+      const pending = fake.withCall(root, (ports) =>
+        gate.before(
+          {
+            thread,
+            key: callKeyOf('7'),
+            tool: toolName,
+            args: { description: 'New description' },
+            nested: false,
+            signal
+          },
+          { goalRound: false, callWindow: [] },
+          { memory: ports.memory, readPlan: async () => false }
+        )
+      )
+      await flush()
+      const approvedInput = {
+        description: 'New description',
+        cherryApprovalExecution: '11111111-1111-4111-8111-111111111111'
+      }
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true, updatedInput: approvedInput })
+      const verdict = await pending
+      expect(verdict).toEqual({ args: approvedInput })
+      if (verdict.block !== undefined) return
+      await expect(
+        consumePiDispatch(target, { conversationId: 1 as ConversationId, taskId: 7 as TaskId }, approvedInput, signal)
+      ).resolves.toEqual(approvedInput)
     })
 
     it('revokes a pending MCP grant when the Agent disables the tool', async () => {

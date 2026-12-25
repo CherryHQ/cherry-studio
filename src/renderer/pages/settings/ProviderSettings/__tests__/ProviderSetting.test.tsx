@@ -63,7 +63,8 @@ vi.mock('../ModelList', async () => {
   }
 
   return {
-    ModelList: ModelListMock,
+    ModelList: ({ providerId }: { providerId: string }) =>
+      providerId === 'local-llm' ? <div>installed-model-list</div> : <ModelListMock providerId={providerId} />,
     ModelListHealthProvider: ({ children }: any) => <>{children}</>
   }
 })
@@ -94,6 +95,15 @@ describe('ProviderSetting', () => {
 
     expect(await screen.findByRole('dialog', { name: 'api-setup-models' })).toBeInTheDocument()
     expect(providerApiSetupModuleState.loaded).toBe(true)
+  })
+
+  it('shows the shared header and installed models without mounting API setup for the local provider', () => {
+    useProviderMock.mockReturnValue({ provider: { id: 'local-llm', name: 'Local Models', isEnabled: true } })
+    render(<ProviderSetting providerId="local-llm" initialApiSetupStep="api-key" />)
+    expect(screen.getByText('provider-header-local-llm')).toBeInTheDocument()
+    expect(screen.getByText('installed-model-list')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(useProviderApiKeyMock).not.toHaveBeenCalled()
   })
 
   it('opens the requested setup step when a newly created provider is selected', () => {

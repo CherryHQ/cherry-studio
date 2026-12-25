@@ -21,7 +21,9 @@ import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
+import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
@@ -222,6 +224,16 @@ async function inspectCall(
 
 const changed = (reason = 'The tool approval context changed. Retry the call.') => ({ kind: 'block' as const, reason })
 
+// Agent configuration approvals bind the previewed plan by injecting an internal execution token through updatedInput.
+function isAgentConfigExecutionUpdate(tool: string, input: Input, updated: Input) {
+  const name = parseFunctionCallToolName(tool)
+  if (!name || !getAgentConfigToolKind(name.serverPart, name.toolPart)) return false
+  if (typeof updated.cherryApprovalExecution !== 'string' || !updated.cherryApprovalExecution) return false
+  const rest = { ...updated }
+  delete rest.cherryApprovalExecution
+  return isDeepStrictEqual(rest, input)
+}
+
 // Durable commits intent between beforeTool and execute. The SDK verdict alone cannot authorize a transport call.
 type DispatchCheck = (target: Target, args: unknown) => Promise<Input>
 const pending = new WeakMap<AbortSignal, Map<string, DispatchCheck>>()
@@ -347,6 +359,10 @@ export function createPiInteractionPorts(
         call.signal.throwIfAborted()
         const mode = modeNow()
         const interaction = { ...ctx.getInteractionState() }
+        if (interaction.localToolRefusal) {
+          revoked = changed('The user declined a tool call. Respond in text and wait for the next user message.')
+          return { decision: revoked, mode, signature: 'declined' }
+        }
         const active = await readPlan()
         const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active)
         call.signal.throwIfAborted()
@@ -439,7 +455,13 @@ export function createPiInteractionPorts(
         if (answer.kind === 'denied' || answer.kind === 'unavailable') return answer
         if (answer.kind === 'granted' && answer.binding !== binding) return changed()
         if (answer.kind === 'granted' && answer.args !== undefined) updated = recordSchema.parse(answer.args)
-        if (target && updated && !isDeepStrictEqual(updated, input)) return changed()
+        if (
+          target &&
+          updated &&
+          !isDeepStrictEqual(updated, input) &&
+          !isAgentConfigExecutionUpdate(call.tool, input, updated)
+        )
+          return changed()
         const current = await evaluate(updated ?? input)
         if (!current) return changed()
         if (current.decision.kind === 'block') return current.decision
@@ -457,17 +479,18 @@ export function createPiInteractionPorts(
     if (target) {
       const calls = pending.get(call.signal) ?? new Map<string, DispatchCheck>()
       pending.set(call.signal, calls)
+      const expected = updated ?? input
       calls.set(callKey(call.thread, call.key), async (actual: Target, args: unknown) => {
         if (target !== actual) throw new Error(changed().reason)
-        const current = await evaluate(input)
+        const current = await evaluate(expected)
         if (
           !current ||
           current.decision.kind === 'block' ||
           current.signature !== approved.signature ||
-          !isDeepStrictEqual(input, args)
+          !isDeepStrictEqual(expected, args)
         )
           throw new Error(changed().reason)
-        return input
+        return expected
       })
     }
     return updated ? { kind: 'granted', args: updated } : { kind: 'granted' }

@@ -5,6 +5,8 @@
  */
 
 import { loggerService } from '@logger'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID, type LocalMemoryMode } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('i18n:label')
@@ -18,6 +20,23 @@ const getLabelKey = (keyMap: Record<string, string>, key: string, fallback?: str
     return fallback ?? key
   }
 }
+
+export const localMemoryModeKeys = {
+  balanced: {
+    label: 'settings.dependencies.localModels.mode.balanced',
+    hint: 'settings.dependencies.localModels.mode.balancedHint'
+  },
+  performance: {
+    label: 'settings.dependencies.localModels.mode.performance',
+    hint: 'settings.dependencies.localModels.mode.performanceHint'
+  },
+  cpu: { label: 'settings.dependencies.localModels.mode.cpu', hint: 'settings.dependencies.localModels.mode.cpuHint' }
+} as const satisfies Record<LocalMemoryMode, { label: string; hint: string }>
+
+const localBuiltinProviderKeyMap = {
+  [LOCAL_EMBEDDING_PROVIDER_ID]: 'provider.local-embedding',
+  [LOCAL_LLM_PROVIDER_ID]: 'provider.local-llm'
+} as const
 
 const providerKeyMap = {
   '302ai': 'provider.302ai',
@@ -100,7 +119,7 @@ const providerKeyMap = {
   'minimax-global': 'provider.minimax-global',
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
-  'local-embedding': 'provider.local-embedding',
+  ...localBuiltinProviderKeyMap,
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const

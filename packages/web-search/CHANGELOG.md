@@ -6,6 +6,24 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.9.6
+
+### Patch Changes
+
+- [#29402](https://github.com/CherryHQ/cherry-studio/pull/29402) [`a0e61ff`](https://github.com/CherryHQ/cherry-studio/commit/a0e61ff9cf3aa8f57505e83318a672d90562978d) Thanks [@1lck](https://github.com/1lck)! - Apply configured result limits to Bocha responses and to usable Querit results after filtering missing or blank URLs.
+
+## 0.9.5
+
+### Patch Changes
+
+- [#30069](https://github.com/CherryHQ/cherry-studio/pull/30069) [`dc5f716`](https://github.com/CherryHQ/cherry-studio/commit/dc5f716696f3acb12b65a4211ff7fb92f5b63628) Thanks [@404-Page-Found](https://github.com/404-Page-Found)! - Treat a keyless Exa MCP free-tier rate-limit rejection as a configuration error, so web search stops retrying and points the user at an API key instead of reporting a transient provider failure.
+
+## 0.9.4
+
+### Patch Changes
+
+- [#30004](https://github.com/CherryHQ/cherry-studio/pull/30004) [`e7c828f`](https://github.com/CherryHQ/cherry-studio/commit/e7c828f60f1d676116f2872c8645237d7e5aaee2) Thanks [@1lck](https://github.com/1lck)! - Keep provider error text truncation from emitting half a surrogate pair.
+
 ## 0.9.3
 
 ### Patch Changes

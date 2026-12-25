@@ -271,7 +271,9 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         <div data-testid="composer-compact-controls">
           {props.compactWhenSingleLine ? props.renderCompactControls?.(inputAdapter, unifiedPanelControl) : null}
         </div>
-        <div data-testid="composer-send-accessory">{sendAccessory}</div>
+        <div data-testid="composer-send-accessory">
+          <QuickPanelProvider>{sendAccessory}</QuickPanelProvider>
+        </div>
       </div>
     )
   }
@@ -1332,6 +1334,29 @@ describe('ChatComposer', () => {
     expect(source?.title).toBe('chat.input.reference_panel.title')
     await expect(source?.items({ query: 'daily', editor: {} as never })).resolves.toEqual([noteItem])
     expect(mocks.getNoteReferenceItems).toHaveBeenCalledWith({ query: 'daily', editor: {} })
+  })
+
+  it('replaces the pending hint with a measured value without inventing a percentage', () => {
+    const view = render(
+      <ChatComposer topic={topic} contextUsage={{ contextTokens: 'pending', modelId: model.id }} onSend={vi.fn()} />
+    )
+    const hint = 'chat.input.context_usage_pending'
+    expect(screen.getByRole('status', { name: hint })).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+    view.rerender(
+      <ChatComposer topic={topic} contextUsage={{ contextTokens: 42, modelId: model.id }} onSend={vi.fn()} />
+    )
+    expect(screen.queryByRole('status', { name: hint })).not.toBeInTheDocument()
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '42')
+  })
+
+  it('keeps the waiting hint hidden when the model has no context window', () => {
+    mocks.contextWindow = 0
+    render(
+      <ChatComposer topic={topic} contextUsage={{ contextTokens: 'pending', modelId: model.id }} onSend={vi.fn()} />
+    )
+    expect(screen.queryByRole('status', { name: 'chat.input.context_usage_pending' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument()
   })
 
   it('exposes context usage as a focusable meter', () => {

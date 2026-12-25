@@ -3,8 +3,10 @@ import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
-import { getModelBundle } from '../../catalog/catalog'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
+import { getBuiltinBundle } from '../../installation/modelBundles'
+import { runtimeReady } from '../../installation/modelResources'
+import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManager'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import type { TtsInferenceContract, TtsInitData, TtsSynthesizeInput } from './protocol'
 
@@ -16,8 +18,8 @@ export const ttsInferenceProcess = defineUtilityProcess<TtsInferenceContract, Tt
   createEnv: () => ({ TTS_MLX_CACHE_LIMIT: '2' }),
   createInitData: () => ({
     appPath: application.getPath('app.root'),
-    bindingPath: localModelStorageService.artifactPath('mlx-node'),
-    sherpaBindingPath: localModelStorageService.artifactPath('sherpa-onnx')
+    bindingPath: runtimeArtifactManager.entryPath('mlx-node'),
+    sherpaBindingPath: runtimeArtifactManager.entryPath('sherpa-onnx')
   })
 })
 
@@ -37,12 +39,11 @@ export class TtsInferenceService extends InferenceServiceBase<TtsInferenceContra
       modelId,
       'synthesize',
       () => {
-        const bundle = getModelBundle(modelId)
-        if (bundle.capability !== 'tts' || bundle.runtime?.architecture !== 'qwen3-tts')
+        const bundle = getBuiltinBundle(modelId)
+        if (bundle.task !== 'tts' || bundle.runtime.architecture !== 'qwen3-tts')
           throw new Error('Unsupported streaming speech model')
         const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-        if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
-          throw new Error('The selected speech model is not fully downloaded')
+        if (!modelDir || !runtimeReady(bundle)) throw new Error('The selected speech model is not fully downloaded')
         return { ...input, modelDir }
       },
       {
@@ -59,13 +60,11 @@ export class TtsInferenceService extends InferenceServiceBase<TtsInferenceContra
       modelId,
       'synthesize',
       () => {
-        const bundle = getModelBundle(modelId)
-        const architecture = bundle.runtime?.architecture
-        if (bundle.capability !== 'tts' || (architecture !== 'qwen3-tts' && architecture !== 'kokoro'))
-          throw new Error('Unsupported speech model')
+        const bundle = getBuiltinBundle(modelId)
+        if (bundle.task !== 'tts') throw new Error('Unsupported speech model')
+        const { architecture } = bundle.runtime
         const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-        if (!modelDir || !bundle.requires.every((id) => localModelStorageService.isArtifactReady(id)))
-          throw new Error('The selected speech model is not fully downloaded')
+        if (!modelDir || !runtimeReady(bundle)) throw new Error('The selected speech model is not fully downloaded')
         return { ...input, modelDir, architecture }
       },
       { signal }

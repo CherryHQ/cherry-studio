@@ -62,7 +62,7 @@ const MessageGroupMenuBar: FC<Props> = ({
 }) => {
   const { t } = useTranslation()
   const partsMap = usePartsMap()
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const foldDisplayMode = renderConfig.multiModelFoldDisplayMode
   const isCompactFoldDisplay = foldDisplayMode === 'compact'

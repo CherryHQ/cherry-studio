@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-grok-acp",
-  "version": "0.1.2",
+  "version": "0.1.5",
   "description": "Grok ACP protocol extensions for Cherry Studio.",
   "license": "MIT",
   "repository": {

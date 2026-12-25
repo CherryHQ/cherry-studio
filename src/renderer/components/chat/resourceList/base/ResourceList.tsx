@@ -183,7 +183,9 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
               </span>
             )}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">{actions}</div>}
+          {actions && (
+            <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground empty:hidden">{actions}</div>
+          )}
         </div>
       )}
       {children}
@@ -223,7 +225,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         </span>
         {command && <CommandHint command={command} className="font-normal text-muted-foreground text-xs" />}
       </Button>
-      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">{actions}</div>}
+      {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground empty:hidden">{actions}</div>}
     </div>
   )
 }
@@ -661,15 +663,28 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
 const ITEM_TRAILING_SLOT_LAYER_CLASS =
   'pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
 
+const ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS =
+  'absolute inset-0 flex items-center justify-center transition-opacity duration-150 empty:hidden no-hover:static no-hover:inset-auto no-hover:opacity-100!'
+
 const ITEM_TRAILING_SLOT_BASE_YIELD_CLASS =
   'group-hover:opacity-0 group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-0 group-has-[[data-resource-list-item-actions]:focus-within]:opacity-0 group-has-[[data-resource-list-item-actions][data-active=true]]:opacity-0'
 
-const ITEM_TRAILING_SLOT_ACTIONS_CLASS =
-  'pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+const ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS =
+  'pointer-events-none opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:opacity-100 no-hover:static no-hover:inset-auto no-hover:pointer-events-auto no-hover:opacity-100'
+
+const ITEM_TRAILING_SLOT_ACTIONS_CLASS = cn(
+  'absolute inset-0 flex items-center justify-center',
+  ITEM_TRAILING_SLOT_ACTIONS_VISIBILITY_CLASS
+)
+
+const ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS =
+  'pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 group-has-[[data-slot=hover-card-trigger][data-state=open]]:pointer-events-auto group-has-[[data-slot=hover-card-trigger][data-state=open]]:grid-cols-[1fr] group-has-[[data-slot=hover-card-trigger][data-state=open]]:opacity-100 focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
 
 type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
   active?: boolean
   pinned?: boolean
+  /** Keep the base layer visible and hoverable, expanding row actions in-flow before it when base content exists. */
+  baseHoverPriority?: boolean
   /** Replaces the base content and row actions while a shortcut hint is held. */
   hint?: ReactNode
   /** Persistent at-rest content such as a status indicator or a fallback icon. */
@@ -682,6 +697,7 @@ type ItemTrailingSlotProps = Omit<ComponentProps<'span'>, 'children'> & {
 function ItemTrailingSlot({
   active,
   pinned,
+  baseHoverPriority = false,
   hint,
   children,
   actions,
@@ -690,9 +706,12 @@ function ItemTrailingSlot({
   ...props
 }: ItemTrailingSlotProps) {
   const hasHint = hint != null
+  const hasBase = children != null
   const hasActions = actions != null
   // A pinned rail stays expanded at rest, so its base content sits beside it instead of beneath it.
   const flowLayout = Boolean(pinned) && !hasHint
+  // Only reserve a before-base rail when base content is actually present; otherwise actions fill the slot directly.
+  const keepBaseOnHover = baseHoverPriority && hasBase && !flowLayout && !hasHint
 
   return (
     <span
@@ -700,8 +719,12 @@ function ItemTrailingSlot({
       data-resource-list-trailing-slot="true"
       className={cn(
         'relative flex shrink-0 items-center justify-center',
-        flowLayout ? 'gap-1' : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
-        'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
+        flowLayout
+          ? 'gap-1'
+          : keepBaseOnHover
+            ? '-mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0'
+            : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
+        !keepBaseOnHover && 'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
         className
       )}
       {...props}>
@@ -711,14 +734,35 @@ function ItemTrailingSlot({
           className={cn(ITEM_TRAILING_SLOT_LAYER_CLASS, 'no-hover:w-auto')}>
           {hint}
         </span>
+      ) : keepBaseOnHover ? (
+        <>
+          {hasActions && (
+            <span
+              data-resource-list-trailing-slot-layer="actions"
+              data-resource-list-item-actions="true"
+              data-active={active || undefined}
+              data-pinned={pinned || undefined}
+              className={ITEM_TRAILING_SLOT_ACTIONS_BEFORE_CLASS}>
+              {/* The cancelled 3px padding keeps focus halos inside the clip the reveal animation needs. */}
+              <span className="-m-[3px] flex min-w-0 items-center overflow-hidden p-[3px]">
+                <span className="mr-0.5 flex shrink-0 items-center justify-center">{actions}</span>
+              </span>
+            </span>
+          )}
+          <span
+            data-resource-list-trailing-slot-layer="base"
+            className="flex size-5 shrink-0 items-center justify-center empty:hidden">
+            {children}
+          </span>
+        </>
       ) : (
         <>
-          {children != null && (
+          {hasBase && (
             <span
               data-resource-list-trailing-slot-layer="base"
               className={cn(
-                ITEM_TRAILING_SLOT_LAYER_CLASS,
-                hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
+                baseHoverPriority ? ITEM_TRAILING_SLOT_HOVER_BASE_LAYER_CLASS : ITEM_TRAILING_SLOT_LAYER_CLASS,
+                !baseHoverPriority && hasActions && ITEM_TRAILING_SLOT_BASE_YIELD_CLASS,
                 flowLayout && 'static'
               )}>
               {children}

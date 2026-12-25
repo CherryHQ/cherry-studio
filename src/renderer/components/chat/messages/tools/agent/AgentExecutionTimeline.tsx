@@ -21,6 +21,7 @@ import { isSubagentToolCall } from '../toolResponse'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
+import { shouldPreviewDeferredReadImage } from './readToolImages'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
@@ -37,7 +38,8 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     displayName === 'mcp__app__navigate' ||
     wireName === 'mcp__assistant__navigate' ||
     displayName === 'mcp__assistant__navigate' ||
-    isCherrySessionToolResponse(originalView)
+    isCherrySessionToolResponse(originalView) ||
+    shouldPreviewDeferredReadImage(originalView)
 
   const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
@@ -50,7 +52,12 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
-  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
+  const lookupTaskStatus = use(SubagentStatusContext)
+  const isShellTool =
+    canonical?.kind === 'shell' ||
+    identity.displayName === AgentToolsType.Bash ||
+    identity.displayName === AgentToolsType.BashOutput
+  const taskStatus = isSubagentTool || isShellTool ? lookupTaskStatus(identity.toolCallId, legacyStatus) : undefined
 
   const partialInput = execution.phase === 'streaming-input' ? execution.partialInput : undefined
   const deferredPartialInput = useDeferredValue(partialInput)

@@ -201,7 +201,7 @@ export function LocalAgentLogin({
   }>()
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
-  const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
+  const status = authFailed ? 'signed-out' : (currentAccount?.status ?? 'unknown')
   const signedIn = status === 'signed-in'
   const identity = signedIn && currentAccount?.status === 'signed-in' ? currentAccount.account : undefined
   const accountLabel = identity?.email || identity?.displayName || identity?.id

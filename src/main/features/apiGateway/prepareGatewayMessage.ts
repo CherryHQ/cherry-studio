@@ -1,6 +1,7 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
@@ -12,11 +13,12 @@ import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/re
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
-import { type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
+import { type GatewayIncoming, type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
 import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
 import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
@@ -34,8 +36,10 @@ import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
 
 const logger = loggerService.withContext('GatewayMessage')
 
-export async function prepareGatewayMessage(config: MessageConfig) {
-  const incoming = readGatewayRequest(config)
+export async function prepareGatewayMessage(
+  config: MessageConfig,
+  incoming: GatewayIncoming = readGatewayRequest(config)
+) {
   const { params, inputFormat, outputFormat, isInternalAnthropicAgentRequest, agentSessionId, asClientError } = incoming
   let effectiveParams = params
   const normalization = isInternalAnthropicAgentRequest
@@ -67,12 +71,17 @@ export async function prepareGatewayMessage(config: MessageConfig) {
       () => undefined
     )
     if (resolvedTarget) {
+      const targetProvider = config.provider ?? resolvedTarget.provider
       const targetEndpoint = resolveEffectiveEndpoint(
-        config.provider ?? resolvedTarget.provider,
+        targetProvider,
         resolvedTarget.model,
         incoming.isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
       )
-      targetRequiresPlainReasoning = needsPlainToolReasoning(targetEndpoint.endpointType, resolvedTarget.model)
+      targetRequiresPlainReasoning = needsPlainToolReasoning(
+        targetEndpoint.endpointType,
+        resolvedTarget.model,
+        targetProvider
+      )
     }
   }
   const replay = claudeCodeSession
@@ -230,6 +239,16 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   const providerOptions = conversationId
     ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
+  if (config.agentContext && provider.id === LOCAL_LLM_PROVIDER_ID) {
+    const refusal = application
+      .get('AgentSessionRuntimeService')
+      .getInteractionState(config.agentContext.agentSessionId, config.agentContext.agentContextId).localToolRefusal
+    providerOptions[LOCAL_LLM_PROVIDER_ID] = {
+      ...providerOptions[LOCAL_LLM_PROVIDER_ID],
+      agentSessionId: config.agentContext.agentSessionId,
+      ...(refusal && { localToolRefusal: refusal })
+    }
+  }
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {

@@ -52,7 +52,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { isValidProxyUrl } from '@renderer/utils/url'
-import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 import { defaultLanguage } from '@shared/utils/languages'
@@ -145,7 +145,11 @@ const GeneralSettings: FC = () => {
   const proxyTestInput = useRef({ mode: storeProxyMode, url: storeProxyUrl, bypassRules: storeProxyBypassRules })
   const proxyTestButtonRef = useRef<HTMLButtonElement>(null)
   const pendingProxyPreferenceSave = useRef<(() => void) | null>(null)
-  const chatModelFilter = useCallback<ModelSelectorFilter>((model) => !isNonChatModel(model), [])
+  // A fallback runs as a plain model, and Auto runs only through its own planner.
+  const fallbackModelFilter = useCallback<ModelSelectorFilter>(
+    (model) => !isNonChatModel(model) && model.id !== CHERRY_CLOUD_AUTO_MODEL_ID,
+    []
+  )
   const configuredRetryFallbackModelIds = useMemo(() => retryFallbackModelIds ?? [], [retryFallbackModelIds])
   const {
     resolvedSelectedModelIds: resolvedRetryFallbackModelIds,
@@ -155,7 +159,7 @@ const GeneralSettings: FC = () => {
     cloudAvailabilityReady: fallbackCloudAvailabilityReady,
     cloudAvailabilityError: fallbackCloudAvailabilityError
   } = useCherryCloudModelSelectorData({
-    filter: chatModelFilter,
+    filter: fallbackModelFilter,
     selectedModelIds: configuredRetryFallbackModelIds,
     searchText: '',
     showTagFilter: false,
@@ -667,7 +671,7 @@ const GeneralSettings: FC = () => {
                   selectionType="id"
                   value={retryFallbackModelIds}
                   onSelect={(modelIds) => void setRetryFallbackModelIds(modelIds)}
-                  filter={chatModelFilter}
+                  filter={fallbackModelFilter}
                   trigger={
                     <Button
                       type="button"

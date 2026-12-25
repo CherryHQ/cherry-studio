@@ -1107,6 +1107,16 @@ vi.mock('@cherrystudio/ui', async () => {
     InputGroupButton: ({ children, variant, size, ...props }) =>
       React.createElement('button', { ...props, type: 'button' }, children),
     InputGroupText: ({ children, ...props }) => React.createElement('span', props, children),
+    // Color picker composites — inert shells; tests needing real color input use the actual module
+    ColorPicker: ({ children, value: _value, defaultValue: _defaultValue, onChange: _onChange, ...props }) =>
+      React.createElement('div', { ...props, 'data-testid': 'color-picker' }, children),
+    ColorPickerSelection: (props) => React.createElement('div', props),
+    ColorPickerHue: (props) => React.createElement('div', props),
+    ColorPickerAlpha: (props) => React.createElement('div', props),
+    ColorPickerEyeDropper: ({ size: _size, variant: _variant, ...props }) =>
+      React.createElement('button', { ...props, type: 'button' }),
+    ColorPickerOutput: (props) => React.createElement('div', props),
+    ColorPickerFormat: ({ labels: _labels, ...props }) => React.createElement('div', props),
     // Popover primitives — Radix-style trigger / content split
     Popover: ({ children, ...props }) => React.createElement('div', { ...props, 'data-testid': 'popover' }, children),
     PopoverTrigger: ({ children, ...props }) =>

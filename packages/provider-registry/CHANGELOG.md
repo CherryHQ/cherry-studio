@@ -1,5 +1,51 @@
 # @cherrystudio/provider-registry
 
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
+## 0.13.3
+
+### Patch Changes
+
+- [#30006](https://github.com/CherryHQ/cherry-studio/pull/30006) [`7e55255`](https://github.com/CherryHQ/cherry-studio/commit/7e55255d40a3b4f5391c410bcd8f567e3fb491da) Thanks [@1lck](https://github.com/1lck)! - Update desktop model recommendations for AMD and NVIDIA hardware, pin the CUDA packages for llama-server, and use llama-server for new text-only LFM, GPT-OSS and Qwen3 Instruct installations.
+
+## 0.13.2
+
+### Patch Changes
+
+- [#30106](https://github.com/CherryHQ/cherry-studio/pull/30106) [`d9480b3`](https://github.com/CherryHQ/cherry-studio/commit/d9480b3afc719eaf287f58681b84aa794802e337) Thanks [@ousugo](https://github.com/ousugo)! - Use the Vercel AI Gateway native endpoint for AI SDK 6 in the bundled provider preset.
+
+## 0.13.1
+
+### Patch Changes
+
+- [#30072](https://github.com/CherryHQ/cherry-studio/pull/30072) [`b69b06c`](https://github.com/CherryHQ/cherry-studio/commit/b69b06c7378cf2eef551e7d9e450b35be6fd231e) Thanks [@1lck](https://github.com/1lck)! - Add official Apple Silicon local model recommendation profiles across 8 GB–192 GB+ unified memory tiers and add the `qwen4-35b-a3b-ud-iq4_xs` variant for 48 GB Macs.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#30011](https://github.com/CherryHQ/cherry-studio/pull/30011) [`865eca5`](https://github.com/CherryHQ/cherry-studio/commit/865eca5e6e0e25ecf1ba04b4c40720d8234d7632) Thanks [@DeJeune](https://github.com/DeJeune)! - Support optional platform-specific Ryzen Hybrid Bridge releases in the local model catalog.
+
+## 0.12.1
+
+### Patch Changes
+
+- [#29904](https://github.com/CherryHQ/cherry-studio/pull/29904) [`13f23f6`](https://github.com/CherryHQ/cherry-studio/commit/13f23f6a35976030e5fc5fba43f1579e0ac1c8ea) Thanks [@1lck](https://github.com/1lck)! - Match Linux x64 Radeon 890M (48–95 GB RAM) hosts to the `amd-890m-64g` local model profile.
+
+- [#29906](https://github.com/CherryHQ/cherry-studio/pull/29906) [`7bf3ee7`](https://github.com/CherryHQ/cherry-studio/commit/7bf3ee713d844589258f98506cd1ea6c919949dd) Thanks [@ousugo](https://github.com/ousugo)! - Add Hunyuan 4.1 Flash to the OpenRouter model catalog with vision, tool calling, structured output, and high or disabled reasoning.
+
+- [#29891](https://github.com/CherryHQ/cherry-studio/pull/29891) [`80e91d5`](https://github.com/CherryHQ/cherry-studio/commit/80e91d519b0a5ce61add1721dffce2307974725f) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving image parameter overrides.
+
+## 0.12.0
+
+### Minor Changes
+
+- [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) [`e9506bd`](https://github.com/CherryHQ/cherry-studio/commit/e9506bde77f6609bd3a3376feccf1043f6ec8a3e) Thanks [@1lck](https://github.com/1lck)! - Publish a separate local GGUF release catalog with offline lookup, validated download metadata and hardware recommendations. Export bundled embedding, OCR, ASR and TTS files through the data entry.
+
 ## 0.11.5
 
 ### Patch Changes
