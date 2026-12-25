@@ -9,6 +9,7 @@ import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { LocalSessionInfo } from '@shared/ipc/schemas/localModel'
 
+import { llamaServerCudaPaths } from '../../acquisition/runtimeStorage'
 import { engineDefinitions } from '../../engines/registry'
 import type { LocalCallOptions } from '../../engines/types'
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
@@ -18,7 +19,8 @@ import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManage
 import { resolveExecutionPlan } from '../../runtime/executionPlan'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { getLocalChatSettings } from './chatSettings'
-import type { LlmGenerationRequest, LlmInferenceContract, LlmInitData } from './protocol'
+import { planChatRuntime, probeChatHost } from './hardware'
+import type { LlmLoadPlan, LlmGenerationRequest, LlmInferenceContract, LlmInitData } from './protocol'
 
 const logger = loggerService.withContext('LlmInferenceService')
 
@@ -34,20 +36,52 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
 @Injectable('LlmInferenceService')
 @ServicePhase(Phase.WhenReady)
 export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContract> {
-  private observation?: { configured: number; session: LocalSessionInfo }
+  private observation?: {
+    configured: number
+    session: LocalSessionInfo
+    firstTokenMs?: number
+    tokensPerSecond?: number
+  }
+  private allocation?: { releaseId: string; memory: ReturnType<typeof planChatRuntime> }
+  private running = 0
 
   constructor() {
     super(llmInferenceProcess, 'llm')
   }
 
-  protected override async runtimeProfileId(modelId: LocalModelBundleId) {
-    const { engine } = this.inferenceBundle(modelId).runtime
-    return engineDefinitions[engine].profile?.(runtimeArtifactManager) ?? engine
+  protected override runtimeConfigId(modelId: LocalModelBundleId) {
+    const bundle = this.inferenceBundle(modelId)
+    if (bundle.task !== 'llm') throw new Error('Invalid chat model')
+    const { contextSize, memoryMode } = getLocalChatSettings(modelId).settings
+    return [bundle.releaseId, contextSize, memoryMode].join(':')
   }
 
   protected override onWorkerStopped(): void {
+    this.allocation = undefined
     this.active = undefined
     this.observation = undefined
+  }
+
+  getResidentPlan() {
+    const current = this.residency()
+    if (!current?.session || !this.allocation) return undefined
+    return { id: current.id, ...this.allocation }
+  }
+
+  getObservedRuntime() {
+    const current = this.residency()
+    if (!current?.session?.backend) return undefined
+    const { engine, backend, slots, effectiveContextSize, gpuLayers } = current.session
+    return {
+      modelId: current.id,
+      engine,
+      backend,
+      slots: slots ?? 1,
+      effectiveContextSize,
+      gpuLayers,
+      firstTokenMs: this.observation?.firstTokenMs,
+      tokensPerSecond: this.observation?.tokensPerSecond
+    }
   }
 
   getEffectiveContextSize(modelId: LocalModelBundleId, configuredContextSize: number): number | undefined {
@@ -114,7 +148,10 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     this.active = 'loading'
     try {
       const input = this.prepare(modelId, { prompt: [] })
-      const session = await this.request('load', input, { signal: controller.signal })
+      const session = await this.request('load', input, {
+        signal: controller.signal,
+        onHostCall: this.loadPlanner(modelId)
+      })
       this.observation = { configured: input.runtime.maxContextSize, session }
       controller.signal.throwIfAborted()
       this.active = 'loaded'
@@ -142,7 +179,6 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const settings = getLocalChatSettings(modelId).settings
     const plan = resolveExecutionPlan({
       stream,
-      profile: this.launchedProfileId,
       bundle,
       modelDir,
       settings,
@@ -162,44 +198,98 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     return plan
   }
 
+  // The worker requests a fresh budget only when it actually allocates, including after an idle exit.
+  private loadPlanner(modelId: LocalModelBundleId) {
+    const bundle = this.inferenceBundle(modelId)
+    if (bundle.task !== 'llm') throw new Error('Invalid chat model')
+    const { settings } = getLocalChatSettings(modelId)
+    return async (method: string, _input: unknown, signal: AbortSignal): Promise<LlmLoadPlan> => {
+      if (method !== 'prepareLoad') throw new Error('Unsupported local inference operation')
+      this.observation = undefined
+      this.allocation = undefined
+      const host = await probeChatHost()
+      signal.throwIfAborted()
+      const plan = planChatRuntime(bundle, host, settings)
+      const { backend, slots } = plan
+      const engine = bundle.runtime.engine
+      if (plan.fit === 'not_recommended') throw new Error(t('local_model.errors.budget'))
+      if (plan.budgetBytes === undefined) throw new Error(t('local_model.errors.unknown_memory'))
+      const cuda = engine === 'llama-server' && backend === 'cuda' ? llamaServerCudaPaths() : undefined
+      if (engine === 'llama-server' && backend === 'cuda' && !cuda) throw new Error(t('local_model.errors.accelerator'))
+      this.allocation = { releaseId: bundle.releaseId, memory: plan }
+      return {
+        backend,
+        slots,
+        ...(cuda && { cuda }),
+        ...(plan.fitTargetMiB !== undefined && { fitTargetMiB: plan.fitTargetMiB })
+      }
+    }
+  }
+
   async generate(
     modelId: LocalModelBundleId,
     input: LocalCallOptions,
-    options: { signal?: AbortSignal; onEvent?: (event: LanguageModelV3StreamPart) => void }
+    options: {
+      signal?: AbortSignal
+      onProgress?: (percent: number) => void
+      onEvent?: (event: LanguageModelV3StreamPart) => void
+    }
   ): Promise<LanguageModelV3GenerateResult> {
-    return this.enqueue(modelId, options.signal, async () => {
-      const request = this.prepare(modelId, input, !!options.onEvent)
-      const configuredContextSize = request.runtime.maxContextSize
-      let loaded = false
-      this.observation = undefined
-      this.active = 'running'
-      try {
-        const result = await this.request('generate', request, {
-          ...options,
-          onEvent: (event) => {
-            if (event.type === 'session_lost') {
-              loaded = false
-              this.observation = undefined
-              return
+    const parallel = this.inferenceBundle(modelId).runtime.engine === 'llama-server'
+    return this.dispatch(
+      modelId,
+      options.signal,
+      async () => {
+        const request = this.prepare(modelId, input, !!options.onEvent)
+        const configured = request.runtime.maxContextSize
+        const started = performance.now()
+        let firstToken: number | undefined
+        let observed: LlmInferenceService['observation']
+        this.running++
+        this.active = 'running'
+        try {
+          const result = await this.request('generate', request, {
+            signal: options.signal,
+            onHostCall: this.loadPlanner(modelId),
+            onEvent: (event) => {
+              if (event.type === 'session_lost') {
+                this.observation = undefined
+                return
+              }
+              if (event.type === 'session_info') {
+                observed = { configured, session: event.session }
+                if (!input.utilityTask || !this.observation) this.observation = observed
+                return
+              }
+              if (event.type === 'prefill') {
+                options.onProgress?.(event.percent)
+                return
+              }
+              if (
+                firstToken === undefined &&
+                (event.type === 'text-delta' || event.type === 'reasoning-delta') &&
+                event.delta
+              ) {
+                firstToken = performance.now()
+                if (observed) observed.firstTokenMs = Math.round(firstToken - started)
+              }
+              options.onEvent?.(event)
             }
-            if (event.type === 'session_info') {
-              loaded = true
-              this.observation = { configured: configuredContextSize, session: event.session }
-              return
-            }
-            options.onEvent?.(event)
+          })
+          const tokens = result.usage?.outputTokens?.total
+          if (observed && firstToken !== undefined && tokens !== undefined && tokens > 1) {
+            const elapsed = performance.now() - firstToken
+            if (elapsed > 0) observed.tokensPerSecond = Math.round(((tokens - 1) * 10000) / elapsed) / 10
           }
-        })
-        this.active = 'loaded'
-        return result
-      } catch (error) {
-        this.active =
-          loaded && !(options.signal?.aborted && engineDefinitions[request.engine].abortDisposesSession)
-            ? 'loaded'
-            : undefined
-        if (!this.active) this.observation = undefined
-        throw error
-      }
-    })
+          return result
+        } finally {
+          if (options.signal?.aborted && engineDefinitions[request.engine].abortDisposesSession)
+            this.observation = undefined
+          if (--this.running === 0) this.active = this.observation ? 'loaded' : undefined
+        }
+      },
+      parallel,
+      input.utilityTask ? -1 : 0
+    )
   }
 }
