@@ -19,6 +19,7 @@ const mockRenderConfig = vi.hoisted(() => ({
 }))
 const imagePreviewShowMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const openExternalUrl = vi.hoisted(() => vi.fn())
+const openArtifactFile = vi.hoisted(() => vi.fn())
 
 const mockTranslations = vi.hoisted(() => ({
   'message.message.user_content.expand': 'Expand',
@@ -27,7 +28,7 @@ const mockTranslations = vi.hoisted(() => ({
 
 vi.mock('../../MessageListProvider', () => ({
   useMessageRenderConfig: () => mockRenderConfig,
-  useOptionalMessageListActions: () => ({ openExternalUrl })
+  useOptionalMessageListActions: () => ({ openExternalUrl, openArtifactFile })
 }))
 
 vi.mock('@renderer/services/ImagePreviewService', () => ({
@@ -1117,6 +1118,34 @@ Hidden answer
 
       expect(screen.queryByTestId('mcp-wakeup-task-user-paste-1')).not.toBeInTheDocument()
       expect(getRenderedPlainText()?.textContent).toContain('[HOST MCP TASK NOTIFICATION]')
+    })
+
+    it('opens the target file range when clicking a sent line-comment chip', () => {
+      openArtifactFile.mockClear()
+      mockRenderConfig.renderInputMessageAsMarkdown = false
+      const promptText = '`/workspace/demo.md:4-8`\n```\nline 4\n```\nReview range'
+      renderMainTextBlock({
+        content: promptText,
+        role: 'user',
+        composer: {
+          version: 1,
+          tokens: [
+            {
+              id: 'line-comment:/workspace/demo.md:1',
+              kind: 'reference',
+              icon: 'comment',
+              label: 'demo.md · L4–8',
+              description: 'Review range',
+              index: 0,
+              textOffset: 0,
+              promptText
+            }
+          ]
+        } as never
+      })
+
+      fireEvent.click(screen.getByRole('link', { name: 'demo.md · L4–8' }))
+      expect(openArtifactFile).toHaveBeenCalledExactlyOnceWith('/workspace/demo.md', { line: 4, endLine: 8 })
     })
   })
 })

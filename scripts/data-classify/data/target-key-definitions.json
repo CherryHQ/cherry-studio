@@ -370,6 +370,13 @@
       "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
     },
     {
+      "targetKey": "feature.code_cli.auto_update",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Automatically update enabled local agent CLIs when a newer in-app upgradeable version is available"
+    },
+    {
       "targetKey": "feature.code_cli.configs",
       "type": "PreferenceTypes.CodeCliConfigs",
       "defaultValue": "VALUE: {}",

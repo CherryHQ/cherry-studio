@@ -121,6 +121,8 @@ export interface WorkspaceStatusQueryOptions {
 }
 
 export interface GitHubAdapter {
+  /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
+  getCacheIdentity(): string
   getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
@@ -596,7 +598,7 @@ export function parseGitHubRemoteUrl(remoteUrl: string, configuredHost?: string)
 
   if (!isAcceptedGitHubHost(host, configuredHost)) return null
 
-  const cleanPath = pathPart.replace(/\.git$/i, '').replace(/\/+$/, '')
+  const cleanPath = pathPart.replace(/\/+$/, '').replace(/\.git$/i, '')
   const segments = cleanPath.split('/').filter(Boolean)
   if (segments.length < 2) return null
 
@@ -2240,8 +2242,8 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
   return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
 }
 
-const AUTH_CACHE_TTL_MS = 15_000
-const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
+const AUTH_CACHE_TTL_MS = 30_000
+const WORKSPACE_STATUS_CACHE_TTL_MS = 30_000
 const CACHE_EPOCH_KEY = '__cache_epoch__'
 
 function createInMemoryCacheHandle(): PluginCacheHandle {
@@ -2581,6 +2583,7 @@ export function createGhCliGitHubAdapter(
 ): GitHubAdapter {
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
   let cacheEpochSeq = 0
+  let cacheInvalidationSeq = 0
   let activeEpoch: string | null = null
   let globalFlightSeq = 0
   interface WorkspaceFlightToken {
@@ -2640,6 +2643,7 @@ export function createGhCliGitHubAdapter(
   }
 
   const clearLocalMirrorState = (clearIdentities = true): void => {
+    cacheInvalidationSeq += 1
     cleanupWorkspaceFlights()
     if (clearIdentities) {
       lastAuthIdentityByHost.clear()
@@ -2672,6 +2676,7 @@ export function createGhCliGitHubAdapter(
 
   // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
   const invalidateCachesBefore = (beforeSeq: number): void => {
+    cacheInvalidationSeq += 1
     const currentEpoch = getCacheEpoch()
     memoryCache.clear()
     activeEpoch = currentEpoch
@@ -3267,11 +3272,16 @@ export function createGhCliGitHubAdapter(
     const source = repository.isLinkedWorktree ? status.fetchSource : null
     const reviewNumber = source && /^refs\/pull\/([1-9]\d*)\/head$/.exec(source.ref)?.[1]
     const provisionedPr = reviewNumber && Number.isSafeInteger(Number(reviewNumber)) ? Number(reviewNumber) : null
+    // Named fetch sources must survive identity dedup so existing review worktrees keep their remote.
+    const sourceRemote = source ? repository.remotes.find((remote) => remote.name === source.remote) : undefined
+    const sourceInfo = sourceRemote ? parseGitHubRemoteInfo(sourceRemote, configuredHost) : null
     // A missing source remote must not silently redirect the same PR number to a fork.
     const primaryMatch =
       preferredMatch ??
       (provisionedPr
-        ? githubRemotes.find((entry) => entry.remoteName === source?.remote)
+        ? sourceRemote && sourceInfo
+          ? { remoteName: sourceRemote.name, info: sourceInfo }
+          : undefined
         : (githubRemotes.find((entry) => entry.remoteName === 'origin') ?? githubRemotes[0]))
     const remote = primaryMatch?.info ?? null
     const remoteName = primaryMatch?.remoteName ?? null
@@ -3738,6 +3748,10 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
+    getCacheIdentity() {
+      return `${getCacheEpoch()}:${cacheInvalidationSeq}`
+    },
+
     async getAuthStatus(signal, force) {
       const settings = await getSettings()
       return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
@@ -5729,7 +5743,20 @@ export function createGhCliGitHubAdapter(
           })
           if (!detected || detected.remotes.length === 0) return null
           const matched = findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)
-          return matched ? { path: workspacePath, remoteName: matched.name } : null
+          let sourceRemote: VcsRemoteInfo | null = null
+          if (detected.isLinkedWorktree) {
+            const source = await vcs.getStatus(detected.root, { signal }).catch((err) => {
+              if (signal?.aborted) throw err
+              return null
+            })
+            sourceRemote = source?.fetchSource
+              ? (detected.remotes.find((remote) => remote.name === source.fetchSource?.remote) ?? null)
+              : null
+          }
+          const preferred = sourceRemote
+            ? (findMatchingGitHubRemote([sourceRemote], owner, repo, targetHost) ?? matched)
+            : matched
+          return preferred ? { path: workspacePath, remoteName: preferred.name } : null
         })
       )
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)

@@ -26,7 +26,7 @@ export interface RecallQueryState {
 
 export interface RecallResultState {
   isSearching: boolean
-  hasSearched: boolean
+  searchOutcome: 'success' | 'failure' | null
   results: RecallResultItem[]
   duration: number
   topScore: number

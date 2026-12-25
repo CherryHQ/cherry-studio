@@ -539,6 +539,7 @@ export class MainWindowService extends BaseService {
       return
     }
 
+    const contents = main.webContents
     let requested = launch === 'foreground'
     let drawable = false
     let presentation: 'hidden' | 'main' | 'error' = 'hidden'
@@ -547,17 +548,24 @@ export class MainWindowService extends BaseService {
 
     const stop = () => {
       clearTimeout(logoTimer)
-      main.webContents.removeListener('did-fail-load', onLoadError)
-      main.webContents.removeListener('preload-error', onPreloadError)
-      this.pendingMainContent = undefined
-      main.off('closed', onClosed)
+      if (this.pendingMainContent?.window === main) {
+        this.pendingMainContent = undefined
+      }
+      // Electron destroys BrowserWindow before emitting 'closed', so webContents getter throws.
+      if (!main.isDestroyed()) {
+        if (!contents.isDestroyed()) {
+          contents.removeListener('did-fail-load', onLoadError)
+          contents.removeListener('preload-error', onPreloadError)
+        }
+        main.off('closed', onClosed)
+      }
     }
     const onClosed = () => {
       stop()
       application.dismissStartupPanel()
     }
     const show = () => {
-      if (presentation !== 'hidden') return
+      if (presentation !== 'hidden' || main.isDestroyed()) return
       presentation = 'main'
       main.show()
     }
@@ -602,8 +610,8 @@ export class MainWindowService extends BaseService {
         return true
       }
     }
-    main.webContents.on('did-fail-load', onLoadError)
-    main.webContents.on('preload-error', onPreloadError)
+    contents.on('did-fail-load', onLoadError)
+    contents.on('preload-error', onPreloadError)
     main.once('closed', onClosed)
     if (application.startupPanel) {
       // Tray launches keep Main hidden, so dismiss the completed upgrade panel before Dock sync.
