@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import type { LlmLoadPlan } from '../../capabilities/llm/protocol'
 import type { EngineDefinition, GenerationRequest } from '../types'
 
 const id = 'llama-server'
@@ -14,6 +15,8 @@ export interface LlamaServerGenerationRequest extends GenerationRequest {
   engine: typeof id
   executable: string
   projector?: string
+  imageMinTokens?: number
+  loadPlan?: LlmLoadPlan
   ffmpegDir?: string
 }
 
@@ -27,6 +30,8 @@ export default {
       ...request,
       engine: id,
       executable: entryPath('llama-server'),
+      // Small screenshots lose letters and digits at Qwen's original patch count.
+      ...(projector && /^qwen3-[56]-/.test(bundle.release.modelId) && { imageMinTokens: 512 }),
       ...(projector && { projector: path.join(modelDir, projector), ffmpegDir: path.dirname(entryPath('ffmpeg')) })
     }
   }

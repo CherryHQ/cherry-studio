@@ -108,7 +108,37 @@ export const localRuntimes = {
           'llama-server-impl.dll',
           'llama.dll',
           'mtmd.dll'
-        ]
+        ],
+        accelerators: {
+          cuda: [
+            {
+              packageName: 'cudart-llama-bin-win-cuda-12.4-x64',
+              tarballUrls: [
+                'https://github.com/ggml-org/llama.cpp/releases/download/b12892/cudart-llama-bin-win-cuda-12.4-x64.zip'
+              ],
+              tarballSha256: '8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6',
+              downloadBytes: 391443627,
+              installedBytes: 574138880,
+              tarballPrefix: '',
+              installSubdir: 'b12892/win32-x64/cuda/runtime',
+              entryFile: 'cudart64_12.dll',
+              supportFiles: ['cublas64_12.dll', 'cublasLt64_12.dll']
+            },
+            {
+              packageName: 'llama-b12892-bin-win-cuda-12.4-x64',
+              tarballUrls: [
+                'https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-win-cuda-12.4-x64.zip'
+              ],
+              tarballSha256: 'b749f7ee8904295e23a5e7df6de80b86c4e3d34c47557201232d0625942c6636',
+              downloadBytes: 375047463,
+              installedBytes: 807860736,
+              tarballPrefix: '',
+              installSubdir: 'b12892/win32-x64/cuda/backend',
+              entryFile: 'ggml-cuda.dll',
+              supportFiles: []
+            }
+          ]
+        }
       },
       'linux-x64': {
         packageName: '@cherrystudio/llama-server-linux-x64',
@@ -141,7 +171,37 @@ export const localRuntimes = {
           'libllama-server-impl.so',
           'libllama.so.1',
           'libmtmd.so.1'
-        ]
+        ],
+        accelerators: {
+          cuda: [
+            {
+              packageName: 'cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64',
+              tarballUrls: [
+                'https://github.com/ggml-org/llama.cpp/releases/download/b12892/cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64.tar.gz'
+              ],
+              tarballSha256: 'd9bb3e5e8d922bea40b9782305cef373d2122f90f96e596b354b2eb60ed1ddd9',
+              downloadBytes: 594379412,
+              installedBytes: 868893264,
+              tarballPrefix: 'cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64/',
+              installSubdir: 'b12892/linux-x64/cuda/runtime',
+              entryFile: 'libcudart.so.12',
+              supportFiles: ['libcublas.so.12', 'libcublasLt.so.12']
+            },
+            {
+              packageName: 'llama-b12892-bin-ubuntu-cuda-12.8-x64',
+              tarballUrls: [
+                'https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-ubuntu-cuda-12.8-x64.tar.gz'
+              ],
+              tarballSha256: '25ed4cfcd924b452050aaf5d8bff315e4a51f3a9ffb435df71164b51bb53f913',
+              downloadBytes: 229214299,
+              installedBytes: 232038080,
+              tarballPrefix: 'llama-b12892/',
+              installSubdir: 'b12892/linux-x64/cuda/backend',
+              entryFile: 'libggml-cuda.so',
+              supportFiles: []
+            }
+          ]
+        }
       }
     },
     provenance: {

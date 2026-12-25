@@ -346,6 +346,10 @@ export function createPiInteractionPorts(
         call.signal.throwIfAborted()
         const mode = modeNow()
         const interaction = { ...ctx.getInteractionState() }
+        if (interaction.localToolRefusal) {
+          revoked = changed('The user declined a tool call. Respond in text and wait for the next user message.')
+          return { decision: revoked, mode, signature: 'declined' }
+        }
         const active = await readPlan()
         const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active)
         call.signal.throwIfAborted()

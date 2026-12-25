@@ -37,6 +37,9 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Progress,
   SegmentedControl,
   Skeleton,
@@ -60,6 +63,7 @@ import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
+import { localMemoryModeKeys } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
 import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
@@ -72,7 +76,8 @@ import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/prese
 import {
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
-  type LocalModelBundleId
+  type LocalModelBundleId,
+  type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
@@ -88,7 +93,7 @@ import {
   type CategoryTab,
   type ListedModel
 } from './localModelCatalog'
-import { MachineButton } from './MachineButton'
+import { backends, MachineButton } from './MachineButton'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -138,6 +143,11 @@ const CARD_NOTICES = {
     fullKey: 'settings.dependencies.localModels.notice.partial',
     actionKey: 'settings.dependencies.localModels.resume'
   },
+  missingAccelerator: {
+    shortKey: 'settings.dependencies.localModels.notice.short.missingAccelerator',
+    fullKey: 'settings.dependencies.localModels.notice.missingAccelerator',
+    actionKey: 'settings.dependencies.localModels.repair'
+  },
   missingRuntime: {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -146,6 +156,15 @@ const CARD_NOTICES = {
 } as const
 
 type CardNotice = keyof typeof CARD_NOTICES
+
+type DownloadPart = keyof NonNullable<LocalModelStatusSnapshot['downloadPlan']>
+const DOWNLOAD_PART_KEYS = {
+  weights: 'settings.dependencies.localModels.plan.weights',
+  projector: 'settings.dependencies.localModels.plan.projector',
+  runtime: 'settings.dependencies.localModels.plan.runtime',
+  decoder: 'settings.dependencies.localModels.plan.decoder',
+  accelerator: 'settings.dependencies.localModels.plan.accelerator'
+} as const satisfies Record<DownloadPart, string>
 
 const DOWNLOAD_STAGE_KEYS = {
   preparing: 'settings.dependencies.localModels.stage.preparing',
@@ -258,18 +277,25 @@ function useLocalModelRow(
     setNotice(null)
     let checkingModel = false
     try {
-      const installed =
-        onCreateAgent &&
-        localModel.status === 'ready' &&
-        (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
-      if (!installed) {
-        if (!(await localModel.download())) return
-        refresh('installation')
-      }
+      const current =
+        onCreateAgent && localModel.status === 'ready'
+          ? await ipcApi.request('local_model.get_status', { id })
+          : undefined
+      if (current?.missingAccelerator && current.status === 'ready') {
+        const repaired = await ipcApi.request('local_model.download', { id, repairAccelerator: true })
+        if (repaired.result !== 'ready') return
+      } else if (current?.status !== 'ready' && !(await localModel.download())) return
+      if (current?.missingAccelerator || current?.status !== 'ready') refresh('installation')
       if (!onCreateAgent) {
         toast.success(t('settings.dependencies.localModels.toast.ready', { name }))
         return
       }
+      if (intent.signal.aborted) return
+      if (
+        (!current || current.missingAccelerator || current.status !== 'ready') &&
+        (await ipcApi.request('local_model.get_status', { id })).missingAccelerator
+      )
+        return
       if (intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
@@ -300,7 +326,12 @@ function useLocalModelRow(
     await download()
   }
 
-  const currentNotice = notice === 'modelUnavailable' && localModel.status !== 'ready' ? null : notice
+  const currentNotice =
+    localModel.status === 'ready' && localModel.missingAccelerator
+      ? 'missingAccelerator'
+      : notice === 'modelUnavailable' && localModel.status !== 'ready'
+        ? null
+        : notice
   return {
     ...localModel,
     enable,
@@ -402,6 +433,7 @@ const ModelRow = memo(function ModelRow({
   id,
   task,
   weightBytes,
+  updateBytes,
   versions,
   name,
   card,
@@ -424,6 +456,8 @@ const ModelRow = memo(function ModelRow({
     status,
     isStatusResolved,
     percent,
+    runtimePercent,
+    downloadPlan,
     remainingDownloadBytes,
     keptBytes,
     stage,
@@ -441,6 +475,9 @@ const ModelRow = memo(function ModelRow({
     isStatusResolved && status === 'not_downloaded' && !keptBytes
       ? versions?.available
       : (versions?.installed ?? versions?.pending ?? versions?.available)
+  const contextSize = memory?.contextSize ?? release?.contextSize
+  const recommendedContext = memory?.suggestedContextSize
+  const progress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
   const [pending, setPending] = useState(false)
@@ -461,6 +498,25 @@ const ModelRow = memo(function ModelRow({
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
+  const applyContext = async () => {
+    try {
+      await ipcApi.request('local_model.set_chat_settings', { id, settings: { contextSize: recommendedContext } })
+      refresh('catalog')
+    } catch {
+      toast.error(t('common.save_failed'))
+    }
+  }
+  const updateRelease = async () => {
+    const releaseId = versions?.available?.releaseId
+    if (!releaseId) return
+    try {
+      const { result } = await ipcApi.request('local_model.download', { id, releaseId })
+      if (result === 'ready') toast.success(t('common.update_success'))
+    } catch {
+      toast.error(t('settings.dependencies.localModels.notice.downloadFailed'))
+      refresh('catalog')
+    }
+  }
   const subtitle = vendor ?? (showTask ? t(GROUP_TITLE_KEYS[task]) : null)
 
   // Before the first status scan reports what is missing, the catalog size is the best estimate.
@@ -583,13 +639,11 @@ const ModelRow = memo(function ModelRow({
             <span className="min-w-0 truncate">{name}</span>
             {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
             {quant && <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{quant}</span>}
-            {release && (
+            {release && contextSize !== undefined && (
               <span className="inline-flex shrink-0 items-center gap-1">
-                <Tooltip
-                  title={`${t('common.default')} · ${t('models.selection.context_window', { count: release.contextSize })}`}
-                  asChild>
+                <Tooltip title={t('models.selection.context_window', { count: contextSize })} asChild>
                   <span className="mr-1 text-xs font-normal text-muted-foreground tabular-nums">
-                    {release.contextSize % 1024 === 0 ? `${release.contextSize / 1024}K` : release.contextSize}
+                    {contextSize % 1024 === 0 ? `${contextSize / 1024}K` : contextSize}
                   </span>
                 </Tooltip>
                 {getModelDisplayCapabilityTags(release).map((tag) => (
@@ -597,18 +651,73 @@ const ModelRow = memo(function ModelRow({
                 ))}
               </span>
             )}
-            {fit && !ready && <FitBadge fit={fit} />}
+            {fit && (!ready || fit === 'not_recommended') && <FitBadge fit={fit} />}
           </SettingRowTitle>
 
           {summary && <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{summary}</p>}
 
+          {release && memory?.backend && status !== 'unsupported' && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs text-muted-foreground">
+                  {release.engine === 'mlx'
+                    ? 'MLX'
+                    : release.engine === 'ryzen-hybrid-bridge'
+                      ? 'Ryzen Hybrid Bridge'
+                      : 'llama.cpp'}{' '}
+                  · {backends[memory.backend]}
+                  <CircleHelp className="size-3.5" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-72 text-xs">
+                <dl className="space-y-2 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <dt>{t('settings.dependencies.localModels.mode.label')}</dt>
+                    <dd>{t(localMemoryModeKeys[memory.mode ?? 'balanced'].label)}</dd>
+                  </div>
+                  {memory.bytes !== undefined && (
+                    <div className="flex justify-between gap-2">
+                      <dt>{t('settings.dependencies.localModels.plan.memory')}</dt>
+                      <dd>
+                        {formatFileSize(memory.bytes)}
+                        {memory.budgetBytes !== undefined && ' / ' + formatFileSize(memory.budgetBytes)}
+                      </dd>
+                    </div>
+                  )}
+                  {memory.slots && (
+                    <div className="flex justify-between gap-2">
+                      <dt>{t('settings.dependencies.localModels.plan.slots')}</dt>
+                      <dd>{memory.slots}</dd>
+                    </div>
+                  )}
+                  {downloadPlan &&
+                    Object.entries(downloadPlan).map(
+                      ([part, size]) =>
+                        size > 0 && (
+                          <div className="flex justify-between gap-2" key={part}>
+                            <dt>{t(DOWNLOAD_PART_KEYS[part as DownloadPart])}</dt>
+                            <dd>{formatFileSize(size)}</dd>
+                          </div>
+                        )
+                    )}
+                </dl>
+              </PopoverContent>
+            </Popover>
+          )}
+          {recommendedContext && !downloading && status !== 'unsupported' && (
+            <Button type="button" variant="link" size="sm" className="ml-2 h-auto p-0 text-xs" onClick={applyContext}>
+              {t('settings.dependencies.localModels.plan.shorten', { size: recommendedContext / 1024 })}
+            </Button>
+          )}
           {downloading ? (
             <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
-              <Progress value={percent} className="h-1.5" />
+              <Progress value={progress} className="h-1.5" />
               <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
                 <span className="truncate">
                   {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-                  {stage === 'weights' && source && <span> · {source}</span>}
+                  {(stage === 'weights' || (stage === 'runtime' && runtimePercent !== undefined)) && source && (
+                    <span> · {source}</span>
+                  )}
                 </span>
                 <span className="shrink-0">
                   {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
@@ -618,7 +727,7 @@ const ModelRow = memo(function ModelRow({
                       {' · '}
                     </>
                   )}
-                  {percent}%
+                  {progress}%
                 </span>
               </div>
             </div>
@@ -669,7 +778,7 @@ const ModelRow = memo(function ModelRow({
           ) : (
             action
           )}
-          {(ready || sources.length > 0) && (
+          {(ready || isChat || sources.length > 0) && (
             <DropdownMenu modal={false}>
               <Tooltip title={t('common.more')} asChild>
                 <DropdownMenuTrigger asChild>
@@ -690,13 +799,23 @@ const ModelRow = memo(function ModelRow({
                     disabled={busy || pending}
                     onSelect={() => void manage('local_model.update_runtime')}>
                     <RefreshCw />
-                    {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
+                    {t('settings.dependencies.localModels.updateRuntime')} · v
+                    {versions.runtimeUpdateVersion ?? versions.available?.runtimeVersion}
                   </DropdownMenuItem>
                 )}
-                {ready && isChat && (
+                {isChat && !downloading && status !== 'unsupported' && (
                   <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                     <SlidersHorizontal />
                     {t('common.settings')}
+                  </DropdownMenuItem>
+                )}
+                {ready && updateBytes !== undefined && (
+                  <DropdownMenuItem onSelect={() => void updateRelease()}>
+                    <RefreshCw />
+                    {t('settings.dependencies.update')}
+                    {updateBytes > 0 && (
+                      <span className="text-muted-foreground text-xs">{formatFileSize(updateBytes)}</span>
+                    )}
                   </DropdownMenuItem>
                 )}
                 {sources.length > 0 && (
@@ -731,8 +850,9 @@ const ModelRow = memo(function ModelRow({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {settingsOpen && ready && (
+          {settingsOpen && (
             <LocalModelSettingsDrawer
+              installed={ready}
               modelId={id}
               name={name}
               onClose={() => {

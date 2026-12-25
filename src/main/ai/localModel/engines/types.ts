@@ -10,6 +10,7 @@ import type { ChatModelRuntime } from '../runtime/modelRuntime'
 
 export type LocalCallOptions = Omit<LanguageModelV3CallOptions, 'abortSignal' | 'headers' | 'tools'> & {
   tools?: LanguageModelV3FunctionTool[]
+  utilityTask?: boolean
 }
 
 export interface GenerationRequest extends LocalCallOptions {

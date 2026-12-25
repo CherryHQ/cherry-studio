@@ -32,6 +32,7 @@ export function useLocalModelCatalog() {
 
 export function useLocalRuntimeInfo() {
   return useSWR(runtimeKey, () => ipcApi.request(runtimeKey), {
+    refreshInterval: 2500,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
     onError: (error) => logger.warn('Failed to read local runtimes', error)

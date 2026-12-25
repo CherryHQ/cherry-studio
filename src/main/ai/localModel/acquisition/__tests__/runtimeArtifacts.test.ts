@@ -44,6 +44,29 @@ describe('runtime artifacts', () => {
     expect(getRuntimeRelease(artifact, 'darwin-x64')).toBeUndefined()
   })
 
+  it.each(['linux-x64', 'win32-x64'])(
+    'can install the %s CUDA backend without a local toolkit or a second server',
+    (platform) => {
+      const release = getRuntimeRelease(SHARED_ARTIFACTS['llama-server'], platform)!
+      const cuda = release.accelerators?.cuda ?? []
+      expect(cuda.map((item) => item.entryFile)).toEqual([
+        expect.stringMatching(/cudart/),
+        expect.stringMatching(/ggml-cuda/)
+      ])
+      expect(cuda[0].supportFiles).toEqual([
+        expect.stringMatching(/cublas64|cublas[.]/),
+        expect.stringMatching(/cublasLt/)
+      ])
+      expect(release.base.supportFiles.some((file) => file.includes('ggml-vulkan'))).toBe(true)
+      expect(new Set(runtimeArchives(release).map((item) => item.installSubdir)).size).toBe(3)
+      for (const archive of cuda) {
+        expect(archive.tarballUrls).toEqual([expect.stringContaining('/ggml-org/llama.cpp/releases/download/b12892/')])
+        expect(archive.downloadBytes).toBeGreaterThan(0)
+        expect(archive.installedBytes).toBeGreaterThan(0)
+      }
+    }
+  )
+
   it('derives the FunASR platform contract from the sherpa artifact matrix', () => {
     const sherpa = SHARED_ARTIFACTS['sherpa-onnx']
 

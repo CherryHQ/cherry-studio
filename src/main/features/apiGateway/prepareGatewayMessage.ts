@@ -1,6 +1,7 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
@@ -12,6 +13,7 @@ import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/re
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { isCodexProviderId } from '@shared/data/presets/codex'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
@@ -235,6 +237,16 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   const providerOptions = conversationId
     ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, conversationId)
     : extractedProviderOptions
+  if (config.agentContext && provider.id === LOCAL_LLM_PROVIDER_ID) {
+    const refusal = application
+      .get('AgentSessionRuntimeService')
+      .getInteractionState(config.agentContext.agentSessionId, config.agentContext.agentContextId).localToolRefusal
+    providerOptions[LOCAL_LLM_PROVIDER_ID] = {
+      ...providerOptions[LOCAL_LLM_PROVIDER_ID],
+      agentSessionId: config.agentContext.agentSessionId,
+      ...(refusal && { localToolRefusal: refusal })
+    }
+  }
 
   // 3. Assemble first-class per-request overrides (sampling / tools / provider options).
   const callOverrides: CallOverrides = {

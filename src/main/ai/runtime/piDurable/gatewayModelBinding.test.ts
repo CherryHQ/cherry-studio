@@ -398,6 +398,43 @@ it('prefers a model protocol over the provider default', async () => {
   }
 })
 
+it('keeps space for the first local tool result and its answer in a 32K slot', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'local-llm',
+    name: 'Local',
+    reportsActualCost: false
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'local-llm::lfm2.5-1.2b-q4_k_m',
+    providerId: provider.id,
+    name: 'LFM',
+    contextWindow: 32768,
+    capabilities: []
+  })
+  const binding = await createPiGatewayModelBinding(
+    { sessionId: 'session-1' },
+    provider,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    { nativeProviders: ['cherry-gateway/agent'] }
+  )
+  const policy = binding.compaction?.modelOverrides?.[binding.model.provider + '/' + binding.model.id]
+  expect(policy).toBeDefined()
+  const available = binding.model.contextWindow - policy!.reserveTokens! - policy!.backgroundTokens!
+  expect(available).toBeGreaterThan(24576)
+  expect(policy!.reserveTokens).toBeGreaterThanOrEqual(4096)
+  expect(policy!.keepRecentTokens).toBeLessThan(8192)
+})
+
 it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModalities: ['image'] }])(
   'registers image and capacity facts used by native execution',
   async (imageSupport) => {

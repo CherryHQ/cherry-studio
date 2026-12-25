@@ -13,9 +13,15 @@ type PlanInput = Omit<EngineContext, 'request' | 'target'> & {
 }
 
 export function resolveChatPlan(bundle: ChatBundle, settings: LocalChatSettings, profile: string | null) {
-  const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, ...sampling } = settings
+  const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, memoryMode, ...sampling } = settings
   const runtime = bundle.runtime.config
   const target = engineDefinitions[bundle.runtime.engine].target(bundle.release, profile)
+  if (
+    memoryMode === 'cpu' &&
+    (bundle.runtime.engine === 'llama-server' || bundle.runtime.engine === 'node-llama-cpp')
+  ) {
+    target.backend = 'cpu'
+  }
   return {
     target,
     idleUnloadMinutes,

@@ -332,6 +332,7 @@ releaseInfo:
     - [Agent] Stop re-rendering the composer for every streamed reply chunk, keeping the input responsive during long replies.
     - [Chat] Keep short collapsible row chevrons inline, snap near-full rows to the message column's trailing edge, and remove the redundant success status text from completed shell rows.
     - [Agents] Show filenames instead of full paths for Read and NotebookEdit tool links.
+    - [Local Models] Get hardware-aware model and runtime recommendations, resume downloads and see local Agent preparation progress. If GPU memory is insufficient, action required — reduce the context or select CPU mode.
 
     💄 Improvements
     - [Interface] Refined chat and agent conversation controls, used a pen edit icon for new conversation actions, and showed prefixed file icons in workbench tabs.
@@ -410,6 +411,7 @@ releaseInfo:
     - [智能体] 流式回复的每个分片不再重渲染输入框，长回复期间输入保持流畅。
     - [聊天] 短文案折叠行保持箭头跟随文字，接近行宽的折叠行箭头对齐消息列右边缘，并移除已完成 shell 行多余的「成功」状态文案。
     - [智能体] Read 和 NotebookEdit 工具链接改为显示文件名而非完整路径。
+    - [本地模型] 根据硬件推荐模型和推理框架，支持断点续传并显示本地智能体的准备进度。显存不足时，请缩短上下文或选择 CPU 模式。
 
     💄 改进
     - [界面] 优化对话与智能体会话的控制项，新建对话操作改用画笔编辑图标，工作台标签页使用带前缀的文件图标。
