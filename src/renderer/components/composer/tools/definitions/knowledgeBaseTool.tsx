@@ -55,7 +55,8 @@ const knowledgeBaseTool = defineTool({
   key: 'knowledge_base',
   label: KNOWLEDGE_BASE_TOOLBAR_MANIFEST.label,
   visibleInScopes: KNOWLEDGE_BASE_TOOLBAR_MANIFEST.visibleInScopes,
-  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].knowledgeBases,
+  condition: ({ session }) =>
+    !session?.settings && (!session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].knowledgeBases),
 
   dependencies: {
     state: ['selectedKnowledgeBases', 'files', 'selectableKnowledgeBases'] as const,

@@ -58,6 +58,19 @@ describe('composer tool visibility', () => {
     expect(tools).toContain('slash_commands')
   })
 
+  it('keeps session controls and shared MCP tools without exposing general knowledge bindings', () => {
+    const tools = getToolsForScope(TopicType.Session, {
+      session: {
+        agentType: 'pi-durable',
+        settings: { permissionMode: 'default', onPermissionModeChange: vi.fn(), onMcpServerIdsChange: vi.fn() }
+      }
+    }).map((tool) => tool.key)
+    expect(tools).toEqual(
+      expect.arrayContaining(['attachment', 'permission_mode', 'mcp_status', 'mcp_resources', 'mcp_prompts'])
+    )
+    expect(tools).not.toContain('knowledge_base')
+  })
+
   it.each(['pi-durable', 'claude-code'] as const)(
     'keeps Cherry permission controls available to the %s runtime',
     (agentType) => {

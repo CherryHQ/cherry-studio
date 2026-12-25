@@ -216,9 +216,19 @@ function buildAvailableSkills(globalSkills: readonly InstalledSkill[], localSkil
   return available
 }
 
-export function useAvailableSkills(agentId?: string, workdir?: string, options: { enabled?: boolean } = {}) {
+export function useAvailableSkills(
+  agentId?: string,
+  workdir?: string,
+  options: {
+    enabled?: boolean
+    boundSkills?: readonly InstalledSkill[]
+    bindingsPending?: boolean
+    onRefreshBindings?: () => Promise<unknown>
+  } = {}
+) {
   const enabled = options.enabled ?? true
-  const installed = useInstalledSkills(agentId, { enabled })
+  const { boundSkills, onRefreshBindings } = options
+  const installed = useInstalledSkills(agentId, { enabled: enabled && !boundSkills })
   const [localSkills, setLocalSkills] = useState<LocalSkill[]>([])
   const [localLoading, setLocalLoading] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
@@ -281,16 +291,22 @@ export function useAvailableSkills(agentId?: string, workdir?: string, options: 
 
   const refreshInstalledSkills = installed.refresh
   const refresh = useCallback(async () => {
+    if (boundSkills) {
+      await ipcApi.request('skill.reconcile', {})
+      await Promise.all([onRefreshBindings?.(), refreshLocalSkills()])
+      return
+    }
     await Promise.all([Promise.resolve(refreshInstalledSkills()), refreshLocalSkills()])
-  }, [refreshInstalledSkills, refreshLocalSkills])
+  }, [boundSkills, onRefreshBindings, refreshInstalledSkills, refreshLocalSkills])
 
-  const skills = useMemo(() => buildAvailableSkills(installed.skills, localSkills), [installed.skills, localSkills])
+  const bindings = boundSkills ?? installed.skills
+  const skills = useMemo(() => buildAvailableSkills(bindings, localSkills), [bindings, localSkills])
   const isInitialLocalLoad = enabled && Boolean(workdir) && loadedLocalSkillsWorkdir !== workdir
 
   return {
     skills,
-    loading: installed.loading || localLoading || isInitialLocalLoad,
-    error: installed.error ?? localError,
+    loading: (boundSkills ? !!options.bindingsPending : installed.loading) || localLoading || isInitialLocalLoad,
+    error: boundSkills ? localError : (installed.error ?? localError),
     refresh
   }
 }

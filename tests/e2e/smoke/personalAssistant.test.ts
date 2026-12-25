@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import type { Page } from '@playwright/test'
 
@@ -62,6 +63,118 @@ const separate = { ...report, visible: 'The independent total is 99.' }
 
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 240_000 })
+
+function coordinatorCompactions(sessionId: string) {
+  const [binding] = profileRows<{ thread: string; file: string }>(
+    `SELECT c.native_thread_id AS thread, s.file_name AS file FROM agent_session_context c
+       JOIN agent_durable_store s ON s.id=c.durable_store_id
+      WHERE c.session_id=? AND c.parent_context_id IS NULL AND s.state='bound'`,
+    sessionId
+  )
+  const profile = process.env.CS_DEV_PROFILE_ROOT
+  if (!profile || !binding || basename(binding.file) !== binding.file) throw new Error('Missing coordinator store')
+  const db = new DatabaseSync(join(profile, 'userData', 'Data', 'Agents', '.durable', binding.file), { readOnly: true })
+  try {
+    return db
+      .prepare(
+        "SELECT id, conversation_id AS thread FROM entries WHERE conversation_id=? AND record->>'$.kind'='pi.compaction'"
+      )
+      .all(binding.thread)
+  } finally {
+    db.close()
+  }
+}
+
+test('compacts the global coordinator without a retry or an extra message across restart', async ({ desktop }) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  const status = await page.evaluate(async (modelId) => {
+    await window.api.preference.setMultiple({
+      'chat.context_settings.enabled': true,
+      'chat.context_settings.compress.enabled': true,
+      'chat.context_settings.compress.threshold_percent': 80
+    })
+    const response = await window.api.dataApi.request({
+      id: 'pa-context-window',
+      method: 'PATCH',
+      path: `/models/pa-smoke-loopback::${modelId}`,
+      body: { contextWindow: 200000 }
+    })
+    return response.status
+  }, model.modelId)
+  expect(status).toBe(200)
+  await openAssistant(page)
+  const { mainSessionId } = await assistantBinding(page)
+  for (const n of [1, 2]) {
+    const prompt = `Synthetic sample ${n}`
+    const message = `Confirmed ${n}.`
+    await send(page, prompt)
+    const request = await model.user(`receive sample ${n}`, prompt)
+    const published = await callTool(model, request, `publish sample ${n}`, paTools.publish, {
+      input_id: modelInputId(inspectRequest(request).currentUserText),
+      message
+    })
+    // Give manual compaction enough material to fold, below the automatic threshold.
+    model.answer(published.request, `settle sample ${n}`, n === 1 ? 'data '.repeat(32000) : 'ready')
+    await expect(surface(page).getByText(message, { exact: true })).toBeVisible({ timeout })
+    await expect
+      .poll(
+        () =>
+          profileRows(
+            "SELECT id FROM agent_session_message WHERE session_id=? AND role='assistant' AND status='pending'",
+            mainSessionId
+          ),
+        { timeout }
+      )
+      .toEqual([])
+  }
+  const before = await conversation(page)
+  expect(coordinatorCompactions(mainSessionId)).toEqual([])
+  const input = surface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
+  await input.fill('/compact')
+  await surface(page).getByRole('button', { name: 'Send', exact: true }).click()
+  const summary = await model.next(
+    'summarize the coordinator context',
+    ({ containsText }) =>
+      containsText('context summarization assistant') || containsText('structured context checkpoint')
+  )
+  expect(inspectRequest(summary).containsUserText('/compact')).toBe(false)
+  model.answer(summary, 'finish manual compaction', '## Critical Context\nTwo synthetic messages.')
+  await expect.poll(() => coordinatorCompactions(mainSessionId), { timeout }).toHaveLength(1)
+  await expect(input).toHaveText('')
+  const saved = coordinatorCompactions(mainSessionId)
+  expect((await conversation(page)).entries).toEqual(before.entries)
+  const reopened = await desktop.restart()
+  await expect(surface(reopened).getByRole('log').getByText('Confirmed 2.', { exact: true })).toBeVisible({ timeout })
+  expect(coordinatorCompactions(mainSessionId)).toEqual(saved)
+  expect((await conversation(reopened)).entries).toEqual(before.entries)
+  expect(model.unexpectedRequests()).toBe(0)
+})
+
+test('rejects manually typed coordinator goal and clear commands before creating work', async ({ desktop }) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  const view = surface(page)
+  const input = view.getByRole('textbox', { name: 'Ask a question or give me a task' })
+  const before = await conversation(page)
+  const rejected = page.getByText('You can’t use this command here.', { exact: true })
+  for (const command of ['/goal summarize this', '/clear']) {
+    await input.fill(command)
+    await view.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(rejected).toBeVisible()
+    await expect(input).toHaveText(command)
+    expect((await conversation(page)).entries).toEqual(before.entries)
+    expect((await conversation(page)).work).toEqual(before.work)
+    expect(model.unexpectedRequests()).toBe(0)
+    await expect(rejected).toBeHidden()
+  }
+})
+
 test('creates an Agent only after the user approves its configuration in Personal Assistant', async ({ desktop }) => {
   const {
     first: { page },
@@ -487,8 +600,7 @@ test('keeps ordered Personal Assistant text and GenUI across restart and routes 
   const followUp = 'Check Q1 totals'
   await send(page, prompt)
   const turn = await model.user('start the release check', prompt)
-  const log = surface(page).getByRole('log')
-  const waiting = log.getByRole('status', { name: 'Processing…' })
+  const waiting = surface(page).getByRole('status', { name: 'Processing…' })
   turn.sendText(activity)
   await expect(waiting).toBeVisible({ timeout })
   await expect(waiting.getByText(activity)).toHaveCount(0)

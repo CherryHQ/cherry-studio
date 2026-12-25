@@ -1,4 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -10,6 +11,7 @@ import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
 import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import PersonalAssistantPage from '../PersonalAssistantPage'
 import {
@@ -38,6 +40,11 @@ afterEach(() => {
 })
 
 async function setup(schedulingEnabled?: true) {
+  MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue(
+    'agent.input.toolbar.pinned_tools',
+    getDefaultValue('agent.input.toolbar.pinned_tools')
+  )
   window.scrollTo = vi.fn()
   HTMLElement.prototype.hasPointerCapture ??= () => false
   HTMLElement.prototype.setPointerCapture ??= () => {}
@@ -74,6 +81,7 @@ async function setup(schedulingEnabled?: true) {
   }
   const reads: Record<string, unknown> = {
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: null, configuration: {} },
+    '/pa/settings': { mcps: [], skills: [], disabledTools: [], permissionMode: 'auto' },
     '/providers': [],
     '/pa/conversation': {
       schedulingEnabled,

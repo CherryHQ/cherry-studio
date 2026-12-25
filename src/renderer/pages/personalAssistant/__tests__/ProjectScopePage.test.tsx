@@ -1,11 +1,9 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
@@ -23,6 +21,7 @@ import {
   emitDataChange,
   missingFixture
 } from './personalAssistantTransport'
+import { i18n, paSettings } from './projectsTestFixture'
 
 vi.mock('virtua', () => import('./conversationVirtualizer'))
 vi.unmock('@cherrystudio/ui')
@@ -31,44 +30,6 @@ vi.mock('@data/DataApiService', async (importActual) => {
   const { installPersonalAssistantTransport } = await import('./personalAssistantTransport')
   installPersonalAssistantTransport()
   return importActual()
-})
-
-const i18n = createInstance()
-beforeAll(async () => {
-  window.scrollTo = vi.fn()
-  HTMLElement.prototype.hasPointerCapture ??= () => false
-  HTMLElement.prototype.setPointerCapture ??= () => {}
-  HTMLElement.prototype.releasePointerCapture ??= () => {}
-  HTMLElement.prototype.scrollIntoView ??= () => {}
-  await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
-})
-
-const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
-const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
-
-beforeEach(() => {
-  MockCacheUtils.resetMocks()
-  MockUsePreferenceUtils.resetMocks()
-  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
-  MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
-  MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['Enter'])
-  Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [] },
-    getBoundingClientRect: { configurable: true, value: () => new DOMRect() }
-  })
-})
-
-afterEach(() => {
-  cleanup()
-  dataRequest.mockReset()
-  commandRequest.mockReset()
-  for (const [key, descriptor] of [
-    ['getClientRects', rangeRects],
-    ['getBoundingClientRect', rangeBounds]
-  ] as const) {
-    if (descriptor) Object.defineProperty(Range.prototype, key, descriptor)
-    else Reflect.deleteProperty(Range.prototype, key)
-  }
 })
 
 const north: ProjectScope = {
@@ -94,7 +55,9 @@ const fixtureWork = (workRef: string, workspaceId: string): WorkCardData => ({
 })
 
 async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   const reads: Record<string, unknown> = {
+    '/pa/settings': paSettings,
     '/pa/scopes': [north, south],
     '/pa/conversation': {
       entries: [

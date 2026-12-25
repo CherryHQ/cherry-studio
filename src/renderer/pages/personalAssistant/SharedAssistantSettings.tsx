@@ -6,10 +6,12 @@ import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { BuiltinToolsField } from '@renderer/components/resourceCatalog/dialogs/components/BuiltinToolsField'
 import { McpCapabilityList } from '@renderer/components/resourceCatalog/dialogs/components/McpCapabilityList'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
-import { useDataChange, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useMutation } from '@renderer/data/hooks/useDataApi'
 import { useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
 import { getPermissionModeCards } from '@renderer/utils/agent'
 import type { PaPermissionMode, PaSettings, UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
+
+import { useSharedAssistantSettings } from './usePaComposerSettings'
 
 type ChoiceChanges = Record<string, boolean>
 type Draft = {
@@ -61,12 +63,9 @@ export function SharedAssistantSettings({
   const [tab, setTab] = useState('mcp')
   const [draft, setDraft] = useState<Draft>({})
   const [saveFailed, setSaveFailed] = useState(false)
-  const { data, error, isRefreshing, refetch, mutate } = useQuery('/pa/settings', {
-    swrOptions: { revalidateOnMount: true, keepPreviousData: false }
-  })
+  const { data, error, isRefreshing, refetch, mutate } = useSharedAssistantSettings()
   const dataRef = useRef(data)
   dataRef.current = data
-  useDataChange(['/pa/settings', '/skills', '/mcp-servers'], () => void refetch())
   useReconcileSkillsOnOpen(tab === 'skills')
   const { trigger } = useMutation('PATCH', '/pa/settings')
 

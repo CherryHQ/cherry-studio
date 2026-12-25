@@ -1,11 +1,21 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
+import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { PaSettings, UpdatePaSettings } from '@shared/data/api/schemas/paSettings'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 
-import { commandReply, commandRequest, dataReply, emitDataChange } from './personalAssistantTransport'
+import { usePaComposerSettings } from '../usePaComposerSettings'
+import {
+  commandReply,
+  commandRequest,
+  dataCalls,
+  dataReply,
+  dataRequest,
+  emitDataChange,
+  missingFixture
+} from './personalAssistantTransport'
 import { alpha, startProjects } from './projectsTestFixture'
 
 vi.unmock('@cherrystudio/ui')
@@ -34,6 +44,32 @@ const skill: InstalledSkill = {
   createdAt: '',
   updatedAt: ''
 }
+
+it('saves individual composer changes to shared settings and adopts the returned bindings', async () => {
+  let shared: PaSettings = { mcps: ['mcp-report'], disabledTools: [], permissionMode: 'auto', skills: [skill] }
+  dataRequest.mockImplementation(async (req) => {
+    if (req.path !== '/pa/settings') return missingFixture(req)
+    if (req.method === 'PATCH')
+      shared = { ...shared, ...(req.body as Pick<UpdatePaSettings, 'mcps' | 'permissionMode'>) }
+    return dataReply(req.id, shared)
+  })
+  const { result } = renderHook(() => usePaComposerSettings(), { wrapper: createSWRTestWrapper().Wrapper })
+  expect(result.current.settings.disabled).toBe(true)
+  expect(result.current.skillsPending).toBe(true)
+  await waitFor(() => expect(result.current.settings.disabled).toBe(false))
+  expect(result.current.skillsPending).toBe(false)
+  expect(result.current.skills).toEqual([skill])
+  await act(async () => {
+    await result.current.settings.onMcpServerIdsChange([])
+  })
+  expect(result.current.mcpServerIds).toEqual([])
+  act(() => result.current.settings.onPermissionModeChange('default'))
+  await waitFor(() => expect(result.current.settings.permissionMode).toBe('default'))
+  expect(dataCalls('PATCH').map(({ path, body }) => ({ path, body }))).toEqual([
+    { path: '/pa/settings', body: { mcps: [] } },
+    { path: '/pa/settings', body: { permissionMode: 'default' } }
+  ])
+})
 
 it('uses one coordinator settings source when a project is configured before the global PA entry', async () => {
   let shared: PaSettings = { mcps: ['mcp-report'], disabledTools: [], permissionMode: 'auto', skills: [skill] }

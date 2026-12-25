@@ -22,9 +22,11 @@ export type AgentComposerDraftCache = CacheAgentComposerDraft
 
 export interface RestoredAgentComposerDraftCache extends AgentComposerDraftCache {
   shouldValidateSkills: boolean
+  pendingReceipt?: Promise<boolean>
 }
 
 interface AgentDraftCacheScope {
+  strict?: boolean
   workspaceKey: string
   agentId: string
 }
@@ -89,9 +91,16 @@ export function readAgentDraftCache(
   scope: AgentDraftCacheScope
 ): RestoredAgentComposerDraftCache {
   const cached = cacheService.get(cacheKey)
-  if (!isRecord(cached)) {
+  // A reopened editor starts empty while the previous editor is waiting for admission.
+  const pendingReceipt = scope.strict ? agentDraftRevisionManager.pending(cacheKey) : undefined
+  if (
+    pendingReceipt ||
+    !isRecord(cached) ||
+    (scope.strict && (cached.workspaceKey !== scope.workspaceKey || cached.agentId !== scope.agentId))
+  ) {
     return {
       ...EMPTY_DRAFT_CACHE,
+      ...(pendingReceipt && { pendingReceipt }),
       workspaceKey: scope.workspaceKey,
       agentId: scope.agentId,
       shouldValidateSkills: false

@@ -33,7 +33,8 @@ type LocalConfigChange = { id: string; currentValue: string | boolean; value: st
 
 const usePermissionModeToolController = (context: PermissionModeContext) => {
   const { t, launcher, session: sessionContext } = context
-  const agentId = sessionContext?.agentId
+  const settings = sessionContext?.settings
+  const agentId = settings ? undefined : sessionContext?.agentId
   const sessionId = sessionContext?.sessionId
   const isLocal = sessionContext?.agentType === 'local'
   const localPermission = sessionContext?.localPermission
@@ -47,7 +48,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     [isLocal, localPermission?.mode, t]
   )
 
-  const savedMode = agent?.configuration?.permission_mode
+  const savedMode = settings?.permissionMode ?? agent?.configuration?.permission_mode
   const currentMode: PermissionMode = savedMode ?? unifiedLocalMode?.currentCanonicalMode ?? 'default'
   const currentValue = isLocal
     ? savedMode
@@ -55,7 +56,11 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       : localPermission?.mode?.currentValue
     : currentMode
   const permissionModeCards = useMemo<PermissionMenuCard[]>(() => {
-    if (!isLocal) return getPermissionModeCards(agent?.type).map((card) => ({ ...card, value: card.mode }))
+    if (!isLocal) {
+      return getPermissionModeCards(settings ? sessionContext?.agentType : agent?.type)
+        .filter((card) => !settings || card.mode !== 'plan')
+        .map((card) => ({ ...card, value: card.mode }))
+    }
     if (!unifiedLocalMode) return []
     const canonicalByMode = new Map(getPermissionModeCards(undefined).map((card) => [card.mode, card]))
     return unifiedLocalMode.options.flatMap<PermissionMenuCard>(({ canonicalMode, value, name, description }) => {
@@ -74,10 +79,10 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       }
       return [{ ...card, value, nativeName: name, nativeDescription: description }]
     })
-  }, [agent?.type, isLocal, localHost, unifiedLocalMode])
+  }, [agent?.type, isLocal, localHost, sessionContext?.agentType, settings, unifiedLocalMode])
   const planCard = permissionModeCards.find((card) => card.mode === 'plan')
   const [configSaving, setConfigSaving] = useState(false)
-  const isDisabled = Boolean(isLocal && (localPermission?.disabled || configSaving))
+  const isDisabled = Boolean(settings?.disabled || (isLocal && (localPermission?.disabled || configSaving)))
   const localExitPlanMode = useMemo(() => {
     if (!planCard || !localPermission?.mode) return undefined
     const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value, presetId)
@@ -103,12 +108,18 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   // Returns false when the selection cannot apply right now so the confirm dialog stays open.
   const applyMode = useCallback(
     (nextMode: PermissionMenuCard) => {
-      if (!agentId || !agent || isDisabled) return false
+      if (isDisabled) return false
+      if (settings) {
+        if (nextMode.mode === 'plan') return false
+        settings.onPermissionModeChange(nextMode.mode)
+        return true
+      }
+      if (!agentId || !agent) return false
       if (isLocal && !unifiedLocalMode?.options.some(({ value }) => value === nextMode.value)) return false
       void updateAgent({ id: agentId, configuration: { permission_mode: nextMode.mode } }, { showSuccessToast: false })
       return true
     },
-    [agent, agentId, isDisabled, isLocal, unifiedLocalMode, updateAgent]
+    [agent, agentId, isDisabled, isLocal, settings, unifiedLocalMode, updateAgent]
   )
 
   const handleSelectMode = useCallback(
@@ -149,7 +160,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const launcherLabel = t('agent.settings.permissionMode.title', 'Permission Mode')
   const launcherTooltip = tooltipTitle ? `${launcherLabel} · ${tooltipTitle}` : launcherLabel
   const disabledReason = isDisabled
-    ? t(localPermission?.connecting ? 'common.loading' : 'local_agents.configuration_read_only')
+    ? t(settings || localPermission?.connecting ? 'common.loading' : 'local_agents.configuration_read_only')
     : undefined
   const configMenus = useMemo(() => {
     const security: ComposerToolLauncher[] = []
@@ -351,7 +362,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     setConfigPending,
     applyConfig,
     localHost,
-    agentName: agent?.name.trim() || undefined
+    agentName: settings ? t('personal_assistant.shared_settings.title') : agent?.name.trim() || undefined
   }
 }
 

@@ -21,14 +21,16 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { Route as globalRoute } from '@renderer/routes/app/personal-assistant'
 import { Route as projectsRoute } from '@renderer/routes/app/projects'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
+import type { PaSettings } from '@shared/data/api/schemas/paSettings'
 import type { ProjectScope, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { DataRequest, DataResponse } from '@shared/data/api/types'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import { commandReply, commandRequest, dataReply, dataRequest, missingFixture } from './personalAssistantTransport'
 
 vi.mock('virtua', () => import('./conversationVirtualizer'))
 
-const i18n = createInstance()
+export const i18n = createInstance()
 beforeAll(async () => {
   window.scrollTo = vi.fn()
   HTMLElement.prototype.hasPointerCapture ??= () => false
@@ -43,9 +45,15 @@ const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundin
 beforeEach(() => {
   MockCacheUtils.resetMocks()
   MockUsePreferenceUtils.resetMocks()
+  for (const key of [
+    'agent.input.toolbar.pinned_tools',
+    'feature.personal_assistant.reasoning_effort',
+    'chat.message.font_size',
+    'chat.input.send_message_shortcut'
+  ] as const) {
+    MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
+  }
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::m')
-  MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
-  MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['Enter'])
   Object.defineProperties(Range.prototype, {
     getClientRects: { configurable: true, value: () => [] },
     getBoundingClientRect: { configurable: true, value: () => new DOMRect() }
@@ -64,6 +72,8 @@ afterEach(() => {
     else Reflect.deleteProperty(Range.prototype, key)
   }
 })
+
+export const paSettings: PaSettings = { mcps: [], skills: [], disabledTools: [], permissionMode: 'auto' }
 
 export const alpha: ProjectScope = {
   workspaceId: 'alpha-12345678',
@@ -145,6 +155,7 @@ export async function startProjects(url: string, customize?: (req: DataRequest) 
       return dataReply(id, projects[index])
     }
     if (method !== 'GET') return missingFixture(req)
+    if (path === '/pa/settings') return dataReply(id, paSettings)
     if (path === '/pa/scopes') return dataReply(id, [...projects])
     if (path === '/pa/conversation') {
       const scope = params?.coordinatorWorkspaceId
@@ -194,6 +205,7 @@ export async function startProjects(url: string, customize?: (req: DataRequest) 
     return missingFixture(req)
   })
   commandRequest.mockImplementation(async (route) => {
+    if (route === 'skill.reconcile' || route === 'ai.agent.session.commands') return commandReply(undefined)
     if (route === 'ai.personal_assistant.approvals.list') return commandReply([])
     if (route === 'ai.personal_assistant.submit') return commandReply({ mode: 'accepted' })
     throw new Error('Unexpected command ' + route)

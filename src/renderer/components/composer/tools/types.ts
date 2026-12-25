@@ -6,6 +6,7 @@ import type {
   ComposerToolLauncher,
   ComposerToolLauncherKind
 } from '@renderer/components/composer/toolLauncher'
+import type { PermissionMode } from '@renderer/types/agent'
 import type { Assistant } from '@renderer/types/assistant'
 import { TopicType } from '@renderer/types/topic'
 import type { LocalAgentConfigOption, LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
@@ -55,6 +56,13 @@ export interface ToolDependencies {
   actions?: ToolActionKeys[]
 }
 
+export interface ComposerSessionSettings {
+  permissionMode: Exclude<PermissionMode, 'plan'>
+  onPermissionModeChange: (mode: Exclude<PermissionMode, 'plan'>) => void
+  onMcpServerIdsChange: (ids: string[]) => Promise<void>
+  disabled?: boolean
+}
+
 export interface ToolContext {
   scope: ComposerToolScope
   /** Absent in Agent Session scope — Sessions have an `agentId` (see `session`), not an assistant row. */
@@ -65,6 +73,10 @@ export interface ToolContext {
   // useAgent(session.agentId). agentType drives the builtin slash command fallback; slashCommands
   // carries the live SDK catalog (custom commands included) when the runtime has reported it.
   session?: {
+    /** A controlled session owns its bindings and permission mode independently of Agent configuration. */
+    settings?: ComposerSessionSettings
+    /** Respect a complete catalog even when it contains no commands. */
+    authoritativeCommands?: boolean
     agentId?: string
     sessionId?: string
     agentType?: AgentType

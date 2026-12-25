@@ -69,6 +69,27 @@ describe('permissionModeTool submenu', () => {
     mocks.agent = { id: 'agent-1', name: 'Support Bot' }
   })
 
+  it('uses shared permissions without exposing planning or updating an ordinary agent', () => {
+    const onPermissionModeChange = vi.fn()
+    const Runtime = permissionModeTool.composer!.runtime!
+    const context = {
+      t,
+      launcher: { registerLaunchers: mocks.registerLaunchers },
+      session: {
+        agentType: 'pi-durable',
+        settings: { permissionMode: 'auto', onPermissionModeChange, onMcpServerIdsChange: vi.fn() }
+      }
+    }
+    render(<Runtime context={context as any} />)
+    const launchers = mocks.registerLaunchers.mock.calls.at(-1)?.[0] ?? []
+    expect(launchers.some((item) => item.id === 'plan-mode')).toBe(false)
+    const submenu = launchers.find((item) => item.id === 'permission-mode')?.submenu ?? []
+    expect(submenu.find((item) => item.id === 'permission-mode-auto')?.active).toBe(true)
+    submenu.find((item) => item.id === 'permission-mode-default')?.action?.({} as any)
+    expect(onPermissionModeChange).toHaveBeenCalledWith('default')
+    expect(mocks.updateAgent).not.toHaveBeenCalled()
+  })
+
   it('offers planning as a root toggle instead of a permission submenu choice', () => {
     renderLauncher()
     const launchers = mocks.registerLaunchers.mock.calls.at(-1)?.[0] ?? []

@@ -92,11 +92,12 @@ export function useInputHistoryNavigation(history: string[], { applyDraft }: Use
   }
 }
 
-export function useInputHistory(options: UseInputHistoryOptions) {
+export function useInputHistory(options: UseInputHistoryOptions & { history?: string[] }) {
   const [history, setHistory] = usePersistCache('ui.composer.input_history')
-  const navigation = useInputHistoryNavigation(history, options)
+  const navigation = useInputHistoryNavigation(options.history ?? history, options)
   const saveHistory = useCallback(
     (content: string) => {
+      if (options.history) return
       const normalizedContent = content.trim()
       if (!normalizedContent) {
         return
@@ -106,7 +107,7 @@ export function useInputHistory(options: UseInputHistoryOptions) {
         [normalizedContent, ...prev.filter((item) => item !== normalizedContent)].slice(0, INPUT_HISTORY_LIMIT)
       )
     },
-    [setHistory]
+    [options.history, setHistory]
   )
 
   return { ...navigation, saveHistory }

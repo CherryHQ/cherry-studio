@@ -195,6 +195,35 @@ describe('useInstalledSkills', () => {
     expect(result.current.skills).toHaveLength(1)
   })
 
+  it('keeps restored skill tokens pending until the shared bindings arrive', () => {
+    const { result, rerender } = renderHook(
+      (bindingsPending) => useAvailableSkills('agent-1', undefined, { boundSkills: [], bindingsPending }),
+      { wrapper: swrWrapper, initialProps: true }
+    )
+    expect(result.current.loading).toBe(true)
+    rerender(false)
+    expect(result.current.loading).toBe(false)
+    expect(result.current.skills).toEqual([])
+    expect(listAgentSkillsMock).not.toHaveBeenCalled()
+  })
+
+  it('refreshes shared bindings without reading ordinary agent skills or changing the local root', async () => {
+    const onRefreshBindings = vi.fn()
+    const boundSkills = [createSkill({ folderName: 'shared', isEnabled: true }), createSkill({ isEnabled: false })]
+    const { result } = renderHook(
+      () => useAvailableSkills('agent-1', '/coordinator', { boundSkills, onRefreshBindings }),
+      { wrapper: swrWrapper }
+    )
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.skills.map((skill) => skill.filename)).toEqual(['shared'])
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(onRefreshBindings).toHaveBeenCalledOnce()
+    expect(listAgentSkillsMock).not.toHaveBeenCalled()
+    expect(skillMocks.request).toHaveBeenCalledWith('skill.list_local', { workdir: '/coordinator' })
+  })
+
   it('combines enabled installed skills with local workspace skills', async () => {
     listAgentSkillsMock.mockResolvedValue([
       createSkill({ id: 'global-on', name: 'PDF', folderName: 'pdf', isEnabled: true }),

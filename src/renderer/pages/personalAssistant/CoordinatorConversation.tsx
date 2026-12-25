@@ -14,6 +14,7 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { toast } from '@renderer/services/toast'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -179,6 +180,14 @@ export function CoordinatorConversation({
         ...(isProject && { coordinatorWorkspaceId }),
         ...(selected && { workRef: selected.workRef, expectedRevision: selected.revision })
       })
+      if (result.mode === 'command') {
+        if (result.notice) {
+          const { severity, title, description } = result.notice
+          toast[severity]({ title, description })
+        } else if (result.accepted) toast.success(t('chat.compaction.compacted_plain'))
+        else reportError(t('personal_assistant.send_error'))
+        return result.accepted
+      }
       if (result.mode === 'blocked') {
         const scopedBlock =
           effectiveWorkspaceId !== undefined && (result.reason === 'paused' || result.reason === 'binding-unavailable')
@@ -325,6 +334,8 @@ export function CoordinatorConversation({
       ) : null}
       <PersonalAssistantComposer
         onSubmit={submit}
+        agent={agent}
+        coordinatorWorkspaceId={coordinatorWorkspaceId}
         agentId={agentId}
         sessionId={binding.mainSessionId}
         entries={data.entries}

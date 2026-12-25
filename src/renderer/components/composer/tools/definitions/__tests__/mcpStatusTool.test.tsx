@@ -334,6 +334,24 @@ describe('mcpStatusTool', () => {
     ])
   })
 
+  it('edits the shared MCP bindings without opening or writing an ordinary agent', async () => {
+    const onMcpServerIdsChange = vi.fn()
+    mocks.mcpServers = [server({ id: 'filesystem', name: 'filesystem', isActive: true })]
+    renderMcpRuntime({
+      scope: TopicType.Session,
+      session: {
+        mcpServerIds: ['filesystem', 'other'],
+        settings: { permissionMode: 'auto', onPermissionModeChange: vi.fn(), onMcpServerIdsChange }
+      }
+    })
+    await waitFor(() => expect(mocks.registerLaunchers).toHaveBeenCalled())
+    const items = openLatestRegisteredPanel()
+    await act(async () => items[0].action?.({}))
+    expect(onMcpServerIdsChange).toHaveBeenCalledWith(['other'])
+    expect(mocks.updateAgent).not.toHaveBeenCalled()
+    expect(mocks.updateAssistant).not.toHaveBeenCalled()
+  })
+
   it('shows saving state and ignores rapid repeated binding toggles', async () => {
     let resolveUpdate: (value: unknown) => void = () => undefined
     mocks.updateAssistant.mockImplementationOnce(() => new Promise((resolve) => (resolveUpdate = resolve)))

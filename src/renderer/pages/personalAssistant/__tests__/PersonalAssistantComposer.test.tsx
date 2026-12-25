@@ -65,6 +65,8 @@ function installFileBridge(
   const request = vi.fn(
     async (route: string, input: { path?: string; id?: string; purpose?: string; workspaceId?: string }) => {
       switch (route) {
+        case 'skill.reconcile':
+          return { ok: true, data: undefined }
         case 'ai.personal_assistant.workspace_file.select':
           return { ok: true, data: await pickWorkspaceFile?.() }
         case 'file.create_internal_entry':
@@ -127,14 +129,21 @@ beforeEach(async () => {
     return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 600, 300) : getRect.call(this)
   })
   MockCacheUtils.resetMocks()
+  const refetch = vi.fn()
+  const mutate = vi.fn()
   mockUseQuery.mockImplementation((path) => ({
     data: path === '/models/p::chat' ? { id: 'p::chat', name: 'Chat', providerId: 'p', capabilities: [] } : undefined,
     isLoading: false,
     isRefreshing: false,
-    refetch: vi.fn(),
-    mutate: vi.fn()
+    refetch,
+    mutate
   }))
   MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('agent.input.toolbar.pinned_tools', [
+    'attachment',
+    'skills',
+    'permission-mode'
+  ])
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
   MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['Enter'])
   Object.defineProperties(Range.prototype, {
@@ -157,6 +166,38 @@ afterEach(() => {
 })
 
 describe('PersonalAssistantComposer', () => {
+  it('uses the shared model effort for an input without touching ordinary session history or cost', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.reasoning_effort', 'high')
+    const model = {
+      id: 'p::chat',
+      name: 'Chat',
+      providerId: 'p',
+      capabilities: [],
+      reasoning: { controls: [{ kind: 'effort', values: ['low', 'high'] }], selectableEfforts: ['low', 'high'] }
+    }
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const normal = query(path, options)
+      return path === '/models/p::chat' ? { ...normal, data: model } : normal
+    })
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} />, { wrapper: QuickPanelProvider })
+    const input = await getRichInput(user)
+    expect(screen.getByRole('button', { name: enUs['agent.speed.title'] })).toBeVisible()
+    act(() => input.focus())
+    await user.paste('Compare estimates')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith([{ type: 'text', text: 'Compare estimates' }], { reasoningEffort: 'high' })
+    )
+    expect(
+      mockUseQuery.mock.calls.some(
+        ([path, options]) => path === '/agent-sessions/:sessionId/cost' && options?.enabled !== false
+      )
+    ).toBe(false)
+  })
+
   it('isolates unsent text, uploads and recalled user inputs by coordinator session', async () => {
     const user = userEvent.setup()
     installFileBridge([template])
@@ -204,6 +245,101 @@ describe('PersonalAssistantComposer', () => {
         { type: 'file', fileEntryId: templateId }
       ])
     )
+  })
+
+  it.each([false, true])(
+    'clears only the submitted draft after leaving the coordinator (new edit %s)',
+    async (newEdit) => {
+      const user = userEvent.setup()
+      installFileBridge([])
+      const receipt = Promise.withResolvers<boolean>()
+      const onSubmit = vi.fn(() => receipt.promise)
+      const show = () =>
+        render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} />, { wrapper: QuickPanelProvider })
+      const view = show()
+      const input = await getRichInput(user)
+      act(() => input.focus())
+      await user.paste('Earlier request')
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+      view.unmount()
+      if (newEdit) {
+        const reopened = show()
+        const editor = await getRichInput(user)
+        act(() => editor.focus())
+        await user.keyboard('{Control>}a{/Control}')
+        await user.paste('Later request')
+        reopened.unmount()
+      }
+      await act(async () => receipt.resolve(true))
+      show()
+      const restored = await getRichInput(user)
+      if (newEdit) expect(restored).toHaveTextContent('Later request')
+      else expect(restored).not.toHaveTextContent('Earlier request')
+    }
+  )
+
+  it.each([true, false])('does not resend a draft reopened before its receipt (accepted %s)', async (accepted) => {
+    const user = userEvent.setup()
+    installFileBridge([])
+    const receipt = Promise.withResolvers<boolean>()
+    const onSubmit = vi.fn(() => receipt.promise)
+    const show = () =>
+      render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} />, { wrapper: QuickPanelProvider })
+    const view = show()
+    const first = await getRichInput(user)
+    act(() => first.focus())
+    await user.paste('Pending receipt')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    view.unmount()
+    show()
+    const editor = await getRichInput(user)
+    const send = screen.getByRole('button', { name: 'Send' })
+    expect(send).toHaveAttribute('aria-disabled', 'true')
+    await user.click(send)
+    await act(async () => receipt.resolve(accepted))
+    expect(onSubmit).toHaveBeenCalledOnce()
+    if (accepted) {
+      expect(editor).not.toHaveTextContent('Pending receipt')
+    } else {
+      expect(editor).toHaveTextContent('Pending receipt')
+      await user.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
+      expect(onSubmit.mock.calls[1]).toEqual(onSubmit.mock.calls[0])
+    }
+  })
+
+  it('restores a project file only when returning to the draft, never when editing a recalled message', async () => {
+    const user = userEvent.setup()
+    const file = { id: crypto.randomUUID(), filename: 'private.txt' }
+    installFileBridge([], async () => file)
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(
+      <PersonalAssistantComposer
+        {...context}
+        workspaceId="project"
+        entries={[{ id: 'earlier', kind: 'input', text: 'Question', createdAt: 1, attachments: [] }]}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: QuickPanelProvider }
+    )
+    const input = await getRichInput(user)
+    await linkFromMenu(user)
+    await within(input).findByText(file.filename)
+    act(() => input.focus())
+    await user.keyboard('{Control>}a{/Control}{ArrowUp}')
+    expect(input).toHaveTextContent('Question')
+    expect(input).not.toHaveTextContent(file.filename)
+    await user.keyboard('{ArrowDown}')
+    await within(input).findByText(file.filename)
+    await user.keyboard('{Control>}a{/Control}{ArrowUp}')
+    expect(input).toHaveTextContent('Question')
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('Edited question')
+    expect(input).not.toHaveTextContent(file.filename)
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Edited question' }]))
   })
 
   it('keeps a global draft when visiting an unrelated work link without typing', async () => {
@@ -405,6 +541,7 @@ describe('PersonalAssistantComposer', () => {
 
   it('discards the picker result after switching projects and sends only an active linked file token', async () => {
     const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('agent.input.toolbar.pinned_tools', ['skills', 'permission-mode'])
     const late = Promise.withResolvers<{ id: string; filename: string }>()
     const live = { id: crypto.randomUUID(), filename: 'register.txt' }
     const pick = vi

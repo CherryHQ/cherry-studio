@@ -339,7 +339,8 @@ it('stays in the newly opened project when an earlier attachment finishes prepar
     ]
   }
   try {
-    await page.user.click(screen.getByRole('button', { name: en['chat.input.upload.attachment'] }))
+    await page.user.click(await screen.findByRole('button', { name: en['settings.quickPanel.title'] }))
+    await page.user.click(await screen.findByRole('button', { name: en['chat.input.upload.attachment'] }))
     expect(await screen.findByText(filename)).toBeVisible()
   } finally {
     window.api.file = fileApi

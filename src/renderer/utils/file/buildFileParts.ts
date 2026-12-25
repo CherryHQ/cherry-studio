@@ -32,9 +32,8 @@ export function withComposerFilePartMeta(
 }
 
 /**
- * For each `ComposerAttachment`, create a v2 internal FileEntry (Cherry copies
- * the bytes into its own storage) and return a `FileUIPart` that carries the new
- * `fileEntryId` plus a `file://` URL pointing at the freshly-copied physical file.
+ * Copy attachments into internal storage in input order. Callers that only
+ * submit entry IDs can skip resolving physical paths and reading metadata.
  *
  * `ComposerAttachment.path` is already an `AbsoluteFilePath` — producers validate
  * it. A captured image instead carries an owned Blob. An
@@ -51,10 +50,10 @@ export function withComposerFilePartMeta(
  * A rejected `createInternalEntry` still leaves that residue — this batch is not
  * atomic — but that failure mode is independent of the caller's input.
  */
-export async function buildFilePartsForAttachments(
+export async function createComposerFileEntries(
   attachments: ComposerAttachment[],
   options?: { purpose?: 'personal-assistant-upload' }
-): Promise<FileUIPart[]> {
+) {
   const storage = {
     cleanupPolicy: 'delete_when_unreferenced' as const,
     ...(options?.purpose && { purpose: options.purpose })
@@ -68,8 +67,8 @@ export async function buildFilePartsForAttachments(
     return attachment.path
   })
   return Promise.all(
-    attachments.map(async (attachment, index) => {
-      const entry = attachment.blob
+    attachments.map(async (attachment, index) =>
+      attachment.blob
         ? await ipcApi.request('file.create_internal_entry', {
             source: 'bytes',
             data: new Uint8Array(await attachment.blob.arrayBuffer()),
@@ -82,6 +81,19 @@ export async function buildFilePartsForAttachments(
             path: paths[index]!,
             ...storage
           })
+    )
+  )
+}
+
+/** Build one UI part per stored attachment with its entry ID, URL and media type. */
+export async function buildFilePartsForAttachments(
+  attachments: ComposerAttachment[],
+  options?: { purpose?: 'personal-assistant-upload' }
+): Promise<FileUIPart[]> {
+  const entries = await createComposerFileEntries(attachments, options)
+  return Promise.all(
+    entries.map(async (entry, index) => {
+      const attachment = attachments[index]
       const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
       const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(physicalPath))
       if (metadata === null) {

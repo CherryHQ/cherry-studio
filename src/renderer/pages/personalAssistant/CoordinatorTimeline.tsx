@@ -91,7 +91,8 @@ function PublicGenUi({
           ? { coordinatorWorkspaceId: artifactScope }
           : { workspaceId: entry.workspaceId })
       })
-      if (result.mode === 'blocked') toast.error(t('personal_assistant.send_error'))
+      if (result.mode === 'blocked' || (result.mode === 'command' && !result.accepted))
+        toast.error(t('personal_assistant.send_error'))
     } catch {
       toast.error(t('personal_assistant.send_unknown'))
     } finally {

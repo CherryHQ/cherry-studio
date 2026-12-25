@@ -235,7 +235,7 @@ const model = {
   isHidden: false
 } satisfies Model
 
-type ControlledComposerProps = ComponentProps<typeof AgentComposerImpl>
+type ControlledComposerProps = Extract<ComponentProps<typeof AgentComposerImpl>, { managed?: never }>
 type TestComposerProps = Omit<
   ControlledComposerProps,
   'sessionOverride' | 'resolvedAgent' | 'resolvedModel' | 'resolvedWorkspaceWarning'
