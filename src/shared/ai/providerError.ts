@@ -269,11 +269,19 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
 }
 
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
-  const text =
+  const extracted =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
-    payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
-    providerPayloadText(source.message)
+    payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message))
+  const messageText = providerPayloadText(source.message)
+  // A caller may append local guidance to the provider's own message (e.g. the
+  // multipart image-edit body-shape hint). When the extracted provider text is
+  // a prefix of the plain message, the full message carries that guidance —
+  // keep it instead of dropping everything after the provider text.
+  const text =
+    extracted && messageText.length > extracted.length && messageText.startsWith(extracted)
+      ? messageText
+      : extracted || messageText
   return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
 }
 

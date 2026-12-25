@@ -40,7 +40,7 @@ interface ProviderApiOptionsDrawerProps {
   onClose: () => void
 }
 
-type DialectKey = keyof EndpointDialect
+type DialectKey = Exclude<keyof EndpointDialect, 'imageEditDialect'>
 
 interface ApiOption {
   key: DialectKey
@@ -84,7 +84,12 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
   const endpointType = provider?.defaultChatEndpoint ?? undefined
   const dialect = provider
     ? resolveEndpointDialect(provider, endpointType)
-    : { streamOptions: true, developerRole: false, reasoningSummary: false }
+    : {
+        streamOptions: true,
+        developerRole: false,
+        reasoningSummary: false,
+        imageEditDialect: 'openai-multipart' as const
+      }
 
   const cacheControl = provider?.settings?.cacheControl
   const cacheTokenThreshold =

@@ -36,13 +36,24 @@ const EndpointTypeSchema = z.enum(objectValues(ENDPOINT_TYPE))
  * provider serving both chat-completions and Responses may answer differently
  * for each.
  */
+export const ImageEditDialectSchema = z.enum(['openai-multipart', 'json-images'])
+
+export type ImageEditDialect = z.infer<typeof ImageEditDialectSchema>
+
 export const EndpointDialectSchema = z.object({
   /** Accepts chat-completions `stream_options` for usage data. Absent ⇒ true. */
   streamOptions: z.boolean().optional(),
   /** Accepts messages with `role: "developer"`. Absent ⇒ false. */
   developerRole: z.boolean().optional(),
   /** Accepts OpenAI Responses `reasoning.summary`. Absent ⇒ use the registry wire. */
-  reasoningSummary: z.boolean().optional()
+  reasoningSummary: z.boolean().optional(),
+  /**
+   * Image-edit request body shape for `/images/edits`.
+   * - `openai-multipart` (default): OpenAI standard multipart/form-data with file field `image`.
+   * - `json-images`: JSON body with `images: [{ image_url }]` (SenseNova and several other vendors).
+   * Absent ⇒ `openai-multipart`.
+   */
+  imageEditDialect: ImageEditDialectSchema.optional()
 })
 
 export type EndpointDialect = z.infer<typeof EndpointDialectSchema>

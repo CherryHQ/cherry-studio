@@ -59,6 +59,7 @@ import {
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import {
   isSeedream5xTargetModel,
   sanitizeSeedreamImageParams,
@@ -83,7 +84,7 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isOllamaProvider, resolveImageEditDialect } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -100,6 +101,7 @@ import {
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
+import { createJsonImageEditModel } from './provider/custom/jsonImageEdit/jsonImageEditModel'
 import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/custom/tasks/imageGenerationJobHandler'
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
@@ -129,6 +131,7 @@ import {
   buildFallbackModels,
   createRetryableWrap,
   type FallbackResolver,
+  findErrorInChain,
   readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
@@ -1697,6 +1700,33 @@ export class AiService extends BaseService {
     // native binding's `map` (in `splitParamValues`).
     const requestSize = resolveImageRequestSize(structured.size)
 
+    // SenseNova-style JSON edits (#21316): `/images/edits` with
+    // `images: [{ image_url }]` instead of OpenAI multipart `image` fields.
+    // Explicit opt-in via the `OPENAI_IMAGE_EDIT` endpoint dialect — never a
+    // blind 400 retry, since a paid edit has ambiguous outcome across shapes.
+    // Only the direct `openai-compatible` SDK path is covered; job transports
+    // build their own envelopes and custom SDK families (doubao, silicon, …)
+    // keep their bespoke models.
+    const imageEditDialect = resolveImageEditDialect(provider)
+    const useJsonImageEdit =
+      imageEditDialect === 'json-images' &&
+      (inputImages?.length ?? 0) > 0 &&
+      sdkConfig.providerId === 'openai-compatible'
+
+    // The SDK splits `n` across `maxImagesPerCall = 1` calls, so the model's
+    // own n=1 guard would pass once per paid request. Validate the requested
+    // count (and mask support) here, before any request leaves the app.
+    if (useJsonImageEdit && request.mask) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.json_image_edit.mask_unsupported')
+      })
+    }
+    if (useJsonImageEdit && (structured.n ?? 1) !== 1) {
+      throw createPaintingGenerateError('REMOTE_ERROR', {
+        message: t('paintings.json_image_edit.single_image_only')
+      })
+    }
+
     // Only the genuine AI SDK `ImageModelV3CallOptions` image params (n/size/seed/
     // aspectRatio). The vendor knobs (negativePrompt/quality/numInferenceSteps/…)
     // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
@@ -1704,8 +1734,28 @@ export class AiService extends BaseService {
     // dropped by `generateImage`, so they're omitted.
     let imageDownloadFailed = false
     let imageDownloadErrorDetails: string | undefined
+    const openaiCompatibleSettings = sdkConfig.providerSettings as {
+      baseURL?: string
+      apiKey?: string
+      headers?: Record<string, string>
+      fetch?: typeof globalThis.fetch
+    }
+    const jsonImageEditModel =
+      useJsonImageEdit && openaiCompatibleSettings.baseURL
+        ? createJsonImageEditModel(sdkConfig.modelId, {
+            provider: deliveryKey,
+            url: ({ path }) => `${openaiCompatibleSettings.baseURL?.replace(/\/+$/, '')}${path}`,
+            headers: () => ({
+              ...(openaiCompatibleSettings.apiKey
+                ? { Authorization: `Bearer ${openaiCompatibleSettings.apiKey}` }
+                : {}),
+              ...openaiCompatibleSettings.headers
+            }),
+            fetch: openaiCompatibleSettings.fetch
+          })
+        : undefined
     const imageParams = {
-      model: sdkConfig.modelId,
+      model: jsonImageEditModel ?? sdkConfig.modelId,
       prompt: callPrompt,
       n: structured.n ?? 1,
       // Single-shot image calls otherwise surface an upstream gateway 504 with
@@ -1768,11 +1818,47 @@ export class AiService extends BaseService {
         }
       ).catch((error: unknown) => {
         if (signal?.aborted) throw error
+        // `isEmptyImageResponseError` unwraps the executor's ImageGenerationError
+        // cause chain (and any RetryError interposition) before matching SDK
+        // error types, so this branch stays reachable in production.
         const emptyResponse = isEmptyImageResponseError(error)
         if ((sdkConfig.providerId === 'google' || imageDownloadSettings) && imageDownloadFailed && emptyResponse) {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
             message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
+          })
+        }
+        // #21316: a 400 on multipart `/images/edits` often means the vendor
+        // expects JSON `images: [{ image_url }]` (SenseNova, …). Only the
+        // openai-compatible path can honor the dialect setting, so only it gets
+        // the hint. Base it on the safe extracted message: the serializer
+        // re-extracts from `responseBody` (kept for error-code classification)
+        // and preserves guidance appended to that message. `@cherrystudio/ai-core`'s
+        // executor wraps every SDK failure in a plain ImageGenerationError, so
+        // unwrap the cause chain before matching APICallError. Keyed on the
+        // model actually created: with no base URL the JSON model is skipped
+        // and the request really went out multipart.
+        const apiCallError = findErrorInChain(
+          error,
+          (candidate): candidate is APICallError => APICallError.isInstance(candidate) && candidate.statusCode === 400
+        )
+        if (
+          !jsonImageEditModel &&
+          sdkConfig.providerId === 'openai-compatible' &&
+          (inputImages?.length ?? 0) > 0 &&
+          apiCallError
+        ) {
+          const safeMessage = getSafeProviderErrorMessage(apiCallError) || apiCallError.message
+          throw new APICallError({
+            message: `${safeMessage} (${t('paintings.json_image_edit.body_shape_hint')})`,
+            url: apiCallError.url,
+            requestBodyValues: apiCallError.requestBodyValues,
+            statusCode: apiCallError.statusCode,
+            responseHeaders: apiCallError.responseHeaders,
+            responseBody: apiCallError.responseBody,
+            data: apiCallError.data,
+            cause: apiCallError.cause,
+            isRetryable: apiCallError.isRetryable
           })
         }
         // Do not attach provider causes: the generic IPC serializer stringifies them.
