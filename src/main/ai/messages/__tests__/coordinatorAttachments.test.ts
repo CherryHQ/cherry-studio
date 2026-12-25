@@ -338,14 +338,14 @@ describe('coordinator attachment delivery', () => {
         coordinator: true
       })
     )
-    const read = (id: string) =>
-      client.callTool({ name: 'read_file', arguments: { filename: createAssistantFileAttachmentHandle(id) } })
+    const read = (filename: string) => client.callTool({ name: 'read_file', arguments: { filename } })
+    const byHandle = (id: string) => read(createAssistantFileAttachmentHandle(id))
     const save = (id: string) =>
       client.callTool({
         name: 'save_attachment',
         arguments: { filename: createAssistantFileAttachmentHandle(id), output_path: 'quote.csv' }
       })
-    const scoped = (id: string, call = read) =>
+    const scoped = (id: string, call = byHandle) =>
       runWithCoordinatorToolScope(
         {
           sessionId: turn.sessionId,
@@ -357,8 +357,11 @@ describe('coordinator attachment delivery', () => {
     try {
       expect((await save(previousId)).isError).toBe(true)
       expect((await scoped(previousId, save)).isError).toBe(true)
-      expect((await read(secondId)).isError).toBe(true)
+      expect((await byHandle(secondId)).isError).toBe(true)
       expect((await scoped(previousId)).isError).toBe(true)
+      const ambiguous = await scoped('quote.csv', read)
+      expect(ambiguous.isError).toBe(true)
+      expect(JSON.stringify(ambiguous)).not.toMatch(/first,10|second,20|old data|file_[a-f0-9]{16}/)
       expect((await scoped(secondId)).content).toEqual([{ type: 'text', text: 'second,20' }])
       db.db
         .delete(agentSessionMessageFileRefTable)
@@ -366,6 +369,9 @@ describe('coordinator attachment delivery', () => {
         .run()
       expect((await scoped(secondId)).isError).toBe(true)
       expect((await scoped(secondId, save)).isError).toBe(true)
+      const revoked = await scoped('quote.csv', read)
+      expect(revoked.isError).toBe(true)
+      expect(JSON.stringify(revoked)).not.toMatch(/file_[a-f0-9]{16}/)
       expect((await scoped(firstId, save)).isError).toBeFalsy()
       expect(await readFile(path.join(source, 'quote.csv'), 'utf8')).toBe('first,10')
       expect((await scoped(firstId)).content).toEqual([{ type: 'text', text: 'first,10' }])
@@ -373,6 +379,43 @@ describe('coordinator attachment delivery', () => {
       await rm(physical)
       await symlink(files.getPhysicalPath(previousId), physical)
       expect((await scoped(firstId)).isError).toBe(true)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it.each(['first', 'last'])('keeps same-name inputs ambiguous when the revoked upload is %s', async (order) => {
+    const a = await managed('quote', 'revoked quote')
+    const b = await managed('quote', 'valid quote')
+    const aId = readCherryMeta(a)!.fileEntryId!
+    const bId = readCherryMeta(b)!.fileEntryId!
+    const first = host.next('first')
+    setSource(first, [a], [aId])
+    const second = host.next('second')
+    setSource(second, [b], [bId])
+    messages.linkReply(host.sessionId, [first.sourceRef], second.turnRef)
+    db.db.delete(agentSessionMessageFileRefTable).where(eq(agentSessionMessageFileRefTable.fileEntryId, aId)).run()
+    const inputRefs = [first.sourceRef, second.sourceRef]
+    if (order === 'last') inputRefs.reverse()
+    const client = await connectMcpTestClient(() =>
+      createTestFileServer({
+        sessionId: host.sessionId,
+        workspacePath: source,
+        workspaceType: 'system',
+        coordinator: true
+      })
+    )
+    const read = (filename: string) =>
+      runWithCoordinatorToolScope({ sessionId: host.sessionId, inputRefs, isCurrent: () => true }, () =>
+        client.callTool({ name: 'read_file', arguments: { filename } })
+      )
+    try {
+      const hint = await read('quote.csv')
+      expect(JSON.stringify(hint)).not.toMatch(/file_[a-f0-9]{16}|valid quote|revoked quote/)
+      expect(hint.isError).toBe(true)
+      expect((await read(createAssistantFileAttachmentHandle(bId))).content).toEqual([
+        { type: 'text', text: 'valid quote' }
+      ])
     } finally {
       await client.close()
     }
@@ -1180,6 +1223,7 @@ describe('coordinator attachment delivery', () => {
       )
     const selectedHandle = createAssistantFileAttachmentHandle(selectedId)
     const omittedHandle = createAssistantFileAttachmentHandle(omittedId)
+    const read = (deliveryId: string, filename: string) => scoped(deliveryId, 'read_file', { filename })
     const copy = (deliveryId: string, filename: string, output_path: string) =>
       scoped(deliveryId, 'save_attachment', { filename, output_path })
     const markdown = async (deliveryId: string, path: string) => {
@@ -1190,6 +1234,14 @@ describe('coordinator attachment delivery', () => {
       return readFile(JSON.parse(content[0].text).path, 'utf-8')
     }
     try {
+      const hint = await read(original.deliveryId, 'quote.csv')
+      const feedback = JSON.stringify(hint.content)
+      expect(feedback.match(/file_[a-f0-9]{16}/g)).toEqual([selectedHandle])
+      for (const secret of [selectedId, omittedId, root, 'selected quote', 'private other quote']) {
+        expect(feedback).not.toContain(secret)
+      }
+      expect((await read(original.deliveryId, selectedHandle)).content).toEqual([{ type: 'text', text: contents }])
+      expect((await read(original.deliveryId, omittedHandle)).isError).toBe(true)
       expect((await copy(original.deliveryId, selectedHandle, 'first.csv')).isError).toBeFalsy()
       expect(await readFile(path.join(target, 'first.csv'), 'utf8')).toBe(contents)
       expect(
@@ -1209,6 +1261,8 @@ describe('coordinator attachment delivery', () => {
       })
       expect(revision).toMatchObject({ workRef: original.workRef, sessionId: targetId, revision: 2 })
       claim(revision.deliveryId)
+      expect(JSON.stringify(await read(revision.deliveryId, 'quote.csv'))).not.toContain(selectedHandle)
+      expect((await read(revision.deliveryId, selectedHandle)).content).toEqual([{ type: 'text', text: contents }])
       expect((await copy(revision.deliveryId, selectedHandle, 'revised.csv')).isError).toBeFalsy()
       expect(await readFile(path.join(target, 'revised.csv'), 'utf8')).toBe(contents)
       expect(await markdown(revision.deliveryId, selectedHandle)).toContain('selected quote')
@@ -1252,6 +1306,7 @@ describe('coordinator attachment delivery', () => {
 
       setSource(first, [{ type: 'text', text: 'The selected quote was removed.' }])
       expect(await readFile(files.getPhysicalPath(selectedId), 'utf8')).toBe(contents)
+      expect((await read(revision.deliveryId, selectedHandle)).isError).toBe(true)
       expect((await copy(revision.deliveryId, selectedHandle, 'revoked.csv')).isError).toBe(true)
       await expect(readFile(path.join(target, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
       expect((await scoped(revision.deliveryId, 'to_markdown', { path: selectedHandle })).isError).toBe(true)
@@ -1278,13 +1333,36 @@ describe('coordinator attachment delivery', () => {
     const client = await connectMcpTestClient(() =>
       createTestFileServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
     )
-    const scope = { sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }
+    let current = true
+    const scope = { sessionId: targetId, deliveryId: delivery.id, isCurrent: () => current }
     const copy = (id: string, output_path: string) =>
       client.callTool({
         name: 'save_attachment',
         arguments: { filename: createAssistantFileAttachmentHandle(id), output_path }
       })
     try {
+      const handle = createAssistantFileAttachmentHandle(selectedId)
+      const read = (filename: string) =>
+        runWithCoordinatorToolScope(scope, () => client.callTool({ name: 'read_file', arguments: { filename } }))
+      const readBytes = files.read.bind(files)
+      const reader = vi.spyOn(files, 'read').mockRejectedValueOnce(new Error(files.getPhysicalPath(selectedId)))
+      try {
+        const failed = await read(handle)
+        expect(failed.content).toEqual([{ type: 'text', text: expect.stringContaining(handle) }])
+        expect(JSON.stringify(failed)).not.toContain(root)
+        expect(JSON.stringify(failed)).not.toContain(selectedId)
+        reader.mockImplementationOnce(async (id, options) => {
+          const bytes = await readBytes(id, options)
+          current = false
+          return bytes
+        })
+        const expired = await read(handle)
+        expect(expired.isError).toBe(true)
+        expect(JSON.stringify(expired)).not.toContain('This work')
+      } finally {
+        current = true
+        reader.mockRestore()
+      }
       expect((await copy(selectedId, 'unscoped.csv')).isError).toBe(true)
       expect((await runWithCoordinatorToolScope(scope, () => copy(oldId, 'wrong.csv'))).isError).toBe(true)
       expect((await runWithCoordinatorToolScope(scope, () => copy(selectedId, 'selected.csv'))).isError).toBeFalsy()
@@ -1298,9 +1376,14 @@ describe('coordinator attachment delivery', () => {
       )
       expect((await runWithCoordinatorToolScope(scope, () => copy(selectedId, 'revoked.csv'))).isError).toBe(true)
       await expect(readFile(path.join(target, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(JSON.stringify(await read('quote.csv'))).not.toMatch(/file_[a-f0-9]{16}/)
 
       host.setWorkerTurn('subsequent-ordinary-turn')
       expect((await copy(selectedId, 'historical.csv')).isError).toBe(true)
+      const ordinaryHint = await client.callTool({ name: 'read_file', arguments: { filename: 'quote.csv' } })
+      expect(JSON.stringify(ordinaryHint.content).match(/file_[a-f0-9]{16}/g)).toEqual([
+        createAssistantFileAttachmentHandle(oldId)
+      ])
       expect((await copy(oldId, 'ordinary.csv')).isError).toBeFalsy()
       expect(messages.getSessionMessage(targetId, ordinary.id).data.parts).toEqual([omitted])
     } finally {

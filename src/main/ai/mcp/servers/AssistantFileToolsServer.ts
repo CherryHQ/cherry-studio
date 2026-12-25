@@ -94,9 +94,17 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
         async () => {
           const signal = ctx.mcpReq.signal
           const live = await liveCoordinatedAttachments(context.sessionId, { reference: input.filename })
-          const attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
+          let attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
           const selected = live?.find(({ handle }) => handle === input.filename)
-          if (managed && !selected) throw new Error('Attachment is unavailable')
+          if (managed && !selected) {
+            // readFile only opens exact handles. A name match supplies its retry suggestion.
+            const hints = await liveCoordinatedAttachments(context.sessionId, {
+              reference: input.filename,
+              allowDisplayName: 'hint'
+            })
+            if (!hints?.length || hints[0].handle === input.filename) throw new Error('Attachment is unavailable')
+            attachments = hints
+          }
           const result = selected?.readCurrent
             ? await withLiveCoordinatorAttachmentSnapshot(context.sessionId, selected, signal, (snapshot) =>
                 readFile(input, { attachments: [snapshot] }, signal)
@@ -104,7 +112,7 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
             : await readFile(input, { attachments }, signal)
           if (selected) {
             const current = await liveCoordinatedAttachments(context.sessionId, { reference: selected.handle })
-            if ('error' in result || !current?.some((ref) => ref.fileEntryId === selected.fileEntryId))
+            if (!current?.some((ref) => ref.fileEntryId === selected.fileEntryId))
               throw new Error('Attachment is unavailable')
           }
           const output = readFileModelOutput(result)
@@ -128,7 +136,7 @@ export function registerAssistantFileTools(server: McpServer, context: Assistant
           const signal = ctx.mcpReq.signal
           const live = await liveCoordinatedAttachments(context.sessionId, {
             reference: input.filename,
-            allowDisplayName: true
+            allowDisplayName: 'resolve'
           })
           const selected = live && resolveAttachment(live, input.filename)
           const assertSource = async ({ fileEntryId, handle }: FileAttachmentRef) => {

@@ -341,7 +341,17 @@ export async function writeResult(
       const output = toolText(denied.request, denied.call)
       assert.ok(output.includes('Attachment is unavailable'), 'Unselected attachment read must be denied')
       assert.ok(!output.includes(forbidden.file.marker), 'Attachment denial exposed unselected bytes')
-      request = denied.request
+      const byName = await callTool(model, denied.request, 'try the selected display name', paTools.read, {
+        filename: source.name
+      })
+      const hint = toolText(byName.request, byName.call)
+      assert.ok(hint.includes(handles[0]), 'Reader did not identify the selected attachment handle')
+      assert.ok(!hint.includes(source.marker), 'A display name must not open a file')
+      assert.ok(
+        !hint.includes(forbidden.handle) && !hint.includes(forbidden.file.marker),
+        'Correction exposed another attachment'
+      )
+      request = byName.request
     }
     const read = await callTool(model, request, 'read selected attachment', paTools.read, { filename: handles[0] })
     const result = toolText(read.request, read.call)

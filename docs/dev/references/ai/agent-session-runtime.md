@@ -924,6 +924,14 @@ Changing the recipient or clearing the relevant history breaks continuity.
 Reusing an ordinary session does not hand off its historical attachments.
 Scheduled work uses only its plan's sources.
 
+For `read_file`, pass the attachment handle as `filename`. If the caller
+uses a display name that uniquely identifies an authorized attachment in
+the current input, the reader suggests its handle without opening the file.
+An ambiguous name yields no suggestions. Historical uploads still require
+their exact handles. Main rechecks access after reading, then returns the
+reader's text or sanitized error. An invalid grant or failed workspace
+snapshot returns a generic error without exposing paths or internal IDs.
+
 An upload retains its stored bytes. A project file selected in the desktop
 picker stays linked to its authorized path. A direct assignment or a handoff
 through the project coordinator can pass the selected file within that

@@ -584,7 +584,8 @@ function hasUploadedSource(grant: NonNullable<ReturnType<typeof materialReadGran
 
 interface LiveAttachmentLookup {
   reference: string
-  allowDisplayName?: boolean
+  /** A read hint requires one matching file in the current input. Saving may resolve historical uploads. */
+  allowDisplayName?: 'hint' | 'resolve'
 }
 
 function matchesAttachmentPart(part: FileUIPart, lookup?: LiveAttachmentLookup): boolean {
@@ -838,25 +839,37 @@ export async function liveCoordinatedAttachments(
   lookup?: LiveAttachmentLookup
 ): Promise<FileAttachmentRef[] | undefined> {
   const scope = getLiveCoordinatorToolScope(sessionId)
+  const hint = lookup?.allowDisplayName === 'hint'
   if (scope?.inputRefs) {
     const tx = application.get('DbService').getDb()
     const files = application.get('FileManager')
+    const matches: FileAttachmentRef[] = []
     for (const sourceRef of scope.inputRefs) {
       const parts = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
-      const part = sourceFiles(parts).find(({ filePart }) => matchesAttachmentPart(filePart, lookup))?.filePart
-      const id = part && readCherryMeta(part)?.fileEntryId
-      if (!part || !id || !stillUploaded(tx, sourceRef, part, id)) continue
+      const candidates = sourceFiles(parts).filter(({ filePart }) => matchesAttachmentPart(filePart, lookup))
+      if (!candidates.length) continue
+      if (hint && (matches.length || candidates.length > 1)) return []
+      const part = candidates[0].filePart
+      const id = readCherryMeta(part)?.fileEntryId
+      if (!id || !stillUploaded(tx, sourceRef, part, id)) {
+        // A revoked namesake must not redirect a hint to a different input.
+        if (hint) return []
+        continue
+      }
       if (
         !(await isRegularMaterialFile(files.getPhysicalPath(id))) ||
         !scope.isCurrent() ||
         !stillUploaded(tx, sourceRef, part, id)
       )
         return []
-      return [
-        { fileEntryId: id, handle: createAssistantFileAttachmentHandle(id), displayName: part.filename || 'file' }
-      ]
+      matches.push({
+        fileEntryId: id,
+        handle: createAssistantFileAttachmentHandle(id),
+        displayName: part.filename || 'file'
+      })
+      if (!hint) break
     }
-    return []
+    return matches
   }
   const delivery = liveCoordinatedDelivery(sessionId)
   if (!delivery) return
@@ -894,7 +907,8 @@ export async function liveCoordinatedAttachments(
       // A handle in this delivery takes precedence over history, including when it is no longer valid.
       const exact = lookup ? files.filter((part) => matchesAttachmentPart(part, { reference: lookup.reference })) : []
       const selected = exact.length ? exact : files.filter((part) => matchesAttachmentPart(part, lookup))
-      const history = exact.length ? [] : historicalMaterialReadGrants(sessionId, delivery.id, undefined, lookup)
+      const history =
+        exact.length || hint ? [] : historicalMaterialReadGrants(sessionId, delivery.id, undefined, lookup)
       const [current, available] = await Promise.all([
         Promise.all(selected.map((part) => liveInputRef(sessionId, delivery.id, part))),
         Promise.all(
@@ -926,6 +940,7 @@ export async function liveCoordinatedAttachments(
         )
       ]
     }
+    if (hint && candidates.length !== 1) return []
     const approved = candidates.filter((ref): ref is FileAttachmentRef => ref !== undefined)
     if (!authorizedMaterialWorkTx(db, delivery.deliveryInReplyTo ?? delivery.id)) return []
     return matchesLiveScope(scope, delivery.id) && liveCoordinatorDeliveryId(sessionId) === delivery.id
