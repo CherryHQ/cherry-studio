@@ -31,7 +31,6 @@ import {
   resolveEffectiveChatFit
 } from './capabilities/llm/recommendations'
 import { taskHooksFor } from './capabilities/taskHooks'
-import { engineDefinitions } from './engines/registry'
 import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
@@ -99,9 +98,7 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
 }
 
 type HostContext = {
-  host: Omit<ChatModelHost, 'engineVersion'> & {
-    profiles: ReadonlyMap<string, string>
-  }
+  host: Omit<ChatModelHost, 'engineVersion'>
   cloudHost: RecommendationHost
 }
 
@@ -155,7 +152,7 @@ export class LocalModelService extends BaseService {
       )
         return resident.memory
       const { host } = context
-      const assessment = planChatRuntime(bundle, host, settings, host.profiles.get(bundle.runtime.engine) ?? null)
+      const assessment = planChatRuntime(bundle, host, settings)
       return { ...assessment, fit: isBundleSupported(bundle) ? assessment.fit : ('unverified' as const) }
     }
     const assessments = new Map(
@@ -262,19 +259,6 @@ export class LocalModelService extends BaseService {
   private async probeHostContext() {
     const [host, npu, diskFreeBytes] = await Promise.all([probeChatHost(), readNpuName(), freeBytesForChatModels()])
     const { gpu } = host
-    const profiles = new Map(
-      await Promise.all(
-        Object.values(engineDefinitions).map(
-          async (engine) =>
-            [
-              engine.id,
-              (await engine.profile?.(runtimeArtifactManager, {
-                accelerator: availableLlamaAccelerators(engine.id)[0]
-              })) ?? engine.id
-            ] as const
-        )
-      )
-    )
     const cloudHost: RecommendationHost = {
       platform: process.platform,
       arch: process.arch,
@@ -290,7 +274,7 @@ export class LocalModelService extends BaseService {
             ? (host.gpuMemory.totalBytes ?? null)
             : null
     }
-    return { host: { ...host, profiles }, gpu, npu, diskFreeBytes, cloudHost }
+    return { host, gpu, npu, diskFreeBytes, cloudHost }
   }
 
   async listModels() {
@@ -640,10 +624,7 @@ export class LocalModelService extends BaseService {
   }
 
   private runtimePlans(bundle: ChatBundle) {
-    const backend =
-      getStoredChatSettings(bundle.id)?.memoryMode === 'cpu'
-        ? undefined
-        : availableLlamaAccelerators(bundle.runtime.engine)[0]
+    const backend = getStoredChatSettings(bundle.id)?.memoryMode === 'cpu' ? undefined : availableLlamaAccelerators()[0]
     return runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
   }
 

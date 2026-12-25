@@ -12,14 +12,11 @@ type PlanInput = Omit<EngineContext, 'request' | 'target'> & {
   input: LocalCallOptions
 }
 
-export function resolveChatPlan(bundle: ChatBundle, settings: LocalChatSettings, profile: string | null) {
+export function resolveChatPlan(bundle: ChatBundle, settings: LocalChatSettings) {
   const { idleUnloadMinutes, contextSize, maxInputTokens, maxOutputTokens, memoryMode, ...sampling } = settings
   const runtime = bundle.runtime.config
-  const target = engineDefinitions[bundle.runtime.engine].target(bundle.release, profile)
-  if (
-    memoryMode === 'cpu' &&
-    (bundle.runtime.engine === 'llama-server' || bundle.runtime.engine === 'node-llama-cpp')
-  ) {
+  const target = engineDefinitions[bundle.runtime.engine].target(bundle.release)
+  if (memoryMode === 'cpu' && bundle.runtime.engine === 'llama-server') {
     target.backend = 'cpu'
   }
   return {
@@ -54,7 +51,7 @@ export function resolveExecutionPlan({
   }
   if ((input.toolChoice?.type === 'tool' || input.toolChoice?.type === 'required') && !llmModel.functionCall)
     throw new Error(`${bundle.id} does not support required tools`)
-  const { target, runtime, maxInputTokens, maxOutputTokens } = resolveChatPlan(bundle, settings, context.profile)
+  const { target, runtime, maxInputTokens, maxOutputTokens } = resolveChatPlan(bundle, settings)
   const request = {
     ...input,
     stream,

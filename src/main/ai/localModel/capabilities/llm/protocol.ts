@@ -18,6 +18,7 @@ export type LlmWorkerGenerateEvent =
 export interface LlmLoadPlan {
   backend: 'cpu' | 'metal' | 'cuda' | 'vulkan'
   slots: number
+  fitTargetMiB?: number
   cuda?: { runtimeDir: string; plugin: string }
 }
 

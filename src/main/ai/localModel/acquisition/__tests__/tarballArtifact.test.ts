@@ -48,7 +48,7 @@ vi.mock('@application', async () => {
   })
   const originalGetPath = result.application.getPath.getMockImplementation()!
   result.application.getPath.mockImplementation((key: string, filename?: string) => {
-    if (key === 'feature.onnxruntime.binary' || key === 'feature.llama_cpp.binary')
+    if (key === 'feature.onnxruntime.binary' || key === 'feature.llama_server.binary')
       return filename ? path.join(toolchainDir, filename) : toolchainDir
     return originalGetPath(key, filename)
   })
@@ -64,13 +64,14 @@ vi.mock('../runtimeArtifacts', async (importOriginal) => {
   return {
     ...actual,
     getSharedArtifact: (id: ArtifactModule.SharedArtifactId) =>
-      id === 'node-llama-cpp' ? actual.getSharedArtifact(id) : fixture
+      id === 'llama-server' ? actual.getSharedArtifact(id) : fixture
   }
 })
 
 const { SHARED_ARTIFACTS, isArtifactSupported, getRuntimeRelease } = await import('../runtimeArtifacts')
 const { runtimeArtifactManager } = await import('../../installation/RuntimeArtifactManager')
 const {
+  llamaServerCudaPaths,
   artifactEntryPath,
   installExtractedFiles,
   artifactStagingDir,
@@ -454,7 +455,7 @@ describe('shared artifact acquisition', () => {
 
   it('requires the CUDA binding and its companion library together', async () => {
     const { getSharedArtifact } = await import('../runtimeArtifacts')
-    const id = 'node-llama-cpp'
+    const id = 'llama-server'
     const release = getRuntimeRelease(getSharedArtifact(id))!
     const [library, binding] = release.accelerators!.cuda!
     const writeArchive = async (archive: ArtifactModule.RuntimeArchive) => {
@@ -467,7 +468,7 @@ describe('shared artifact acquisition', () => {
     expect(runtimeArtifactManager.isReady(id)).toBe(true)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
     await writeArchive(binding)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(false)
+    expect(llamaServerCudaPaths()).toBeUndefined()
     expect(runtimeArtifactManager.isReady(id)).toBe(true)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(1)
     expect(runtimeArtifactManager.downloadSize(runtimeArtifactManager.plan([id], 'cuda'))).toEqual({
@@ -477,8 +478,7 @@ describe('shared artifact acquisition', () => {
     })
     await writeArchive(library)
     expect(runtimeArtifactManager.plan([id], 'cuda')).toHaveLength(0)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'cuda')).toBe(true)
-    expect(runtimeArtifactManager.hasAccelerator(id, 'vulkan')).toBe(false)
+    expect(llamaServerCudaPaths()?.plugin).toContain(binding.entryFile)
   })
 
   it('preserves resumable accelerator archives outside the selected backend when the base is installed', async () => {

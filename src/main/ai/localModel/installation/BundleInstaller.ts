@@ -120,8 +120,7 @@ async function performDownload(
 ): Promise<void> {
   const { target: bundle, signal, onProgress } = attempt
   let pending = localModelStorageService.pendingBundleFiles(bundle)
-  const backend =
-    bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration(bundle.runtime.engine) : undefined
+  const backend = bundle.task === 'llm' && !attempt.cpuOnly ? await detectLlamaAcceleration() : undefined
   signal.throwIfAborted()
   const plans = runtimeArtifactManager.plan(requiredArtifacts(bundle.runtime), backend)
   if (attempt.repairAccelerator && (pending.length || !backend || !runtimeReady(bundle))) {

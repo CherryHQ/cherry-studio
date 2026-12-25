@@ -31,7 +31,6 @@ export const backends = {
   directml: 'DirectML'
 }
 const runtimeNames = {
-  'node-llama-cpp': 'node-llama-cpp',
   'llama-server': 'llama.cpp (llama-server)',
   'onnxruntime-node': 'ONNX Runtime',
   'mlx-node': 'MLX',

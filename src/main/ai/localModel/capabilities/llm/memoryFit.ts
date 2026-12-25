@@ -1,6 +1,7 @@
 import { type LocalMemoryMode, MIN_RECOMMENDED_AGENT_CONTEXT } from '@shared/data/presets/localLlm'
 import type { LocalChatModelFit } from '@shared/data/presets/localModel'
 
+import type { GpuMemory } from '../../acquisition/gpuHardware'
 import type { ChatModelRuntime } from '../../runtime/modelRuntime'
 
 export interface ChatModelHost {
@@ -8,7 +9,7 @@ export interface ChatModelHost {
   availableBytes?: number
   cpu: string
   backend: 'metal' | 'cpu' | 'cuda' | 'vulkan'
-  gpuMemory?: { kind: 'shared'; limitBytes?: number } | { kind: 'dedicated'; freeBytes?: number; totalBytes?: number }
+  gpuMemory?: GpuMemory
   engineVersion: string
 }
 
@@ -17,6 +18,7 @@ export interface ChatMemoryPlan {
   bytes?: number
   pressure?: boolean
   budgetBytes?: number
+  gpuBudgetBytes?: number
   suggestedContextSize?: number
   contextSize: number
   slots: number
@@ -58,12 +60,14 @@ export function planChatMemory(
     contextSize = runtime?.maxContextSize ?? 32768,
     mode = 'balanced',
     parallel = false,
+    allowPartialOffload = false,
     placement
   }: {
     modelId?: string
     contextSize?: number
     mode?: LocalMemoryMode
     parallel?: boolean
+    allowPartialOffload?: boolean
     placement?: 'gpu' | 'split'
   } = {}
 ): ChatMemoryPlan {
@@ -85,6 +89,19 @@ export function planChatMemory(
   if (maximum === undefined) return plan
   const available = budgetBytes ?? maximum
   if (bytes > available) {
+    // A shared GPU already spends host RAM. Only independent pools can cover a spill.
+    if (
+      allowPartialOffload &&
+      (host.backend === 'cuda' || host.backend === 'vulkan') &&
+      host.gpuMemory?.kind === 'dedicated' &&
+      budgetBytes !== undefined &&
+      budgetBytes > 0
+    ) {
+      const ram = chatMemoryBudget({ ...host, backend: 'cpu' }, mode).budgetBytes
+      if (ram !== undefined && bytes <= budgetBytes + ram) {
+        return { ...plan, gpuBudgetBytes: budgetBytes, budgetBytes: budgetBytes + ram, fit: 'runnable' }
+      }
+    }
     const smaller =
       weightBytes > 0
         ? [32768, 16384, MIN_CONTEXT, 4096].find((size) => size < contextSize && estimate(size, 1) <= available)
