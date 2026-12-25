@@ -344,16 +344,16 @@ export function AgentToolCallCard({
       hidden={phase !== 'running'}
     />
   ) : null
-  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
   const combinedActions =
-    hasMultipleActions || shellExecutionAction ? (
+    actionItems.length > 1 ? (
       <div className="flex items-center gap-1">
         {presentation.actions}
         {openDiffAction}
         {shellExecutionAction}
       </div>
     ) : (
-      (presentation.actions ?? openDiffAction)
+      (actionItems[0] ?? null)
     )
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
@@ -366,8 +366,6 @@ export function AgentToolCallCard({
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
       <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
-    ) : shell && status === 'done' && !hasError && !renderBody && !trailing ? (
-      <span className="text-xs text-muted-foreground">{t('message.tools.status.success')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
