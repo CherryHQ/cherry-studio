@@ -179,6 +179,7 @@ With a valid model `contextWindow`, `resolveInputRoom.ts` and
 inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))
 trigger = floor(inputRoom * thresholdPercent / 100)
 keptRecentBudget = floor(trigger * 0.375)
+hardCeiling = max(trigger, floor(inputRoom * 0.9))
 ```
 
 An unset `outputReservation` subtracts nothing, so `inputRoom = contextWindow`.
@@ -200,7 +201,13 @@ Proactive compaction is attempted only when estimated history is **strictly grea
 resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 `model.maxInputTokens` is not an input to these formulas; filling it alone does not
 establish a compaction budget. Crossing the trigger does not guarantee that the
-request fits: if no earlier prefix can be folded, history is served as-is.
+request fits: if no earlier prefix can be folded (no keep boundary), the durable
+stage first attempts the hard-ceiling window below and serves the marker-applied
+history unchanged only when no trim is needed or no fitting window exists — so
+older history may already be dropped at this stage (for example, when a large
+stored summary pushes the effective history over the ceiling while the newest
+turn fits on its own), and the non-LLM fallbacks below may trim it further before
+it reaches the provider.
 
 The assistant editor warns when a selected compression model is missing from the local
 catalog or cannot chat. This check does not query the provider. If summarization throws at
@@ -208,13 +215,31 @@ turn start or during a tool loop, the same progress marker settles as `failed` a
 that the request continues without that fold. Only a fixed error category reaches the
 marker. Empty summaries and unchanged histories settle as `skipped` without a warning.
 
-Compaction can fail open. If the compression model cannot be resolved, the produced summary is
-empty, or summarization throws, the turn-start durable-compaction stage serves the marker-applied
-history unchanged. In the unresolved-model case, with context building and compression enabled and
-a known request-model window, request construction still installs the sliding-window fallback
-(`contextBuild.ts`); over-budget history may therefore lose its oldest turns before reaching
-the provider. An in-loop summarization failure stops further in-loop compaction for that request and
-lets it continue. A finite `max_messages` also short-circuits turn-start durable compaction: the window
+Compaction can fail open. When a compression model is resolved, the turn-start
+durable-compaction stage applies the non-LLM hard-ceiling window
+(`CONTEXT_HARD_CEILING_RATIO` of the input room, never below the trigger) whenever
+the marker-applied history is served without a fold — no keep boundary exists (for
+example, a large stored summary alone pushes the effective history over the ceiling
+while the newest turn fits on its own), the produced summary is empty, or
+summarization throws — and also windows a successful fold that still leaves the
+history over the ceiling. Oldest turns are dropped at `user` boundaries, preserving
+leading `system` rows within budget, until the re-estimated candidate fits. When
+even the newest turn plus the preserved prefix cannot fit (single-message
+overflow), no fitting window exists and history is served as-is so the provider 400
+classifies with a recovery action. When no compression model resolves (or context
+building / compression is disabled), the durable stage returns before evaluating
+any ceiling. Request construction instead installs the separate sliding-window
+fallback (`onBeforeCompress` in `contextBuild.ts`) only when context building and
+compression are enabled, no compressor resolves, and the request model declares a
+known window. That fallback is best effort: it drops eligible oldest whole turns
+until under budget, but keeps at least `MIN_MESSAGES_KEPT` messages, returns the
+history unchanged when at most that many remain or no turn can be dropped entirely,
+and the downstream Janitor likewise preserves the most recent turn(s) and can leave
+an over-budget history unchanged — so neither stage guarantees a fitting request,
+and any remaining overflow reaches the provider to classify. An in-loop
+summarization failure stops further in-loop summarizer retries for that request and
+lets it continue, but the same hard-ceiling window stays active on every step.
+A finite `max_messages` also short-circuits turn-start durable compaction: the window
 is computed over raw rows without applying existing compaction summaries, so the two settings do not
 compose, although the in-loop hook can still run.
 
