@@ -3818,7 +3818,6 @@
   "message.tools.status.error": "Błąd",
   "message.tools.status.failed": "Nie powiodło się",
   "message.tools.status.running": "Uruchomione",
-  "message.tools.status.success": "Sukces",
   "message.tools.streaming": "Przesyłanie strumieniowe",
   "message.tools.subagent.requestedModel": "Żądany model: {{model}}",
   "message.tools.subagentControl.interrupt": "Przerwij podagenta",

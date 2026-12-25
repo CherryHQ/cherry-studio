@@ -2,6 +2,7 @@ import { defineConfig } from 'oxlint'
 
 import { overrides as agentDiffOverrides } from './scripts/lint/agent-diff.mjs'
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
+import { overrides as chatRowLayoutOverrides } from './scripts/lint/chat-row-layout.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
 import { overrides as filepathBrandOverrides } from './scripts/lint/filepath-brand.mjs'
@@ -34,6 +35,7 @@ export default defineConfig({
     '@shadcn/lint',
     './scripts/lint/agent-diff.mjs',
     './scripts/lint/barrel.mjs',
+    './scripts/lint/chat-row-layout.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
     './scripts/lint/filepath-brand.mjs',
@@ -89,6 +91,7 @@ export default defineConfig({
     ...restrictedSyntaxOverrides,
     ...agentDiffOverrides,
     ...barrelOverrides,
+    ...chatRowLayoutOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,
     ...filepathBrandOverrides,

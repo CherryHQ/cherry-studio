@@ -3764,7 +3764,6 @@
   "message.tools.status.error": "错误",
   "message.tools.status.failed": "失败",
   "message.tools.status.running": "运行中",
-  "message.tools.status.success": "成功",
   "message.tools.streaming": "流式传输中",
   "message.tools.subagent.requestedModel": "请求的模型：{{model}}",
   "message.tools.subagentControl.interrupt": "中断子智能体",

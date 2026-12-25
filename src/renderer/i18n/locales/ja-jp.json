@@ -3764,7 +3764,6 @@
   "message.tools.status.error": "エラー",
   "message.tools.status.failed": "失敗",
   "message.tools.status.running": "走っている",
-  "message.tools.status.success": "成功",
   "message.tools.streaming": "ストリーミング",
   "message.tools.subagent.requestedModel": "リクエストされたモデル: {{model}}",
   "message.tools.subagentControl.interrupt": "サブエージェントを中断",
