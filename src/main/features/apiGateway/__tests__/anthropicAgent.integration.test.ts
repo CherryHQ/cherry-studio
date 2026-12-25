@@ -10,6 +10,7 @@ import { obj, opt, str } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2248,5 +2249,405 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     } finally {
       await runtime.shutdown()
     }
+  })
+
+  describe('issue #30136 gemini-4-carbon OpenAI-compatible Work replay', () => {
+    function seedMoonshotProvider(models: string[]) {
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'moonshot',
+          name: 'Moonshot Custom',
+          isEnabled: true,
+          orderKey: 'a1',
+          apiKeys: [{ id: 'moonshot-key', key: 'moonshot-secret', isEnabled: true }],
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://moonshot.test/v1',
+              adapterFamily: 'openai-compatible'
+            }
+          },
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+        })
+        .run()
+      dbh.db
+        .insert(userModelTable)
+        .values(
+          models.map((modelId, index) => ({
+            id: `moonshot::${modelId}`,
+            providerId: 'moonshot',
+            modelId,
+            name: modelId,
+            capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+            supportsStreaming: true,
+            isEnabled: true,
+            orderKey: `a${index + 1}`,
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+          }))
+        )
+        .run()
+      return {
+        provider: providerService.getByProviderId('moonshot'),
+        models: Object.fromEntries(models.map((modelId) => [modelId, modelService.getByKey('moonshot', modelId)]))
+      }
+    }
+
+    function openAiSse(modelId: string, id: string, chunks: Array<{ delta: object; finish_reason: string | null }>) {
+      const lines = chunks.map(
+        (choice) =>
+          `data: ${JSON.stringify({
+            id,
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: modelId,
+            choices: [{ index: 0, ...choice }]
+          })}\n\n`
+      )
+      return new Response(`${lines.join('')}data: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    }
+
+    beforeEach(() => {
+      MockMainCacheServiceUtils.resetMocks()
+    })
+
+    it('replays a fresh gemini-4-carbon unsigned tool turn without skip_thought_signature_validator and keeps pairing intact', async () => {
+      const { provider, models } = seedMoonshotProvider(['gemini-4-carbon'])
+      const model = models['gemini-4-carbon']
+      const upstreamRequests: Array<{
+        messages: Array<{
+          role: string
+          content?: unknown
+          tool_call_id?: string
+          tool_calls?: Array<{ id: string; extra_content?: unknown }>
+        }>
+      }> = []
+
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        upstreamRequests.push(body)
+        if (upstreamRequests.length === 1) {
+          return openAiSse('gemini-4-carbon', 'cmpl-fresh-1', [
+            {
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_30136_fresh',
+                    type: 'function',
+                    function: { name: 'read', arguments: '{}' }
+                  }
+                ]
+              },
+              finish_reason: null
+            },
+            { delta: {}, finish_reason: 'tool_calls' }
+          ])
+        }
+        return openAiSse('gemini-4-carbon', 'cmpl-fresh-2', [
+          { delta: { role: 'assistant', content: 'Fresh turn ok' }, finish_reason: 'stop' }
+        ])
+      })
+
+      const binding = await createPiGatewayModelBinding({ sessionId: 'session-30136-fresh' }, provider, model)
+      const readTool = defineTool({
+        name: 'read',
+        description: 'Read a file',
+        parameters: obj({}),
+        async execute() {
+          return { output: [{ type: 'text', text: 'file contents' }] }
+        }
+      })
+      const registry = createRegistry()
+      registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId('gateway-30136-fresh'),
+        openStorage: async () => new MemoryStorage(),
+        harness: {
+          models: binding.modelRuntime,
+          registry,
+          settings: { retry: { enabled: false } },
+          onReport: () => {}
+        },
+        behavior: createTestBehavior(binding.model)
+      })
+      if (created.status !== 'confirmed') throw new Error(created.error.message)
+      const runtime = created.value
+      try {
+        const opened = await runtime.create({
+          ownership: { kind: 'ownerless' },
+          agent: {
+            model: { provider: binding.model.provider, modelId: binding.model.id },
+            instructions: 'You are Cherry.',
+            cwd: tempDir('30136-fresh')
+          }
+        })
+        if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+        const submitted = await opened.value.input.submit!({ inputId: runtimeId('fresh-in'), text: 'Read it' })
+        if (submitted.status !== 'acknowledged') throw new Error(submitted.error.message)
+        await runtime.settled()
+
+        expect(upstreamRequests).toHaveLength(2)
+        expect(upstreamRequests[0].messages.map((m) => m.role)).toEqual(['system', 'user'])
+        expect(upstreamRequests[1].messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool'])
+        const assistant = upstreamRequests[1].messages[2]
+        const tool = upstreamRequests[1].messages[3]
+        expect(assistant.tool_calls?.[0]?.id).toBe('call_30136_fresh')
+        expect(tool.tool_call_id).toBe('call_30136_fresh')
+        expect(assistant.tool_calls?.[0]).not.toHaveProperty('extra_content')
+        expect(JSON.stringify(upstreamRequests[1])).not.toContain('skip_thought_signature_validator')
+      } finally {
+        await runtime.shutdown()
+      }
+    })
+
+    it('replays a real thought_signature on gemini-4-carbon without overwriting it and omits it after switching models', async () => {
+      const { provider, models } = seedMoonshotProvider(['gemini-4-carbon', 'other-model'])
+      const carbonModel = models['gemini-4-carbon']
+      const otherModel = models['other-model']
+      const upstreamRequests: Array<{
+        model: string
+        messages: Array<{
+          role: string
+          tool_call_id?: string
+          tool_calls?: Array<{ id: string; extra_content?: { google?: { thought_signature?: string } } }>
+        }>
+      }> = []
+
+      mocks.transport.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        upstreamRequests.push(body)
+        if (upstreamRequests.length === 1) {
+          return openAiSse('gemini-4-carbon', 'cmpl-sig-1', [
+            {
+              delta: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_30136_signed',
+                    type: 'function',
+                    function: { name: 'read', arguments: '{}' },
+                    extra_content: { google: { thought_signature: 'real-sig-30136' } }
+                  }
+                ]
+              },
+              finish_reason: null
+            },
+            { delta: {}, finish_reason: 'tool_calls' }
+          ])
+        }
+        if (upstreamRequests.length === 2) {
+          return openAiSse('gemini-4-carbon', 'cmpl-sig-2', [
+            { delta: { role: 'assistant', content: 'Signed turn done' }, finish_reason: 'stop' }
+          ])
+        }
+        return openAiSse('other-model', 'cmpl-sig-3', [
+          { delta: { role: 'assistant', content: 'Switched ok' }, finish_reason: 'stop' }
+        ])
+      })
+
+      const carbonBinding = await createPiGatewayModelBinding({ sessionId: 'session-30136-sig' }, provider, carbonModel)
+      const otherBinding = await createPiGatewayModelBinding(
+        { sessionId: 'session-30136-sig' },
+        provider,
+        otherModel,
+        undefined,
+        carbonBinding.modelRuntime
+      )
+      const readTool = defineTool({
+        name: 'read',
+        description: 'Read a file',
+        parameters: obj({}),
+        async execute() {
+          return { output: [{ type: 'text', text: 'file contents' }] }
+        }
+      })
+      const registry = createRegistry()
+      registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+      const created = await createPiDurableRuntime({
+        backendId: runtimeId('gateway-30136-sig'),
+        openStorage: async () => new MemoryStorage(),
+        harness: {
+          models: carbonBinding.modelRuntime,
+          registry,
+          settings: { retry: { enabled: false } },
+          onReport: () => {}
+        },
+        behavior: createTestBehavior(carbonBinding.model)
+      })
+      if (created.status !== 'confirmed') throw new Error(created.error.message)
+      const runtime = created.value
+      try {
+        const opened = await runtime.create({
+          ownership: { kind: 'ownerless' },
+          agent: {
+            model: { provider: carbonBinding.model.provider, modelId: carbonBinding.model.id },
+            instructions: 'You are Cherry.',
+            cwd: tempDir('30136-sig')
+          }
+        })
+        if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+        const handle = opened.value
+        const first = await handle.input.submit!({ inputId: runtimeId('sig-in-1'), text: 'Read with signature' })
+        if (first.status !== 'acknowledged') throw new Error(first.error.message)
+        await runtime.settled()
+
+        expect(upstreamRequests).toHaveLength(2)
+        expect(upstreamRequests[1].messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool'])
+        expect(upstreamRequests[1].messages[2].tool_calls?.[0]?.extra_content?.google?.thought_signature).toBe(
+          'real-sig-30136'
+        )
+        expect(JSON.stringify(upstreamRequests[1])).not.toContain('skip_thought_signature_validator')
+
+        await handle.durable.configure({
+          model: { provider: otherBinding.model.provider, modelId: otherBinding.model.id }
+        })
+        const second = await handle.input.submit!({ inputId: runtimeId('sig-in-2'), text: 'Continue on other' })
+        if (second.status !== 'acknowledged') throw new Error(second.error.message)
+        await runtime.settled()
+
+        expect(upstreamRequests).toHaveLength(3)
+        expect(upstreamRequests[2].model).toBe('other-model')
+        expect(upstreamRequests[2].messages.map((m) => m.role)).toEqual([
+          'system',
+          'user',
+          'assistant',
+          'tool',
+          'assistant',
+          'user'
+        ])
+        expect(JSON.stringify(upstreamRequests[2])).not.toContain('real-sig-30136')
+        expect(JSON.stringify(upstreamRequests[2])).not.toContain('skip_thought_signature_validator')
+      } finally {
+        await runtime.shutdown()
+      }
+    })
+
+    it.each(['gemini-4-carbon', 'gemini-3-flash-preview'] as const)(
+      'omits skip_thought_signature_validator for foreign tool history after switching to %s',
+      async (targetModelId) => {
+        const { provider, models } = seedMoonshotProvider(['other-model', targetModelId])
+        const originModel = models['other-model']
+        const targetModel = models[targetModelId]
+        const upstreamRequests: Array<{
+          model: string
+          messages: Array<{
+            role: string
+            tool_call_id?: string
+            tool_calls?: Array<{ id: string; extra_content?: unknown }>
+          }>
+        }> = []
+
+        mocks.transport.mockImplementation(async (_url, init) => {
+          const body = JSON.parse(String(init?.body))
+          upstreamRequests.push(body)
+          if (upstreamRequests.length === 1) {
+            return openAiSse('other-model', 'cmpl-sw-1', [
+              {
+                delta: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call_30136_sw_${targetModelId}`,
+                      type: 'function',
+                      function: { name: 'read', arguments: '{}' }
+                    }
+                  ]
+                },
+                finish_reason: null
+              },
+              { delta: {}, finish_reason: 'tool_calls' }
+            ])
+          }
+          if (upstreamRequests.length === 2) {
+            return openAiSse('other-model', 'cmpl-sw-2', [
+              { delta: { role: 'assistant', content: 'Origin done' }, finish_reason: 'stop' }
+            ])
+          }
+          return openAiSse(targetModelId, 'cmpl-sw-3', [
+            { delta: { role: 'assistant', content: 'Target done' }, finish_reason: 'stop' }
+          ])
+        })
+
+        const originBinding = await createPiGatewayModelBinding(
+          { sessionId: `session-30136-sw-${targetModelId}` },
+          provider,
+          originModel
+        )
+        const targetBinding = await createPiGatewayModelBinding(
+          { sessionId: `session-30136-sw-${targetModelId}` },
+          provider,
+          targetModel,
+          undefined,
+          originBinding.modelRuntime
+        )
+        const readTool = defineTool({
+          name: 'read',
+          description: 'Read a file',
+          parameters: obj({}),
+          async execute() {
+            return { output: [{ type: 'text', text: 'file contents' }] }
+          }
+        })
+        const registry = createRegistry()
+        registry.install(defineExtension({ name: 'test-tools', tools: [readTool] }))
+        const created = await createPiDurableRuntime({
+          backendId: runtimeId(`gateway-30136-sw-${targetModelId}`),
+          openStorage: async () => new MemoryStorage(),
+          harness: {
+            models: originBinding.modelRuntime,
+            registry,
+            settings: { retry: { enabled: false } },
+            onReport: () => {}
+          },
+          behavior: createTestBehavior(originBinding.model)
+        })
+        if (created.status !== 'confirmed') throw new Error(created.error.message)
+        const runtime = created.value
+        try {
+          const opened = await runtime.create({
+            ownership: { kind: 'ownerless' },
+            agent: {
+              model: { provider: originBinding.model.provider, modelId: originBinding.model.id },
+              instructions: 'You are Cherry.',
+              cwd: tempDir(`30136-sw-${targetModelId}`)
+            }
+          })
+          if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+          const handle = opened.value
+          const first = await handle.input.submit!({ inputId: runtimeId('sw-in-1'), text: 'Start on other' })
+          if (first.status !== 'acknowledged') throw new Error(first.error.message)
+          await runtime.settled()
+
+          await handle.durable.configure({
+            model: { provider: targetBinding.model.provider, modelId: targetBinding.model.id }
+          })
+          const second = await handle.input.submit!({ inputId: runtimeId('sw-in-2'), text: 'Follow up' })
+          if (second.status !== 'acknowledged') throw new Error(second.error.message)
+          await runtime.settled()
+
+          expect(upstreamRequests).toHaveLength(3)
+          expect(upstreamRequests[2].model).toBe(targetModelId)
+          expect(upstreamRequests[2].messages.map((m) => m.role)).toEqual([
+            'system',
+            'user',
+            'assistant',
+            'tool',
+            'assistant',
+            'user'
+          ])
+          expect(upstreamRequests[2].messages[2].tool_calls?.[0]?.id).toBe(`call_30136_sw_${targetModelId}`)
+          expect(upstreamRequests[2].messages[3].tool_call_id).toBe(`call_30136_sw_${targetModelId}`)
+          expect(JSON.stringify(upstreamRequests[2])).not.toContain('thought_signature')
+          expect(JSON.stringify(upstreamRequests[2])).not.toContain('skip_thought_signature_validator')
+        } finally {
+          await runtime.shutdown()
+        }
+      }
+    )
   })
 })

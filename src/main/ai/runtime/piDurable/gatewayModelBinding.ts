@@ -242,7 +242,7 @@ export async function createPiGatewayModelBinding(
               cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
               routingAttempt: routingAttemptScope.getStore(),
-              ...(model.api === 'google-generative-ai' && {
+              ...((model.api === 'google-generative-ai' || model.api === 'openai-completions') && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
               headers: options?.headers,

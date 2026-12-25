@@ -18,11 +18,12 @@
  * @see https://platform.openai.com/docs/api-reference/chat/streaming
  */
 
-import type { JSONValue } from '@ai-sdk/provider'
+import type { JSONValue, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { FinishReason, UIMessageChunk } from 'ai'
 
 import type OpenAI from '@cherrystudio/openai'
 import { loggerService } from '@logger'
+import { compatibleGeminiContent, geminiSignatures } from '@main/ai/messages/geminiTextSignature'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
 import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
@@ -35,6 +36,23 @@ const logger = loggerService.withContext('AiSdkToOpenAiSse')
 type ChatCompletionChunkBase = OpenAI.Chat.Completions.ChatCompletionChunk
 type ChatCompletion = OpenAI.Chat.Completions.ChatCompletion
 
+type OpenAiCompatibleToolCallDelta = NonNullable<
+  ChatCompletionChunkBase['choices'][0]['delta']['tool_calls']
+>[number] & {
+  extra_content?: { google?: { thought_signature?: string } }
+}
+
+type OpenAiCompatibleMessageToolCall = OpenAI.Chat.Completions.ChatCompletionMessageToolCall & {
+  extra_content?: { google?: { thought_signature?: string } }
+}
+
+function extractToolThoughtSignature(metadata: SharedV3ProviderMetadata | undefined): string | undefined {
+  const recorded = geminiSignatures(metadata)[0]?.[1]
+  if (recorded) return recorded
+  const nested = compatibleGeminiContent(metadata).google.thought_signature
+  return typeof nested === 'string' && nested.trim() ? nested : undefined
+}
+
 /**
  * Extended delta type with reasoning_content support (DeepSeek-style)
  */
@@ -44,7 +62,7 @@ interface OpenAiCompatibleDelta {
   reasoning_content?: string | null
   encrypted_content?: string
   reasoning_details?: JSONValue[]
-  tool_calls?: ChatCompletionChunkBase['choices'][0]['delta']['tool_calls']
+  tool_calls?: OpenAiCompatibleToolCallDelta[]
 }
 
 /**
@@ -62,10 +80,11 @@ export interface OpenAiCompatibleChunk extends Omit<ChatCompletionChunkBase, 'ch
 /**
  * Extended ChatCompletion message with reasoning_content support
  */
-interface OpenAiCompatibleMessage extends OpenAI.Chat.Completions.ChatCompletionMessage {
+interface OpenAiCompatibleMessage extends Omit<OpenAI.Chat.Completions.ChatCompletionMessage, 'tool_calls'> {
   reasoning_content?: string | null
   encrypted_content?: string
   reasoning_details?: JSONValue[]
+  tool_calls?: OpenAiCompatibleMessageToolCall[]
 }
 
 /**
@@ -94,6 +113,7 @@ interface ToolCallState {
   name: string
   arguments: string
   completed: boolean
+  thoughtSignature?: string
 }
 
 /**
@@ -110,6 +130,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   private encryptedContent?: string
   private createdTimestamp: number
   private readonly includeUsage: boolean
+  private readonly onToolThoughtSignature?: StreamAdapterOptions['onToolThoughtSignature']
   private toolCalls: Map<string, ToolCallState> = new Map()
   private currentToolCallIndex = 0
   private finishReason: OpenAiFinishReason = null
@@ -122,6 +143,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   constructor(options: StreamAdapterOptions) {
     super(options)
     this.includeUsage = options.includeUsage === true
+    this.onToolThoughtSignature = options.onToolThoughtSignature
     this.createdTimestamp = Math.floor(Date.now() / 1000)
   }
 
@@ -196,14 +218,18 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         break
 
       case 'tool-input-error':
-      case 'tool-input-available':
+      case 'tool-input-available': {
+        const thoughtSignature = extractToolThoughtSignature(chunk.providerMetadata)
+        if (thoughtSignature) this.onToolThoughtSignature?.(chunk.toolCallId, thoughtSignature)
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
           args: chunk.input,
-          allowRawString: chunk.type === 'tool-input-error'
+          allowRawString: chunk.type === 'tool-input-error',
+          thoughtSignature
         })
         break
+      }
 
       case 'finish':
         this.handleFinish(chunk)
@@ -303,15 +329,30 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     this.emit(chunk)
   }
 
-  private startToolCall(toolCallId: string, toolName: string, args = ''): ToolCallState {
+  private startToolCall(toolCallId: string, toolName: string, args = '', thoughtSignature?: string): ToolCallState {
     const known = this.toolCalls.get(toolCallId)
     if (known) return known
     const index = this.currentToolCallIndex++
-    const call = { index, id: toolCallId, name: toolName, arguments: args, completed: false }
+    const call: ToolCallState = {
+      index,
+      id: toolCallId,
+      name: toolName,
+      arguments: args,
+      completed: false,
+      ...(thoughtSignature ? { thoughtSignature } : {})
+    }
     this.toolCalls.set(toolCallId, call)
     this.emit(
       this.createBaseChunk({
-        tool_calls: [{ index, id: toolCallId, type: 'function', function: { name: toolName, arguments: args } }]
+        tool_calls: [
+          {
+            index,
+            id: toolCallId,
+            type: 'function',
+            function: { name: toolName, arguments: args },
+            ...(thoughtSignature ? { extra_content: { google: { thought_signature: thoughtSignature } } } : {})
+          }
+        ]
       })
     )
     return call
@@ -328,19 +369,56 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     toolCallId,
     toolName,
     args,
-    allowRawString
+    allowRawString,
+    thoughtSignature
   }: {
     toolCallId: string
     toolName: string
     args: unknown
     allowRawString: boolean
+    thoughtSignature?: string
   }): void {
-    const call =
-      this.toolCalls.get(toolCallId) ??
-      this.startToolCall(toolCallId, toolName, remainingToolArguments('', args, allowRawString))
-    if (call.completed) return
-    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args, allowRawString))
-    call.completed = true
+    const existing = this.toolCalls.get(toolCallId)
+    if (!existing) {
+      const call = this.startToolCall(
+        toolCallId,
+        toolName,
+        remainingToolArguments('', args, allowRawString),
+        thoughtSignature
+      )
+      call.completed = true
+      this.finishReason = 'tool_calls'
+      return
+    }
+    if (existing.completed) return
+    if (thoughtSignature) existing.thoughtSignature = thoughtSignature
+    const remaining = remainingToolArguments(existing.arguments, args, allowRawString)
+    if (remaining) {
+      existing.arguments += remaining
+      this.emit(
+        this.createBaseChunk({
+          tool_calls: [
+            {
+              index: existing.index,
+              function: { arguments: remaining },
+              ...(thoughtSignature ? { extra_content: { google: { thought_signature: thoughtSignature } } } : {})
+            }
+          ]
+        })
+      )
+    } else if (thoughtSignature) {
+      this.emit(
+        this.createBaseChunk({
+          tool_calls: [
+            {
+              index: existing.index,
+              extra_content: { google: { thought_signature: thoughtSignature } }
+            }
+          ]
+        })
+      )
+    }
+    existing.completed = true
     this.finishReason = 'tool_calls'
   }
 
@@ -409,7 +487,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     }
 
     // Collect tool calls
-    const toolCallsArray: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[] = Array.from(this.toolCalls.values())
+    const toolCallsArray: OpenAiCompatibleMessageToolCall[] = Array.from(this.toolCalls.values())
       .filter((call) => call.completed)
       .map((tc) => ({
         id: tc.id,
@@ -417,7 +495,8 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         function: {
           name: tc.name,
           arguments: tc.arguments
-        }
+        },
+        ...(tc.thoughtSignature ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } } : {})
       }))
 
     const message: OpenAiCompatibleMessage = {

@@ -4,6 +4,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { openaiThoughtSignatureCacheKey } from '../../reasoningCache'
 import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
 
 const converter = new OpenAiMessageConverter()
@@ -443,4 +444,68 @@ describe('OpenAiMessageConverter.toAiSdkTools blank names', () => {
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     }
   )
+
+  it('preserves incoming tool_calls[].extra_content including sibling fields on callProviderMetadata', () => {
+    const request = params({
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_ext',
+              type: 'function',
+              function: { name: 'read', arguments: '{}' },
+              extra_content: { sibling: 'kept', google: { thought_signature: 'wire-sig' } }
+            } as NonNullable<
+              Extract<ExtendedChatCompletionCreateParams['messages'][number], { role: 'assistant' }>['tool_calls']
+            >[number]
+          ]
+        },
+        { role: 'tool', tool_call_id: 'call_ext', content: 'ok' }
+      ]
+    })
+
+    const messages = converter.toUIMessages(request)
+    expect(messages[0]?.parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolCallId: 'call_ext',
+      callProviderMetadata: {
+        openaiCompatible: {
+          extra_content: { sibling: 'kept', google: { thought_signature: 'wire-sig' } }
+        }
+      }
+    })
+  })
+
+  it('restores cached tool thought signature only when replayRouteId matches', () => {
+    const cache = new Map<string, string>([
+      [openaiThoughtSignatureCacheKey('route-origin', 'call_cached'), 'cached-sig']
+    ])
+    const googleReasoningCache = { get: (key: string) => cache.get(key) }
+    const request = params({
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'call_cached', type: 'function', function: { name: 'read', arguments: '{}' } }]
+        },
+        { role: 'tool', tool_call_id: 'call_cached', content: 'ok' }
+      ]
+    })
+
+    const matching = new OpenAiMessageConverter({ googleReasoningCache, replayRouteId: 'route-origin' }).toUIMessages(
+      request
+    )
+    expect(matching[0]?.parts[0]).toMatchObject({
+      type: 'dynamic-tool',
+      toolCallId: 'call_cached',
+      callProviderMetadata: { google: { thoughtSignature: 'cached-sig' } }
+    })
+
+    const foreign = new OpenAiMessageConverter({ googleReasoningCache, replayRouteId: 'route-other' }).toUIMessages(
+      request
+    )
+    expect(foreign[0]?.parts[0]).not.toHaveProperty('callProviderMetadata')
+  })
 })

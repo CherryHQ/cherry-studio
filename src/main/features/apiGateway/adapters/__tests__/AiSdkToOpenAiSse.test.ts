@@ -1,5 +1,5 @@
 import type { FinishReason, UIMessageChunk } from 'ai'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { OpenAiSseFormatter } from '../formatters/OpenAiSseFormatter'
 import { AiSdkToOpenAiSse, type OpenAiCompatibleChunk } from '../stream/AiSdkToOpenAiSse'
@@ -153,6 +153,80 @@ describe('AiSdkToOpenAiSse', () => {
       // `arguments` must survive SSE serialization, which is what an OpenAI client parses.
       expect(emitted?.function?.arguments).toBe('{}')
       expect(JSON.parse(JSON.stringify(emitted ?? {}))).toMatchObject({ function: { arguments: '{}' } })
+    })
+
+    it('emits extra_content.google.thought_signature and reports it for direct tool-input-available', async () => {
+      const onToolThoughtSignature = vi.fn()
+      const adapter = new AiSdkToOpenAiSse({ model: 'moonshot:gemini-4-carbon', onToolThoughtSignature })
+      const stream = createMockStream([
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call_sig_1',
+          toolName: 'read',
+          input: { path: 'a.ts' },
+          providerMetadata: { moonshot: { thoughtSignature: 'real-sig-1' } }
+        },
+        createFinish('tool-calls')
+      ])
+      const events = await collectEvents(adapter.transform(stream))
+
+      const toolChunk = events.find((e) => e.choices[0].delta.tool_calls)
+      expect(toolChunk?.choices[0].delta.tool_calls?.[0]).toMatchObject({
+        index: 0,
+        id: 'call_sig_1',
+        type: 'function',
+        function: { name: 'read', arguments: JSON.stringify({ path: 'a.ts' }) },
+        extra_content: { google: { thought_signature: 'real-sig-1' } }
+      })
+      expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls?.[0]).toMatchObject({
+        id: 'call_sig_1',
+        extra_content: { google: { thought_signature: 'real-sig-1' } }
+      })
+      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith('call_sig_1', 'real-sig-1')
+    })
+
+    it('emits extra_content.google.thought_signature and reports it for incremental tool calls', async () => {
+      const onToolThoughtSignature = vi.fn()
+      const adapter = new AiSdkToOpenAiSse({ model: 'moonshot:gemini-4-carbon', onToolThoughtSignature })
+      const stream = createMockStream([
+        { type: 'tool-input-start', toolCallId: 'call_sig_2', toolName: 'read' },
+        { type: 'tool-input-delta', toolCallId: 'call_sig_2', inputTextDelta: '{"path":"a.ts"}' },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call_sig_2',
+          toolName: 'read',
+          input: { path: 'a.ts' },
+          providerMetadata: { moonshot: { thoughtSignature: 'real-sig-2' } }
+        },
+        createFinish('tool-calls')
+      ])
+      const events = await collectEvents(adapter.transform(stream))
+
+      const sigChunk = events.find((e) => e.choices[0].delta.tool_calls?.[0]?.extra_content)
+      expect(sigChunk?.choices[0].delta.tool_calls?.[0]).toMatchObject({
+        index: 0,
+        extra_content: { google: { thought_signature: 'real-sig-2' } }
+      })
+      expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls?.[0]).toMatchObject({
+        id: 'call_sig_2',
+        extra_content: { google: { thought_signature: 'real-sig-2' } }
+      })
+      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith('call_sig_2', 'real-sig-2')
+    })
+
+    it('omits extra_content and does not invoke onToolThoughtSignature when no signature is present', async () => {
+      const onToolThoughtSignature = vi.fn()
+      const adapter = new AiSdkToOpenAiSse({ model: 'moonshot:gemini-4-carbon', onToolThoughtSignature })
+      const stream = createMockStream([
+        { type: 'tool-input-available', toolCallId: 'call_unsigned', toolName: 'read', input: {} },
+        createFinish('tool-calls')
+      ])
+      const events = await collectEvents(adapter.transform(stream))
+
+      const toolChunk = events.find((e) => e.choices[0].delta.tool_calls)
+      expect(toolChunk?.choices[0].delta.tool_calls?.[0]).not.toHaveProperty('extra_content')
+      expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls?.[0]).not.toHaveProperty('extra_content')
+      expect(onToolThoughtSignature).not.toHaveBeenCalled()
     })
   })
 

@@ -3,6 +3,7 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import {
   resolveAiSdkProviderId,
@@ -19,7 +20,7 @@ import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
 import { type GatewayIncoming, type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
-import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
+import { googleReasoningCache, openaiThoughtSignatureCacheKey, openRouterReasoningCache } from './reasoningCache'
 import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
@@ -125,6 +126,7 @@ export async function prepareGatewayMessage(
       : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
+    ...(request.resolvedModel.replayRouteId ? { replayRouteId: request.resolvedModel.replayRouteId } : {}),
     ...(cacheControlTtl ? { cacheControlTtl } : {})
   })
 
@@ -143,7 +145,7 @@ export async function prepareGatewayMessage(
     responsesInstructions !== undefined ? { ...effectiveParams, instructions: undefined } : effectiveParams
   )
   const omitSignatures = config.agentContext?.omitGeminiSignaturesFor
-  if (inputFormat === 'gemini' && omitSignatures?.size) {
+  if ((inputFormat === 'gemini' || inputFormat === 'openai') && omitSignatures?.size) {
     // Native Gemini can omit or normalize call IDs. The converter preserves call order.
     let ordinal = 0
     for (const message of convertedMessages) {
@@ -151,7 +153,7 @@ export async function prepareGatewayMessage(
         if (
           part.type === 'dynamic-tool' &&
           omitSignatures.has(ordinal++) &&
-          !part.callProviderMetadata?.google?.thoughtSignature
+          !hasGeminiSignature(part.callProviderMetadata)
         ) {
           part.callProviderMetadata = {
             ...part.callProviderMetadata,
@@ -269,6 +271,15 @@ export async function prepareGatewayMessage(
     ...(claudeCodeSession && {
       captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
     }),
+    ...(outputFormat === 'openai' &&
+      request.resolvedModel.replayRouteId && {
+        onToolThoughtSignature: (toolCallId, thoughtSignature) => {
+          googleReasoningCache.set(
+            openaiThoughtSignatureCacheKey(request.resolvedModel.replayRouteId!, toolCallId),
+            thoughtSignature
+          )
+        }
+      }),
     ...(converter.toClientToolName ? { toClientToolName: converter.toClientToolName.bind(converter) } : {}),
     ...(converter.resolveClientToolCall
       ? { resolveClientToolCall: converter.resolveClientToolCall.bind(converter) }

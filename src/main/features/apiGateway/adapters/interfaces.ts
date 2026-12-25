@@ -132,6 +132,7 @@ export interface StreamAdapterOptions {
   /** Restore a client tool call's name and optional namespace (OpenAI Responses MCP namespace tools). */
   resolveClientToolCall?: (toolName: string) => { name: string; namespace?: string }
   captureReplay?: (blocks: readonly ClaudeCodeReplayBlock[]) => void
+  onToolThoughtSignature?: (toolCallId: string, thoughtSignature: string) => void
 }
 
 /**

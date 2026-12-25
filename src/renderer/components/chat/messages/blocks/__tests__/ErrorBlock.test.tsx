@@ -2755,4 +2755,50 @@ required service tier.`
       expect(screen.queryByText('error.diagnosis.provider_unavailable')).not.toBeInTheDocument()
     }
   )
+
+  it('shows HTTP 400 diagnosis, actionable guidance, provider message, and settings link for issue #30136 Work failure', () => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    mocks.translations.set('HTTP 400', 'Check the request parameters and model compatibility.')
+    const json =
+      '{"error":{"message":"Keep the entire model turn and its original tool results together.","type":"upstream_error","param":"","code":"bad_request"}}'
+    // Matches the terminal produced by main's `nativeOutcomeTerminal` (covered in nativeSubmission.test.ts).
+    const terminalError = Object.assign(new Error(`400: ${json}`), { reason: 'model-error', statusCode: 400 })
+    const serialized = JSON.parse(JSON.stringify(serializeError(terminalError))) as SerializedError
+
+    expect(serialized.statusCode).toBe(400)
+    render(
+      <ErrorBlock
+        partId="message-30136"
+        error={{ ...serialized, providerId: 'moonshot' }}
+        message={{ ...message, topicId: 'agent-topic-30136', modelId: 'moonshot::gemini-4-carbon' }}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.bad_request')).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.unknown')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Check the request parameters and model compatibility\. Keep the entire model turn and its original tool results together\./
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL })).toBeInTheDocument()
+  })
+
+  it('classifies statusless upstream_error/bad_request JSON as bad_request rather than unknown (#30136)', () => {
+    const json =
+      '{"error":{"message":"Keep the entire model turn and its original tool results together.","type":"upstream_error","param":"","code":"bad_request"}}'
+    const serialized = JSON.parse(JSON.stringify(serializeError(new Error(json)))) as SerializedError
+
+    render(
+      <ErrorBlock
+        partId="message-30136-statusless"
+        error={{ ...serialized, providerId: 'moonshot' }}
+        message={{ ...message, topicId: 'agent-topic-30136', modelId: 'moonshot::gemini-4-carbon' }}
+      />
+    )
+
+    expect(screen.getByText('error.diagnosis.bad_request')).toBeInTheDocument()
+    expect(screen.queryByText('error.diagnosis.unknown')).not.toBeInTheDocument()
+  })
 })

@@ -55,8 +55,13 @@ export const openRouterReasoningCache: IReasoningCache<JSONArray> = {
   get: (key) => application.get('CacheService').get<JSONArray>(`openrouter-reasoning:${key}`)
 }
 
+export function openaiThoughtSignatureCacheKey(replayRouteId: string, toolCallId: string): string {
+  return `openai-${replayRouteId}:${toolCallId}`
+}
+
 export interface ReasoningCacheReaders {
   googleReasoningCache?: Pick<typeof googleReasoningCache, 'get'>
   openRouterReasoningCache?: Pick<typeof openRouterReasoningCache, 'get'>
+  replayRouteId?: string
   getReplayMetadata?: (block: ContentBlockParam) => ProviderMetadata | null | undefined
 }

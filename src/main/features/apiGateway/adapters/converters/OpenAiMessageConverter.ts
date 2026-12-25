@@ -5,8 +5,7 @@
  * Handles messages, tools, and extended features like reasoning_content.
  */
 
-import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
-import type { JSONValue } from '@ai-sdk/provider'
+import { type JSONObject, type JSONValue, UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
@@ -19,11 +18,13 @@ import type {
 } from '@cherrystudio/openai/resources'
 import type { ChatCompletionCreateParamsBase } from '@cherrystudio/openai/resources/chat/completions'
 import { loggerService } from '@logger'
+import { hasGeminiSignature } from '@main/ai/messages/geminiTextSignature'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
+import { openaiThoughtSignatureCacheKey, type ReasoningCacheReaders } from '../../reasoningCache'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
@@ -68,7 +69,10 @@ function hasBase64PdfHeader(data: string): boolean {
  * - reasoning_content (DeepSeek-style thinking)
  * - reasoning_effort parameter
  */
+export type OpenAiConverterOptions = Pick<ReasoningCacheReaders, 'googleReasoningCache' | 'replayRouteId'>
+
 export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCompletionCreateParams> {
+  constructor(private readonly options: OpenAiConverterOptions = {}) {}
   /**
    * Convert OpenAI ChatCompletionCreateParams to AI SDK `CherryUIMessage[]`.
    *
@@ -239,11 +243,36 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       } catch {
         input = { raw: toolCall.function.arguments }
       }
+      let callProviderMetadata: DynamicToolUIPart['callProviderMetadata']
+      const extraContent =
+        'extra_content' in toolCall &&
+        toolCall.extra_content &&
+        typeof toolCall.extra_content === 'object' &&
+        !Array.isArray(toolCall.extra_content)
+          ? (toolCall.extra_content as JSONObject)
+          : undefined
+      if (extraContent) {
+        callProviderMetadata = { openaiCompatible: { extra_content: extraContent } }
+      }
+      if (
+        !hasGeminiSignature(callProviderMetadata) &&
+        this.options.googleReasoningCache &&
+        this.options.replayRouteId &&
+        toolCall.id
+      ) {
+        const cached = this.options.googleReasoningCache.get(
+          openaiThoughtSignatureCacheKey(this.options.replayRouteId, toolCall.id)
+        )
+        if (typeof cached === 'string' && cached.trim()) {
+          callProviderMetadata = { ...callProviderMetadata, google: { thoughtSignature: cached } }
+        }
+      }
       const hasResult = toolResultOutputs.has(toolCall.id)
       const base = {
         type: 'dynamic-tool' as const,
         toolName: toolCall.function.name.trim(),
-        toolCallId: toolCall.id
+        toolCallId: toolCall.id,
+        ...(callProviderMetadata ? { callProviderMetadata } : {})
       }
       const part: DynamicToolUIPart = hasResult
         ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }

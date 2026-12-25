@@ -9,7 +9,11 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 
 import { type AnthropicConverterOptions, AnthropicMessageConverter } from '../converters/AnthropicMessageConverter'
 import { type GeminiGenerateContentRequest, GeminiMessageConverter } from '../converters/GeminiMessageConverter'
-import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
+import {
+  type ExtendedChatCompletionCreateParams,
+  type OpenAiConverterOptions,
+  OpenAiMessageConverter
+} from '../converters/OpenAiMessageConverter'
 import {
   OpenAiResponsesMessageConverter,
   type ResponsesCreateParams
@@ -52,10 +56,10 @@ export class MessageConverterFactory {
    */
   static create<T extends InputFormat>(
     format: T,
-    options: AnthropicConverterOptions = {}
+    options: AnthropicConverterOptions & OpenAiConverterOptions = {}
   ): IMessageConverter<InputParamsMap[T]> {
     if (format === 'openai') {
-      return new OpenAiMessageConverter() as IMessageConverter<InputParamsMap[T]>
+      return new OpenAiMessageConverter(options) as IMessageConverter<InputParamsMap[T]>
     }
     if (format === 'openai-responses') {
       return new OpenAiResponsesMessageConverter() as IMessageConverter<InputParamsMap[T]>
