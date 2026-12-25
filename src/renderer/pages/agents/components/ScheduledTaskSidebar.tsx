@@ -9,12 +9,12 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Tooltip
+  DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import {
   type useAllTasks,
   useDeleteTask,
@@ -58,6 +58,7 @@ function TaskRow({
   onDeleted?: () => void | Promise<void>
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { runTask } = useRunTask()
   const { updateTask } = useUpdateTask()
@@ -67,6 +68,7 @@ function TaskRow({
   const [editOpen, setEditOpen] = useState<boolean>()
   const [deleteOpen, setDeleteOpen] = useState<boolean>()
   const paused = task.status === 'paused'
+  const summary = format.triggerSummary(task.trigger)
   const perform = async (command: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -79,7 +81,7 @@ function TaskRow({
   return (
     <div
       className={cn(
-        'group flex items-center gap-1 rounded-lg pr-1.5 shadow-none transition-[color]',
+        'group flex items-center rounded-lg pr-1 shadow-none transition-[color]',
         selected
           ? 'bg-resource-list-row-selected'
           : 'hover:bg-resource-list-row-hover has-[:focus-visible]:bg-resource-list-row-hover'
@@ -87,30 +89,30 @@ function TaskRow({
       <Button
         variant="ghost"
         className={cn(
-          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent px-2.5 py-1.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent',
-          selected && 'text-resource-list-row-selected-foreground'
+          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent py-1.5 pr-0 pl-2.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent',
+          selected ? 'text-resource-list-row-selected-foreground' : 'text-muted-foreground'
         )}
         aria-pressed={selected}
+        title={agentName}
         onClick={onSelect}>
-        <span className="flex w-full min-w-0 flex-col gap-0.5">
-          <span className={cn('truncate text-[13px] leading-5', selected ? 'font-medium' : 'font-normal')}>
-            {task.name}
-          </span>
-          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <span className="min-w-0 truncate" title={agentName ?? task.agentId}>
-              {agentName ?? task.agentId}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <OverflowTitle title={task.name}>
+            <span
+              className={cn(
+                'truncate text-[13px] leading-5',
+                selected ? 'font-medium' : 'font-normal text-foreground'
+              )}>
+              {task.name}
             </span>
-            <span aria-hidden="true" className="shrink-0">
-              ·
-            </span>
-            <span className="min-w-0 truncate" title={getTriggerSummary(task.trigger, t)}>
-              {getTriggerSummary(task.trigger, t)}
-            </span>
-          </span>
+          </OverflowTitle>
+          <span className="sr-only">{agentName ?? task.agentId}</span>
+          <OverflowTitle title={summary}>
+            <span className="truncate text-xs font-normal text-muted-foreground">{summary}</span>
+          </OverflowTitle>
           {task.status === 'missed' && (
-            <span className="truncate text-xs text-muted-foreground" title={t('scheduledTasks.missedTime')}>
-              {t('scheduledTasks.missedTime')}
-            </span>
+            <OverflowTitle title={t('scheduledTasks.missedTime')}>
+              <span className="truncate text-xs text-muted-foreground">{t('scheduledTasks.missedTime')}</span>
+            </OverflowTitle>
           )}
         </span>
       </Button>
@@ -122,16 +124,14 @@ function TaskRow({
           </span>
         )}
         <DropdownMenu>
-          <Tooltip title={t('common.more')}>
-            <DropdownMenuTrigger asChild>
-              <ResourceList.HeaderActionButton
-                className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
-                disabled={busy}
-                aria-label={`${t('common.more')} ${task.name}`}>
-                <MoreHorizontal className="size-4" />
-              </ResourceList.HeaderActionButton>
-            </DropdownMenuTrigger>
-          </Tooltip>
+          <DropdownMenuTrigger asChild>
+            <ResourceList.HeaderActionButton
+              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
+              disabled={busy}
+              aria-label={`${t('common.more')} ${task.name}`}>
+              <MoreHorizontal className="size-4" />
+            </ResourceList.HeaderActionButton>
+          </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {task.status !== 'completed' && (
               <>
@@ -214,15 +214,16 @@ export function ScheduledTaskGroup({
   }[status]
   const [expanded, setExpanded] = useState(true)
   const contentId = useId()
+  if (!source.isLoading && !source.error && source.total === 0) return null
   return (
-    <section aria-label={statusLabel} className="flex flex-col gap-1">
-      <h2 className="flex h-9 items-center">
+    <section aria-label={statusLabel} className="mt-1">
+      <h2>
         <Button
           variant="ghost"
-          className="h-8 w-full justify-start gap-1.5 rounded-lg px-2.5 text-[13px] font-normal leading-5 text-muted-foreground hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover"
+          className="h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-normal text-muted-foreground hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover"
           aria-expanded={expanded}
           aria-controls={contentId}
-          onClick={() => setExpanded((value) => !value)}>
+          onClick={() => setExpanded(!expanded)}>
           {statusLabel}
           <span className="text-foreground-tertiary tabular-nums">{source.total}</span>
           <ChevronDown
@@ -231,8 +232,8 @@ export function ScheduledTaskGroup({
           />
         </Button>
       </h2>
-      <div id={contentId} hidden={!expanded}>
-        <div className="flex flex-col gap-1">
+      <div id={contentId} hidden={!expanded} className="pt-0.5">
+        <div className="flex flex-col gap-0.5">
           {source.error ? (
             <div role="alert" className="p-2 text-sm">
               <p>{t('agent.tasks.error.loadFailed')}</p>

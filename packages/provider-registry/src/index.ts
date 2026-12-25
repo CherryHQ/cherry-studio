@@ -13,6 +13,9 @@ export {
   REGISTRY_SCHEMA_VERSION,
   REMOTE_REGISTRY_FILES
 } from './catalog'
+export { LocalRuntimeListSchema, LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
+export type { BundleFile, BundleFileDerivation, DownloadUrls, ModelSourceId, ModelProvenance } from './localModelAssets'
+export type { LocalModelCatalog, LocalModelRelease } from './schemas/local-model'
 export { ModelConfigSchema, ModelListSchema } from './schemas/model'
 export { ProviderConfigSchema, ProviderListSchema } from './schemas/provider'
 export { ProviderModelOverrideSchema, ProviderModelListSchema } from './schemas/provider-models'
@@ -24,6 +27,7 @@ export {
   ENDPOINT_TYPE,
   MODALITY,
   MODEL_CAPABILITY,
+  MODEL_TASK,
   objectValues,
   REASONING_EFFORT,
   REASONING_EFFORT_ORDER,
@@ -52,6 +56,7 @@ export type {
   EndpointType,
   Modality,
   ModelCapability,
+  ModelTask,
   ReasoningEffort,
   ServerTool,
   ServerToolModelScope

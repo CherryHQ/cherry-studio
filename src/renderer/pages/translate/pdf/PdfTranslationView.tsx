@@ -9,6 +9,7 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { LoadingState } from '@renderer/components/chat/primitives'
 import { FilePreview } from '@renderer/components/FilePreview'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -327,9 +328,9 @@ const PdfTranslationView = ({
         <PdfPane
           header={
             <>
-              <span className="truncate font-medium text-foreground text-sm" title={file.name}>
-                {file.name}
-              </span>
+              <OverflowTitle title={file.name}>
+                <span className="truncate font-medium text-foreground text-sm">{file.name}</span>
+              </OverflowTitle>
               <span className="flex-1" />
               <Tooltip content={t('translate.pdf.action.close')} delay={800}>
                 <Button

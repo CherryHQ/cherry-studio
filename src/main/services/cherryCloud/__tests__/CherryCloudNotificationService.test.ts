@@ -704,6 +704,8 @@ describe('Cherry Cloud notification credential rotation', () => {
       if (response) return typeof response === 'function' ? response(init) : response
       if (path === accountPath) return account()
       if (path === '/v1/models?limit=1000&catalog=full') return json({ data: [] })
+      if (path === '/v1/gateway/models') return json({ data: [] })
+      if (path === '/v1/auto-model/policy') return json({ schema_version: 1, enabled: false, router_mode: 'policy' })
       if (path === '/api/v1/account/plans') {
         return json({ measured_at: '2030-01-02T03:00:00Z', entitlements: [], available_plans: [] })
       }
@@ -729,6 +731,8 @@ describe('Cherry Cloud notification credential rotation', () => {
     networkReply(streamPath, stream.response)
     await cloud._doInit()
     await cloud.syncEntitledModelsIfStale()
+    // The Auto policy is read beside the sync; settle it so its request does not interleave with the stream's.
+    await cloud['autoPolicyRead']?.promise
     const service = await start()
     await flush()
     expect(notificationPaths()).toEqual([streamPath])
@@ -819,9 +823,19 @@ describe('Cherry Cloud notification credential rotation', () => {
 
   it('keeps a successful ready connection when rotation still leaves the token inside the skew', async () => {
     const stream = eventStream()
-    const service = await connect(stream, credentials('A', 30), credentials('T', 30), credentials('U', 30))
+    // Every request inside the skew rotates the token, including the Auto policy reads after the first sync and
+    // after the ready refresh's plans answer.
+    const service = await connect(
+      stream,
+      credentials('A', 30),
+      credentials('P', 30),
+      credentials('T', 30),
+      credentials('U', 30),
+      credentials('V', 30)
+    )
     await ready(stream, service, 'c1')
-    expect(callsFor(refreshPath)).toHaveLength(3)
+    await cloud['autoPolicyRead']?.promise
+    expect(callsFor(refreshPath)).toHaveLength(5)
     expect(authorizationOf(callsFor(accountPath).at(-1)?.[1])).toBe(`Bearer ${token('U')}`)
 
     await vi.advanceTimersByTimeAsync(5_000)

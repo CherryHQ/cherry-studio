@@ -1,6 +1,13 @@
+import i18next from 'i18next'
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_SCHEDULE, formStateToTrigger, scheduleInputsEqual, triggerToFormState } from '../scheduleForm'
+import {
+  DEFAULT_SCHEDULE,
+  formStateToTrigger,
+  getTriggerSummary,
+  scheduleInputsEqual,
+  triggerToFormState
+} from '../scheduleForm'
 
 describe('scheduled task interval input', () => {
   it.each([90_000, 119_999])('keeps a saved %i ms interval distinct from a two-minute edit', (ms) => {
@@ -22,4 +29,12 @@ describe('scheduled task interval input', () => {
   it.each(['150119987580', '0', '1.5'])('rejects an invalid interval of %s minutes before saving', (value) => {
     expect(formStateToTrigger({ ...DEFAULT_SCHEDULE, kind: 'interval', value })).toBeNull()
   })
+})
+
+it.each([
+  ['zh-CN', '2026/12/19 18:25:28'],
+  ['en-US', '12/19/2026, 6:25:28 PM']
+])('summarizes a one-time schedule in the %s interface language', (language, expected) => {
+  const at = new Date(2026, 11, 19, 18, 25, 28).getTime()
+  expect(getTriggerSummary({ kind: 'once', at }, i18next.t, language)).toBe(expected)
 })

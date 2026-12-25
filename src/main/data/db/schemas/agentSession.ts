@@ -44,6 +44,8 @@ export const agentSessionTable = sqliteTable(
     // Dedicated conversation activity time. Name, owner, workspace and order
     // changes must not move this column.
     lastActivityAt: integer().notNull().$defaultFn(Date.now),
+    // Explicit user completion marker (epoch ms); null means the session is active.
+    completedAt: integer(),
     ...createUpdateDeleteTimestamps
   },
   (t) => [

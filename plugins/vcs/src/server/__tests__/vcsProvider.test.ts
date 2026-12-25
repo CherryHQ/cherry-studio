@@ -187,6 +187,26 @@ describe('createGitVcsProvider', () => {
     })
   })
 
+  it('resolves a remote-only default branch without selecting a shadowing tag', async () => {
+    sh(repo, 'update-ref', 'refs/remotes/origin/release', 'HEAD')
+    sh(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release')
+    sh(repo, 'checkout', '-b', 'feature', 'origin/release')
+    expect((await provider.getStatus(repo)).pushTarget).toBeNull()
+    await writeFile(path.join(repo, 'feature.txt'), 'feature')
+    sh(repo, 'add', 'feature.txt')
+    sh(repo, 'commit', '-m', 'feature')
+    sh(repo, 'tag', 'origin/release')
+    const target = await provider.resolveTargetBranch(repo)
+    expect(target).toEqual({
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin'
+    })
+    const files = await provider.getDiffSummary(repo, { kind: 'target', targetBranch: target!.ref })
+    expect(files.map((file) => file.path)).toEqual(['feature.txt'])
+  })
+
   it('counts staged, unstaged, and untracked paths separately', async () => {
     await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
     sh(repo, 'add', 'a.txt')
@@ -280,6 +300,23 @@ describe('createGitVcsProvider', () => {
     ])
   })
 
+  it('shows what a merge brought into the current branch in both the summary and file patch', async () => {
+    sh(repo, 'checkout', '-b', 'feature')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\na2\na3\n')
+    sh(repo, 'commit', '-am', 'extend a')
+    sh(repo, 'checkout', 'main')
+    await writeFile(path.join(repo, 'b.txt'), 'b1\nb2\n')
+    sh(repo, 'commit', '-am', 'extend b')
+    sh(repo, 'merge', '--no-ff', 'feature', '-m', 'merge feature')
+
+    const [merge] = await provider.listCommits(repo, { limit: 1 })
+    const scope = { kind: 'commit', sha: merge.sha } as const
+    expect(await provider.getDiffSummary(repo, scope)).toMatchObject([
+      { path: 'a.txt', kind: 'modified', additions: 1, deletions: 0 }
+    ])
+    expect((await provider.getFileDiff(repo, scope, 'a.txt')).patch).toContain('+a3')
+  })
+
   it('diffs an untracked file only in scopes that include untracked paths', async () => {
     await writeFile(path.join(repo, 'new.txt'), 'n1\n')
 
@@ -351,6 +388,25 @@ describe('createGitVcsProvider', () => {
     sh(standalone, 'commit', '-m', 'init')
     sh(standalone, 'tag', 'release')
     expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
+  })
+
+  it('resolves the default target branch when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect(await provider.resolveTargetBranch(repo)).toEqual({
+      ref: 'main',
+      branchName: 'main',
+      kind: 'local',
+      remoteName: null
+    })
+  })
+
+  it('reports the upstream when a tag shares the origin tracking ref name', async () => {
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'tag', 'origin/main')
+
+    expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
   })
 
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {

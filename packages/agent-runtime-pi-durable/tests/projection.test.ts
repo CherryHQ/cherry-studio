@@ -18,6 +18,8 @@ import {
   type ObservationPayload
 } from '@cherrystudio/agent-runtime'
 
+import { ENTRY_KINDS } from '../src/behavior/core/facts'
+import { HistoryFold } from '../src/behavior/history'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -127,6 +129,31 @@ it('restores input history in one snapshot and resumes only the unfinished place
   expect(events.filter((event) => event.type === 'input.changed')).toEqual([])
   expect(projection.feed.snapshot.inputs.map((input) => input.inputId)).toEqual(['finished', active, 'next'])
   expect(batches[0]?.resumedInput).toBe(active)
+})
+
+it('reports the goal round of the current turn and clears it on a new user turn', async () => {
+  const { projection } = setup(view([]))
+  const observed: DurableObservation[] = []
+  const observation = projection.observe((batch) => {
+    observed.push(batch)
+  })
+  await observation.drain()
+  const round = { id: 'goal-round-1', goalId: 'goal-1', revision: 1, round: 1, kind: 'work' as const }
+  const fold = new HistoryFold(conversationId)
+  fold.addEntry({ id: 1 as EntryId, conversationId, kind: ENTRY_KINDS.goalRound, data: round })
+  fold.addEntry({ ...entry(2, 'Working'), data: { runId: taskId } })
+  projection.update(view([], live()), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toEqual({ kind: 'goal-round', round: 1 })
+  fold.addEntry({
+    id: 3 as EntryId,
+    conversationId,
+    kind: 'pi.user',
+    model: [{ role: 'user', content: 'Next', timestamp: 1 }]
+  })
+  projection.update(view([entry(4, 'Next answer')]), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toBeUndefined()
 })
 
 it('reuses the prior preview when a restarted task replays the same generation attempt', async () => {
@@ -368,7 +395,7 @@ it('copies only messages that live progress or a later result changes, and rebui
   const result: EntryRecord = {
     id: 11 as EntryId,
     conversationId,
-    kind: 'pi.tool_result',
+    kind: 'pi.tool-result',
     byTaskId: 8 as TaskId,
     model: [
       {
@@ -410,6 +437,18 @@ it('copies only messages that live progress or a later result changes, and rebui
   expect(projection.feed.snapshot.messages.map((message) => message.parts)).toEqual([
     [{ type: 'text', text: 'compacted', state: 'done' }]
   ])
+})
+
+it('publishes a snapshot instead of message.remove when a compaction trims the view window', async () => {
+  const { projection, events } = setup(view([entry(1, 'trimmed before head'), entry(2, 'trimmed'), entry(3, 'tail')]))
+  events.length = 0
+
+  // A compaction head replaces the old prefix with a summary: the window no longer extends the previous one.
+  projection.update(view([entry(3, 'tail'), entry(4, 'after-compaction')]))
+
+  await expect.poll(() => events.some((event) => event.type === 'snapshot')).toBe(true)
+  expect(events.filter((event) => event.type === 'message.remove')).toEqual([])
+  expect(projection.feed.snapshot.messages.map((message) => message.id)).toEqual(['entry:3:0', 'entry:4:0'])
 })
 
 describe('Durable preview identity', () => {
@@ -645,7 +684,7 @@ describe('Durable preview identity', () => {
         {
           id: 11 as EntryId,
           conversationId,
-          kind: 'pi.tool_result',
+          kind: 'pi.tool-result',
           byTaskId: 8 as TaskId,
           model: [
             {
@@ -822,7 +861,7 @@ describe('Durable observation deltas', () => {
     const result: EntryRecord = {
       id: 11 as EntryId,
       conversationId,
-      kind: 'pi.tool_result',
+      kind: 'pi.tool-result',
       byTaskId: 8 as TaskId,
       model: [{ role: 'toolResult', toolCallId: 'call', toolName: 'echo', content: [], isError: false, timestamp: 0 }]
     }
@@ -1013,6 +1052,7 @@ it('keeps the completed and live Bash task identities distinct before the first 
   const assistant = fauxAssistantMessage(fauxToolCall('bash', {}, { id: 'same' }), { stopReason: 'toolUse' })
   const result: EntryRecord = {
     ...entry(11, ''),
+    kind: 'pi.tool-result',
     byTaskId: 8 as TaskId,
     model: [{ role: 'toolResult', toolCallId: 'same', toolName: 'bash', content: [], isError: false, timestamp: 0 }]
   }
@@ -1025,4 +1065,36 @@ it('keeps the completed and live Bash task identities distinct before the first 
   expect(projection.feed.snapshot.messages.map((message) => message.parts[0])).toMatchObject(
     ['8', '9'].map((toolTaskId) => ({ toolCallId: 'same', callProviderMetadata: { pi: { toolTaskId } } }))
   )
+})
+
+it('projects only dialogue entries and omits compaction summaries, resets and internal markers', () => {
+  const userText = (id: number, kind: string, text: string): EntryRecord => ({
+    id: id as EntryId,
+    conversationId,
+    kind,
+    model: [{ role: 'user', content: [{ type: 'text', text }], timestamp: id }]
+  })
+  const entries: EntryRecord[] = [
+    userText(1, 'cherry.imported-history', 'Imported context'),
+    userText(2, 'cherry.reference-context', 'Reference context'),
+    userText(3, 'pi.user', 'Native user message'),
+    userText(4, 'cherry.user-input', 'Product user message'),
+    userText(5, ENTRY_KINDS.subagentMessage, 'Subagent task prompt'),
+    entry(6, 'Assistant reply'),
+    userText(
+      7,
+      'pi.compaction',
+      'The conversation history before this point was compacted into the following summary:\n\n<summary>\nFolded history\n</summary>'
+    ),
+    userText(8, 'pi.reset', 'Reset handoff summary'),
+    userText(9, ENTRY_KINDS.goalRound, 'Autonomous goal round'),
+    userText(10, ENTRY_KINDS.subagentNotification, 'Subagent completed notification'),
+    userText(11, ENTRY_KINDS.subagentStatus, 'Subagent status marker'),
+    userText(12, ENTRY_KINDS.shellTaskNotification, 'Shell wakeup notification')
+  ]
+  const { projection } = setup(view(entries))
+  const texts = projection.feed.snapshot.messages.flatMap((message) =>
+    message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+  )
+  expect(texts).toEqual(['Native user message', 'Product user message', 'Subagent task prompt', 'Assistant reply'])
 })

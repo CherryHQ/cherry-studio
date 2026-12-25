@@ -109,25 +109,40 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
           {t('common.refresh')}
         </Button>
       </div>
-      {failed && !preview ? (
-        <Alert type="error" message={t('common.error')} />
-      ) : !preview ? (
-        <Spinner text={t('common.loading')} />
-      ) : (
-        <>
-          {failed ? <Alert type="warning" message={t('settings.mcp.resources.refreshFailed')} /> : null}
-          {preview.isBinary ? (
-            <p>{t('settings.mcp.resources.blobInvisible')}</p>
-          ) : (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
-              {preview.text}
-            </pre>
-          )}
-          {preview.totalChars > preview.text.length ? (
-            <Alert type="warning" message={t('settings.mcp.instructions.truncated')} />
+      <div className="flex flex-col">
+        {/* Mount the live region before the warning appears so assistive technology announces the change. */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {failed && preview ? (
+            <Alert
+              type="warning"
+              role="presentation"
+              className="mb-2"
+              // A binary preview renders no content, so claiming the last loaded content is shown would be false.
+              message={t(
+                preview.isBinary ? 'settings.mcp.resources.refreshFailedBinary' : 'settings.mcp.resources.refreshFailed'
+              )}
+            />
           ) : null}
-        </>
-      )}
+        </div>
+        {failed && !preview ? (
+          <Alert type="error" message={t('common.error')} />
+        ) : !preview ? (
+          <Spinner text={t('common.loading')} />
+        ) : (
+          <>
+            {preview.isBinary ? (
+              <p>{t('settings.mcp.resources.blobInvisible')}</p>
+            ) : (
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
+                {preview.text}
+              </pre>
+            )}
+            {preview.totalChars > preview.text.length ? (
+              <Alert type="warning" className="mt-2" message={t('settings.mcp.instructions.truncated')} />
+            ) : null}
+          </>
+        )}
+      </div>
     </section>
   )
 }

@@ -1,8 +1,11 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 
@@ -30,6 +33,76 @@ describe('AgentSessionMessageBackend', () => {
     })
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('persists the completed reply when the captured model was deleted mid-turn', async () => {
+    const modelId = 'custom::model'
+    dbh.db.insert(userProviderTable).values({ providerId: 'custom', name: 'Custom', orderKey: 'p0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: modelId,
+        providerId: 'custom',
+        modelId: 'model',
+        presetModelId: 'model',
+        name: 'Model',
+        orderKey: 'm0',
+        isEnabled: true,
+        isHidden: false
+      })
+      .run()
+    const messageSnapshot = { id: 'agent', name: 'Agent', model: { id: 'model', name: 'Model', provider: 'custom' } }
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { id: assistantMessageId, role: 'assistant', status: 'pending', data: {}, modelId, messageSnapshot }
+    })
+    const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId, modelId })
+    const listener = new PersistenceListener({ topicId: 'agent-session:session-1', backend, onPersistFailed: vi.fn() })
+    dbh.db.delete(userModelTable).where(eq(userModelTable.id, modelId)).run()
+    expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId)).toMatchObject({
+      status: 'pending',
+      modelId: null
+    })
+    const parts = [{ type: 'text' as const, text: 'Completed answer' }]
+    await listener.onDone({ status: 'success', finalMessage: { id: assistantMessageId, role: 'assistant', parts } })
+    expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId)).toMatchObject({
+      status: 'success',
+      data: { parts },
+      modelId: null,
+      messageSnapshot
+    })
+  })
+
+  it.each([
+    ['records the model a Cherry Cloud Auto turn answered on', true],
+    ['keeps the Auto snapshot when no attempt answered', false]
+  ])('%s', async (_case, answers) => {
+    const messageSnapshot = {
+      id: 'agent',
+      name: 'Cherry Assistant',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { id: assistantMessageId, role: 'assistant', status: 'pending', data: {}, messageSnapshot }
+    })
+    const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId })
+    const listener = new PersistenceListener({ topicId: 'agent-session:session-1', backend, onPersistFailed: vi.fn() })
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({
+      status: 'success',
+      finalMessage: {
+        id: assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Done' }],
+        ...(answers && { metadata: { answeredModel } })
+      }
+    })
+
+    expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).messageSnapshot).toEqual(
+      answers ? { ...messageSnapshot, answeredModel } : messageSnapshot
+    )
+  })
 
   it('persists a cost reported before messages existed when the first assistant reply settles', async () => {
     const snapshot = { nativeSessionId: 'native-session', reportedAt: 1, cost: { amount: 0, currency: 'JPY' } }

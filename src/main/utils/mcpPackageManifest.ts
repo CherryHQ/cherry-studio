@@ -109,7 +109,7 @@ export function validateArgs(args: string[]): string[] {
       throw new Error(`Invalid args: null byte detected in argument at index ${index}`)
     }
 
-    if ((arg.includes('/') || arg.includes('\\')) && /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(arg)) {
+    if (/(?:^|[/\\])\.\.(?:[/\\]|$)/.test(arg)) {
       throw new Error(`Invalid args: path traversal detected in argument at index ${index}`)
     }
 

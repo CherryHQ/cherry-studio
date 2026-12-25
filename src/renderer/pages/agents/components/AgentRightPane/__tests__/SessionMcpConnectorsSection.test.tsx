@@ -186,6 +186,16 @@ describe('SessionMcpConnectorsSection', () => {
     expect(screen.getByText('Transport unavailable: ECONNRESET')).toBeVisible()
   })
 
+  it('shows a provider circuit breaker message as a regular pause in Chinese', async () => {
+    await i18n.changeLanguage('zh-CN')
+    const lastError = 'Circuit breaker opened after 3 consecutive unattended fires'
+    renderWatches(makeWatch({ status: 'paused', lastErrorCode: null, lastError }))
+    openIdleAutomations()
+    expect(screen.getByText('everything-e2e · 已暂停')).toBeVisible()
+    expect(screen.getByText(lastError)).toBeVisible()
+    expect(screen.queryByText(/已熔断|15/)).not.toBeInTheDocument()
+  })
+
   it('shows pause and failure reasons even when triggers have instructions', () => {
     renderWatches(
       makeWatch({ status: 'paused', lastError: reason }),

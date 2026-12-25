@@ -20,7 +20,7 @@ import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
-import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -351,7 +351,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>
-    readLocalAgentAccount(resolveLocalAgentRequest(config, agentId)),
+    application.get('LocalAgentAuthService').readAccount(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.authenticate': ({ requestId, agentId, config, methodId, secret, provider }, { senderId }) =>
     application
       .get('LocalAgentAuthService')
@@ -374,6 +374,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       authService.onLocalAgentDisabled(agentId)
     } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
       authService.onLocalAgentEnabled(agentId)
+      application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
     } else {
       authService.invalidateAgentSubscriptionUsage(agentId)
     }
@@ -383,16 +384,18 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('LocalAgentInstallService').getUninstallComponents(presetId, expectedPath),
   'ai.local_agents.uninstall': ({ presetId, expectedPath, expectedComponents }) =>
     application.get('LocalAgentInstallService').uninstall(presetId, expectedPath, expectedComponents),
-  'ai.local_agents.version': ({ presetId, latest }) =>
-    application.get('LocalAgentInstallService').getVersion(presetId, latest),
+  'ai.local_agents.version': ({ presetId, latest, autoUpgrade }) =>
+    application.get('LocalAgentInstallService').getVersion(presetId, latest, { autoUpgrade }),
   'ai.local_agents.install': ({ presetId, targetVersion, systemOnly }) =>
     application.get('LocalAgentInstallService').install(presetId, targetVersion, systemOnly),
   'ai.agent.create': async (input) => {
     const agent = await createAgent(input)
     if (agent.type === 'local') {
       const authService = application.get('LocalAgentAuthService')
-      if (agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agent.id)
-      else authService.onLocalAgentDisabled(agent.id)
+      if (agent.localRuntime?.enabled) {
+        authService.onLocalAgentEnabled(agent.id)
+        application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
+      } else authService.onLocalAgentDisabled(agent.id)
     }
     return agent
   },
@@ -401,8 +404,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     try {
       const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
       const authService = application.get('LocalAgentAuthService')
-      if (agent.type === 'local' && agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agentId)
-      else authService.invalidateAgentSubscriptionUsage(agentId)
+      if (agent.type === 'local' && agent.localRuntime?.enabled) {
+        authService.onLocalAgentEnabled(agentId)
+        application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
+      } else authService.invalidateAgentSubscriptionUsage(agentId)
       return agent
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {

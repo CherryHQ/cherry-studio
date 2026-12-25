@@ -26,7 +26,7 @@ export function useAgentSessionSidebarBadgeContributions(
 ): readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[] {
   const snapshot = useUiPluginRegistrySnapshot(registry)
   return useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry.getExtensions(agentSessionSidebarBadgeSlot)
   }, [registry, snapshot.version])
 }

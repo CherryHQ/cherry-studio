@@ -106,7 +106,7 @@ export function WorkspaceCreateDialog({
 
   const registrySnapshot = useUiPluginRegistrySnapshot(registry)
   const pluginSources = useMemo(() => {
-    void registrySnapshot.version
+    registrySnapshot.version
     return [...registry.getExtensions(agentWorkspaceSourceSlot)].sort(
       (a, b) => (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
     )
@@ -504,6 +504,11 @@ export function WorkspaceCreateDialog({
           : ({ status: 'background' } as const)
 
         if (controller.signal.aborted || !mountedRef.current) return
+
+        if (preflightResult.status === 'rejected') {
+          setErrorMsg(preflightResult.message)
+          return
+        }
 
         if (preflightResult.status === 'ready') {
           await registerAndFinishWorkspace(preflightResult)

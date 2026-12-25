@@ -152,6 +152,33 @@ describe('UsageEntriesTable', () => {
     expect(entryRow.getByText(/Cannot estimate|无法估算/)).toBeInTheDocument()
   })
 
+  it('exposes precision for abbreviated counts and skips the title for exact counts', () => {
+    const entries = [
+      { ...entry, id: 'small', totalTokens: 668 },
+      { ...entry, id: 'large', totalTokens: 12543 }
+    ]
+    render(
+      <UsageEntriesTable
+        entries={entries}
+        entryTotal={entries.length}
+        isLoading={false}
+        isRefreshing={false}
+        hasNextPage={false}
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+      />
+    )
+
+    expect(screen.getByText('668')).toBeVisible()
+    expect(screen.queryByTitle('668')).not.toBeInTheDocument()
+    expect(screen.getByTitle('12,543')).toBeInTheDocument()
+  })
+
   it('uses the request modality as the display source for unattributed entries', () => {
     const entries = (
       [
@@ -436,5 +463,104 @@ describe('UsageEntriesTable', () => {
     expect(freedomRow.getByText('本地估算')).toBeVisible()
     expect(freedomRow.getByText('$0.0123')).toBeVisible()
     expect(freedomRow.queryByText('免费')).not.toBeInTheDocument()
+  })
+
+  it('auto-loads the next page when the bottom sentinel intersects', () => {
+    let intersect: IntersectionObserverCallback | undefined
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          intersect = callback
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    )
+    try {
+      const onLoadNext = vi.fn()
+      render(
+        <UsageEntriesTable
+          entries={[entry]}
+          entryTotal={50}
+          isLoading={false}
+          isRefreshing={false}
+          hasNextPage
+          sortBy="createdAt"
+          sortOrder="desc"
+          onSort={vi.fn()}
+          onLoadNext={onLoadNext}
+          getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+          dateFormatter={formatter('Jul 28, 2026')}
+          timeFormatter={formatter('16:23')}
+        />
+      )
+      expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+      intersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      expect(onLoadNext).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('renders a local-turn badge and shows retry button when later-page loading fails', async () => {
+    const user = userEvent.setup()
+    const onRetryLoadMore = vi.fn()
+    render(
+      <UsageEntriesTable
+        entries={[{ ...entry, recordKind: 'local-turn', requestCount: 0 }]}
+        entryTotal={2}
+        isLoading={false}
+        isRefreshing={false}
+        error={new Error('Page 2 failed')}
+        hasNextPage
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        onRetryLoadMore={onRetryLoadMore}
+        getProviderInfo={() => ({ id: 'local-agent:codex', name: 'Codex' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+      />
+    )
+
+    expect(screen.getByText('智能体轮次汇总')).toBeInTheDocument()
+    expect(screen.getByText('MiniMax M3')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(onRetryLoadMore).toHaveBeenCalledTimes(1)
+  })
+
+  it('invokes onExport for Excel and CSV from the export dropdown menu', async () => {
+    const user = userEvent.setup()
+    const onExport = vi.fn()
+    render(
+      <UsageEntriesTable
+        entries={[entry]}
+        entryTotal={1}
+        isLoading={false}
+        isRefreshing={false}
+        hasNextPage={false}
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+        hideTitle
+        onExport={onExport}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '导出' }))
+    await user.click(screen.getByRole('menuitem', { name: '导出为 Excel (.xlsx)' }))
+    expect(onExport).toHaveBeenLastCalledWith('xlsx')
+
+    await user.click(screen.getByRole('button', { name: '导出' }))
+    await user.click(screen.getByRole('menuitem', { name: '导出为 CSV (.csv)' }))
+    expect(onExport).toHaveBeenLastCalledWith('csv')
   })
 })

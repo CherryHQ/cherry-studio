@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -183,6 +184,29 @@ Always cite primary sources.`
     const result = context + '\n' + (await builder.buildMemoriesSection(posix('/workspace')))
 
     expect(result).toContain('Name: V')
+  })
+
+  it('withdraws facts from a reused identity snapshot and restores them without losing personal context', async () => {
+    const root = posix('/workspace')
+    setupFiles({
+      [posix('/workspace/SOUL.md')]: 'My persona',
+      [posix('/workspace/USER.md')]: 'My profile',
+      [posix('/workspace/memory/FACT.md')]: 'Saved decision'
+    })
+    expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
+    mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { memory: { enabled: false } } } } })
+    try {
+      const { text, resources } = await builder.buildMemoriesContext(root)
+      expect(text).toContain('My persona')
+      expect(text).toContain('My profile')
+      expect(text).not.toContain('Saved decision')
+      expect(resources.map((r) => r.name)).not.toContain('FACT.md')
+      expect(await builder.buildFactsSection(root)).toBeUndefined()
+      expect((await builder.buildPromptParts(root)).context).not.toContain('FACT.md')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+    expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
   })
 
   it('includes memory/FACT.md in memories section', async () => {

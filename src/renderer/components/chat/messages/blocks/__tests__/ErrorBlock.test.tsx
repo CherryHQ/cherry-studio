@@ -838,6 +838,29 @@ required service tier.`
     expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
   })
 
+  it('names the missing reference and Work session in a local persistence error', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys = new Set(mocks.translations.keys())
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        message={message}
+        error={{
+          name: 'DataApiError',
+          message: 'Failed to save',
+          stack: null,
+          errorSource: 'local',
+          i18nKey: 'turn.persist_failed',
+          detailI18nKey: 'turn.persist_missing_reference',
+          detailI18nValues: { resource: 'Model', id: 'custom::model', sessionId: 'session-1' }
+        }}
+      />
+    )
+    expect(screen.getByText(enUS['error.turn.persist_failed'])).toBeInTheDocument()
+    expect(screen.getByText(/Model.*custom::model.*session-1/)).toBeInTheDocument()
+    expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+  })
+
   it('renders actionable Claude Code session-bus guidance without AI diagnosis', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }
@@ -869,7 +892,7 @@ required service tier.`
       <ErrorBlock partId="message-1-part-0" error={{ name: 'Error', message: 'boom', stack: null }} message={message} />
     )
 
-    expect(screen.queryByLabelText('close')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'common.close' })).toBeNull()
     expect(screen.queryByText('common.detail')).toBeNull()
   })
 
@@ -1443,7 +1466,7 @@ required service tier.`
       })
     )
 
-    fireEvent.click(screen.getByLabelText('close'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
     await waitFor(() =>
       expect(removeMessageErrorPart).toHaveBeenCalledWith({
         messageId: 'message-1',

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-18-github-adapter-cache-fence-ordering.md
+2026-12-18-github-adapter-cache-fence-ordering.md: 14d1f4e309cac22d2527ac87da9c9551ac993c87
+2026-12-18-github-adapter-cache-fence-ordering.zh.md: ff5af852f3543ef75d39e1b959c82c7e8d54b1ca

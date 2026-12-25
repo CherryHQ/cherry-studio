@@ -4,6 +4,7 @@ import type { ToolResultOutput } from '@ai-sdk/provider-utils'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 
 import { mcpModelContent } from '@main/ai/mcp/toolResult'
+import { isAutomationObservationToolText, PRESERVE_IMAGE_GEOMETRY_OPTION } from '@main/ai/messages/outboundMediaBudget'
 import {
   persistedToolAudioRefSchema,
   persistedToolImageRefSchema,
@@ -135,5 +136,15 @@ export function mcpResultToModelOutput(result: CallToolResult, serverId?: string
   if (value.every((item) => item.type === 'text')) {
     return { type: 'text', value: value.map((item) => item.text).join('\n') }
   }
-  return { type: 'content', value }
+  const hasObservation = value.some((item) => item.type === 'text' && isAutomationObservationToolText(item.text))
+  return {
+    type: 'content',
+    value: hasObservation
+      ? value.map((item) =>
+          item.type === 'image-data'
+            ? { ...item, providerOptions: { cherry: { [PRESERVE_IMAGE_GEOMETRY_OPTION]: true } } }
+            : item
+        )
+      : value
+  }
 }

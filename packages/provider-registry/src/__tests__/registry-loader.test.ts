@@ -10,6 +10,8 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { engineRuntimes } from '../engines'
+import { localModels as modelCatalog } from '../localModels'
 import { RegistryLoader } from '../registry-loader'
 
 let dir: string
@@ -39,6 +41,20 @@ beforeEach(() => {
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
+})
+
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
 })
 
 describe('RegistryLoader override index — duplicate canonical modelId', () => {
@@ -71,6 +87,20 @@ describe('RegistryLoader override index — duplicate canonical modelId', () => 
   })
 })
 
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
+})
+
 describe('RegistryLoader override index — exact apiModelId vs normalized collision', () => {
   // normalizeModelId strips the size suffix, so every size collapses to one normalized key
   // (`google.gemma-3-27b-it` and `gemma-3-12b-it` both → `gemma-3-it`). An exact provider SDK id must
@@ -92,6 +122,20 @@ describe('RegistryLoader override index — exact apiModelId vs normalized colli
     const loader = newLoader(rows)
     expect(loader.findOverride('aws-bedrock', 'gemma-3-12b-it')?.apiModelId).toBe('google.gemma-3-12b-it')
   })
+})
+
+it('uses bundled local releases with older snapshots and invalidates a remote release on replacement', () => {
+  const localModels = { version: 'bundled', models: [], officialProfiles: [] }
+  const paths = { models: 'models.json', providers: 'providers.json', providerModels: 'provider-models.json' }
+  const old = new RegistryLoader(paths, { fallbacks: { localModels } })
+  expect(old.loadLocalModels()?.version).toBe('bundled')
+  const file = write('local-models.json', { ...localModels, version: 'remote' })
+  const loader = new RegistryLoader({ ...paths, localModels: file }, { fallbacks: { localModels } })
+  expect(loader.loadLocalModels()?.version).toBe('remote')
+  write('local-models.json', { version: 'broken' })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.version).toBe('bundled')
+  loader.invalidate()
 })
 
 describe('RegistryLoader override index — prefixed id resolves to its own size, not a same-family sibling', () => {
@@ -200,4 +244,29 @@ describe('RegistryLoader.findModel — explicit size misses', () => {
 
     expect(loader.findModel(modelId)).toBeNull()
   })
+})
+
+it('resolves a compatible runtime update independently and ignores unknown engines', () => {
+  const archive = engineRuntimes[0]
+  const paths = {
+    models: 'models.json',
+    providers: 'providers.json',
+    providerModels: 'provider-models.json',
+    localModels: write('local-models.json', {
+      ...modelCatalog,
+      version: 'same',
+      engineModels: [...modelCatalog.engineModels, { engine: 'future' }]
+    }),
+    localRuntimes: write('local-runtimes.json', { version: 'r1', engineRuntimes })
+  }
+  const loader = new RegistryLoader(paths)
+  expect(loader.loadLocalModels()?.engineModels?.[0].runtime.version).toBe(archive.version)
+  const next = { ...archive, version: '0.1.8', url: archive.url.replace(archive.version, '0.1.8') }
+  write('local-runtimes.json', { version: 'r2', engineRuntimes: [next] })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.engineModels?.map((item) => item.runtime.version)).toEqual(['0.1.8'])
+  write('local-runtimes.json', { version: 'r3', engineRuntimes: [{ ...next, url: 'https://example.org/archive.tgz' }] })
+  loader.invalidate()
+  expect(() => loader.loadLocalModels()).toThrow()
+  loader.invalidate()
 })

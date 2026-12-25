@@ -24,6 +24,7 @@ type AskUserQuestionComposerProps = {
   request: AskUserQuestionComposerRequest
   onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
   className?: string
+  conversationShortcuts?: boolean
 }
 
 type AskUserQuestionComposerOverrideOptions = {
@@ -40,11 +41,19 @@ export function createAskUserQuestionComposerOverride({
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
-    render: ({ className }) => <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} />
+    composerWidth: true,
+    render: ({ className }) => (
+      <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} conversationShortcuts />
+    )
   }
 }
 
-export default function AskUserQuestionComposer({ request, onRespond, className }: AskUserQuestionComposerProps) {
+export default function AskUserQuestionComposer({
+  request,
+  onRespond,
+  className,
+  conversationShortcuts
+}: AskUserQuestionComposerProps) {
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
@@ -349,9 +358,12 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <DecisionDock
         maxHeight={panelMaxHeight}
+        conversationShortcuts={conversationShortcuts}
         onOptionShortcut={(index) => {
           const option = currentQuestion.options[index]
-          if (option) handleSelectOption(option.id ?? option.label)
+          if (!option || isSubmitting) return false
+          handleSelectOption(option.id ?? option.label)
+          return true
         }}
         title={
           <>

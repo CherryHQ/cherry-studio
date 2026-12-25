@@ -4,7 +4,8 @@ import { TO_MARKDOWN_TOOL_NAME, WEB_FETCH_TOOL_NAME } from '@shared/ai/builtinTo
 import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
-  normalizeCherryMcpServerId,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 import { isPlainRecord } from '@shared/utils/type'
@@ -20,6 +21,7 @@ import { isSubagentToolCall } from '../toolResponse'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
+import { shouldPreviewDeferredReadImage } from './readToolImages'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
@@ -32,9 +34,12 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     isSubagentToolCall(originalView) ||
     displayName === 'WebFetch' ||
     displayName === 'ToolSearch' ||
+    wireName === 'mcp__app__navigate' ||
+    displayName === 'mcp__app__navigate' ||
     wireName === 'mcp__assistant__navigate' ||
     displayName === 'mcp__assistant__navigate' ||
-    isCherrySessionToolResponse(originalView)
+    isCherrySessionToolResponse(originalView) ||
+    shouldPreviewDeferredReadImage(originalView)
 
   const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
@@ -47,7 +52,12 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
-  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
+  const lookupTaskStatus = use(SubagentStatusContext)
+  const isShellTool =
+    canonical?.kind === 'shell' ||
+    identity.displayName === AgentToolsType.Bash ||
+    identity.displayName === AgentToolsType.BashOutput
+  const taskStatus = isSubagentTool || isShellTool ? lookupTaskStatus(identity.toolCallId, legacyStatus) : undefined
 
   const partialInput = execution.phase === 'streaming-input' ? execution.partialInput : undefined
   const deferredPartialInput = useDeferredValue(partialInput)
@@ -56,7 +66,12 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     return isPlainRecord(parsed) ? parsed : undefined
   }, [deferredPartialInput])
 
-  if (identity.wireName === 'mcp__assistant__navigate' || identity.displayName === 'mcp__assistant__navigate') {
+  if (
+    identity.wireName === 'mcp__app__navigate' ||
+    identity.displayName === 'mcp__app__navigate' ||
+    identity.wireName === 'mcp__assistant__navigate' ||
+    identity.displayName === 'mcp__assistant__navigate'
+  ) {
     const effectiveNavInput =
       input !== undefined && input !== null ? (input as Record<string, unknown>) : parsedPartialArgs
     return <NavigateToolInline input={effectiveNavInput} output={rawOutput} />
@@ -102,8 +117,8 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
   const isCherryToMarkdownTool =
     (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN) ||
     ((!identity.mcp ||
-      normalizeCherryMcpServerId(identity.mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
-      normalizeCherryMcpServerId(identity.mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS) &&
+      matchesCherryServer(identity.mcp.serverId, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) ||
+      matchesCherryServer(identity.mcp.serverName, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])) &&
       stripCherryBuiltinPrefixes(identity.wireName) === TO_MARKDOWN_TOOL_NAME)
 
   return (

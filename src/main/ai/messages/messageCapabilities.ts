@@ -17,6 +17,7 @@ import type { ImagePart, ModelMessage, ToolResultPart, UIMessage } from 'ai'
 import { mcpModelContent } from '@main/ai/mcp/toolResult'
 import {
   hasInlineToolMedia,
+  hasPersistedToolMediaRef,
   inlineToolAudioSchema,
   inlineToolImageSchema,
   inlineToolResourceBlobSchema,
@@ -30,6 +31,7 @@ import type { Model } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { TokenDialect } from '../tokens/dialect'
+import { isAutomationObservationToolText, PRESERVE_IMAGE_GEOMETRY_OPTION } from './outboundMediaBudget'
 
 export interface MediaCapabilities {
   image: boolean
@@ -199,9 +201,16 @@ function toContentItemFromUnformattedBlock(rawItem: unknown): ToolResultContentI
 
 const IGNORED_UNFORMATTED_ENVELOPE_KEYS = new Set(['content', 'structuredContent', 'isError', '_meta', 'metadata'])
 
+function tagObservationContentItems(items: ToolResultContentItem[]): ToolResultContentItem[] {
+  if (!items.some((item) => item.type === 'text' && isAutomationObservationToolText(item.text))) return items
+  return items.map((item) =>
+    item.type === 'image-data' ? { ...item, providerOptions: withPreservedImageGeometry(item.providerOptions) } : item
+  )
+}
+
 function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
   if (!isObjectRecord(raw) || !Array.isArray(raw.content)) {
-    return (Array.isArray(raw) ? raw : [raw]).map(toContentItemFromUnformattedBlock)
+    return tagObservationContentItems((Array.isArray(raw) ? raw : [raw]).map(toContentItemFromUnformattedBlock))
   }
 
   const content = mcpModelContent({
@@ -212,22 +221,33 @@ function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
   const extraFields = Object.entries(raw).filter(
     ([key, value]) => !IGNORED_UNFORMATTED_ENVELOPE_KEYS.has(key) && value !== undefined
   )
-  return extraFields.length ? mcpModelContent({ content, structuredContent: Object.fromEntries(extraFields) }) : content
+  const resolved = extraFields.length
+    ? mcpModelContent({ content, structuredContent: Object.fromEntries(extraFields) })
+    : content
+  return tagObservationContentItems(resolved)
 }
 
 /**
- * When a historical tool is absent from the current `tools` set, AI SDK emits `output: { type: 'json' }`
- * without running `toModelOutput`. Convert recognized inline media into `{ type: 'content' }` so
- * downstream routing/gating handles it instead of leaking raw base64 JSON text.
+ * Absent tools skip toModelOutput. Convert inline media, persisted references and
+ * hydration placeholders to text or content without exposing the tool envelope.
  */
-export function normalizeUnformattedToolMediaOutputs(messages: ModelMessage[]): ModelMessage[] {
+export function normalizeUnformattedToolMediaOutputs(
+  messages: ModelMessage[],
+  normalizedMediaToolCallIds?: ReadonlySet<string>
+): ModelMessage[] {
   return messages.map((message) => {
     if (message.role !== 'tool') return message
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'json') return part
       const rawValue = part.output.value
-      if (!hasInlineToolMedia(rawValue)) return part
+      if (
+        !hasInlineToolMedia(rawValue) &&
+        !hasPersistedToolMediaRef(rawValue) &&
+        !normalizedMediaToolCallIds?.has(part.toolCallId)
+      ) {
+        return part
+      }
 
       const value = unformattedMediaContent(rawValue)
       messageChanged = true
@@ -238,6 +258,15 @@ export function normalizeUnformattedToolMediaOutputs(messages: ModelMessage[]): 
     })
     return messageChanged ? { ...message, content } : message
   })
+}
+
+function withPreservedImageGeometry(
+  providerOptions: ImagePart['providerOptions']
+): NonNullable<ImagePart['providerOptions']> {
+  return {
+    ...providerOptions,
+    cherry: { ...providerOptions?.cherry, [PRESERVE_IMAGE_GEOMETRY_OPTION]: true }
+  }
 }
 
 /**
@@ -272,18 +301,27 @@ export function routeToolResultMedia(
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'content') return part
+      // Automation observation screenshots are coordinate-bearing; keep that provenance when relocating images.
+      const preservesImageGeometry = part.output.value.some(
+        (item) => item.type === 'text' && isAutomationObservationToolText(item.text)
+      )
       let partChanged = false
       let imageIndex = 0
       const value = part.output.value.map((item) => {
         if (item.type !== 'image-data') return item
         const anchor = `[tool-result attachment call_id=${JSON.stringify(part.toolCallId)} image=${++imageIndex}]`
+        const itemPreservesGeometry =
+          preservesImageGeometry || item.providerOptions?.cherry?.[PRESERVE_IMAGE_GEOMETRY_OPTION] === true
+        const imageProviderOptions = itemPreservesGeometry
+          ? withPreservedImageGeometry(item.providerOptions)
+          : item.providerOptions
         pendingParts.push(
           { type: 'text', text: anchor },
           {
             type: 'image',
             image: item.data,
             mediaType: item.mediaType,
-            ...(item.providerOptions && { providerOptions: item.providerOptions })
+            ...(imageProviderOptions && { providerOptions: imageProviderOptions })
           }
         )
         partChanged = true

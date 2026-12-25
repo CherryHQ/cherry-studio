@@ -28,8 +28,8 @@ export async function pickerBranchName(git: Git, cwd: string, signal?: AbortSign
 
 /**
  * Lists local and remote branches for `parentPath` (excluding symbolic remote
- * HEAD pointers), sorted by priority (current, default, worktree, local,
- * remote) and `-committerdate` within each tier.
+ * HEAD pointers). Pickers sort current, default, local, then remote. Provider
+ * lists also prioritize worktree branches. Each tier follows `-committerdate`.
  */
 export async function listGitRefs(
   git: Git,
@@ -67,7 +67,7 @@ export async function listCheckoutRefs(
       { cwd, signal }
     ),
     listWorktrees(git, cwd, signal).catch(() => []),
-    git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
+    git.run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
     head
   ])
 
@@ -108,9 +108,8 @@ export async function listCheckoutRefs(
     isWorktree: item.kind === 'local' && !item.isCurrent && worktreeBranches.has(item.shortName)
   }))
 
-  // Keep recency across sources in the picker. The provider API still lists local refs first.
-  const tier = opts.forPicker ? (item: GitRefItem) => Math.min(refTier(item), 3) : refTier
-  items.sort((a, b) => tier(a) - tier(b))
+  // Preserve Git's commit-date order within each priority tier.
+  items.sort((a, b) => refTier(a, opts.forPicker) - refTier(b, opts.forPicker))
 
   const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
   const filtered = normalizedQuery ? items.filter((item) => item.name.toLowerCase().includes(normalizedQuery)) : items
@@ -402,19 +401,19 @@ export async function switchBranch(
   }
 }
 
-function refTier(item: GitRefItem): number {
+function refTier(item: GitRefItem, forPicker?: boolean): number {
   if (item.isCurrent) return 0
   if (item.isDefault) return 1
-  if (item.isWorktree) return 2
+  if (!forPicker && item.isWorktree) return 2
   if (item.kind === 'local') return 3
   return 4
 }
 
-function resolveDefaultBranch(originHeadRaw: string, localNames: ReadonlySet<string>): string | null {
-  const trimmed = originHeadRaw.trim()
-  if (trimmed) {
-    const slash = trimmed.indexOf('/')
-    const candidate = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+function resolveDefaultBranch(originHeadRef: string, localNames: ReadonlySet<string>): string | null {
+  const originPrefix = 'refs/remotes/origin/'
+  const trimmed = originHeadRef.trim()
+  if (trimmed.startsWith(originPrefix)) {
+    const candidate = trimmed.slice(originPrefix.length)
     if (localNames.has(candidate)) return candidate
   }
   if (localNames.has('main')) return 'main'

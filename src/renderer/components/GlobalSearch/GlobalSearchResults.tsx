@@ -68,8 +68,8 @@ const MESSAGE_ROLE_LABEL_KEYS: Record<AgentSessionMessageSearchRole, string> = {
   user: 'globalSearch.messageSearch.roles.user'
 }
 
-function getGroupLabelKey(groupId: GlobalSearchGroupId) {
-  return GROUP_LABEL_KEYS[groupId]
+function getGroupLabelKey(groupId: GlobalSearchGroupId, minimal: boolean) {
+  return minimal && groupId === 'session' ? 'globalSearch.groups.conversation' : GROUP_LABEL_KEYS[groupId]
 }
 
 function getResultTypeLabelKey(type: EntitySearchItem['type']) {
@@ -96,14 +96,20 @@ function getResultSubtitle(result: EntitySearchItem, t: (key: string) => string)
   return result.subtitle ?? t(getResultTypeLabelKey(result.type))
 }
 
-export function GlobalSearchGroupHeader({ group }: { group: GlobalSearchPanelGroup }) {
+export function GlobalSearchGroupHeader({
+  group,
+  minimal = false
+}: {
+  group: GlobalSearchPanelGroup
+  minimal?: boolean
+}) {
   const { t } = useTranslation()
 
   return (
     <div
       role="presentation"
       className="text-muted-foreground flex h-7 items-center gap-1.5 px-4 pt-1 text-xs font-medium">
-      <span>{t(getGroupLabelKey(group.id))}</span>
+      <span>{t(getGroupLabelKey(group.id, minimal))}</span>
       <span>·</span>
       <span>{group.total ?? group.items.length}</span>
     </div>
@@ -244,17 +250,19 @@ type GlobalMessageSearchInset = 'default' | 'nested'
 
 export function GlobalMessageSearchGroupHeader({
   group,
+  minimal = false,
   inset = 'default'
 }: {
   group: GlobalMessageSearchPanelGroup
+  minimal?: boolean
   inset?: GlobalMessageSearchInset
 }) {
   const { t } = useTranslation()
-  const Icon = group.sourceType === 'topic' ? MessageSquare : MousePointerClick
-  const sourceLabelKey =
-    group.sourceType === 'topic'
-      ? 'globalSearch.messageSearch.sources.topic'
-      : 'globalSearch.messageSearch.sources.session'
+  const conversation = minimal || group.sourceType === 'topic'
+  const Icon = conversation ? MessageSquare : MousePointerClick
+  const sourceLabelKey = conversation
+    ? 'globalSearch.messageSearch.sources.topic'
+    : 'globalSearch.messageSearch.sources.session'
 
   return (
     <div
