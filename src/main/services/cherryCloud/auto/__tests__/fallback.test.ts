@@ -45,6 +45,9 @@ describe('classifyAutoFailure', () => {
     ['a permission error with a fallback code', apiError(403, 'MODEL_UNAVAILABLE')],
     ['a bad request with a fallback code', apiError(400, 'UPSTREAM_UNAVAILABLE', 'body')],
     ['an unknown Cherry code on a 503', apiError(503, 'SOMETHING_NEW')],
+    ['an inherited object key as a header code', apiError(503, 'constructor')],
+    ['an inherited object key as a body code', apiError(503, 'toString', 'body')],
+    ['a prototype accessor name as a body code', apiError(503, '__proto__', 'body')],
     ['a cancel', Object.assign(new Error('aborted'), { name: 'AbortError' })]
   ])('stops on %s', (_label, error) => {
     expect(classifyAutoFailure(error)).toBeNull()
