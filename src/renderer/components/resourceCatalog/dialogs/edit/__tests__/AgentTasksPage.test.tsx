@@ -70,6 +70,7 @@ beforeEach(() => {
           : path === '/agents/:agentId/tasks/:taskId/logs'
             ? {
                 items: [
+                  { id: 'run-4', scheduleId: 't1', startedAt: '2026-01-05T09:00:00.000Z', status: 'queued' },
                   { id: 'run-3', scheduleId: 't1', startedAt: '2026-01-04T09:00:00.000Z', status: 'interrupted' },
                   { id: 'run-2', scheduleId: 't1', startedAt: '2026-01-03T09:00:00.000Z', status: 'missed' },
                   { id: 'run-1', scheduleId: 't1', startedAt: '2026-01-02T09:00:00.000Z', status: 'completed' }
@@ -176,6 +177,8 @@ describe('AgentTasksPage', () => {
     await user.click(screen.getByRole('button', { name: /Daily review/ }))
     const form = await screen.findByRole('dialog')
     expect(within(form).getByText('运行历史')).toBeInTheDocument()
+    expect(within(form).getByText(/等待执行/)).toBeInTheDocument()
+    expect(within(form).queryByText(/运行中/)).not.toBeInTheDocument()
     expect(within(form).getByText(/已完成/)).toBeInTheDocument()
     // Audit-only outcomes need their own labels in the run history.
     expect(within(form).getByText(/已错过/)).toBeInTheDocument()

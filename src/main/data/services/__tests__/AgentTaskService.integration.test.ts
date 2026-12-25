@@ -269,6 +269,31 @@ describe('AgentTaskService active-Agent read contract', () => {
     })
   })
 
+  it('keeps queue wait out of both run histories until execution starts', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    const now = Date.now()
+    const scheduledAt = now - 12 * 60_000
+    const startedAt = now - 2 * 60_000
+    seedJob(taskId, 'waiting', { status: 'pending', scheduledAt })
+    const facts = agentTaskRunFactsFromJob(jobService.getById('waiting')!)!
+    dbh.db.transaction((tx) => agentTaskRunService.recordQueuedTx(tx, facts))
+
+    function expectHistories(status: 'queued' | 'running', time: number) {
+      const expected = { id: 'waiting', status, startedAt: new Date(time).toISOString(), durationMs: null }
+      expect(agentTaskService.listAllRuns({ limit: 10 }).runs).toMatchObject([expected])
+      expect(agentTaskService.getTaskLogs(taskId).logs).toMatchObject([expected])
+    }
+
+    expectHistories('queued', scheduledAt)
+    dbh.db.transaction((tx) => agentTaskRunService.recordStartedTx(tx, facts, startedAt))
+    expectHistories('running', startedAt)
+
+    // A missing start must never turn the scheduled time into elapsed runtime.
+    dbh.db.update(agentTaskRunTable).set({ startedAt: null }).where(eq(agentTaskRunTable.id, 'waiting')).run()
+    expectHistories('queued', scheduledAt)
+  })
+
   // Catches a projection that drops the reason a run did not complete, shows queue-wait as duration,
   // or dates a missed record by the run before it.
   it('projects audit records into the desktop run log', () => {
@@ -332,7 +357,7 @@ describe('AgentTaskService active-Agent read contract', () => {
     )
 
     const byId = new Map(agentTaskService.getTaskLogs(taskId).logs.map((log) => [log.id, log]))
-    expect(byId.get('queued')).toMatchObject({ status: 'running', durationMs: null, trigger: 'schedule' })
+    expect(byId.get('queued')).toMatchObject({ status: 'queued', durationMs: null, trigger: 'schedule' })
     expect(byId.get('in-flight')).toMatchObject({ status: 'running', durationMs: null })
     expect(byId.get('stopping')).toMatchObject({ status: 'cancelled', durationMs: 10_000 })
     expect(byId.get('stopping-unstarted')).toMatchObject({ status: 'cancelled', durationMs: null })

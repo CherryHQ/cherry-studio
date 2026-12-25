@@ -1,4 +1,4 @@
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
-import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { RunProcessDialog, TaskRunList } from '../ScheduledTaskRuns'
@@ -51,24 +51,135 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
-function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i18n) {
+function runList(
+  items: AgentTaskRunListItem[],
+  showTask: boolean,
+  instance = i18n,
+  tasks = new Map<string, ScheduledTaskListItem>(),
+  onViewConversation = vi.fn()
+) {
   return (
     <I18nextProvider i18n={instance}>
       <TaskRunList
         runs={items}
         showTask={showTask}
-        tasks={new Map()}
+        tasks={tasks}
         agentLabels={new Map()}
         hasMore={false}
         loading={false}
         onRetry={vi.fn()}
         onLoadMore={vi.fn()}
-        onViewConversation={vi.fn()}
+        onViewConversation={onViewConversation}
         onViewProcess={vi.fn()}
       />
     </I18nextProvider>
   )
 }
+
+it('opens a queued run in its bound conversation only when one exists', async () => {
+  const user = userEvent.setup()
+  const queued = run('waiting', { status: 'queued', durationMs: null, result: null })
+  const task: ScheduledTaskListItem = {
+    id: queued.scheduleId,
+    agentId: queued.agentId,
+    name: queued.taskName,
+    prompt: 'Report',
+    trigger: { kind: 'once', at: 1 },
+    timeoutMinutes: 5,
+    workspace: { type: 'system' },
+    reuseSession: true,
+    reuseSessionId: 'bound-conv',
+    reuseRevision: 0,
+    enabled: true,
+    status: 'active',
+    createdAt: queued.startedAt,
+    updatedAt: queued.startedAt,
+    runSummary: null
+  }
+  const onViewConversation = vi.fn()
+  const list = (item: ScheduledTaskListItem) =>
+    runList([queued], true, i18n, new Map([[item.id, item]]), onViewConversation)
+  const view = render(list(task))
+  expect(screen.getByText('Waiting to run')).toBeInTheDocument()
+  expect(screen.queryByText(/Running|\d+ min/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /View in session/ }))
+  expect(onViewConversation).toHaveBeenCalledWith(queued, 'bound-conv')
+
+  view.rerender(list({ ...task, reuseSessionId: null }))
+  expect(screen.getByText('Waiting to run')).toBeInTheDocument()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+it.each([
+  { lng: 'zh-CN', catalog: zh, waiting: '等待执行', running: '运行中', elapsed: '已 2 分钟' },
+  { lng: 'en-US', catalog: en, waiting: 'Waiting to run', running: 'Running', elapsed: '2 min' }
+])(
+  'counts elapsed time only after a queued run starts in $lng',
+  async ({ lng, catalog, waiting, running, elapsed }) => {
+    const instance = createInstance()
+    await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+    const now = Date.now()
+    vi.useFakeTimers({ now, toFake: ['Date'] })
+    try {
+      const queued = run('queue-wait-probe', {
+        status: 'queued',
+        startedAt: new Date(now - 12 * 60_000).toISOString(),
+        durationMs: null
+      })
+      const view = render(runList([queued], false, instance))
+      expect(screen.getByText('queue-wait-probe')).toBeInTheDocument()
+      expect(screen.getByText(waiting)).toBeInTheDocument()
+      expect(screen.getByText(waiting)).not.toHaveClass('sr-only')
+      expect(screen.queryByText(running)).not.toBeInTheDocument()
+      expect(screen.queryByText(/\d+ min|已 \d+ 分钟/)).not.toBeInTheDocument()
+
+      view.rerender(
+        runList(
+          [{ ...queued, status: 'running', startedAt: new Date(now - 2 * 60_000).toISOString() }],
+          false,
+          instance
+        )
+      )
+      expect(screen.getByText(running)).toBeInTheDocument()
+      expect(screen.getByText(elapsed)).toBeInTheDocument()
+      expect(screen.queryByText(/12 min|已 12 分钟/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+)
+
+it.each(['queued', 'running'] as const)('polls a %s run process and refreshes once when it settles', (status) => {
+  const live = run('live', { status, sessionId: 'run-session', durationMs: null, result: null })
+  const expectPolling = (refreshInterval: number) =>
+    expect.soft(mockUseQuery).toHaveBeenLastCalledWith(
+      '/agent-task-runs/:runId/process',
+      expect.objectContaining({
+        params: { runId: live.id },
+        swrOptions: expect.objectContaining({ refreshInterval })
+      })
+    )
+  const refetch = vi.fn().mockResolvedValue(undefined)
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: { steps: [{ kind: 'text', text: 'Working...' }], clearsAt: null },
+    refetch
+  })
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={live} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expectPolling(3000)
+  expect(refetch).not.toHaveBeenCalled()
+
+  view.rerender(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={{ ...live, status: 'failed', error: 'Timed out' }} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expectPolling(0)
+  expect(refetch).toHaveBeenCalledOnce()
+})
 
 it.each([
   { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
