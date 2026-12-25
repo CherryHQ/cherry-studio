@@ -63,11 +63,14 @@ const confidence: Record<LocalChatModelFit, number> = {
   recommended: 3
 }
 
-/** An official measurement may lower the rating, but cannot override current memory pressure. */
+/** An official measurement may lower the rating, but unsafe local memory bounds still block promotion. */
 export function resolveEffectiveChatFit(localFit: LocalChatModelFit, cloudFit?: LocalChatModelFit | null) {
-  return cloudFit && confidence[cloudFit] <= confidence[localFit]
-    ? { fit: cloudFit, fitSource: 'cloud' as const }
-    : { fit: localFit, fitSource: 'local' as const }
+  if (!cloudFit) return { fit: localFit, fitSource: 'local' as const }
+  // Honor official cloud recommendations once local checks confirm the model can run, while keeping unsafe local bounds.
+  if (confidence[cloudFit] <= confidence[localFit] || (localFit === 'runnable' && cloudFit === 'recommended')) {
+    return { fit: cloudFit, fitSource: 'cloud' as const }
+  }
+  return { fit: localFit, fitSource: 'local' as const }
 }
 
 export interface QuantCandidate {
@@ -126,7 +129,7 @@ export function recommendationsFor(
       priority: eligible ? release.priority : undefined
     })
     if (!profile || !eligible) return []
-    return [{ release, fit, bytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0) }]
+    return [{ release, local, bytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0) }]
   })
 
   for (const preference of profile?.models ?? []) {
@@ -139,7 +142,7 @@ export function recommendationsFor(
       .filter(({ release }) => release.modelId === modelId)
       .sort(
         (a, b) =>
-          confidence[b.fit] - confidence[a.fit] ||
+          confidence[b.local] - confidence[a.local] ||
           Number(b.release.id === preference.id) - Number(a.release.id === preference.id) ||
           a.bytes - b.bytes ||
           a.release.id.localeCompare(b.release.id)

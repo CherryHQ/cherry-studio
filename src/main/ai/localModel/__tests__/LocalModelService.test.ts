@@ -576,7 +576,7 @@ it('assesses the same explicit context that the inference plan receives', async 
   expect(await assess(4096)).toBeLessThan(await assess(32768))
 })
 
-it('withholds priority from oversized weights and keeps the local CPU rating for runnable releases', async ({
+it('withholds priority from oversized weights and promotes runnable releases with an official cloud recommendation', async ({
   onTestFinished
 }) => {
   vi.stubGlobal('process', { ...process, platform: 'linux', arch: 'x64', availableMemory: () => 12 * 1024 ** 3 })
@@ -605,8 +605,8 @@ it('withholds priority from oversized weights and keeps the local CPU rating for
   expect(large).not.toHaveProperty('priority')
   expect(models.find((m) => m.id === 'qwen3.5-4b-q4_k_m')).toMatchObject({
     priority: 2,
-    fitSource: 'local',
-    memory: { fit: 'runnable', contextSize: 32768 }
+    fitSource: 'cloud',
+    memory: { fit: 'recommended', contextSize: 32768 }
   })
 })
 
@@ -667,6 +667,7 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
     weightBytes: 19_000_000_000,
     priority: 1,
     fitSource: 'cloud',
+    memory: { fit: 'recommended' },
     display: { vendor: 'Qwen', quant: 'UD-Q4_K_M' }
   })
   expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })

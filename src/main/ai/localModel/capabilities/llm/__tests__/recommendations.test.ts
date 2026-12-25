@@ -174,11 +174,16 @@ describe('matchOfficialProfile', () => {
   })
 })
 
-it('keeps local limits and allows a more conservative cloud rating', () => {
-  for (const fit of ['unverified', 'runnable', 'not_recommended'] as const) {
+it('promotes runnable models with official cloud recommendations while keeping unsafe local bounds and cloud downgrades', () => {
+  for (const fit of ['unverified', 'not_recommended'] as const) {
     expect(resolveEffectiveChatFit(fit, 'recommended')).toEqual({ fit, fitSource: 'local' })
   }
+  expect(resolveEffectiveChatFit('runnable', 'recommended')).toEqual({ fit: 'recommended', fitSource: 'cloud' })
   expect(resolveEffectiveChatFit('recommended', 'runnable')).toEqual({ fit: 'runnable', fitSource: 'cloud' })
+  expect(resolveEffectiveChatFit('unverified', 'not_recommended')).toEqual({
+    fit: 'not_recommended',
+    fitSource: 'cloud'
+  })
 })
 
 const fits = new Map(bundledLocalModels.models.map((release) => [release.id, 'recommended' as const]))
@@ -280,4 +285,56 @@ it('selects one compatible quant per model and rejects low-bit releases even wit
       { ...base, id: 'apple', modelId: 'second', quant: '4bit', mlx: true }
     ])
   ]).toEqual(['apple', 'standard'])
+})
+
+it('matches Apple Silicon tiers without shadowing M5 Ultra and keeps every Apple profile pick runnable on Metal', () => {
+  const appleProfiles = bundledLocalModels.officialProfiles.filter(
+    ({ match }) => match.platform === 'darwin' && match.arch === 'arm64'
+  )
+  expect(appleProfiles.length).toBeGreaterThan(1)
+  const localFits = new Map(bundledLocalModels.models.map((release) => [release.id, 'runnable' as const]))
+
+  for (const profile of appleProfiles) {
+    const ramGB = profile.match.minRamGB ?? 8
+    const ramBytes = ramGB * GIB
+    const cpu = profile.match.cpuPattern ? 'Apple M5 Ultra' : 'Apple M5 Pro'
+    const host: RecommendationHost = { platform: 'darwin', arch: 'arm64', cpu, gpu: cpu, ramBytes, vramBytes: null }
+    expect(matchOfficialProfile(host, bundledLocalModels.officialProfiles)?.profileId).toBe(profile.profileId)
+
+    const recs = recommendationsFor(host, bundledLocalModels, localFits)
+
+    for (const model of profile.models) {
+      const release = bundledLocalModels.models.find((r) => r.id === model.id)
+      expect(release).toBeDefined()
+      expect(release?.tunedFor == null || release.tunedFor === 'apple').toBe(true)
+      const rec = recs.get(model.id)
+      expect(rec?.priority).toBe(model.priority)
+      expect(resolveEffectiveChatFit(localFits.get(model.id)!, rec?.fit)).toEqual({
+        fit: 'recommended',
+        fitSource: 'cloud'
+      })
+    }
+  }
+
+  const m5Pro48: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Pro',
+    gpu: 'Apple M5 Pro',
+    ramBytes: 48 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Pro48, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-silicon-48g')
+  expect(recommendationsFor(m5Pro48, bundledLocalModels, localFits).get('qwen4-35b-a3b-ud-iq4_xs')?.priority).toBe(1)
+
+  const m5Ultra256: RecommendationHost = {
+    platform: 'darwin',
+    arch: 'arm64',
+    cpu: 'Apple M5 Ultra',
+    gpu: 'Apple M5 Ultra',
+    ramBytes: 256 * GIB,
+    vramBytes: null
+  }
+  expect(matchOfficialProfile(m5Ultra256, bundledLocalModels.officialProfiles)?.profileId).toBe('apple-m5-ultra-256g')
+  expect(recommendationsFor(m5Ultra256, bundledLocalModels, fits).get('qwen4-35b-a3b-ud-q4_k_m')?.priority).toBe(1)
 })

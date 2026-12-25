@@ -1,5 +1,17 @@
 # @cherrystudio/provider-registry
 
+## 0.13.2
+
+### Patch Changes
+
+- [#30106](https://github.com/CherryHQ/cherry-studio/pull/30106) [`d9480b3`](https://github.com/CherryHQ/cherry-studio/commit/d9480b3afc719eaf287f58681b84aa794802e337) Thanks [@ousugo](https://github.com/ousugo)! - Use the Vercel AI Gateway native endpoint for AI SDK 6 in the bundled provider preset.
+
+## 0.13.1
+
+### Patch Changes
+
+- [#30072](https://github.com/CherryHQ/cherry-studio/pull/30072) [`b69b06c`](https://github.com/CherryHQ/cherry-studio/commit/b69b06c7378cf2eef551e7d9e450b35be6fd231e) Thanks [@1lck](https://github.com/1lck)! - Add official Apple Silicon local model recommendation profiles across 8 GB–192 GB+ unified memory tiers and add the `qwen4-35b-a3b-ud-iq4_xs` variant for 48 GB Macs.
+
 ## 0.13.0
 
 ### Minor Changes
