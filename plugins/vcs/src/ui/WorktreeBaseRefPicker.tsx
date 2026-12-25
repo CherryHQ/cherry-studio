@@ -10,17 +10,8 @@ import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
 
 function remoteSourceForItem(item: GitRefItem): { remote: string; ref: string } | undefined {
-  if (item.upstream) return item.upstream
-  if (item.kind === 'remote') {
-    const slash = item.name.indexOf('/')
-    if (slash > 0 && slash < item.name.length - 1) {
-      return {
-        remote: item.name.slice(0, slash),
-        ref: `refs/heads/${item.name.slice(slash + 1)}`
-      }
-    }
-  }
-  return undefined
+  // Server resolves upstream for both local branches and remote-tracking refs via configured fetch refspecs.
+  return item.upstream
 }
 
 function WorktreeUpstreamHint({ item }: { readonly item: GitRefItem }) {

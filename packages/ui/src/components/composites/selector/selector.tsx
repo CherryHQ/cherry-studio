@@ -164,9 +164,23 @@ export function SelectorRoot({
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (items.length === 0) return
       // IME composing: ignore Enter while confirming CJK candidates.
       // oxlint-disable-next-line no-deprecated
       if (event.nativeEvent.isComposing || event.keyCode === 229) return
+      const target = event.target as HTMLElement | null
+      const isSearchInput = Boolean(target && target === searchInputRef.current)
+      const isListbox = Boolean(target && target === listRef.current)
+      if (!isSearchInput && !isListbox) {
+        // Never intercept keys from buttons, switches, or nested controls (e.g. Clear button, footer Switch, row menus).
+        if (
+          target?.closest(
+            'button, a, input, textarea, select, [role="button"], [role="switch"], [role="menuitem"], [role="checkbox"]'
+          )
+        ) {
+          return
+        }
+      }
       switch (event.key) {
         case 'ArrowDown': {
           event.preventDefault()
@@ -179,13 +193,11 @@ export function SelectorRoot({
           return
         }
         case 'Home': {
-          if (items.length === 0) return
           event.preventDefault()
           setActiveIndex(step(-1, 1), true)
           return
         }
         case 'End': {
-          if (items.length === 0) return
           event.preventDefault()
           setActiveIndex(step(0, -1), true)
           return

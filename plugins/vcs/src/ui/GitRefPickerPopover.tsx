@@ -1,10 +1,19 @@
 import { Check, ChevronDown, GitBranch } from 'lucide-react'
 import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { SWRConfig } from 'swr'
+import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { Button, MenuItem, Selector, useSelectorOption } from '@cherrystudio/ui'
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  MenuItem,
+  Selector,
+  useSelectorOption
+} from '@cherrystudio/ui'
 
 import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
@@ -68,10 +77,15 @@ export interface GitRefPickerRootProps {
 }
 
 export function GitRefPickerRoot(props: GitRefPickerRootProps) {
-  const swrConfig = useMemo(() => ({ provider: () => new Map() }), [])
+  const cacheRef = useRef<Map<string, State<unknown, unknown>>>(new Map())
+  const swrConfig = useMemo(() => ({ provider: () => cacheRef.current }), [])
+  useEffect(() => {
+    const cache = cacheRef.current
+    return () => cache.clear()
+  }, [])
   return (
     <SWRConfig value={swrConfig}>
-      <GitRefPickerRootInner {...props} />
+      <GitRefPickerRootInner {...props} cacheRef={cacheRef} />
     </SWRConfig>
   )
 }
@@ -82,19 +96,31 @@ function GitRefPickerRootInner({
   disabled,
   onSelect,
   onCurrentBranchChange,
+  cacheRef,
   children
-}: GitRefPickerRootProps) {
+}: GitRefPickerRootProps & { readonly cacheRef: React.RefObject<Map<string, State<unknown, unknown>>> }) {
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const [open, setOpenState] = useState(false)
   const [openSeq, setOpenSeq] = useState(0)
-  const [query, setQuery] = useState('')
+  const [query, setQueryState] = useState('')
   const [pinnedRef, setPinnedRef] = useState(activeRef)
   const [cached, setCached] = useState<BranchPage>()
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const pending = useRef<AbortController | null>(null)
+  const requestGenRef = useRef(0)
   const trimmedQuery = query.trim()
+  const trimmedQueryRef = useRef(trimmedQuery)
+  trimmedQueryRef.current = trimmedQuery
   const isDebouncing = trimmedQuery !== '' && trimmedQuery !== debouncedQuery
   const activeQuery = trimmedQuery === '' ? '' : debouncedQuery
+
+  const abortInFlight = useCallback(() => {
+    requestGenRef.current += 1
+    pending.current?.abort()
+    pending.current = null
+  }, [])
+
+  useEffect(() => abortInFlight, [abortInFlight])
 
   useEffect(() => {
     if (!open) return
@@ -103,15 +129,17 @@ function GitRefPickerRootInner({
       return
     }
     const timer = window.setTimeout(() => setDebouncedQuery(trimmedQuery), 120)
-    return () => {
-      window.clearTimeout(timer)
-      pending.current?.abort()
-    }
+    return () => window.clearTimeout(timer)
   }, [open, trimmedQuery])
 
-  useEffect(() => {
-    setCached(undefined)
-  }, [parentPath, trimmedQuery, openSeq])
+  const setQuery = useCallback(
+    (next: string) => {
+      abortInFlight()
+      setCached(undefined)
+      setQueryState(next)
+    },
+    [abortInFlight]
+  )
 
   const { data, error, isValidating, size, setSize, mutate } = useSWRInfinite(
     (index, previous) =>
@@ -126,6 +154,7 @@ function GitRefPickerRootInner({
       string | undefined,
       number
     ]) => {
+      const gen = requestGenRef.current
       const controller = new AbortController()
       pending.current = controller
       if (!offset && !search) {
@@ -135,7 +164,9 @@ function GitRefPickerRootInner({
         )
         controller.signal.throwIfAborted()
         if (page) {
-          setCached(page)
+          if (requestGenRef.current === gen && !trimmedQueryRef.current) {
+            setCached(page)
+          }
           if (!page.shouldRevalidate) return page
         }
       }
@@ -147,7 +178,7 @@ function GitRefPickerRootInner({
     { revalidateFirstPage: false, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
   )
 
-  const first = data?.[0] ?? cached
+  const first = data?.[0] ?? (!trimmedQuery ? cached : undefined)
   useEffect(() => {
     if (!open || !first || trimmedQuery) return
     onCurrentBranchChange?.(first.currentBranch, first === cached ? 'prefer-cache' : 'refresh')
@@ -155,7 +186,8 @@ function GitRefPickerRootInner({
 
   const options = useMemo<BranchOption[]>(() => {
     const unique = new Map<string, BranchOption>()
-    for (const page of data ?? (cached ? [cached] : [])) {
+    const pages = data ?? (!trimmedQuery && cached ? [cached] : [])
+    for (const page of pages) {
       for (const row of page.items) {
         const item = row.local ?? row.remotes[0]
         if (!item) continue
@@ -163,7 +195,7 @@ function GitRefPickerRootInner({
       }
     }
     return [...unique.values()]
-  }, [data, cached])
+  }, [data, cached, trimmedQuery])
 
   const selectedValue = useMemo(() => {
     if (activeRef !== undefined) return activeRef
@@ -192,19 +224,22 @@ function GitRefPickerRootInner({
   const setOpen = useCallback(
     (next: boolean) => {
       if (disabled && next) return
+      abortInFlight()
       setOpenState(next)
       if (next) {
+        cacheRef.current.clear()
         // Keep the pinned row order stable while the popover is open.
         setPinnedRef(activeRef)
+        setCached(undefined)
         setOpenSeq((seq) => seq + 1)
       } else {
-        pending.current?.abort()
-        setQuery('')
+        cacheRef.current.clear()
+        setQueryState('')
         setDebouncedQuery('')
         setCached(undefined)
       }
     },
-    [activeRef, disabled]
+    [abortInFlight, activeRef, cacheRef, disabled]
   )
 
   const close = useCallback(() => setOpen(false), [setOpen])
@@ -268,6 +303,7 @@ function GitRefPickerRootInner({
       hasMore,
       setOpen,
       close,
+      setQuery,
       selectItem,
       loadMore,
       retry,
@@ -330,6 +366,7 @@ export function GitRefPickerContent({ side, children }: GitRefPickerContentProps
         onChange={actions.setQuery}
         placeholder={t('worktree.options.search_refs')}
         ariaLabel={t('worktree.options.search_refs')}
+        clearLabel={t('common.clear')}
       />
       {children}
     </Selector.Content>
@@ -393,6 +430,43 @@ export function GitRefPickerList({ children }: GitRefPickerListProps) {
   )
 }
 
+export interface GitRefRemoteMenuProps {
+  readonly alternatives: readonly GitRefItem[]
+  readonly activeRef?: string
+}
+
+/** Composable dropdown menu exposing secondary remote-tracking alternatives for a branch row. */
+export function GitRefRemoteMenu({ alternatives, activeRef }: GitRefRemoteMenuProps) {
+  const { t } = usePluginTranslation()
+  const { actions } = useGitRefPicker()
+  if (alternatives.length === 0) return null
+  const selectedRemote = alternatives.find((remote) => remote.ref === activeRef)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="mr-1 h-6 shrink-0 px-1 text-xs text-muted-foreground"
+          onClick={(e) => e.stopPropagation()}>
+          {selectedRemote && <Check className="size-3" />}
+          <span className="max-w-28 truncate">{selectedRemote?.name ?? t('worktree.ref.remote')}</span>
+          <ChevronDown className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {alternatives.map((remote) => (
+          <DropdownMenuItem key={remote.ref} onSelect={() => actions.selectItem(remote)}>
+            {remote.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export interface GitRefBranchRowProps {
   readonly row: BranchOption
   readonly hint?: ReactNode
@@ -401,6 +475,7 @@ export interface GitRefBranchRowProps {
 
 export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
   const { t } = usePluginTranslation()
+  const { meta } = useGitRefPicker()
   const { isSelected, isActive, select } = useSelectorOption()
   const { name, local, item } = row
 
@@ -420,6 +495,13 @@ export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
     </span>
   )
 
+  const resolvedTrailing =
+    trailing !== undefined ? (
+      trailing
+    ) : !local && row.remotes.length > 1 ? (
+      <GitRefRemoteMenu alternatives={row.remotes.slice(1)} activeRef={meta.activeRef} />
+    ) : null
+
   return (
     <div className="flex h-8 w-full items-center gap-1">
       <MenuItem
@@ -433,7 +515,7 @@ export function GitRefBranchRow({ row, hint, trailing }: GitRefBranchRowProps) {
         onClick={select}
         className="h-8 min-w-0 flex-1 rounded-md px-2 text-xs"
       />
-      {trailing}
+      {resolvedTrailing}
     </div>
   )
 }
@@ -443,5 +525,6 @@ export const GitRefPicker = {
   Trigger: GitRefPickerTrigger,
   Content: GitRefPickerContent,
   List: GitRefPickerList,
-  BranchRow: GitRefBranchRow
+  BranchRow: GitRefBranchRow,
+  RemoteMenu: GitRefRemoteMenu
 }

@@ -220,6 +220,7 @@ describe('GitRefPickerPopover', () => {
       ref: 'refs/remotes/origin/remote-only',
       name: 'origin/remote-only',
       kind: 'remote',
+      upstream: { remote: 'origin', ref: 'refs/heads/remote-only' },
       isCurrent: false,
       isDefault: false,
       isWorktree: false
@@ -336,5 +337,64 @@ describe('GitRefPickerPopover', () => {
     render(<WorktreeBaseRefPicker parentPath="/repo" value={{ baseRef: 'refs/heads/main' }} onChange={change} />)
     await waitFor(() => expect(worktree.getBaseDefaults).not.toHaveBeenCalled())
     expect(change).not.toHaveBeenCalled()
+  })
+
+  it('exposes secondary remote-only alternatives outside comparison mode', async () => {
+    const user = userEvent.setup()
+    const select = vi.fn()
+    const primary: GitRefItem = {
+      ref: 'refs/remotes/myorigin/topic',
+      name: 'myorigin/topic',
+      kind: 'remote',
+      upstream: { remote: 'myorigin', ref: 'refs/heads/topic' },
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    const secondary: GitRefItem = {
+      ref: 'refs/remotes/origin/topic',
+      name: 'origin/topic',
+      kind: 'remote',
+      upstream: { remote: 'origin', ref: 'refs/heads/topic' },
+      isCurrent: false,
+      isDefault: false,
+      isWorktree: false
+    }
+    worktree.listRefs.mockResolvedValue({
+      items: [{ name: 'topic', remotes: [primary, secondary] }],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
+    render(<SimplePicker onSelect={select} />)
+    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    await user.click(await screen.findByRole('button', { name: 'worktree.ref.remote' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'origin/topic' }))
+    expect(select).toHaveBeenCalledWith(secondary)
+  })
+
+  it('ignores a delayed preload response that resolves after the user enters a search query', async () => {
+    const user = userEvent.setup()
+    let resolvePreload!: (value: unknown) => void
+    worktree.getCachedRefs.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePreload = resolve
+        })
+    )
+    worktree.listRefs.mockResolvedValue({
+      items: [row('matched-branch')],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
+    render(<SimplePicker />)
+    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    const input = await screen.findByRole('textbox')
+    await user.type(input, 'matched')
+    // Clear button exposes localized clear label
+    expect(screen.getByRole('button', { name: 'common.clear' })).toBeTruthy()
+    // Now resolve the stale preload with an unrelated branch: it must never appear.
+    resolvePreload({ items: [row('unrelated-preload')], totalCount: 1, currentBranch: 'main', shouldRevalidate: true })
+    expect(await screen.findByTitle('matched-branch')).toBeTruthy()
+    expect(screen.queryByTitle('unrelated-preload')).toBeNull()
   })
 })

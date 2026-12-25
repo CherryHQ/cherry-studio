@@ -48,15 +48,20 @@ function parseProjectSettings(value: unknown): WorktreeProjectSettings {
   return defaultBase ? { mode, defaultBase } : { mode }
 }
 
+async function readWorkspaceProjectSettingsStrict(
+  storage: PluginStorageHandle,
+  workspaceId: string
+): Promise<WorktreeProjectSettings> {
+  const stored = await storage.entity.get<unknown>(WORKSPACE_ENTITY, workspaceId, WORKTREE_NAMESPACE, DEFAULT_MODE_KEY)
+  return parseProjectSettings(stored?.value)
+}
+
 /** Reads the git plugin's per-project workspace defaults (mode + remembered worktree base). */
 export async function readWorkspaceProjectSettings(
   storage: PluginStorageHandle,
   workspaceId: string
 ): Promise<WorktreeProjectSettings> {
-  const stored = await storage.entity
-    .get<unknown>(WORKSPACE_ENTITY, workspaceId, WORKTREE_NAMESPACE, DEFAULT_MODE_KEY)
-    .catch(() => undefined)
-  return parseProjectSettings(stored?.value)
+  return readWorkspaceProjectSettingsStrict(storage, workspaceId).catch(() => parseProjectSettings(undefined))
 }
 
 /** Reads the git plugin's per-project default workspace mode stored on the workspace entity. */
@@ -73,7 +78,7 @@ export async function writeWorkspaceDefaultMode(
   workspaceId: string,
   mode: WorktreeProjectMode
 ): Promise<WorktreeProjectMode> {
-  const existing = await readWorkspaceProjectSettings(storage, workspaceId)
+  const existing = await readWorkspaceProjectSettingsStrict(storage, workspaceId)
   const normalized = parseMode(mode)
   await storage.entity.set(WORKSPACE_ENTITY, workspaceId, WORKTREE_NAMESPACE, DEFAULT_MODE_KEY, {
     mode: normalized,
@@ -88,7 +93,7 @@ export async function writeWorkspaceDefaultBase(
   workspaceId: string,
   defaultBase: WorktreeProjectDefaultBase | undefined
 ): Promise<WorktreeProjectDefaultBase | undefined> {
-  const existing = await readWorkspaceProjectSettings(storage, workspaceId)
+  const existing = await readWorkspaceProjectSettingsStrict(storage, workspaceId)
   const normalized = normalizeDefaultBase(defaultBase)
   await storage.entity.set(WORKSPACE_ENTITY, workspaceId, WORKTREE_NAMESPACE, DEFAULT_MODE_KEY, {
     mode: existing.mode,
