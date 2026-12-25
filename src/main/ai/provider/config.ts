@@ -271,7 +271,6 @@ export async function resolveProviderAiSdkConfig(
     aiSdkProviderId
   }
 
-  const isLmStudioAnthropic = aiSdkProviderId === 'anthropic' && matchesPreset(provider, SystemProviderIds.lmstudio)
   const builders: ConfigBuilderEntry[] = [
     { match: (p) => matchesPreset(p, SystemProviderIds.copilot), build: withProviderAuth('oauth', buildCopilotConfig) },
     {
@@ -351,7 +350,7 @@ export async function resolveProviderAiSdkConfig(
     // When a request omits `max_tokens`, resolve the active context window from `/api/v1/models`
     // and inject an 80% output budget inside the LM Studio transport (lmstudio/).
     {
-      match: () => isLmStudioAnthropic,
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, SystemProviderIds.lmstudio),
       build: withSelectedApiKey((ctx) => {
         const config = buildGenericProviderConfig(ctx)
         if (!ctx.routeOnly) {
@@ -360,7 +359,7 @@ export async function resolveProviderAiSdkConfig(
             apiKey: ctx.baseConfig.apiKey,
             extraHeaders: getExtraHeaders(ctx.actualProvider),
             fallbackContextWindow: ctx.model.contextWindow,
-            fetch: withMessagesBodyLimit(customFetch, upstreamBodyLimit(provider))
+            fetch: withRequestBodyLimitGuard(customFetch, upstreamBodyLimit(provider))
           })
         }
         return config
@@ -494,13 +493,8 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // LM Studio checks the body inside its transport, after injecting max_tokens.
-  const isMessages = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES || config.providerId === 'azure-anthropic'
   // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
-  const transport = config.providerSettings.fetch ?? customFetch
-  const baseFetch = withReasoningParamFallback(
-    isMessages && !isLmStudioAnthropic ? withMessagesBodyLimit(transport, upstreamBodyLimit(provider)) : transport
-  )
+  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
   // Other adapters can silently finish empty streams after removing heartbeats.
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
@@ -511,26 +505,14 @@ export async function resolveProviderAiSdkConfig(
     : isResponsesEndpoint
       ? withResponsesSseNormalizer(baseFetch)
       : baseFetch
-  const declaredBodyLimit = declaredUpstreamBodyLimit(provider)
+  const isMessages = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES || config.providerId === 'azure-anthropic'
+  const bodyLimit = isMessages ? upstreamBodyLimit(provider) : declaredUpstreamBodyLimit(provider)
   config.providerSettings.fetch =
-    declaredBodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, declaredBodyLimit) : streamFetch
+    bodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, bodyLimit) : streamFetch
 
   return {
     config,
     credentialReceipt: resolved.credentialReceipt
-  }
-}
-
-function withMessagesBodyLimit(send: typeof customFetch, limit: number): typeof customFetch {
-  return async (input, init) => {
-    // Let the existing media repair policy handle the serialized payload before uploading it.
-    if (typeof init?.body === 'string' && Buffer.byteLength(init.body) > limit) {
-      return Response.json(
-        { type: 'error', error: { type: 'request_too_large', message: `Request body exceeds ${limit} bytes` } },
-        { status: 413 }
-      )
-    }
-    return send(input, init)
   }
 }
 

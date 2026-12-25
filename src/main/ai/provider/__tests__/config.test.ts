@@ -896,11 +896,11 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).not.toMatch(/\/openai$/)
 
       vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
-      const response = await config.providerSettings.fetch!('https://myres.openai.azure.com/anthropic/v1/messages', {
+      const response = config.providerSettings.fetch!('https://myres.openai.azure.com/anthropic/v1/messages', {
         method: 'POST',
         body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
       })
-      expect(response.status).toBe(413)
+      await expect(response).rejects.toMatchObject({ statusCode: 413 })
       expect(net.fetch).not.toHaveBeenCalled()
     })
 
@@ -1070,7 +1070,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     const body = JSON.stringify({ messages: [{ role: 'user', content: '' }] })
     const padding = 'a'.repeat(32 * 1024 * 1024 - body.length - 1)
     expect((await send(body.replace('""', `"${padding}a"`))).status).toBe(200)
-    expect((await send(body.replace('""', `"${padding}é"`))).status).toBe(413)
+    await expect(send(body.replace('""', `"${padding}é"`))).rejects.toMatchObject({ statusCode: 413 })
     expect(net.fetch).toHaveBeenCalledTimes(1)
   })
 

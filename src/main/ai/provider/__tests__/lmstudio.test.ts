@@ -190,12 +190,12 @@ describe('LM Studio Anthropic Messages max_tokens compatibility', () => {
     const send = vi.spyOn(transport, 'customFetch').mockResolvedValue(Response.json({ models: [] }))
     const config = await providerToAiSdkConfig(provider, model)
     const body = JSON.stringify({ model: 'qwen-instance', messages: [{ role: 'user', content: '' }] })
-    const response = await config.providerSettings.fetch!('http://localhost:1234/v1/messages', {
+    const response = config.providerSettings.fetch!('http://localhost:1234/v1/messages', {
       method: 'POST',
       body: body.replace('""', `"${'a'.repeat(32 * 1024 * 1024 - body.length)}"`)
     })
 
-    expect(response.status).toBe(413)
+    await expect(response).rejects.toMatchObject({ statusCode: 413 })
     expect(send).toHaveBeenCalledTimes(1)
     expect(send.mock.calls[0][0]).toBe('http://localhost:1234/api/v1/models')
   })
