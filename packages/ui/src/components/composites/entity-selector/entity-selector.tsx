@@ -396,7 +396,9 @@ export function EntitySelector<T extends EntityItemBase>(props: EntitySelectorPr
             onToggleFilter={() => setFilterOpen((prev) => !prev)}
           />
 
-          {filterOpen && filterPanel ? <div className="px-3 pb-2">{filterPanel}</div> : null}
+          {filterOpen && filterPanel ? (
+            <div className="border-b border-border-subtle px-3 py-2">{filterPanel}</div>
+          ) : null}
 
           {multiSelect ? (
             <MultiSelectBar
