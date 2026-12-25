@@ -4,6 +4,7 @@ import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqu
 import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
+import type { UniqueModelId } from '@shared/data/types/model'
 
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
@@ -126,7 +127,7 @@ export type ForbiddenHarnessFields = {
 export type CoordinatorInputOptions = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
   'reasoningEffort' | 'serviceTier' | 'fastMode' | 'followUp'
->
+> & { modelId?: UniqueModelId }
 
 export interface CoordinatorArtifactRegistration {
   path: string

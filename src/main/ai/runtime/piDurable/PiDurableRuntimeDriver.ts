@@ -193,10 +193,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     })
   }
 
-  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
+  async validateSession(
+    session: AgentSessionEntity,
+    opts?: Parameters<AgentSessionRuntimeDriver['validateSession']>[1]
+  ): Promise<void> {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const effectiveModel =
-      agent && resolveSessionModel(session.id, agent, opts?.useAgentDefaultModel ? null : session.model)
+      opts?.acceptedCoordinatorModel ??
+      (agent && resolveSessionModel(session.id, agent, opts?.useAgentDefaultModel ? null : session.model))
     if (!agent || !session.workspace?.path || !effectiveModel)
       throw new Error('Pi Durable requires an agent, workspace and model')
     await prepareAgentSessionWorkspaceDirectory(session)

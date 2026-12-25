@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Nie można wykonać tego polecenia, gdy w kolejce znajdują się kolejne wiadomości.",
   "common.agent_command_busy_foreground": "Nie można wykonać tego polecenia, gdy trwa tura rozmowy.",
   "common.agent_command_busy_fork": "Nie można wykonać tego polecenia, gdy trwa rozgałęzianie sesji.",
+  "common.agent_command_unavailable": "Nie możesz tutaj użyć tego polecenia.",
   "common.agent_compaction_background": "Poczekaj na zakończenie pracy w tle, a następnie spróbuj ponownie.",
   "common.agent_compaction_busy": "Poczekaj na zakończenie bieżącego uruchomienia, a następnie spróbuj ponownie.",
   "common.agent_compaction_empty": "W tej sesji nie ma wiadomości do skompaktowania.",

@@ -161,7 +161,7 @@ class CoordinatorService {
   }
 
   assertInput(sessionId: string, admission: CoordinatorAdmission) {
-    this.assertInputTx(application.get('DbService').getDb(), sessionId, admission)
+    return this.assertInputTx(application.get('DbService').getDb(), sessionId, admission)
   }
 
   assertInputTx(tx: DbOrTx, sessionId: string, admission: CoordinatorAdmission) {
@@ -183,11 +183,12 @@ class CoordinatorService {
         admission.workspaceId,
         admission.workspaceFiles ?? []
       )
-    } else {
-      const pending = messages.getPendingCoordinatorInputTx(tx, sessionId)
-      if (pending?.id !== admission.ref || pending.updatedAt !== admission.updatedAt)
-        throw DataApiErrorFactory.resourceLocked('Message', admission.ref, 'a changed input')
+      return undefined
     }
+    const pending = messages.getPendingCoordinatorInputTx(tx, sessionId)
+    if (pending?.id !== admission.ref || pending.updatedAt !== admission.updatedAt)
+      throw DataApiErrorFactory.resourceLocked('Message', admission.ref, 'a changed input')
+    return pending.options
   }
 
   /** No subscriber or window survives a restart. Reuse the original input and its unchanged branch. */

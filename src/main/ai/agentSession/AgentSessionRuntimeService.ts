@@ -20,7 +20,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
-import { resolveSessionModel } from '@data/services/coordinatorModel'
+import { findCoordinatorModelTx, resolveSessionModel } from '@data/services/coordinatorModel'
 import { requireManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -125,8 +125,9 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
+import { resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
   AgentTypeSchema,
   type AgentEntity,
@@ -2266,13 +2267,13 @@ export class AgentSessionRuntimeService extends BaseService {
     this.assertSessionWritable(sessionId)
     const entry = this.entries.get(sessionId)
     if (!entry || entry.pendingInputs?.has(message.id)) return
+    let acceptedModel: UniqueModelId | undefined
     if (opts.coordinatorInput) {
       assertSessionAccess(sessionId, { kind: 'coordinator-input' })
-      if (
-        entry.runtimeState.queue.some(({ message: queued }) => queued.id === message.id) ||
-        !agentSessionMessageService.getPendingCoordinatorInput(sessionId, message.id)
-      )
-        return
+      if (entry.runtimeState.queue.some(({ message: queued }) => queued.id === message.id)) return
+      const pending = agentSessionMessageService.getPendingCoordinatorInput(sessionId, message.id)
+      if (!pending) return
+      acceptedModel = pending.options.modelId
     }
 
     this.clearIdleTimer(entry)
@@ -2290,11 +2291,13 @@ export class AgentSessionRuntimeService extends BaseService {
     // Refresh before steering so a changed session model queues a new turn.
     // Scheduled headless inputs continue to use the Agent default.
     const latestEffectiveModel =
+      acceptedModel ??
       this.getAgentExecutionId(
         sessionId,
         agentService.getAgent(entry.agentId),
         headless && !message.delivery ? null : this.readSessionModelOverride(sessionId)
-      ) ?? entry.modelId
+      ) ??
+      entry.modelId
     if (latestEffectiveModel !== entry.modelId) entry.modelId = latestEffectiveModel
     // A changed model/reasoning/service-tier/Fast/knowledge scope must queue as the next turn.
     const configuredKnowledgeBaseIds = agentService.getAgent(entry.agentId)?.knowledgeBaseIds
@@ -3621,6 +3624,14 @@ export class AgentSessionRuntimeService extends BaseService {
       (this.isTurnLive(entry, turn) ||
         isAgentSessionRuntimeTransitioning(entry.runtimeState) ||
         hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
+    const idleCoordinatorModel =
+      agent?.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT &&
+      !entry.secondaryContextId &&
+      this.runtimeStatus(entry) === 'idle' &&
+      !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState) &&
+      personalAssistantService.getCoordinatorBinding(entry.sessionId)?.agentId === entry.agentId
+        ? findCoordinatorModelTx(application.get('DbService').getDb())
+        : undefined
     return live
       ? {
           localWorkingDirectory,
@@ -3647,8 +3658,13 @@ export class AgentSessionRuntimeService extends BaseService {
       : {
           localWorkingDirectory,
           ...(localPermissionMode ? { localPermissionMode } : {}),
-          modelId: entry.modelId,
-          reasoningEffort: agent?.configuration?.reasoning_effort ?? 'default',
+          modelId: idleCoordinatorModel?.id ?? entry.modelId,
+          reasoningEffort: idleCoordinatorModel
+            ? resolveSupportedReasoningEffort(
+                idleCoordinatorModel,
+                application.get('PreferenceService').get('feature.personal_assistant.reasoning_effort') ?? 'default'
+              )
+            : (agent?.configuration?.reasoning_effort ?? 'default'),
           serviceTier: 'standard',
           knowledgeBaseIds: [],
           fastMode: false,
@@ -4620,6 +4636,27 @@ export class AgentSessionRuntimeService extends BaseService {
       throw error
     }
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    // A shared preference change doesn't emit an agent update, and the previous turn may have used a queued model.
+    const coordinatorCompact =
+      compact &&
+      agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT &&
+      personalAssistantService.getPurpose(sessionId) === 'coordinator'
+    if (coordinatorCompact) {
+      assertSessionAccess(sessionId, { kind: 'coordinator-input' })
+      const busy = this.getSessionBusyState(sessionId, { scope: 'runtime' })
+      if (busy.busy)
+        return {
+          accepted: false,
+          notice: this.compactionRejectionNotice(busy.reason === 'background_work' ? 'background-work' : 'busy')
+        }
+      const model = findCoordinatorModelTx(application.get('DbService').getDb())
+      if (!model) return { accepted: false, notice: this.compactionRejectionNotice('unavailable') }
+      const idle = this.entries.get(sessionId)
+      if (idle && idle.modelId !== model.id) {
+        idle.modelId = model.id
+        this.invalidateContextUsage(idle)
+      }
+    }
     const connection = await this.ensureSessionConnection(sessionId)
     const entry = this.entries.get(sessionId)
     const generation = entry?.connectionGeneration
@@ -4697,6 +4734,11 @@ export class AgentSessionRuntimeService extends BaseService {
       (!invocation.args || connection.compactWithInstructions) &&
       command?.builtin !== false
     ) {
+      if (coordinatorCompact) {
+        assertSessionAccess(sessionId, { kind: 'coordinator-input' })
+        if (findCoordinatorModelTx(application.get('DbService').getDb())?.id !== entry.modelId)
+          return { accepted: false, notice: this.compactionRejectionNotice('stale') }
+      }
       const result = await this.runStandaloneCompaction(sessionId, generation, invocation.args || undefined)
       const notice = result.accepted
         ? result.compacted === undefined
@@ -6255,19 +6297,23 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     assertSessionAccess(entry.sessionId, { kind: 'coordinator-input' })
+    let acceptedModel: UniqueModelId | undefined
     for (const pending of entry.runtimeState.queue) {
-      if (
-        !pending.coordinatorInput ||
-        agentSessionMessageService.getPendingCoordinatorInput(entry.sessionId, pending.message.id)
-      )
+      if (!pending.coordinatorInput) break
+      const owner = agentSessionMessageService.getPendingCoordinatorInput(entry.sessionId, pending.message.id)
+      if (owner) {
+        acceptedModel = owner.options.modelId
+        if (acceptedModel !== undefined && !findCoordinatorModelTx(application.get('DbService').getDb(), owner.options))
+          throw DataApiErrorFactory.notFound('Coordinator model', acceptedModel)
         break
+      }
       this.applyRuntimeStateEvent(entry, { type: 'dequeue-turn' })
     }
     const pending = entry.runtimeState.queue[0]
     const current = pending?.coordinatorInput
       ? agentSessionMessageService.getSessionMessage(entry.sessionId, pending.message.id)
       : undefined
-    const turn = this.claimQueuedTurn(entry, current)
+    const turn = this.claimQueuedTurn(entry, current, acceptedModel)
     if (!turn?.coordinatorInput) return turn
     try {
       this.saveReply(entry, turn)
@@ -6282,7 +6328,8 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private claimQueuedTurn(
     entry: AgentSessionRuntimeEntry,
-    currentMessage?: AgentSessionMessageEntity
+    currentMessage?: AgentSessionMessageEntity,
+    acceptedModel?: UniqueModelId
   ): AgentSessionRun | undefined {
     if (entry.runtimeState.execution.kind !== 'idle') return
     const pending = entry.runtimeState.queue[0]
@@ -6293,7 +6340,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const liveAgent = agentService.getAgent(entry.agentId)
     const sessionOverride =
       pending.headless && !pending.message.delivery ? null : this.readSessionModelOverride(entry.sessionId)
-    const effectiveModel = this.getAgentExecutionId(entry.sessionId, liveAgent, sessionOverride)
+    const effectiveModel = acceptedModel ?? this.getAgentExecutionId(entry.sessionId, liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
       this.invalidateContextUsage(entry)

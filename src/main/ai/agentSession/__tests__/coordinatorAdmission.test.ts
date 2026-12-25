@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
@@ -13,13 +14,16 @@ import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspa
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { Emitter } from '@main/core/lifecycle/event'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode } from '@shared/data/api/errors'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
@@ -120,6 +124,179 @@ describe('coordinator admission through Main', () => {
       .run()
     return model
   }
+
+  function enableReasoning() {
+    dbh.db
+      .update(userModelTable)
+      .set({
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: { controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }] }
+      })
+      .run()
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.reasoning_effort', 'high')
+  }
+
+  it.each(['global', 'project'])(
+    'compacts an idle %s coordinator with the current shared model and effort',
+    async (scope) => {
+      const next = addSecondModel()
+      enableReasoning()
+      const workspaceId = scope === 'project' ? workspaces.findOrCreateByPath(tmpdir()).id : undefined
+      if (workspaceId) pa.enableProject({ workspaceId })
+      const id = workspaceId ? pa.ensureProjectCoordinator(workspaceId).mainSessionId : sessionId
+      const compacted: string[] = []
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        validateSession() {},
+        async connect({ modelId, reasoningEffort }) {
+          const events = new AsyncEventQueue<AgentRuntimeEvent>()
+          return {
+            events,
+            send: vi.fn(),
+            close: async () => events.close(),
+            reconcile: async (target) =>
+              target.modelId === modelId && target.reasoningEffort === reasoningEffort ? 'current' : 'rebuild',
+            compact: async () => {
+              compacted.push(`${modelId}/${reasoningEffort}`)
+              return { status: 'confirmed', value: { compacted: false } }
+            }
+          }
+        }
+      })
+      vi.mocked(runtime.beginTurn).mockRestore()
+      vi.mocked(runtime.isSessionBusy).mockRestore()
+      vi.mocked(runtime.prepareBranch).mockRestore()
+      const compact = () => runtime.runSlashCommand(id, '/compact', undefined, undefined, 'compact')
+      try {
+        await coordinatorService.submit({ ...input('first'), coordinatorWorkspaceId: workspaceId }, subscriber)
+        await expect(compact()).resolves.toMatchObject({ accepted: false })
+        runtime.markTurnTerminal(id, 'success')
+        await expect(compact()).resolves.toMatchObject({ accepted: true })
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', next)
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.reasoning_effort', 'low')
+        await expect(compact()).resolves.toMatchObject({ accepted: true })
+        expect(compacted).toEqual(['pa-provider::model/high', 'pa-provider::changed/low'])
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', '')
+        await expect(compact()).resolves.toMatchObject({ accepted: false })
+        expect(compacted).toHaveLength(2)
+      } finally {
+        await runtime.closeSession(id)
+      }
+    }
+  )
+
+  it('uses the shared effort for an omitted selection and resolves explicit choices on the final model', async () => {
+    enableReasoning()
+    await coordinatorService.submit(input('implicit'), subscriber)
+    expect(launched[0].reasoningEffort).toBe('high')
+    busy = false
+    await coordinatorService.submit({ ...input('explicit'), reasoningEffort: 'low' }, subscriber)
+    expect(launched[1].reasoningEffort).toBe('low')
+    busy = false
+    const model = addSecondModel()
+    vi.mocked(runtime.prepareBranch).mockImplementationOnce(async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', model)
+    })
+    await coordinatorService.submit({ ...input('new model'), reasoningEffort: 'high' }, subscriber)
+    expect(launched[2]).toMatchObject({ modelId: model, reasoningEffort: 'default' })
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.personal_assistant.reasoning_effort')).toBe(
+      'high'
+    )
+  })
+
+  it.each([false, true])(
+    'recovers the accepted model and effort after changing both selections (follow-up %s)',
+    async (followUp) => {
+      enableReasoning()
+      const other = addSecondModel()
+      busy = true
+      await coordinatorService.submit({ ...input('queued'), followUp }, subscriber)
+      const queued = messages.getPendingCoordinatorInput(sessionId)!
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', other)
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.reasoning_effort', 'low')
+      busy = false
+      await coordinatorService.recover(sessionId, subscriber)
+      expect(launched).toHaveLength(1)
+      expect(launched[0]).toMatchObject({
+        userMessage: { id: queued.id },
+        modelId: 'pa-provider::model',
+        reasoningEffort: 'high'
+      })
+      expect(messages.getPendingCoordinatorInput(sessionId)).toBeUndefined()
+    }
+  )
+
+  it('replays a project input through Pi preflight even when the new shared selection is unavailable', async () => {
+    enableReasoning()
+    const { id: workspaceId } = workspaces.findOrCreateByPath(tmpdir())
+    pa.enableProject({ workspaceId })
+    const project = pa.ensureProjectCoordinator(workspaceId)
+    runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+    busy = true
+    await coordinatorService.submit(
+      { ...input('pending project'), coordinatorWorkspaceId: workspaceId, followUp: true },
+      subscriber
+    )
+    const queued = messages.getPendingCoordinatorInput(project.mainSessionId)!
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', '')
+    busy = false
+    await coordinatorService.recover(project.mainSessionId, subscriber)
+    expect(launched[0]).toMatchObject({
+      sessionId: project.mainSessionId,
+      userMessage: { id: queued.id },
+      modelId: 'pa-provider::model',
+      reasoningEffort: 'high'
+    })
+  })
+
+  it('drains a live follow-up on its accepted model and effort after the shared choice changes', async () => {
+    enableReasoning()
+    const other = addSecondModel()
+    vi.mocked(runtime.beginTurn).mockRestore()
+    vi.mocked(runtime.isSessionBusy).mockRestore()
+    const start = vi.spyOn(manager, 'startRuntimeTurn')
+    try {
+      await coordinatorService.submit(input('first'), subscriber)
+      await coordinatorService.submit({ ...input('follow-up'), followUp: true, reasoningEffort: 'low' }, subscriber)
+      const queued = messages.getPendingCoordinatorInput(sessionId)!
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', other)
+      runtime.markTurnTerminal(sessionId, 'success')
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+      expect(start.mock.calls[0][0]).toMatchObject({
+        modelId: 'pa-provider::model',
+        taskIds: [queued.id],
+        request: { reasoningEffort: 'low' }
+      })
+      const reply = messages.replyTo(sessionId, queued.id)!
+      expect(messages.getSessionMessage(sessionId, reply.id).modelId).toBe('pa-provider::model')
+    } finally {
+      await runtime.closeSession(sessionId)
+    }
+  })
+
+  it.each(['model', 'effort'])(
+    'leaves the input unclaimed when its accepted %s becomes unavailable during recovery',
+    async (change) => {
+      enableReasoning()
+      const other = addSecondModel()
+      busy = true
+      await coordinatorService.submit(input('no fallback'), subscriber)
+      const queued = messages.getPendingCoordinatorInput(sessionId)!
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', other)
+      vi.mocked(runtime.prepareBranch).mockImplementationOnce(async () => {
+        if (change === 'model')
+          dbh.sqlite.prepare('UPDATE user_model SET is_enabled = 0 WHERE id = ?').run('pa-provider::model')
+        else dbh.db.update(userModelTable).set({ capabilities: [], reasoning: null }).run()
+      })
+      busy = false
+      await expect(coordinatorService.recover(sessionId, subscriber)).rejects.toMatchObject({
+        code: ErrorCode.CONCURRENT_MODIFICATION
+      })
+      expect(launched).toHaveLength(0)
+      expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(queued.id)
+      expect(messages.replyTo(sessionId, queued.id)).toBeUndefined()
+    }
+  )
 
   it.each(['before submit', 'during branch preparation'])(
     'uses a shared model changed %s for exactly one input on the existing project',

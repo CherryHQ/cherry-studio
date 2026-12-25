@@ -24,10 +24,12 @@ import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
+import { extractAgentMessageText } from '@main/ai/runtime/agentUserContent'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest, type StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
 import {
   assertPersonalAssistantUploadTx,
   openRequestPath,
@@ -38,12 +40,14 @@ import {
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
+import { isCoordinatorCommandAllowed, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
+import type { CoordinatorQuery } from '@shared/data/api/schemas/personalAssistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
@@ -114,7 +118,7 @@ const personalAssistantSubscriber: StreamListener = {
   isAlive: () => false
 }
 
-function personalAssistantApprovalSession(coordinatorWorkspaceId?: string) {
+function activeCoordinatorSession(coordinatorWorkspaceId?: string) {
   const tx = application.get('DbService').getDb()
   const binding = personalAssistantService.getScopeBindingTx(tx, coordinatorWorkspaceId)
   if (
@@ -124,6 +128,25 @@ function personalAssistantApprovalSession(coordinatorWorkspaceId?: string) {
   )
     return
   return binding?.mainSessionId
+}
+
+function assertRuntimeQueryAccess(
+  sessionId: string,
+  coordinator: CoordinatorQuery | undefined,
+  senderId: WindowId | null
+) {
+  if (!coordinator) return assertOrdinarySession(sessionId)
+  requirePersonalAssistantSender(senderId)
+  if (activeCoordinatorSession(coordinator.coordinatorWorkspaceId) !== sessionId)
+    throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND)
+}
+
+function unavailableCoordinatorCommand() {
+  return {
+    mode: 'command',
+    accepted: false,
+    notice: { severity: 'warning', title: t('common.agent_command_unavailable') }
+  } as const
 }
 
 function currentPersonalAssistantApproval(approvalId: string, sessionId: string) {
@@ -363,7 +386,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(IpcErrorCode.INTERNAL)
     })
   },
-  'ai.personal_assistant.submit': async ({ userMessageParts, ...selection }, { senderId }) => {
+  'ai.personal_assistant.submit': async ({ userMessageParts, commandName, ...selection }, { senderId }) => {
     const { windowId } = requirePersonalAssistantSender(senderId)
     const files = application.get('FileManager')
     const parts: CherryMessagePart[] = []
@@ -371,6 +394,26 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     let workspaceFiles: ReturnType<typeof claimPersonalAssistantWorkspaceFiles> | undefined
     let accepted = false
     try {
+      const textParts = userMessageParts.filter((part) => part.type === 'text')
+      const text = extractAgentMessageText(textParts)
+      const command = parseAgentSlashCommand(text)
+      if (command && !isCoordinatorCommandAllowed(command.name)) return unavailableCoordinatorCommand()
+      // Generated reply buttons share this route. Only a matching composer intent can run a command.
+      if (commandName || command?.name === 'compact') {
+        if (!commandName || commandName !== command?.name || textParts.length !== userMessageParts.length)
+          return unavailableCoordinatorCommand()
+        const { coordinatorWorkspaceId, workspaceId } = selection
+        const sessionId = activeCoordinatorSession(coordinatorWorkspaceId)
+        if (!sessionId || (coordinatorWorkspaceId && workspaceId && coordinatorWorkspaceId !== workspaceId))
+          return { mode: 'blocked', reason: 'binding-unavailable' }
+        const result = await exposeAiStreamAdmission(() =>
+          application
+            .get('AgentSessionRuntimeService')
+            .runSlashCommand(sessionId, text, undefined, windowId, commandName)
+        )
+        return { mode: 'command', accepted: result.accepted, ...(result.notice && { notice: result.notice }) }
+      }
+
       try {
         for (const part of userMessageParts) {
           if (part.type === 'text') {
@@ -414,30 +457,30 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
           personalAssistantSubscriber,
           windowId
         )
-      ).catch((error: unknown) => {
-        if (
-          isDataApiResourceNotFoundError(error, 'Personal Assistant upload') ||
-          isDataApiResourceNotFoundError(error, 'Personal Assistant workspace file')
-        )
-          return { mode: 'blocked', reason: 'attachment-unavailable' } as const
-        if (
-          selection.workRef &&
-          ['Assistant request', 'Work', 'Work revision', 'Work selection'].some((resource) =>
-            isDataApiResourceNotFoundError(error, resource)
-          )
-        ) {
-          return { mode: 'blocked', reason: 'work-unavailable' } as const
-        }
-        if (isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED)
-          return { mode: 'blocked', reason: 'paused' } as const
-        if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.CONFLICT))
-          return { mode: 'blocked', reason: 'binding-unavailable' } as const
-        if (error instanceof IpcError) throw error
-        logger.warn('Personal Assistant submission failed', { error })
-        throw new IpcError(IpcErrorCode.INTERNAL)
-      })
+      )
       accepted = result.mode !== 'blocked'
       return result.mode === 'blocked' ? { mode: result.mode, reason: result.reason } : { mode: 'accepted' }
+    } catch (error) {
+      if (
+        isDataApiResourceNotFoundError(error, 'Personal Assistant upload') ||
+        isDataApiResourceNotFoundError(error, 'Personal Assistant workspace file')
+      )
+        return { mode: 'blocked', reason: 'attachment-unavailable' }
+      if (
+        selection.workRef &&
+        ['Assistant request', 'Work', 'Work revision', 'Work selection'].some((resource) =>
+          isDataApiResourceNotFoundError(error, resource)
+        )
+      ) {
+        return { mode: 'blocked', reason: 'work-unavailable' }
+      }
+      if (isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED)
+        return { mode: 'blocked', reason: 'paused' }
+      if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.CONFLICT))
+        return { mode: 'blocked', reason: 'binding-unavailable' }
+      if (error instanceof IpcError) throw error
+      logger.warn('Personal Assistant submission failed', { error })
+      throw new IpcError(IpcErrorCode.INTERNAL)
     } finally {
       workspaceFiles?.finish(accepted)
       for (const hold of retention) hold.dispose()
@@ -445,7 +488,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.personal_assistant.approvals.list': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
-    const sessionId = personalAssistantApprovalSession(input?.coordinatorWorkspaceId)
+    const sessionId = activeCoordinatorSession(input?.coordinatorWorkspaceId)
     if (!sessionId) return []
     return toolApprovalRegistry.listCoordinatorApprovalIds(sessionId).flatMap((approvalId) => {
       const pending = currentPersonalAssistantApproval(approvalId, sessionId)
@@ -466,7 +509,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     { senderId }
   ) => {
     requirePersonalAssistantSender(senderId)
-    const sessionId = personalAssistantApprovalSession(coordinatorWorkspaceId)
+    const sessionId = activeCoordinatorSession(coordinatorWorkspaceId)
     const pending = sessionId && currentPersonalAssistantApproval(approvalId, sessionId)
     if (!pending) return { ok: false, reason: 'rejected' }
     if (pending.preview.kind === 'question') {
@@ -711,8 +754,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
-  'ai.agent.session.commands': async ({ sessionId, refresh }) => {
-    assertOrdinarySession(sessionId)
+  'ai.agent.session.commands': async ({ sessionId, refresh, coordinator }, { senderId }) => {
+    assertRuntimeQueryAccess(sessionId, coordinator, senderId)
     if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
   'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
@@ -838,8 +881,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       .get('AgentSessionRuntimeService')
       .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId)
   },
-  'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
-    assertOrdinarySession(sessionId)
+  'ai.agent.session.refresh_context_usage': async ({ sessionId, coordinator }, { senderId }) => {
+    assertRuntimeQueryAccess(sessionId, coordinator, senderId)
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },
   'ai.agent.session.stop_background_task': ({ sessionId, taskId }) => {

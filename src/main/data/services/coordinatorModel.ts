@@ -3,10 +3,12 @@ import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import type { CoordinatorInputOptions } from '@data/db/schemas/agentSessionMessage'
 import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -18,12 +20,16 @@ import { providerService } from './ProviderService'
 
 export const coordinatorModelKey = 'feature.personal_assistant.model_id'
 
-export function selectablePiModelTx(tx: DbOrTx, id: string | null | undefined): id is UniqueModelId {
-  if (!isUniqueModelId(id)) return false
+function findSelectablePiModelTx(tx: DbOrTx, id: string | null | undefined) {
+  if (!isUniqueModelId(id)) return null
   const model = modelService.findByIdTx(tx, id)
-  if (!model?.isEnabled) return false
+  if (!model?.isEnabled) return null
   const provider = providerService.getByProviderIdTx(tx, model.providerId)
-  return provider.isEnabled && isAgentModelSelectable('pi-durable', model, provider)
+  return provider.isEnabled && isAgentModelSelectable('pi-durable', model, provider) ? model : null
+}
+
+export function selectablePiModelTx(tx: DbOrTx, id: string | null | undefined): id is UniqueModelId {
+  return !!findSelectablePiModelTx(tx, id)
 }
 
 // Older profiles stored a model on each coordinator. Never silently choose between conflicting projects.
@@ -52,9 +58,20 @@ function initialCoordinatorModelTx(tx: DbOrTx) {
   return models.size === 1 ? models.values().next().value : null
 }
 
-export function getCoordinatorModelTx(tx: DbOrTx): UniqueModelId | null {
+/** Inputs accepted before model snapshots existed still use the shared selection. */
+export function findCoordinatorModelTx(tx: DbOrTx, accepted?: CoordinatorInputOptions) {
+  if (accepted?.modelId !== undefined) {
+    const model = findSelectablePiModelTx(tx, accepted.modelId)
+    const effort = accepted.reasoningEffort
+    if (model && effort && effort !== 'default' && !deriveThinkingOptions(model)?.includes(effort)) return null
+    return model
+  }
   const selected = application.get('PreferenceService').get(coordinatorModelKey) ?? initialCoordinatorModelTx(tx)
-  return selectablePiModelTx(tx, selected) ? selected : null
+  return findSelectablePiModelTx(tx, selected)
+}
+
+export function getCoordinatorModelTx(tx: DbOrTx): UniqueModelId | null {
+  return findCoordinatorModelTx(tx)?.id ?? null
 }
 
 export async function initializeCoordinatorModel() {
@@ -77,7 +94,7 @@ export function resolveSessionModel(
   return override ?? agent.model
 }
 
-export function readSessionModelTx(tx: DbOrTx, sessionId: string) {
+export function readSessionModelTx(tx: DbOrTx, sessionId: string, accepted?: CoordinatorInputOptions) {
   const row = tx
     .select({
       purpose: agentSessionTable.purpose,
@@ -95,7 +112,7 @@ export function readSessionModelTx(tx: DbOrTx, sessionId: string) {
   if (!row) throw DataApiErrorFactory.notFound('Work target')
   const selected =
     row.purpose === 'coordinator' && pa.getCoordinatorBindingTx(tx, sessionId)?.agentId === row.agentId
-      ? getCoordinatorModelTx(tx)
+      ? findCoordinatorModelTx(tx, accepted)?.id
       : (row.override ?? row.agentModel)
   return { ...row, model: isUniqueModelId(selected) ? selected : null }
 }

@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "有後續訊息排隊時，無法執行此指令。",
   "common.agent_command_busy_foreground": "目前的對話輪次仍在進行，無法執行此指令。",
   "common.agent_command_busy_fork": "正在建立工作階段分支，無法執行此指令。",
+  "common.agent_command_unavailable": "這裡無法使用此命令。",
   "common.agent_compaction_background": "仍有背景工作在執行，請等待結束後再壓縮。",
   "common.agent_compaction_busy": "目前工作仍在執行，請等待結束或停止後再壓縮。",
   "common.agent_compaction_empty": "目前工作階段沒有可壓縮的訊息。",

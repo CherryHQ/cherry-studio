@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Não é possível executar este comando enquanto houver mensagens de seguimento em fila de espera.",
   "common.agent_command_busy_foreground": "Não é possível executar este comando enquanto estiver a decorrer um turno de conversa.",
   "common.agent_command_busy_fork": "Não é possível executar este comando enquanto estiver a ser criada uma ramificação da sessão.",
+  "common.agent_command_unavailable": "Não pode utilizar este comando aqui.",
   "common.agent_compaction_background": "Aguarde o trabalho em segundo plano terminar e tente novamente.",
   "common.agent_compaction_busy": "Aguarde a execução atual terminar e tente novamente.",
   "common.agent_compaction_empty": "Não há mensagens para compactar nesta sessão.",

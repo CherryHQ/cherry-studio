@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Comanda nu poate fi executată cât timp există mesaje ulterioare în coada de așteptare.",
   "common.agent_command_busy_foreground": "Comanda nu poate fi executată cât timp este în desfășurare o rundă de conversație.",
   "common.agent_command_busy_fork": "Comanda nu poate fi executată cât timp se creează o ramură a sesiunii.",
+  "common.agent_command_unavailable": "Nu poți folosi această comandă aici.",
   "common.agent_compaction_background": "Așteptați finalizarea lucrării din fundal, apoi încercați din nou.",
   "common.agent_compaction_busy": "Așteptați finalizarea execuției curente, apoi încercați din nou.",
   "common.agent_compaction_empty": "În această sesiune nu există mesaje de compactat.",

@@ -617,6 +617,13 @@
       "description": "Shared coordinator model (provider::modelId). Null before initial selection, empty when no model is selected."
     },
     {
+      "targetKey": "feature.personal_assistant.reasoning_effort",
+      "type": "PreferenceTypes.ReasoningEffortOption",
+      "defaultValue": "default",
+      "status": "classified",
+      "description": "Reasoning effort shared by the global and project coordinators."
+    },
+    {
       "targetKey": "feature.quick_assistant.model_id",
       "type": "string",
       "defaultValue": null,

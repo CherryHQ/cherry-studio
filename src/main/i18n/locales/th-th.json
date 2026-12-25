@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "ไม่สามารถเรียกใช้คำสั่งนี้ได้ขณะที่มีข้อความติดตามอยู่ในคิว",
   "common.agent_command_busy_foreground": "ไม่สามารถเรียกใช้คำสั่งนี้ได้ขณะที่การสนทนารอบปัจจุบันยังดำเนินอยู่",
   "common.agent_command_busy_fork": "ไม่สามารถเรียกใช้คำสั่งนี้ได้ขณะที่กำลังแยกสาขาเซสชัน",
+  "common.agent_command_unavailable": "ไม่สามารถใช้คำสั่งนี้ที่นี่ได้",
   "common.agent_compaction_background": "โปรดรอให้งานเบื้องหลังเสร็จสิ้นแล้วลองอีกครั้ง",
   "common.agent_compaction_busy": "โปรดรอให้การทำงานปัจจุบันเสร็จสิ้นแล้วลองอีกครั้ง",
   "common.agent_compaction_empty": "เซสชันนี้ไม่มีข้อความให้ย่อ",

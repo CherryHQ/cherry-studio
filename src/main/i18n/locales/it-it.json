@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Impossibile eseguire questo comando mentre ci sono messaggi successivi in coda.",
   "common.agent_command_busy_foreground": "Impossibile eseguire questo comando mentre è in corso un turno di conversazione.",
   "common.agent_command_busy_fork": "Impossibile eseguire questo comando mentre è in corso la creazione di un ramo della sessione.",
+  "common.agent_command_unavailable": "Non puoi usare questo comando qui.",
   "common.agent_compaction_background": "Attendi il completamento del lavoro in background, poi riprova.",
   "common.agent_compaction_busy": "Attendi il completamento dell’esecuzione corrente, poi riprova.",
   "common.agent_compaction_empty": "Non ci sono messaggi da compattare in questa sessione.",

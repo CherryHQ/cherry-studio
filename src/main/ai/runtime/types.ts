@@ -39,7 +39,7 @@ import type {
   MessageSnapshot,
   MessageStats
 } from '@shared/data/types/message'
-import type { ServiceTierSelection } from '@shared/data/types/model'
+import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -536,7 +536,10 @@ export interface AgentSessionRuntimeDriver {
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(
+    session: AgentSessionEntity,
+    opts?: { useAgentDefaultModel?: boolean; acceptedCoordinatorModel?: UniqueModelId }
+  ): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a

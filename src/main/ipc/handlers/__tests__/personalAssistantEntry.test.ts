@@ -181,12 +181,13 @@ describe('Personal Assistant command and approval boundaries', () => {
       mode: 'injected',
       reservedMessages: [{ id: 'hidden-row', role: 'assistant', parts: [{ type: 'text', text: secret }] }]
     })
-    const input = { userMessageParts: text, workRef: 'approved-work', expectedRevision: 3 }
+    const input = { userMessageParts: text, reasoningEffort: 'high', workRef: 'approved-work', expectedRevision: 3 }
     const send = (value: unknown) => router.dispatch('ai.personal_assistant.submit', value, window)
 
     await expect(send({ ...input, topicId: buildAgentSessionTopicId(binding.mainSessionId) })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED'
     })
+    await expect(send({ ...input, reasoningEffort: 'invalid' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     await expect(send({ ...input, expectedRevision: undefined })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     await expect(send({ userMessageParts: [{ type: 'dynamic-tool', input: {} }] })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED'
@@ -248,6 +249,160 @@ describe('Personal Assistant command and approval boundaries', () => {
     personalAssistantService.enableProject({ workspaceId })
     return workspaceId
   }
+
+  it.each(['ai.agent.session.commands', 'ai.agent.session.refresh_context_usage'])(
+    'limits %s to ordinary sessions or the active coordinator in the requested scope',
+    async (route) => {
+      const workspaceId = await project('Reports')
+      const { mainSessionId } = personalAssistantService.ensureProjectCoordinator(workspaceId)
+      const coordinator = { coordinatorWorkspaceId: workspaceId }
+      dbh.db
+        .insert(agentSessionTable)
+        .values([
+          { id: 'ordinary', name: 'Conversation', workspaceId, orderKey: 'a1' },
+          { id: 'worker', name: 'Private', purpose: 'worker', workspaceId, orderKey: 'a2' }
+        ])
+        .run()
+      const refresh =
+        route === 'ai.agent.session.commands'
+          ? vi.spyOn(runtime, 'refreshSessionCommands').mockResolvedValue([])
+          : vi.spyOn(runtime, 'refreshContextUsageOnDemand').mockReturnValue(undefined)
+      const request = (sessionId: string, scope?: object, sender: { senderId: string | null } = window) =>
+        router.dispatch(
+          route,
+          {
+            sessionId,
+            ...(scope && { coordinator: scope }),
+            ...(route === 'ai.agent.session.commands' && { refresh: true })
+          },
+          sender
+        )
+      await expect(request('ordinary')).resolves.toBeUndefined()
+      await expect(request(binding.mainSessionId, {})).resolves.toBeUndefined()
+      await expect(request(mainSessionId, coordinator)).resolves.toBeUndefined()
+      await expect(request(mainSessionId, coordinator, { senderId: null })).rejects.toMatchObject({
+        code: 'FORBIDDEN_SENDER'
+      })
+      await expect(request(binding.mainSessionId)).rejects.toThrow()
+      await expect(request(mainSessionId, {})).rejects.toThrow()
+      await expect(request(binding.mainSessionId, coordinator)).rejects.toThrow()
+      await expect(request('worker', coordinator)).rejects.toThrow()
+      await expect(request('worker')).rejects.toThrow()
+      personalAssistantService.updateProject(workspaceId, { expectedRevision: 1, state: 'paused' })
+      await expect(request(mainSessionId, coordinator)).rejects.toThrow()
+      expect(refresh.mock.calls).toEqual([['ordinary'], [binding.mainSessionId], [mainSessionId]])
+    }
+  )
+
+  it('rejects goal and clear invocations without swallowing discussion or skill inputs', async () => {
+    const coordinatorWorkspaceId = await project('Reports')
+    personalAssistantService.ensureProjectCoordinator(coordinatorWorkspaceId)
+    const dispatch = vi.fn<AiStreamManager['dispatch']>().mockResolvedValue({ mode: 'injected', activeExecutions: [] })
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    const run = vi.spyOn(runtime, 'runSlashCommand').mockResolvedValue({ accepted: true })
+    for (const scope of [{}, { coordinatorWorkspaceId }]) {
+      const send = (value: string) =>
+        router.dispatch(
+          'ai.personal_assistant.submit',
+          {
+            ...scope,
+            userMessageParts: [{ type: 'text', text: value }]
+          },
+          window
+        )
+      for (const command of ['/clear', '  /clear now', '/goal', '/goal pause', '/goal\nfinish this']) {
+        await expect(send(command)).resolves.toMatchObject({
+          mode: 'command',
+          accepted: false,
+          notice: { severity: 'warning', title: expect.any(String) }
+        })
+      }
+      for (const message of ['Compare /clear and /goal', '/skill:review /goal', '/goals']) {
+        await expect(send(message)).resolves.toEqual({ mode: 'accepted' })
+      }
+    }
+    expect(dispatch).toHaveBeenCalledTimes(6)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('returns only the runtime compaction result, allowing retry without a pending PA reply', async () => {
+    const workspaceId = await project('Reports')
+    const { mainSessionId } = personalAssistantService.ensureProjectCoordinator(workspaceId)
+    const scope = { coordinatorWorkspaceId: workspaceId }
+    const notice = { severity: 'warning' as const, title: 'Busy' }
+    const run = vi
+      .spyOn(runtime, 'runSlashCommand')
+      .mockResolvedValueOnce({ accepted: false, notice, generation: 'private' })
+      .mockResolvedValue({ accepted: true, commandName: 'compact' })
+    const dispatch = vi.fn<AiStreamManager['dispatch']>().mockResolvedValue({ mode: 'injected', activeExecutions: [] })
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    const submit = (fields: object) =>
+      router.dispatch(
+        'ai.personal_assistant.submit',
+        {
+          commandName: 'compact',
+          userMessageParts: [{ type: 'text', text: '/compact' }],
+          ...fields
+        },
+        window
+      )
+    // Generated reply buttons can contain the same text, but do not carry a composer command intent.
+    await expect(
+      router.dispatch(
+        'ai.personal_assistant.submit',
+        {
+          userMessageParts: [{ type: 'text', text: '/compact' }]
+        },
+        window
+      )
+    ).resolves.toMatchObject({
+      mode: 'command',
+      accepted: false,
+      notice: { severity: 'warning', title: expect.any(String) }
+    })
+    await expect(submit({ userMessageParts: text })).resolves.toMatchObject({
+      mode: 'command',
+      accepted: false,
+      notice: { severity: 'warning', title: expect.any(String) }
+    })
+    await expect(submit({ workspaceId })).resolves.toEqual({ mode: 'command', accepted: false, notice })
+    await expect(submit({ workspaceId })).resolves.toEqual({ mode: 'command', accepted: true })
+    await expect(
+      submit({ ...scope, userMessageParts: [{ type: 'text', text: '/compact keep sources' }] })
+    ).resolves.toEqual({ mode: 'command', accepted: true })
+    await expect(
+      submit({
+        ...scope,
+        userMessageParts: [
+          { type: 'text', text: '/compact' },
+          { type: 'workspace-file', id: crypto.randomUUID() }
+        ]
+      })
+    ).resolves.toMatchObject({
+      mode: 'command',
+      accepted: false,
+      notice: { severity: 'warning', title: expect.any(String) }
+    })
+    await expect(submit({ coordinatorWorkspaceId: 'missing' })).resolves.toMatchObject({ mode: 'blocked' })
+    await expect(submit({ ...scope, workspaceId: 'other' })).resolves.toMatchObject({ mode: 'blocked' })
+    personalAssistantService.updateProject(workspaceId, { expectedRevision: 1, state: 'paused' })
+    await expect(submit(scope)).resolves.toMatchObject({ mode: 'blocked' })
+    await expect(
+      router.dispatch(
+        'ai.agent.session.run_slash_command',
+        { sessionId: binding.mainSessionId, text: '/clear' },
+        window
+      )
+    ).rejects.toThrow()
+    expect(run.mock.calls.map(([id, value]) => [id, value])).toEqual([
+      [binding.mainSessionId, '/compact'],
+      [binding.mainSessionId, '/compact'],
+      [mainSessionId, '/compact keep sources']
+    ])
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(assistantPublicationService.conversation().entries).toEqual([])
+    expect(assistantPublicationService.conversation(workspaceId).entries).toEqual([])
+  })
 
   it('admits trusted project input only to the fixed binding and publishes its scoped history', async () => {
     const a = await project('A')

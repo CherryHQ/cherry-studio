@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "有后续消息排队时，无法执行此命令。",
   "common.agent_command_busy_foreground": "当前对话轮次进行中，无法执行此命令。",
   "common.agent_command_busy_fork": "正在创建会话分支，无法执行此命令。",
+  "common.agent_command_unavailable": "这里不能使用此命令。",
   "common.agent_compaction_background": "仍有后台任务在运行，请等待其结束后再压缩。",
   "common.agent_compaction_busy": "当前任务仍在运行，请等待其结束或停止后再压缩。",
   "common.agent_compaction_empty": "当前会话没有可压缩的消息。",

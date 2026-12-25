@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "後続のメッセージがキューにある間は、このコマンドを実行できません。",
   "common.agent_command_busy_foreground": "ターンの進行中は、このコマンドを実行できません。",
   "common.agent_command_busy_fork": "セッションの分岐中は、このコマンドを実行できません。",
+  "common.agent_command_unavailable": "ここではこのコマンドを使用できません。",
   "common.agent_compaction_background": "バックグラウンド処理が完了するまで待ってから圧縮してください。",
   "common.agent_compaction_busy": "現在の実行が終了するまで待ってから圧縮してください。",
   "common.agent_compaction_empty": "このセッションには圧縮できるメッセージがありません。",

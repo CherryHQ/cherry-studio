@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Impossible d’exécuter cette commande tant que des messages de suivi sont en file d’attente.",
   "common.agent_command_busy_foreground": "Impossible d’exécuter cette commande tant qu’un tour de conversation est en cours.",
   "common.agent_command_busy_fork": "Impossible d’exécuter cette commande tant qu’une branche de la session est en cours de création.",
+  "common.agent_command_unavailable": "Vous ne pouvez pas utiliser cette commande ici.",
   "common.agent_compaction_background": "Attendez la fin du travail en arrière-plan, puis réessayez.",
   "common.agent_compaction_busy": "Attendez la fin de l’exécution en cours, puis réessayez.",
   "common.agent_compaction_empty": "Cette session ne contient aucun message à compacter.",

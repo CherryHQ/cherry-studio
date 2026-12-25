@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "No se puede ejecutar este comando mientras haya mensajes de seguimiento en cola.",
   "common.agent_command_busy_foreground": "No se puede ejecutar este comando mientras haya un turno en curso.",
   "common.agent_command_busy_fork": "No se puede ejecutar este comando mientras se esté bifurcando la sesión.",
+  "common.agent_command_unavailable": "No puedes usar este comando aquí.",
   "common.agent_compaction_background": "Espera a que termine el trabajo en segundo plano y vuelve a intentarlo.",
   "common.agent_compaction_busy": "Espera a que termine la ejecución actual y vuelve a intentarlo.",
   "common.agent_compaction_empty": "No hay mensajes que compactar en esta sesión.",

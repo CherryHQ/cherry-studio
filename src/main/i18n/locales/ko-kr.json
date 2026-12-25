@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "후속 메시지가 대기열에 있는 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_command_busy_foreground": "대화 턴이 진행 중인 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_command_busy_fork": "세션을 분기하는 동안에는 이 명령을 실행할 수 없습니다.",
+  "common.agent_command_unavailable": "여기에서는 이 명령을 사용할 수 없습니다.",
   "common.agent_compaction_background": "백그라운드 작업이 끝난 후 압축하세요.",
   "common.agent_compaction_busy": "현재 실행이 끝난 후 압축하세요.",
   "common.agent_compaction_empty": "이 세션에는 압축할 메시지가 없습니다.",

@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Takip mesajları kuyruktayken bu komut çalıştırılamaz.",
   "common.agent_command_busy_foreground": "Bir konuşma turu sürerken bu komut çalıştırılamaz.",
   "common.agent_command_busy_fork": "Oturum dallandırılırken bu komut çalıştırılamaz.",
+  "common.agent_command_unavailable": "Bu komutu burada kullanamazsınız.",
   "common.agent_compaction_background": "Arka plan çalışması bitene kadar bekleyip yeniden deneyin.",
   "common.agent_compaction_busy": "Geçerli çalışma bitene kadar bekleyip yeniden deneyin.",
   "common.agent_compaction_empty": "Bu oturumda sıkıştırılacak mesaj yok.",

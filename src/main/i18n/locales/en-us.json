@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Cannot run this command while follow-up messages are queued.",
   "common.agent_command_busy_foreground": "Cannot run this command while a turn is in progress.",
   "common.agent_command_busy_fork": "Cannot run this command while a session fork is in progress.",
+  "common.agent_command_unavailable": "You can’t use this command here.",
   "common.agent_compaction_background": "Wait for background work to finish before compacting.",
   "common.agent_compaction_busy": "Wait for the current run to finish before compacting.",
   "common.agent_compaction_empty": "This session has no messages to compact.",

@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Không thể chạy lệnh này khi có tin nhắn tiếp theo trong hàng đợi.",
   "common.agent_command_busy_foreground": "Không thể chạy lệnh này khi một lượt hội thoại đang diễn ra.",
   "common.agent_command_busy_fork": "Không thể chạy lệnh này khi phiên đang được tách nhánh.",
+  "common.agent_command_unavailable": "Bạn không thể dùng lệnh này ở đây.",
   "common.agent_compaction_background": "Hãy đợi công việc nền kết thúc rồi thử lại.",
   "common.agent_compaction_busy": "Hãy đợi lượt chạy hiện tại kết thúc rồi thử lại.",
   "common.agent_compaction_empty": "Phiên này không có tin nhắn để nén.",

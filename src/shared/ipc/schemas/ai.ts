@@ -237,6 +237,22 @@ const aiImagePayloadSchema = z.strictObject({
 // Keep the public output named so declaration emit does not expose FileEntry's private path brand.
 const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({ files: z.array(FileEntrySchema) })
 
+const sessionRuntimeQuerySchema = z.strictObject({
+  sessionId: z.string().min(1),
+  coordinator: CoordinatorQuerySchema.optional()
+})
+
+const slashCommandResultSchema = z.strictObject({
+  accepted: z.boolean(),
+  notice: z
+    .strictObject({
+      severity: z.enum(['info', 'warning', 'error']),
+      title: z.string(),
+      description: z.string().optional()
+    })
+    .optional()
+})
+
 const personalAssistantSubmitInputSchema = z
   .strictObject({
     userMessageParts: z
@@ -255,6 +271,8 @@ const personalAssistantSubmitInputSchema = z
         message: 'Expected text or an attachment'
       }),
     followUp: z.literal(true).optional(),
+    commandName: z.literal('compact').optional(),
+    reasoningEffort: ReasoningEffortOptionSchema.optional(),
     workRef: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
     ...CoordinatorQuerySchema.shape,
@@ -564,6 +582,7 @@ export const aiRequestSchemas = {
     input: personalAssistantSubmitInputSchema,
     output: z.discriminatedUnion('mode', [
       z.strictObject({ mode: z.literal('accepted') }),
+      slashCommandResultSchema.extend({ mode: z.literal('command') }),
       z.strictObject({
         mode: z.literal('blocked'),
         reason: z.enum([
@@ -941,7 +960,7 @@ export const aiRequestSchemas = {
     output: z.strictObject({ sessionId: z.string().min(1) })
   }),
   'ai.agent.session.commands': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1), refresh: z.boolean().optional() }),
+    input: sessionRuntimeQuerySchema.extend({ refresh: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.session.fork': defineRoute({
@@ -1055,19 +1074,11 @@ export const aiRequestSchemas = {
       commandName: z.string().min(1).optional(),
       contextId: z.string().min(1).optional()
     }),
-    output: z.strictObject({
-      accepted: z.boolean(),
+    output: slashCommandResultSchema.extend({
       unrecognized: z.literal(true).optional(),
       submitAsMessage: z.literal(true).optional(),
       commandName: z.string().optional(),
-      generation: z.string().optional(),
-      notice: z
-        .strictObject({
-          severity: z.enum(['info', 'warning', 'error']),
-          title: z.string(),
-          description: z.string().optional()
-        })
-        .optional()
+      generation: z.string().optional()
     })
   }),
   'ai.agent.session.compact': defineRoute({
@@ -1082,7 +1093,7 @@ export const aiRequestSchemas = {
   // a session with no live connection keeps its last published value. The result arrives on the
   // session's shared-cache key, not here.
   'ai.agent.session.refresh_context_usage': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1) }),
+    input: sessionRuntimeQuerySchema,
     output: z.void()
   }),
   // Stops one background task, not the turn. False when the session has no live connection or its

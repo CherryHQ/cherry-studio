@@ -201,6 +201,7 @@
   "common.agent_command_busy_followups": "Příkaz nelze spustit, dokud jsou ve frontě navazující zprávy.",
   "common.agent_command_busy_foreground": "Příkaz nelze spustit, dokud probíhá aktuální kolo konverzace.",
   "common.agent_command_busy_fork": "Příkaz nelze spustit, dokud probíhá větvení relace.",
+  "common.agent_command_unavailable": "Tento příkaz zde nelze použít.",
   "common.agent_compaction_background": "Počkejte na dokončení práce na pozadí a zkuste komprimovat znovu.",
   "common.agent_compaction_busy": "Počkejte na dokončení aktuálního běhu a zkuste komprimovat znovu.",
   "common.agent_compaction_empty": "V této relaci nejsou žádné zprávy ke zhuštění.",
