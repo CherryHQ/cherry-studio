@@ -2240,8 +2240,8 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
   return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
 }
 
-const AUTH_CACHE_TTL_MS = 15_000
-const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
+const AUTH_CACHE_TTL_MS = 30_000
+const WORKSPACE_STATUS_CACHE_TTL_MS = 30_000
 const CACHE_EPOCH_KEY = '__cache_epoch__'
 
 function createInMemoryCacheHandle(): PluginCacheHandle {
