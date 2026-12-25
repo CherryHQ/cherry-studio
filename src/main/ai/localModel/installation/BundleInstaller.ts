@@ -139,10 +139,17 @@ async function performDownload(
   let progress: LocalModelStatusSnapshot = { status: 'downloading', percent: 0, stage: 'preparing' }
   const report = (update: Partial<LocalModelStatusSnapshot>) => {
     if (signal.aborted) return
+    if (update.stage && update.stage !== progress.stage) {
+      progress = { status: 'downloading', percent: progress.percent }
+    }
     progress = { ...progress, ...update }
     onProgress(progress)
   }
-  const advance = (fraction: number) => report({ percent: Math.round((100 * fraction) / totalWeight) })
+  const advance = (weight: number, runtimeFraction?: number) =>
+    report({
+      percent: Math.round((100 * weight) / totalWeight),
+      ...(runtimeFraction !== undefined && { runtimePercent: Math.round(100 * runtimeFraction) })
+    })
 
   for (const [index, plan] of plans.entries()) {
     signal.throwIfAborted()
@@ -151,14 +158,11 @@ async function performDownload(
     await runtimeArtifactManager.ensure(
       plan,
       signal,
-      (fraction) => {
-        progress.runtimePercent = Math.round((100 * (index + fraction)) / plans.length)
-        advance(base + SHARED_ARTIFACT_WEIGHT * fraction)
-      },
+      (fraction) => advance(base + SHARED_ARTIFACT_WEIGHT * fraction, (index + fraction) / plans.length),
       registryOrder
     )
     doneWeight += SHARED_ARTIFACT_WEIGHT
-    advance(doneWeight)
+    advance(doneWeight, (index + 1) / plans.length)
   }
 
   signal.throwIfAborted()
@@ -167,14 +171,15 @@ async function performDownload(
     await localModelStorageService.beginRelease(bundle)
     const archive = pending.find((file) => file.key === 'runtime')
     if (archive) {
-      report({ stage: 'runtime' })
+      report({ stage: 'runtime', runtimePercent: 0 })
       const destination = localModelStorageService.bundleFilePath(bundle, archive)
       const download = (target: string) =>
         downloadBundleFiles(bundle, [{ ...archive, relPath: path.basename(target) }], {
           installDir: path.dirname(target),
           sourceOrder,
           signal,
-          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction)
+          onSource: (source) => report({ source }),
+          onProgress: (fraction) => advance(doneWeight + archive.weight * fraction, fraction)
         })
       if (destination === runtimeArtifactManager.archivePath(archive.sha256)) {
         await runtimeArtifactManager.ensureArchive(archive.sha256, signal, download)
@@ -184,7 +189,7 @@ async function performDownload(
       filesWeight -= archive.weight
       doneWeight += archive.weight
       pending = pending.filter((file) => file !== archive)
-      advance(doneWeight)
+      advance(doneWeight, 1)
     }
   }
   if (pending.length > 0) {
@@ -209,6 +214,7 @@ async function performDownload(
       : undefined
     report({ stage: 'weights', percent: Math.round((100 * (base + resumedWeight)) / totalWeight) })
     const samples: Array<{ at: number; bytes: number }> = []
+    let weightSource: string | undefined
     let reusableTransferredBytes = 0
     let lastSpeedPublishAt = 0
     const SPEED_WINDOW_MS = 2_000
@@ -216,6 +222,8 @@ async function performDownload(
     const onBytes = (delta: number, reusableDelta = delta) => {
       reusableTransferredBytes = Math.max(0, reusableTransferredBytes + reusableDelta)
       if (delta <= 0) return
+      // A failed checksum can retry the same mirror without another source event.
+      if (progress.stage === 'verifying') report({ stage: 'weights', source: weightSource })
       const now = Date.now()
       samples.push({ at: now, bytes: delta })
       while (samples.length > 0 && now - samples[0].at > SPEED_WINDOW_MS) samples.shift()
@@ -240,9 +248,12 @@ async function performDownload(
       onProgress: (fraction) => advance(base + filesWeight * fraction),
       onFileVerified:
         bundle.task === 'llm' ? (file) => localModelStorageService.recordVerifiedFile(bundle, file) : undefined,
-      onSource: (source) => report({ stage: 'weights', source }),
+      onSource: (source) => {
+        weightSource = source
+        report({ stage: 'weights', source })
+      },
       onBytes,
-      onVerifying: () => report({ stage: 'verifying', bytesPerSecond: undefined, etaSeconds: undefined }),
+      onVerifying: () => report({ stage: 'verifying' }),
       onDiscardPartial:
         bundle.task === 'llm'
           ? () => checkChatDownloadSpace(bundle, localModelStorageService.pendingBundleFiles(bundle), [])

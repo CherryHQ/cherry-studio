@@ -543,6 +543,18 @@ describe('LocalModelsSection', () => {
     act(() =>
       publishLocalModelStatus(EMBEDDING, {
         status: 'downloading',
+        percent: 5,
+        runtimePercent: 43,
+        stage: 'runtime',
+        source: 'github.com'
+      })
+    )
+    expect(within(embeddingCard()).getByText(/github\.com/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/43%/)).toBeInTheDocument()
+
+    act(() =>
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'downloading',
         percent: 30,
         stage: 'weights',
         source: 'hf-mirror.com'

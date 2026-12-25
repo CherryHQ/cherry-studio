@@ -715,7 +715,9 @@ const ModelRow = memo(function ModelRow({
               <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
                 <span className="truncate">
                   {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-                  {stage === 'weights' && source && <span> · {source}</span>}
+                  {(stage === 'weights' || (stage === 'runtime' && runtimePercent !== undefined)) && source && (
+                    <span> · {source}</span>
+                  )}
                 </span>
                 <span className="shrink-0">
                   {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
