@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-agent-context-usage-hover-retain.md
+2026-12-10-agent-context-usage-hover-retain.md: e4536252e02d4e25ba57ce8f71612b66672d9607
+2026-12-10-agent-context-usage-hover-retain.zh.md: 5fae355e274c2e75ae1858a91090cf8d452e342d
