@@ -3166,7 +3166,7 @@ describe('AgentRightPane', () => {
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
-    expect(screen.getByRole('status')).toHaveTextContent('message.tools.status.running')
+    expect(within(activeWorkbenchTab()).getByRole('status')).toHaveTextContent('message.tools.status.running')
   })
 
   it('returns through nested tasks in order and resets the path for a new root task', async () => {

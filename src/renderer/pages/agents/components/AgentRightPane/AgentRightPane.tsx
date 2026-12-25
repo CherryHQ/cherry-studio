@@ -998,6 +998,17 @@ function AgentRightPaneStateProvider({
     index.reconcile(messages, diffToolParts, hasOlder)
   }, [index, messages, diffToolParts, hasOlder])
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
+  const flowBackgroundTasks = useAgentSessionBackgroundTasks(flowTab ? sessionId : undefined)
+  const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
+  const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
+  const flowLiveness = useAgentRunLiveness(messages, flowBackgroundTasks)
+  const flowTabStatus = useMemo(() => {
+    if (!flowTab) return undefined
+    return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
+      (task) => task.toolUseId === flowTab.toolCallId
+    )?.status
+  }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
+  const flowTabMeta = useMemo(() => (flowTab ? { ...flowTab, status: flowTabStatus } : null), [flowTab, flowTabStatus])
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
   const previewUrlFrontierRef = useRef(previewUrlFrontier)
@@ -1643,7 +1654,7 @@ function AgentRightPaneStateProvider({
                           fileTabs={fileTabs}
                           activeFileSelection={previewFileSelection}
                           dirtyFileKeys={dirtyFileKeys}
-                          flowTab={flowTab}
+                          flowTab={flowTabMeta}
                           browserUrl={browserUrl}
                           browserProfile={browserProfile}
                           onActivateFileSelection={focusFileSelectionDirectly}
@@ -2285,7 +2296,6 @@ function AgentFlowRightPanel({
 }: RightPanelComponentProps<AgentRightPanelScope> & { group?: WorkbenchDockGroup }) {
   const meta = useAgentRightPaneMeta()
   const runtime = useAgentRightPaneRuntime()
-  const status = useAgentRightPaneStatus(active)
   const { t } = useTranslation()
   const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
   const child = useAgentChildProjection(meta.sessionId ?? '', tab?.toolCallId, active && !!meta.sessionId)
@@ -2333,27 +2343,11 @@ function AgentFlowRightPanel({
   const isNested = taskPath.length > 1
   if (isNested) taskPath.unshift(t('agent.right_pane.flow.main_task'))
   const pathLabel = isNested ? taskPath.join(' › ') : undefined
-  const task = status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
-  const taskStatus = child?.view?.active ? 'in_progress' : task?.status
-  const statusLabels = {
-    pending: t('message.tools.pending'),
-    in_progress: t('message.tools.status.running'),
-    completed: t('common.completed'),
-    error: t('message.tools.status.error'),
-    stopped: t('message.tools.cancelled')
-  }
-
   const nestedPathLabel =
     pathLabel ??
     (scope.previousFlowTab
       ? [t('agent.right_pane.flow.main_task'), scope.previousFlowTab.title, tab.title].join(' › ')
       : undefined)
-  const flowStatus = taskStatus ? (
-    <span role="status" className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
-      <TaskStatusIcon compact status={taskStatus} />
-      {statusLabels[taskStatus]}
-    </span>
-  ) : null
   const flowUsage = child?.view ? (
     <AgentFlowContextUsage
       sessionId={child.view.sessionId}
@@ -2364,10 +2358,7 @@ function AgentFlowRightPanel({
 
   const flowHeader = group ? (
     <>
-      <AgentResourceHeaderControls active={active}>
-        {flowStatus}
-        {flowUsage}
-      </AgentResourceHeaderControls>
+      <AgentResourceHeaderControls active={active}>{flowUsage}</AgentResourceHeaderControls>
       {nestedPathLabel && (
         <div className="flex h-9 shrink-0 items-center border-b-[0.5px] border-border px-2 text-sm">
           <AgentFlowPanelTitle
@@ -2389,7 +2380,6 @@ function AgentFlowRightPanel({
         goBack={scope.goBackFlow}
         group={group}
       />
-      {flowStatus}
       {flowUsage}
       <RightPanelHeaderControls canMaximize={false} />
     </div>
