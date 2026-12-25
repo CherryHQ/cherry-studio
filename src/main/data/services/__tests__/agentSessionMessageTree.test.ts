@@ -1,4 +1,9 @@
-import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import {
+  type AgentSessionMessageFixture,
+  insertAgentSessionMessages,
+  linkSessionMessageChain,
+  setupTestDatabase
+} from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,7 +11,8 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionMessagePartTable as messageParts,
-  agentSessionMessageTable as messages
+  agentSessionMessageTable as messages,
+  agentSessionToolOutputTable as toolOutputs
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { AgentSessionMessageTreeSeeder } from '@data/db/seeding/seeders/AgentSessionMessageTreeSeeder'
@@ -14,6 +20,8 @@ import { agentSessionMessageService as service } from '@data/services/AgentSessi
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { LocalInvariantError } from '@main/utils/LocalInvariantError'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { isDeferredToolOutput } from '@shared/ai/transport'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 // Catch lost branches, orphaned descendants, and output retargeted by a later UI selection.
 describe('Agent message tree', () => {
@@ -42,6 +50,366 @@ describe('Agent message tree', () => {
       .items.toReversed()
       .map((row) => row.id)
   }
+
+  function seedTurns(replies: CherryMessagePart[][]) {
+    const rows: AgentSessionMessageFixture[] = []
+    for (const parts of replies) {
+      const createdAt = 100 + rows.length * 10
+      rows.push(
+        {
+          id: crypto.randomUUID(),
+          sessionId,
+          role: 'user',
+          status: 'success',
+          createdAt,
+          data: { parts: [{ type: 'text', text: 'Continue' }] }
+        },
+        {
+          id: crypto.randomUUID(),
+          sessionId,
+          role: 'assistant',
+          status: 'success',
+          createdAt: createdAt + 10,
+          data: { parts }
+        }
+      )
+    }
+    insertAgentSessionMessages(dbh.db, rows)
+    const ids = rows.map((row) => row.id!)
+    linkSessionMessageChain(dbh.db, sessionId, ids)
+    return ids
+  }
+
+  function tool(toolName: string, toolCallId: string, input: Record<string, unknown>, output: unknown) {
+    return { type: 'dynamic-tool' as const, toolName, toolCallId, state: 'output-available' as const, input, output }
+  }
+
+  function createTask(subject: string) {
+    return tool('TaskCreate', 'create-12', { subject }, `Task #12 created successfully: ${subject}`)
+  }
+
+  const completeTask = tool(
+    'TaskUpdate',
+    'complete-12',
+    { taskId: '12', status: 'completed' },
+    'Updated task #12 status'
+  )
+
+  function plans(message: ReturnType<typeof service.getSessionMessage>) {
+    return message.data.parts?.filter((part) => part.type === 'data-agent-plan')
+  }
+
+  it('retains the original task title across 50 and 100 message reads and deferred detail', () => {
+    const title = 'MCV Original Task Title'
+    const ids = seedTurns([
+      [createTask(title)],
+      ...Array.from({ length: 26 }, (): CherryMessagePart[] => [{ type: 'text', text: 'Working' }]),
+      [completeTask]
+    ])
+    const messageId = ids.at(-1)!
+    const expected = [
+      {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: { entries: [{ id: '12', content: title, status: 'completed' }] }
+      }
+    ]
+    for (const deferToolOutputs of [true, false]) {
+      const full = service.listSessionMessages(sessionId, { limit: 100, deferToolOutputs })
+      expect(full.items).toHaveLength(56)
+      expect(full.nextCursor).toBeUndefined()
+      expect(full.items[0].id).toBe(messageId)
+      expect(plans(full.items[0])).toEqual(expected)
+
+      const page = service.listSessionMessages(sessionId, { limit: 50, deferToolOutputs })
+      expect(page.items).toHaveLength(50)
+      expect(page.nextCursor).toBeTruthy()
+      expect(page.items[0].id).toBe(messageId)
+      expect(plans(page.items[0])).toEqual(expected)
+    }
+    const reload = service.listSessionMessages(sessionId, { limit: 50, deferToolOutputs: true })
+    expect(plans(reload.items[0])).toEqual(expected)
+    expect(plans(service.getSessionMessage(sessionId, messageId, { deferToolOutputs: true }))).toEqual(expected)
+    const anchored = service.listSessionMessages(sessionId, { messageId, limit: 1, deferToolOutputs: true })
+    expect(anchored.items.map((item) => item.id)).toEqual([messageId])
+    expect(plans(anchored.items[0])).toEqual(expected)
+    expect(plans(service.getSessionMessage(sessionId, messageId))).toEqual([])
+  })
+
+  it('replays prior imported tasks in source order when timestamps and IDs put the rename first', () => {
+    const rename = tool(
+      'TaskUpdate',
+      'rename',
+      { taskId: '12', subject: 'Renamed', status: 'in_progress' },
+      { success: true }
+    )
+    const parts = [createTask('Initial'), rename, completeTask]
+    dbh.db.transaction((tx) => {
+      service.importMessagesTx(
+        tx,
+        sessionId,
+        parts.map((part, sourceOrder) => ({
+          id: ['z-create', 'a-rename', 'complete'][sourceOrder],
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [part] },
+          createdAt: 300 - sourceOrder * 100,
+          updatedAt: 300 - sourceOrder * 100,
+          provenance: { source: 'claude-code', sourceOrder }
+        }))
+      )
+    })
+    for (const deferToolOutputs of [true, false]) {
+      const page = service.listSessionMessages(sessionId, { limit: 1, deferToolOutputs })
+      expect(page.items.map((item) => item.id)).toEqual(['complete'])
+      expect(plans(page.items[0])).toEqual(completedPlan('Renamed'))
+    }
+  })
+
+  it('replays canonical tasks and renames without leaking completion into the older cursor page', () => {
+    seedTurns([
+      [
+        {
+          ...tool(
+            'task_create',
+            'create-11',
+            { subject: 'Sibling Task' },
+            { task: { id: '11', subject: 'Sibling Task' } }
+          ),
+          callProviderMetadata: {
+            cherry: { canonicalTool: { kind: 'task_control', action: 'create', rawName: 'task_create' } }
+          }
+        },
+        createTask('Initial Title')
+      ],
+      [
+        tool(
+          'TaskUpdate',
+          'rename',
+          { taskId: '12', subject: 'Renamed Task Title', status: 'in_progress' },
+          'Updated task #12 subject'
+        )
+      ],
+      [completeTask]
+    ])
+    const sibling = { id: '11', content: 'Sibling Task', status: 'pending' }
+    const renamed = { id: '12', content: 'Renamed Task Title', status: 'completed' }
+    const page = service.listSessionMessages(sessionId, { limit: 2, deferToolOutputs: true })
+    const full = service.listSessionMessages(sessionId, { limit: 100, deferToolOutputs: true })
+    expect(plans(page.items[0])).toEqual(plans(full.items[0]))
+    expect(plans(page.items[0])).toEqual([
+      { type: 'data-agent-plan', id: 'task-plan', data: { entries: [sibling, renamed] } }
+    ])
+    const older = service.listSessionMessages(sessionId, { limit: 2, cursor: page.nextCursor, deferToolOutputs: true })
+    expect(plans(older.items[0])).toEqual([
+      { type: 'data-agent-plan', id: 'task-plan', data: { entries: [sibling, { ...renamed, status: 'in_progress' }] } }
+    ])
+  })
+
+  it('isolates the active branch task title without decoding unrelated lookahead tools', () => {
+    const [shared] = seedTurns([
+      [createTask('Active Branch Title')],
+      [tool('probe', 'unrelated-lookahead', {}, 'ignored')],
+      [completeTask]
+    ])
+    insertAgentSessionMessages(dbh.db, {
+      sessionId,
+      parentId: shared,
+      role: 'assistant',
+      status: 'success',
+      createdAt: 115,
+      data: { parts: [createTask('Sibling Branch Title')] }
+    })
+    const decode = messageParts.payload.mapFromDriverValue.bind(messageParts.payload)
+    const guard = vi.spyOn(messageParts.payload, 'mapFromDriverValue').mockImplementation((raw) => {
+      if (typeof raw === 'string' && raw.includes('unrelated-lookahead'))
+        throw new Error('Decoded unrelated lookahead tool')
+      return decode(raw)
+    })
+    try {
+      const page = service.listSessionMessages(sessionId, { limit: 2, deferToolOutputs: true })
+      expect(plans(page.items[0])).toEqual([
+        {
+          type: 'data-agent-plan',
+          id: 'task-plan',
+          data: { entries: [{ id: '12', content: 'Active Branch Title', status: 'completed' }] }
+        }
+      ])
+    } finally {
+      guard.mockRestore()
+    }
+  })
+
+  function saveTaskHistory(first: CherryMessagePart[], last: CherryMessagePart[]) {
+    let createdAt = 100
+    function save(role: 'user' | 'assistant', parts: CherryMessagePart[]) {
+      const id = crypto.randomUUID()
+      service.saveMessage({ sessionId, message: { id, role, status: 'success', data: { parts } } })
+      dbh.db.update(messages).set({ createdAt: createdAt++ }).where(eq(messages.id, id)).run()
+      return id
+    }
+    const prompt: CherryMessagePart[] = [{ type: 'text', text: 'Continue' }]
+    save('user', prompt)
+    const firstId = save('assistant', first)
+    save('user', prompt)
+    save('assistant', [{ type: 'text', text: 'Working' }])
+    save('user', prompt)
+    return { firstId, lastId: save('assistant', last) }
+  }
+
+  function expectDeferred(part: CherryMessagePart | undefined) {
+    expect(part && 'output' in part && isDeferredToolOutput(part.output)).toBe(true)
+  }
+
+  function completedPlan(content: string) {
+    return [
+      { type: 'data-agent-plan', id: 'task-plan', data: { entries: [{ id: '12', content, status: 'completed' }] } }
+    ]
+  }
+
+  function largeCreation(subject: string) {
+    return { ...createTask(subject), output: { task: { id: '12', subject, description: 'y'.repeat(40 * 1024) } } }
+  }
+
+  it.each(['no output', 'success', 'archived', 'invalid status', 'input-available'])(
+    'preserves TodoWrite across history reads after a no-op TaskUpdate (%s)',
+    (mode) => {
+      const todo = { content: 'Review deployment checklist', status: 'in_progress' }
+      const input = { taskId: '91', ...(mode === 'invalid status' && { status: 'bogus' }) }
+      const receipt =
+        mode === 'archived' ? { success: true, updatedFields: [], padding: 'x'.repeat(40 * 1024) } : { success: true }
+      const update: CherryMessagePart =
+        mode === 'input-available'
+          ? { type: 'dynamic-tool', toolName: 'TaskUpdate', toolCallId: 'update', state: 'input-available', input }
+          : tool('TaskUpdate', 'update', input, mode === 'no output' ? undefined : receipt)
+      const { lastId } = saveTaskHistory([tool('TodoWrite', 'write', { todos: [todo] }, 'ok')], [update])
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = service.listSessionMessages(sessionId, { deferToolOutputs })
+        expect(items[0].id).toBe(lastId)
+        if (deferToolOutputs && mode === 'archived') expectDeferred(items[0].data.parts?.[0])
+        expect(items.flatMap(plans)).toMatchObject([{ data: { entries: [todo] } }])
+        const page = service.listSessionMessages(sessionId, { limit: 2, deferToolOutputs })
+        expect(page.items[0].id).toBe(lastId)
+        expect(plans(page.items[0])).toEqual([])
+      }
+      expect(plans(service.getSessionMessage(sessionId, lastId, { deferToolOutputs: true }))).toEqual([])
+    }
+  )
+
+  it.each(['metadata', 'output'])('projects the original creation across pages with archived %s', (trigger) => {
+    const title = 'MCV Original Task Title'
+    const creation =
+      trigger === 'metadata'
+        ? { ...createTask(title), resultProviderMetadata: { claude: { blob: 'x'.repeat(40 * 1024) } } }
+        : largeCreation(title)
+    const { firstId, lastId } = saveTaskHistory([creation], [completeTask])
+    const stored = dbh.db.select().from(messageParts).where(eq(messageParts.messageId, firstId)).get()!
+    expectDeferred(stored.payload)
+    const archive = dbh.db.select().from(toolOutputs).where(eq(toolOutputs.messageId, firstId)).get()
+    expect(archive).toMatchObject({
+      partId: stored.id,
+      toolCallId: creation.toolCallId,
+      output:
+        'resultProviderMetadata' in creation
+          ? { output: creation.output, resultProviderMetadata: creation.resultProviderMetadata }
+          : creation.output
+    })
+    if (trigger === 'metadata') expect(stored.payload).toMatchObject({ output: { archivedProviderMetadata: true } })
+
+    const expected = completedPlan(title)
+    for (const deferToolOutputs of [true, false]) {
+      for (const limit of [2, 100]) {
+        const page = service.listSessionMessages(sessionId, { limit, deferToolOutputs })
+        expect(plans(page.items[0])).toEqual(expected)
+        if (deferToolOutputs && limit === 100)
+          expectDeferred(page.items.find((item) => item.id === firstId)?.data.parts?.[0])
+      }
+    }
+    expect(plans(service.getSessionMessage(sessionId, lastId, { deferToolOutputs: true }))).toEqual(expected)
+    const detail = service.getSessionMessage(sessionId, firstId, { deferToolOutputs: true })
+    expectDeferred(detail.data.parts?.[0])
+    expect(plans(detail)).toEqual([
+      { type: 'data-agent-plan', id: 'task-plan', data: { entries: [{ id: '12', content: title, status: 'pending' }] } }
+    ])
+  })
+
+  it('drops an update-only plan across pages when a later message creates two tasks', () => {
+    const { lastId } = saveTaskHistory(
+      [tool('TaskUpdate', 'u7', { taskId: '7', status: 'in_progress' }, 'Updated task #7 status')],
+      [
+        createTask('New Plan Step 1'),
+        tool(
+          'TaskCreate',
+          'create-13',
+          { subject: 'New Plan Step 2' },
+          'Task #13 created successfully: New Plan Step 2'
+        )
+      ]
+    )
+    const expected = [
+      {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: {
+          entries: [
+            { id: '12', content: 'New Plan Step 1', status: 'pending' },
+            { id: '13', content: 'New Plan Step 2', status: 'pending' }
+          ]
+        }
+      }
+    ]
+    for (const deferToolOutputs of [true, false]) {
+      for (const limit of [2, 100]) {
+        expect(plans(service.listSessionMessages(sessionId, { limit, deferToolOutputs }).items[0])).toEqual(expected)
+      }
+    }
+    expect(plans(service.getSessionMessage(sessionId, lastId, { deferToolOutputs: true }))).toEqual(expected)
+  })
+
+  it('reads only the matching task archive, preferring exact identity then legacy fallback', () => {
+    const title = 'Scoped Title'
+    const { firstId, lastId } = saveTaskHistory(
+      [
+        tool('Read', 'read', {}, { content: 'UNRELATED_ARCHIVED_SENTINEL' + 'x'.repeat(40 * 1024) }),
+        largeCreation(title)
+      ],
+      [completeTask]
+    )
+    const archives = dbh.db.select().from(toolOutputs).where(eq(toolOutputs.messageId, firstId)).all()
+    expect(archives.map((row) => row.toolCallId).sort()).toEqual(['create-12', 'read'])
+    const task = archives.find((row) => row.toolCallId === 'create-12')!
+    dbh.db
+      .insert(toolOutputs)
+      .values({ ...task, partId: '', output: { task: { id: '12', subject: 'Wrong legacy title' } } })
+      .run()
+    const decode = toolOutputs.output.mapFromDriverValue.bind(toolOutputs.output)
+    const guard = vi.spyOn(toolOutputs.output, 'mapFromDriverValue').mockImplementation((raw) => {
+      if (typeof raw === 'string' && raw.includes('UNRELATED_ARCHIVED_SENTINEL'))
+        throw new Error('Decoded unrelated Read archive')
+      return decode(raw)
+    })
+    function checkReads(content: string) {
+      const expected = completedPlan(content)
+      for (const options of [
+        { limit: 2, deferToolOutputs: false },
+        { limit: 2, deferToolOutputs: true },
+        { limit: 100, deferToolOutputs: true }
+      ]) {
+        expect(plans(service.listSessionMessages(sessionId, options).items[0])).toEqual(expected)
+      }
+      expect(plans(service.getSessionMessage(sessionId, lastId, { deferToolOutputs: true }))).toEqual(expected)
+    }
+    try {
+      checkReads(title)
+      dbh.db.delete(toolOutputs).where(eq(toolOutputs.partId, '')).run()
+      dbh.db.update(toolOutputs).set({ partId: '' }).where(eq(toolOutputs.partId, task.partId)).run()
+      checkReads(title)
+      dbh.db.update(toolOutputs).set({ partId: 'other-part' }).where(eq(toolOutputs.partId, '')).run()
+      checkReads('12')
+    } finally {
+      guard.mockRestore()
+    }
+  })
 
   it('reads deferred tool outputs for each page without hydrating the lookahead message', () => {
     const ids = Array.from({ length: 52 }, () => crypto.randomUUID())
@@ -476,5 +844,103 @@ describe('Agent message tree', () => {
     )
     expect(updated.data.parts).toHaveLength(1)
     expect(service.getSessionMessage(sessionId, saved.id, { deferToolOutputs: true }).partIds).toEqual([partId])
+  })
+
+  it('preserves exact descending order when an ancestor beyond the page window has a newer createdAt', () => {
+    const ids = Array.from({ length: 6 }, (_, i) => `018f6ed6-73b8-7f40-8d0d-00000000000${i + 1}`)
+    // ids[0] is the oldest ancestor in parent order, but carries the newest timestamp (clock skew).
+    const createdAts = [900, 200, 300, 400, 500, 600]
+    insertAgentSessionMessages(
+      dbh.db,
+      ids.map((id, index) => ({
+        id,
+        sessionId,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        status: 'success',
+        createdAt: createdAts[index],
+        data: { parts: [{ type: 'text', text: `msg-${index}` }] }
+      }))
+    )
+    linkSessionMessageChain(dbh.db, sessionId, ids)
+
+    const p1 = service.listSessionMessages(sessionId, { limit: 2 })
+    expect(p1.items.map((row) => row.id)).toEqual([ids[0], ids[5]])
+    const p2 = service.listSessionMessages(sessionId, { limit: 2, cursor: p1.nextCursor })
+    expect(p2.items.map((row) => row.id)).toEqual([ids[4], ids[3]])
+    const p3 = service.listSessionMessages(sessionId, { limit: 2, cursor: p2.nextCursor })
+    expect(p3.items.map((row) => row.id)).toEqual([ids[2], ids[1]])
+    expect(p3.nextCursor).toBeUndefined()
+  })
+
+  it('includes an out-of-order row above the cursor whose createdAt is older than the cursor', () => {
+    const ids = Array.from({ length: 5 }, (_, i) => `018f6ed6-73b8-7f40-8d0d-00000000010${i + 1}`)
+    // ids[4] (head) has createdAt=150, older than ids[3] (createdAt=400).
+    const createdAts = [100, 200, 300, 400, 150]
+    insertAgentSessionMessages(
+      dbh.db,
+      ids.map((id, index) => ({
+        id,
+        sessionId,
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        status: 'success',
+        createdAt: createdAts[index],
+        data: { parts: [{ type: 'text', text: `msg-${index}` }] }
+      }))
+    )
+    linkSessionMessageChain(dbh.db, sessionId, ids)
+
+    const p1 = service.listSessionMessages(sessionId, { limit: 2 })
+    expect(p1.items.map((row) => row.id)).toEqual([ids[3], ids[2]])
+    const p2 = service.listSessionMessages(sessionId, { limit: 3, cursor: p1.nextCursor })
+    expect(p2.items.map((row) => row.id)).toEqual([ids[1], ids[4], ids[0]])
+    expect(p2.nextCursor).toBeUndefined()
+  })
+
+  it('excludes off-branch messages across pagination and invalidates branch ancestry on selectBranch', () => {
+    const shared = Array.from({ length: 4 }, (_, i) => append(`shared-${i}`))
+    const oldBranch = [append('old-1', shared.at(-1)!.id)]
+    oldBranch.push(append('old-2', oldBranch[0].id))
+    const newBranch = [append('new-1', shared.at(-1)!.id)]
+    newBranch.push(append('new-2', newBranch[0].id))
+    newBranch.push(append('new-3', newBranch[1].id))
+
+    // Active newest branch: walk + index verification must exclude oldBranch.
+    service.selectBranch(sessionId, newBranch.at(-1)!.id)
+    const newestAll: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = service.listSessionMessages(sessionId, { limit: 2, cursor })
+      newestAll.push(...page.items.map((row) => row.id))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(newestAll.toReversed()).toEqual([...shared, ...newBranch].map((row) => row.id))
+
+    // Switch back to the older branch; a cursor from the tip of newBranch must not bleed newBranch rows.
+    const staleCursor = service.listSessionMessages(sessionId, { limit: 1 }).nextCursor
+    service.selectBranch(sessionId, oldBranch.at(-1)!.id)
+    const olderAll: string[] = []
+    cursor = undefined
+    do {
+      const page = service.listSessionMessages(sessionId, { limit: 2, cursor })
+      olderAll.push(...page.items.map((row) => row.id))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(olderAll.toReversed()).toEqual([...shared, ...oldBranch].map((row) => row.id))
+
+    const withStaleCursor = service.listSessionMessages(sessionId, { limit: 1, cursor: staleCursor })
+    expect(withStaleCursor.items.every((row) => !newBranch.some((b) => b.id === row.id))).toBe(true)
+  })
+
+  it('uses the partial pos index when checking timeline pos range isolation', () => {
+    const plan = dbh.sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT id FROM agent_session_message
+         WHERE session_id = ? AND pos IS NOT NULL AND pos >= ? AND pos < ?
+         LIMIT 51`
+      )
+      .all(sessionId, 10, 100) as Array<{ detail: string }>
+    expect(plan.some(({ detail }) => detail.includes('USING INDEX agent_session_message_session_pos_idx'))).toBe(true)
+    expect(plan.some(({ detail }) => /\bSCAN\b/.test(detail))).toBe(false)
   })
 })

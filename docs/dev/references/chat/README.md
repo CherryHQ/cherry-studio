@@ -112,15 +112,19 @@ and keeps the draft.
 
 Agent session input can show one muted next-prompt suggestion after an observed
 turn completes successfully. `agent.input.suggestions.enabled` defaults to
-`true` and can be disabled in the input settings. Ordinary chat, message
-editing and reopening history do not generate suggestions.
+`true` and can be disabled under Settings → General → Prompt prediction.
+Ordinary chat, message editing and reopening history do not generate suggestions.
 
-Tab or the forward arrow (Right in LTR, Left in RTL) fills literal editable text without sending; Escape
-cancels it for that reply. Existing drafts, attachments and queued follow-ups
-suppress it. Quick-panel handling, prompt-variable navigation, Shift+Tab and
-IME composition keep their existing behavior. Unaccepted suggestions are not
-saved in drafts or session history, and stale results are ignored after a
-session/model change or new turn.
+Click the Tab badge, press Tab, or press the forward arrow (Right in LTR,
+Left in RTL) to fill the draft without sending. Escape dismisses the suggestion
+for that reply. Draft text, attachments and queued follow-ups hide the suggestion.
+Clearing the draft makes it available again, even after accepting it.
+
+The renderer keeps the latest completed prediction or dismissal per session in
+memory. Returning to the session in the same window reuses it if the reply and
+model still match. A new turn invalidates it. Predictions are separate from drafts
+and session history. Quick panels, prompt-variable navigation, Shift+Tab and IME
+composition keep their existing behavior.
 
 Claude Code uses its native suggestion option and events, preserving the runtime's
 suppression rules. Pi and Pi Durable predict from their effective native context,
@@ -198,6 +202,12 @@ resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 establish a compaction budget. Crossing the trigger does not guarantee that the
 request fits: if no earlier prefix can be folded, history is served as-is.
 
+The assistant editor warns when a selected compression model is missing from the local
+catalog or cannot chat. This check does not query the provider. If summarization throws at
+turn start or during a tool loop, the same progress marker settles as `failed` and warns
+that the request continues without that fold. Only a fixed error category reaches the
+marker. Empty summaries and unchanged histories settle as `skipped` without a warning.
+
 Compaction can fail open. If the compression model cannot be resolved, the produced summary is
 empty, or summarization throws, the turn-start durable-compaction stage serves the marker-applied
 history unchanged. In the unresolved-model case, with context building and compression enabled and
@@ -224,7 +234,7 @@ With the context-build layer enabled, the following behavior applies:
 | Sliding-window fallback when no compression model resolves | Absent; it also requires a known window |
 | `max_messages` | Still applies, independently of the master toggle |
 | Persist-time tool-output trimming | Still applies at `truncate_threshold`; offloads individual oversized tool results, with per-tool exemptions and fail-open behaviour, so it is not a cap on total history |
-| Attachment budgeting | Falls back to a fixed per-file character cap for inlined text |
+| Attachment budgeting | Uses a valid `maxInputTokens` limit when available. If the budget cannot be computed, a fixed per-file character cap applies |
 
 There is no hidden default window. If no selected runtime model declares a valid window, that request
 has no window-derived compaction trigger, and it also runs without the in-loop hook. With unlimited

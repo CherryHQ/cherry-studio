@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-12-21-release-finalize-only.md
+2026-12-21-release-finalize-only.md: 931088d2a5401ae17be95ad8545f19ceafb383e1
+2026-12-21-release-finalize-only.zh.md: 22a5eb642dd753b1be982cf019182a723e164cce

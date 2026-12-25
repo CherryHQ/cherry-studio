@@ -12,9 +12,19 @@ export interface SessionOptions {
   cwd: string
   restore?: CodexThreadRestore
   model?: string
+  modelProvider?: string | null
   headless: boolean
   signal: AbortSignal
   mcp?: { name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }
+  /** HTTP MCP scoped to this thread. Mutually exclusive with process-level MCP. */
+  threadMcp?: {
+    name: string
+    url: string
+    headers: Readonly<Record<string, string>>
+    approvedTools: readonly string[]
+  }
+  /** JSON Schema object the final answer of every prompt turn must match; slash commands are exempt. */
+  outputSchema?: object
 }
 export type CodexMode = (typeof CODEX_PERMISSION_MODES.options)[number]['value']
 
@@ -113,7 +123,7 @@ function codexEffortControl(
   }
 }
 
-export function chatArgs({ headless, mcp }: SessionOptions): string[] {
+export function chatArgs({ headless, mcp }: Pick<SessionOptions, 'headless' | 'mcp'>): string[] {
   if (headless)
     return ['-c', 'web_search="disabled"', '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks']
   if (!mcp) return []
@@ -131,12 +141,18 @@ export function chatArgs({ headless, mcp }: SessionOptions): string[] {
 
 export async function openThread(
   server: CodexAppServerClient,
-  options: SessionOptions,
+  options: SessionOptions & { checkLoadedThread: boolean },
   bind: (thread: OpenThread) => void
 ) {
-  const { cwd, model, restore, headless, mcp } = options
+  const { cwd, model, modelProvider, restore, headless, mcp } = options
+  const { threadMcp } = options
+  if (threadMcp && (mcp || headless)) throw new Error('Thread MCP requires an interactive session without process MCP')
   const models = await server.listModels()
-  const params: CodexRequestParams['thread/start'] = { cwd, ...(model && { model }) }
+  const params: CodexRequestParams['thread/start'] = {
+    cwd,
+    ...(model && { model }),
+    ...(modelProvider && { modelProvider })
+  }
   if (headless) {
     options.signal.throwIfAborted()
     const { config } = await server.request('config/read', { cwd })
@@ -145,6 +161,14 @@ export async function openThread(
     params.config = Object.fromEntries(
       Object.keys(config.mcp_servers ?? {}).map((name) => [`mcp_servers.${name}.enabled`, false])
     )
+  } else if (threadMcp) {
+    const prefix = `mcp_servers.${threadMcp.name}`
+    params.config = {
+      [prefix + '.url']: threadMcp.url,
+      [prefix + '.enabled']: true,
+      [prefix + '.http_headers']: { ...threadMcp.headers },
+      ...Object.fromEntries(threadMcp.approvedTools.map((tool) => [`${prefix}.tools.${tool}.approval_mode`, 'approve']))
+    }
   } else if (mcp) {
     const prefix = `mcp_servers.${mcp.name}`
     params.config = {
@@ -167,6 +191,18 @@ export async function openThread(
       : ((await server.request('config/read', { cwd })).config.approvals_reviewer ?? 'user')
     options.signal.throwIfAborted()
     bind(describeThread(params, models, headless, { thread: { id: restore.threadId } }))
+    // A loaded thread keeps its old MCP client even when resume supplies new credentials.
+    if (options.checkLoadedThread) {
+      const { status } = await server
+        .request('thread/unsubscribe', { threadId: restore.threadId })
+        .catch((error: unknown) => {
+          if (error instanceof CodexRequestError && error.code === -32601)
+            throw new CodexThreadReloadRequired('Cannot verify thread MCP state')
+          throw error
+        })
+      if (status !== 'notLoaded') throw new CodexThreadReloadRequired('Resume this thread on a fresh server')
+      options.signal.throwIfAborted()
+    }
     try {
       await server.request(
         'thread/resume',
@@ -182,13 +218,17 @@ export async function openThread(
       )
       return
     } catch (error) {
-      if (!isMissingThread(error, restore.threadId)) throw error
-      if (restore.kind === 'required') throw new CodexRestoreError('Codex could not restore the original conversation')
-      options.signal.throwIfAborted()
+      if (isMissingThread(error, restore.threadId) || isModelProviderMismatch(error)) {
+        if (restore.kind === 'required')
+          throw new CodexRestoreError('Codex could not restore the original conversation')
+        options.signal.throwIfAborted()
+      } else throw error
     }
   }
   await server.request('thread/start', params, bindReply)
 }
+
+export class CodexThreadReloadRequired extends Error {}
 
 export class CodexRestoreError extends Error {}
 
@@ -196,6 +236,12 @@ function isMissingThread(error: unknown, threadId: string) {
   if (!(error instanceof CodexRequestError) || error.code !== -32600) return false
   const missing = 'no rollout found for thread id ' + threadId
   return error.message === missing || error.message === 'resume failed: ' + missing
+}
+
+function isModelProviderMismatch(error: unknown) {
+  if (!(error instanceof CodexRequestError)) return false
+  const message = error.message.toLowerCase()
+  return message.includes('model_provider') || message.includes('modelprovider') || message.includes('model provider')
 }
 
 type ThreadResponse = z.output<(typeof responses)['thread/start']>

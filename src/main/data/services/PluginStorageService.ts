@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { chunk } from 'es-toolkit'
 
@@ -8,6 +8,7 @@ import type { PluginEntityWriteIntent, PluginStorageBatchOp, PluginStoredRecord 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { appStateTable } from '@data/db/schemas/appState'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
@@ -30,7 +31,8 @@ const ENTITY_REVISION_SEQ_KEY = 'plugin-storage:entity-revision-seq'
 
 const WRITE_INTENT_ENTITY_TYPE: Record<PluginEntityWriteIntent['target'], EntityType> = {
   'created-session': 'session',
-  'created-workspace': 'workspace'
+  'created-workspace': 'workspace',
+  'created-environment': 'workspace_environment'
 }
 
 const ENTITY_EXISTENCE_TABLES = {
@@ -40,7 +42,8 @@ const ENTITY_EXISTENCE_TABLES = {
   agent: agentTable,
   knowledge: knowledgeBaseTable,
   session: agentSessionTable,
-  workspace: agentWorkspaceTable
+  workspace: agentWorkspaceTable,
+  workspace_environment: agentWorkspaceEnvironmentTable
 } as const satisfies Record<EntityType, { readonly id: AnySQLiteColumn }>
 
 export interface VerifiedPluginEntityWriteIntent {
@@ -51,6 +54,7 @@ export interface VerifiedPluginEntityWriteIntent {
 export interface CreatedEntityTargets {
   readonly 'created-session'?: string
   readonly 'created-workspace'?: string
+  readonly 'created-environment'?: string
 }
 
 function assertBoundedIdentifier(label: string, value: string): void {
@@ -207,6 +211,19 @@ function parseStoredRecord<T>(row: { valueJson: string; revision: number; update
   }
 }
 
+/** Tight exclusive upper bound for UTF-8 BINARY prefix range scans; null when fallback is needed. */
+function prefixUpperBound(prefix: string): string | null {
+  const codePoints = Array.from(prefix, (ch) => ch.codePointAt(0)!)
+  if (codePoints.some((cp) => cp >= 0xd800 && cp <= 0xdfff)) return null
+  for (let i = codePoints.length - 1; i >= 0; i -= 1) {
+    const cp = codePoints[i]
+    if (cp >= 0x10ffff) continue
+    const nextCp = cp === 0xd7ff ? 0xe000 : cp + 1
+    return String.fromCodePoint(...codePoints.slice(0, i), nextCp)
+  }
+  return null
+}
+
 /**
  * Host-owned generic SQLite persistence for plugins (`plugin_kv`,
  * `plugin_entity_state`, `plugin_secret`).
@@ -342,13 +359,16 @@ export class PluginStorageService {
         { outcome: 'not-dispatched' }
       )
     }
+    const upperBound = prefix !== undefined && prefix.length > 0 ? prefixUpperBound(prefix) : null
     const condition =
       prefix !== undefined && prefix.length > 0
-        ? and(
-            eq(pluginKvTable.pluginId, pluginId),
-            gte(pluginKvTable.key, prefix),
-            sql`substr(${pluginKvTable.key}, 1, length(${prefix})) = ${prefix}`
-          )
+        ? upperBound !== null
+          ? and(eq(pluginKvTable.pluginId, pluginId), gte(pluginKvTable.key, prefix), lt(pluginKvTable.key, upperBound))
+          : and(
+              eq(pluginKvTable.pluginId, pluginId),
+              gte(pluginKvTable.key, prefix),
+              sql`substr(${pluginKvTable.key}, 1, length(${prefix})) = ${prefix}`
+            )
         : eq(pluginKvTable.pluginId, pluginId)
 
     const rows = this.db
@@ -812,61 +832,44 @@ export class PluginStorageService {
     assertEntityId(toEntityId)
     if (fromEntityId === toEntityId) return
 
-    const sourceRows = tx
-      .select()
-      .from(pluginEntityStateTable)
-      .where(and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId)))
-      .all()
+    const sourceCount =
+      tx
+        .select({ count: count() })
+        .from(pluginEntityStateTable)
+        .where(
+          and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId))
+        )
+        .get()?.count ?? 0
 
-    if (sourceRows.length === 0) return
+    if (sourceCount === 0) return
 
     this.assertEntityExistsTx(tx, entityType, toEntityId)
 
     const now = Date.now()
-    for (const row of sourceRows) {
-      const existing = tx
-        .select({ key: pluginEntityStateTable.key })
-        .from(pluginEntityStateTable)
-        .where(
-          and(
-            eq(pluginEntityStateTable.pluginId, row.pluginId),
-            eq(pluginEntityStateTable.entityType, entityType),
-            eq(pluginEntityStateTable.entityId, toEntityId),
-            eq(pluginEntityStateTable.namespace, row.namespace),
-            eq(pluginEntityStateTable.key, row.key)
-          )
+    // Existing records on toEntityId win on primary-key collision.
+    tx.delete(pluginEntityStateTable)
+      .where(
+        and(
+          eq(pluginEntityStateTable.entityType, entityType),
+          eq(pluginEntityStateTable.entityId, fromEntityId),
+          sql`EXISTS (
+            SELECT 1 FROM ${pluginEntityStateTable} AS target
+            WHERE target.plugin_id = ${pluginEntityStateTable.pluginId}
+              AND target.entity_type = ${entityType}
+              AND target.entity_id = ${toEntityId}
+              AND target.namespace = ${pluginEntityStateTable.namespace}
+              AND target.key = ${pluginEntityStateTable.key}
+          )`
         )
-        .get()
+      )
+      .run()
 
-      if (existing) {
-        tx.delete(pluginEntityStateTable)
-          .where(
-            and(
-              eq(pluginEntityStateTable.pluginId, row.pluginId),
-              eq(pluginEntityStateTable.entityType, entityType),
-              eq(pluginEntityStateTable.entityId, fromEntityId),
-              eq(pluginEntityStateTable.namespace, row.namespace),
-              eq(pluginEntityStateTable.key, row.key)
-            )
-          )
-          .run()
-      } else {
-        tx.update(pluginEntityStateTable)
-          .set({ entityId: toEntityId, updatedAt: now })
-          .where(
-            and(
-              eq(pluginEntityStateTable.pluginId, row.pluginId),
-              eq(pluginEntityStateTable.entityType, entityType),
-              eq(pluginEntityStateTable.entityId, fromEntityId),
-              eq(pluginEntityStateTable.namespace, row.namespace),
-              eq(pluginEntityStateTable.key, row.key)
-            )
-          )
-          .run()
-      }
-    }
+    tx.update(pluginEntityStateTable)
+      .set({ entityId: toEntityId, updatedAt: now })
+      .where(and(eq(pluginEntityStateTable.entityType, entityType), eq(pluginEntityStateTable.entityId, fromEntityId)))
+      .run()
 
-    logger.info('Remapped plugin entity state', { entityType, fromEntityId, toEntityId, count: sourceRows.length })
+    logger.info('Remapped plugin entity state', { entityType, fromEntityId, toEntityId, count: sourceCount })
   }
 
   /**

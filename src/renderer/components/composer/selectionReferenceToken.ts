@@ -1,5 +1,10 @@
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
-import type { ComposerFileReference, DocumentAnchor, LineCommentReference } from '@renderer/types/selectionReference'
+import type {
+  ComposerFileReference,
+  DocumentAnchor,
+  ExcerptCommentReference,
+  LineCommentReference
+} from '@renderer/types/selectionReference'
 
 import type { ComposerDraftToken } from './tokens'
 
@@ -47,6 +52,19 @@ function createLineCommentToken(reference: LineCommentReference): ComposerDraftT
   }
 }
 
+function createExcerptCommentToken(reference: ExcerptCommentReference, t: TranslateLabel): ComposerDraftToken {
+  const { path, excerpt, comment } = reference
+  const fence = fenceFor(excerpt)
+  return {
+    id: `excerpt-comment:${path}:${Date.now()}`,
+    kind: 'reference',
+    icon: 'comment',
+    label: `${getPathBasename(path)} · ${t('chat.input.selection_reference.excerpt')}`,
+    description: comment,
+    promptText: `\`${path}\` (diff excerpt)\n${fence}\n${excerpt}\n${fence}\n${comment}`
+  }
+}
+
 /**
  * A file-pane reference carried into the composer as a `reference` chip.
  * For a document, `promptText` is a fenced `selection-ref` block holding the reference verbatim:
@@ -54,13 +72,18 @@ function createLineCommentToken(reference: LineCommentReference): ComposerDraftT
  * the fence language and the un-reformatted `JSON.stringify` output are contract.
  */
 export function createSelectionReferenceToken(reference: ComposerFileReference, t: TranslateLabel): ComposerDraftToken {
-  if (!('anchor' in reference)) return createLineCommentToken(reference)
-  return {
-    id: `selection-ref:${reference.path}:${Date.now()}`,
-    kind: 'reference',
-    icon: reference.comment ? 'comment' : 'quote',
-    label: `${getPathBasename(reference.path)} · ${formatAnchorLabel(reference.anchor, t)}`,
-    description: reference.comment ?? reference.excerpt,
-    promptText: `\`\`\`selection-ref\n${JSON.stringify(reference)}\n\`\`\``
+  if ('anchor' in reference) {
+    return {
+      id: `selection-ref:${reference.path}:${Date.now()}`,
+      kind: 'reference',
+      icon: reference.comment ? 'comment' : 'quote',
+      label: `${getPathBasename(reference.path)} · ${formatAnchorLabel(reference.anchor, t)}`,
+      description: reference.comment ?? reference.excerpt,
+      promptText: `\`\`\`selection-ref\n${JSON.stringify(reference)}\n\`\`\``
+    }
   }
+  if ('startLine' in reference) {
+    return createLineCommentToken(reference)
+  }
+  return createExcerptCommentToken(reference, t)
 }

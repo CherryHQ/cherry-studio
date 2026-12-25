@@ -181,6 +181,39 @@ describe('FunASR local adapter', () => {
   })
 
   it.each([
+    { chunkSize: 3, afterData: false },
+    { chunkSize: 4, afterData: false },
+    { chunkSize: 3, afterData: true }
+  ])(
+    'preserves the PCM samples with a $chunkSize-byte metadata chunk (afterData: $afterData)',
+    async ({ chunkSize, afterData }) => {
+      const canonical = canonicalPcmWav(3200)
+      canonical.writeInt16LE(-16384, CANONICAL_WAV_HEADER_BYTES)
+      canonical.writeInt16LE(8192, CANONICAL_WAV_HEADER_BYTES + 2)
+      const metadata = Buffer.alloc(8 + chunkSize + (chunkSize % 2))
+      metadata.write('JUNK')
+      metadata.writeUInt32LE(chunkSize, 4)
+      const offset = afterData ? canonical.byteLength : CANONICAL_WAV_HEADER_BYTES - 8
+      const input = Buffer.concat([canonical.subarray(0, offset), metadata, canonical.subarray(offset)])
+      input.writeUInt32LE(input.byteLength - 8, 4)
+
+      mocks.transcribe.mockImplementation(async (_modelId, source) => {
+        assert(source.kind === 'wav')
+        expect(await readFile(source.filePath)).toEqual(!afterData && chunkSize % 2 !== 0 ? canonical : input)
+        return { text: transcriptCanary, segments: [] }
+      })
+
+      await expect(
+        createFunAsrTranscriptionModel({}).doGenerate({ audio: input, mediaType: 'audio/wav' })
+      ).resolves.toMatchObject({
+        text: transcriptCanary,
+        durationInSeconds: 0.1
+      })
+      expect(await readdir(directory)).toEqual([])
+    }
+  )
+
+  it.each([
     ['truncated header', () => new Uint8Array(11)],
     ['17-byte fmt chunk', () => canonicalWav(1, 1, 17)],
     ['20-byte fmt chunk', () => canonicalWav(1, 1, 20)],

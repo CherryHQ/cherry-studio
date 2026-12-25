@@ -16,12 +16,7 @@ import {
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
 
-import {
-  asProductMessageId,
-  resolveBranchOwnershipTx,
-  resolveExecutionTransition,
-  resolvePreTurnBranchHeadTx
-} from './threadOwnership'
+import { inspectTurnBranchTx, resolveBranchOwnershipTx, resolveExecutionTransition } from './threadOwnership'
 
 export type LocalLaunchTarget = {
   providerId: string
@@ -43,9 +38,12 @@ export type LocalLaunchTarget = {
 function resolveLocalOwnershipTx(tx: DbOrTx, sessionId: string, head?: string) {
   const anchor = head ?? getAgentSessionHead(tx, sessionId)
   if (!anchor) return undefined
-  const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, anchor)
-  const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'local')
-  return { branchHead, branchContext, hasVisibleHistory }
+  const view = inspectTurnBranchTx(tx, sessionId, anchor, 'local')
+  return {
+    branchHead: view.settledHead,
+    branchContext: view.branchContext,
+    hasVisibleHistory: view.hasVisibleHistory
+  }
 }
 
 export function resolveLocalContext(sessionId: string, head?: string) {
@@ -90,7 +88,7 @@ export function resolveLocalLaunch(
         localProviderId: providerId
       },
       branchContext: ownership.branchContext,
-      branchHead: asProductMessageId(ownership.branchHead),
+      branchHead: ownership.branchHead,
       hasVisibleHistory: ownership.hasVisibleHistory
     })
   const target: LocalLaunchTarget =

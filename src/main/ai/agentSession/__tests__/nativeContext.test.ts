@@ -222,6 +222,25 @@ describe('native context storage and reconciliation', () => {
     expect(existsSync(path)).toBe(false)
   })
 
+  it.each([
+    [5, 'database is locked', 'durable_storage_failed'],
+    [8, 'attempt to write a readonly database', 'durable_storage_failed'],
+    [13, 'database or disk is full', 'durable_storage_failed'],
+    [1, 'SQL logic error', 'durable_sqlite_failed']
+  ] as const)('keeps SQLite error %i fatal with the database path and cause', async (errcode, message, i18nKey) => {
+    const intent = prepareDurableBranch(sessionId)
+    const backend = contexts.durableStore(intent.durableStoreId!)
+    const path = application.getPath('feature.agents.durable.stores', backend.fileName)
+    const error = Object.assign(new Error(message), { code: 'ERR_SQLITE_ERROR', errcode })
+    vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(error)
+    const caught = await prepareDurableRoot(intent.id).catch((error: unknown) => error)
+    expect(serializeError(caught)).toMatchObject({
+      message: expect.stringContaining(path),
+      cause: expect.stringContaining(message),
+      i18nKey
+    })
+  })
+
   it.each(['schema', 'identity'] as const)(
     'retries a Durable %s initialization failure on the same branch',
     async (stage) => {

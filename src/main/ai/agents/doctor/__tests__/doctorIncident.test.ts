@@ -190,6 +190,16 @@ describe('incidentLogs', () => {
     fs.utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
   }
 
+  it('distinguishes an unreadable current shard from an empty search', async () => {
+    const shard = path.join(logsDir, 'app.2026-10-09.1.log')
+    fs.mkdirSync(shard)
+    try {
+      expect(await incidentLogs(incident, 100)).toEqual({ count: 0, entries: [], skippedFileCount: 1 })
+    } finally {
+      fs.rmdirSync(shard)
+    }
+  })
+
   it('reads every shard of the incident day even when newer days rotated more files', async () => {
     const failedAt = Date.parse('2026-10-09T00:00:03.000Z')
     const day = (offset: number) => localDay(failedAt + offset * 24 * 60 * 60 * 1000)

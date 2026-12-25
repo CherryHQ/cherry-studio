@@ -45,12 +45,16 @@ export function createDifyKnowledgeServer(difyKey: string, args: string[]): McpS
   const apiHost = args[0]
   const server = new McpServer({ name: '@cherry/dify-knowledge-server', version: '0.1.0' })
 
-  server.registerTool('list_knowledges', { description: 'List all knowledges' }, (ctx) =>
+  server.registerTool('list_knowledges', { title: 'List knowledge bases', description: 'List all knowledges' }, (ctx) =>
     performListKnowledges(difyKey, apiHost, ctx.mcpReq.signal)
   )
   server.registerTool(
     'search_knowledge',
-    { description: 'Search knowledge by id and query', inputSchema: SearchKnowledgeArgsSchema },
+    {
+      title: 'Search knowledge base',
+      description: 'Search knowledge by id and query',
+      inputSchema: SearchKnowledgeArgsSchema
+    },
     ({ id, query, topK }) => performSearchKnowledge(id, query, topK ?? 6, difyKey, apiHost)
   )
   return server
@@ -60,6 +64,7 @@ async function performListKnowledges(difyKey: string, apiHost: string, signal: A
   try {
     const url = `${apiHost.replace(/\/$/, '')}/datasets`
     const entries: string[] = []
+    const seenIds = new Set<string>()
     for (let page = 1; ; page++) {
       const response = await net.fetch(`${url}?page=${page}`, {
         headers: { Authorization: `Bearer ${difyKey}` },
@@ -71,6 +76,8 @@ async function performListKnowledges(difyKey: string, apiHost: string, signal: A
       }
       const { data, has_more }: { data?: DifyKnowledgeBase[]; has_more?: boolean } = await response.json()
       for (const { id, name, description } of data ?? []) {
+        if (seenIds.has(id)) continue
+        seenIds.add(id)
         entries.push(`- **${name}** (ID: ${id})\n  ${description || 'No Description'}`)
       }
       if (has_more !== true) break

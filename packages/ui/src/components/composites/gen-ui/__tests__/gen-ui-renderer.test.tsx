@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
+import { readGenUi } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
@@ -13,7 +13,10 @@ import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+  Chart: ({ ariaLabel, className }: { ariaLabel: string; className?: string }) => {
+    if (ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
+    return <div role="img" aria-label={ariaLabel} className={className} />
+  }
 }))
 
 afterEach(cleanup)
@@ -167,6 +170,7 @@ describe('GenUiRenderer', () => {
     const onSend = renderUi(askCity)
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' })
     expect(button.disabled).toBe(true)
+    expect(screen.queryByText(/a field this button needs is missing/i)).toBeNull()
 
     await user.type(screen.getByRole('textbox', { name: 'City' }), 'Kyoto')
     await user.click(screen.getByRole('checkbox', { name: 'Art' }))
@@ -181,6 +185,86 @@ describe('GenUiRenderer', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'City' }).disabled).toBe(true)
     expect(screen.getByRole('checkbox', { name: 'Food' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' }).disabled).toBe(true)
+  })
+
+  it.each([
+    { streaming: true, showHint: false },
+    { streaming: false, showHint: true }
+  ])(
+    'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
+    ({ streaming, showHint }) => {
+      renderUi(
+        {
+          elements: [
+            { id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } },
+            { id: 'end', type: 'Divider', props: {} }
+          ]
+        },
+        { interactive: false, streaming }
+      )
+
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Visit' }).disabled).toBe(true)
+      expect(screen.queryByText(/a field this button needs is missing/i) !== null).toBe(showHint)
+    }
+  )
+
+  it.each([
+    { wrap: undefined, sibling: 'Button', expected: true },
+    { wrap: false, sibling: 'Button', expected: false },
+    { wrap: undefined, sibling: 'Text', expected: undefined }
+  ])(
+    'allows horizontal actions to wrap without overriding layout choices ($sibling, wrap=$wrap)',
+    ({ wrap, sibling, expected }) => {
+      const ui = readGenUi({
+        elements: [
+          { id: 'row', type: 'Stack', props: { direction: 'horizontal', wrap }, children: ['reserve', 'other'] },
+          { id: 'reserve', type: 'Button', props: { label: 'Reservieren', message: 'Reserve {city}' } },
+          sibling === 'Button'
+            ? { id: 'other', type: 'Button', props: { label: 'Abbrechen', message: 'Cancel' } }
+            : { id: 'other', type: 'Text', props: { text: 'Details' } }
+        ]
+      })!
+      expect(toRenderSpec(ui).elements.row.props.wrap).toBe(expected)
+    }
+  )
+
+  it('keeps a missing-field button wrapper at min-content width alongside enabled horizontal actions', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['actions'] },
+        {
+          id: 'actions',
+          type: 'Stack',
+          props: { direction: 'horizontal', gap: 'sm' },
+          children: ['reserve', 'preferences', 'itinerary', 'cancel']
+        },
+        { id: 'reserve', type: 'Button', props: { label: 'Reserve', message: 'Reserve {city}' } },
+        { id: 'preferences', type: 'Button', props: { label: 'Preferences', message: 'Preferences' } },
+        { id: 'itinerary', type: 'Button', props: { label: 'Itinerary', message: 'Itinerary' } },
+        { id: 'cancel', type: 'Button', props: { label: 'Cancel', message: 'Cancel' } }
+      ]
+    })
+
+    const reserve = screen.getByRole<HTMLButtonElement>('button', { name: 'Reserve' })
+    const hint = screen.getByText(/a field this button needs is missing/i, { selector: 'p' })
+    expect(reserve.disabled).toBe(true)
+    expect(reserve.getAttribute('aria-describedby')).toBe(hint.id)
+    fireEvent.click(reserve)
+    expect(onSend).not.toHaveBeenCalled()
+
+    const preferences = screen.getByRole<HTMLButtonElement>('button', { name: 'Preferences' })
+    expect(preferences.disabled).toBe(false)
+    expect(preferences.getAttribute('aria-describedby')).toBeNull()
+    await user.click(preferences)
+    expect(onSend.mock.calls).toEqual([['Preferences']])
+
+    // #27682: Keep Reserve from overlapping Preferences while allowing long hint words to wrap.
+    const wrapper = reserve.closest('div')
+    expect(wrapper).toBe(hint.parentElement)
+    expect.soft(wrapper?.classList).toContain('min-w-min')
+    expect.soft(wrapper?.classList).not.toContain('min-w-0')
+    expect.soft(hint.classList).toContain('wrap-anywhere')
   })
 
   it('restores a draft and reports every change', async () => {
@@ -201,6 +285,275 @@ describe('GenUiRenderer', () => {
       elements: [{ id: 'm', type: 'Metric', props: { label: 'Cost', value: '$9', delta: '+3%', trend, tone } }]
     })
     expect(screen.getByText('+3%').className).toContain(className)
+  })
+
+  describe('Image', () => {
+    const resizeCallbacks = new Set<() => void>()
+    beforeEach(() => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private callback: () => void) {}
+          observe() {
+            resizeCallbacks.add(this.callback)
+          }
+          unobserve() {
+            resizeCallbacks.delete(this.callback)
+          }
+          disconnect() {
+            this.unobserve()
+          }
+        }
+      )
+    })
+
+    afterEach(() => {
+      resizeCallbacks.clear()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    })
+
+    function measureViewport(viewport: HTMLElement, offsetHeight: number, scrollHeight: number) {
+      Object.defineProperties(viewport, {
+        offsetHeight: { value: offsetHeight },
+        scrollHeight: { value: scrollHeight }
+      })
+      vi.useFakeTimers()
+      act(() => {
+        for (const resize of resizeCallbacks) resize()
+        vi.runAllTimers()
+      })
+    }
+
+    const image = (id: string, src: string, alt: string) => ({ id, type: 'Image', props: { src, alt } })
+    const sourceOf = (name: string) => screen.getByRole('img', { name }).getAttribute('src')
+
+    it('loads URLs as written and file paths through the host', () => {
+      renderUi(
+        { elements: [image('web', 'https://example.com/a.png', 'Web'), image('file', 'out/b.png', 'File')] },
+        { resolveImagePath: (path) => `file:///workspace/${path}` }
+      )
+      expect(sourceOf('Web')).toBe('https://example.com/a.png')
+      expect(sourceOf('File')).toBe('file:///workspace/out/b.png')
+    })
+
+    it('shows alt text in failed thumbnails and keeps other thumbnails loaded', () => {
+      const thumbnail = (id: string, src: string, alt: string) => ({
+        id,
+        type: 'Image',
+        props: { src, alt, size: 'thumbnail', aspect: 'square' }
+      })
+      const expectImage = (alt: string, src: string) => {
+        const img = screen.getByRole('img', { name: alt })
+        expect(img.tagName).toBe('IMG')
+        expect(img.getAttribute('src')).toBe(src)
+        expect(img.getAttribute('alt')).toBe(alt)
+        return img
+      }
+      renderUi({
+        elements: [
+          thumbnail('garden', 'https://example.com/garden.png', 'Garden path'),
+          thumbnail('cafe', 'https://example.com/cafe.png', 'Cafe'),
+          thumbnail('lake', 'ftp://example.com/lake.png', 'Lake')
+        ]
+      })
+
+      const garden = expectImage('Garden path', 'https://example.com/garden.png')
+      expectImage('Cafe', 'https://example.com/cafe.png')
+      fireEvent.error(garden)
+
+      for (const alt of ['Garden path', 'Lake']) {
+        const placeholder = screen.getByRole('img', { name: alt })
+        expect(placeholder.tagName).not.toBe('IMG')
+        expect(placeholder.textContent).toBe(alt)
+        expect(placeholder.getAttribute('aria-label')).toBe(alt)
+        expect(placeholder.getAttribute('title')).toBe(alt)
+      }
+      expectImage('Cafe', 'https://example.com/cafe.png')
+    })
+
+    // Catches a stored source reaching an img the write checks would have refused, such as a UNC path.
+    it('shows the alt text for a source it may not or cannot load', () => {
+      const resolveImagePath = vi.fn((path: string) => path)
+      renderUi(
+        {
+          elements: [
+            image('unc', '\\\\host\\share\\a.png', 'Network share'),
+            image('data', 'data:image/png;base64,AAAA', 'Inline data'),
+            image('gone', 'https://example.com/gone.png', 'Gone')
+          ]
+        },
+        { resolveImagePath }
+      )
+      fireEvent.error(screen.getByRole('img', { name: 'Gone' }))
+
+      expect(screen.getAllByRole('img').map((node) => node.textContent)).toEqual([
+        'Network share',
+        'Inline data',
+        'Gone'
+      ])
+      expect(document.querySelector('img')).toBeNull()
+      expect(resolveImagePath).not.toHaveBeenCalled()
+    })
+
+    it.each([true, false])(
+      'shows a scrollbar for a failed full image with overflowing alt text (interactive=%s)',
+      (interactive) => {
+        const alt = 'The trail winds uphill through the forest and crosses a river. '.repeat(12) + 'END-27820'
+        renderUi({ elements: [image('gone', 'https://example.com/gone.png', alt)] }, { interactive })
+        fireEvent.error(screen.getByRole('img', { name: alt }))
+
+        const viewport = screen.getByRole('img', { name: alt })
+        expect(viewport.getAttribute('aria-label')).toBe(alt)
+        expect(viewport.textContent).toBe(alt)
+        // The three-line clamp hid the ending even though the DOM contained the complete description.
+        expect.soft(screen.getByText(alt).closest('.line-clamp-3')).toBeNull()
+        expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+        measureViewport(viewport, 122, 160)
+        expect(document.querySelector('[data-slot="scroll-area-scrollbar"][data-state="visible"]')).not.toBeNull()
+      }
+    )
+
+    it('shows fitting alt text without a scrollbar after a full image fails', () => {
+      renderUi({ elements: [image('gone', 'https://example.com/gone.png', 'Trail')] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const viewport = screen.getByRole('img', { name: 'Trail' })
+      expect(viewport.textContent).toBe('Trail')
+      expect(viewport.getAttribute('data-slot')).toBe('scroll-area-viewport')
+      measureViewport(viewport, 16, 16)
+      expect(document.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+    })
+
+    it('shows alt text in a failed thumbnail without a scroll area', () => {
+      const thumbnail = image('thumb', 'https://example.com/thumb.png', 'Trail')
+      renderUi({ elements: [{ ...thumbnail, props: { ...thumbnail.props, size: 'thumbnail' } }] })
+      fireEvent.error(screen.getByRole('img', { name: 'Trail' }))
+
+      const placeholder = screen.getByRole('img', { name: 'Trail' })
+      expect(placeholder.getAttribute('aria-label')).toBe('Trail')
+      expect(placeholder.title).toBe('Trail')
+      expect(placeholder.textContent).toBe('Trail')
+      expect(document.querySelector('[data-slot="scroll-area"]')).toBeNull()
+    })
+
+    it('shows the alt text for a file path when the host has no files', () => {
+      renderUi({ elements: [image('file', 'out/b.png', 'File')] })
+      expect(screen.getByRole('img', { name: 'File' }).textContent).toBe('File')
+    })
+
+    // Catches a request for every prefix of an address while the model is still writing it.
+    it('requests a streaming picture only once its address is complete', () => {
+      const first = image('a', 'https://example.com/a.png', 'First')
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([first, image('b', 'https://exam', 'Second')], true))
+      expect(sourceOf('First')).toBe('https://example.com/a.png')
+      expect(document.querySelectorAll('img')).toHaveLength(1)
+
+      rerender(draw([first, image('b', 'https://example.com/b.png', 'Second')], false))
+      expect(sourceOf('Second')).toBe('https://example.com/b.png')
+    })
+  })
+
+  describe('while the input streams', () => {
+    const cell = (id: string) => ({ id, type: 'Text', props: { text: id } })
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 3 }, children: ['a', 'b', 'c', 'd', 'e'] }
+    const placeholders = () => document.querySelectorAll('[data-slot="skeleton"]').length
+
+    it.each([
+      { arrived: [], expected: 3 },
+      { arrived: ['a'], expected: 2 },
+      { arrived: ['a', 'b', 'c'], expected: 0 },
+      { arrived: ['a', 'b', 'c', 'd'], expected: 1 }
+    ])('fills the row being written, and no later one, after $arrived.length of 5 cells', ({ arrived, expected }) => {
+      renderUi({ elements: [grid, ...arrived.map(cell)] }, { interactive: false, streaming: true })
+      expect(placeholders()).toBe(expected)
+    })
+
+    it('leaves no placeholder behind when the finished UI lacks a child', () => {
+      renderUi({ elements: [grid, cell('a')] })
+      expect(placeholders()).toBe(0)
+    })
+
+    it('reserves the titled Chart height before categories and values arrive', () => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{
+            elements: [{ id: 'c', type: 'Chart', props: { type: 'bar', height: 'lg', title: 'Revenue', ...data } }]
+          }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+          fallback="Loading"
+        />
+      )
+      const categories = ['Q1']
+      const complete = { categories, series: [{ name: 'Sales', values: [42] }] }
+      const { container, rerender } = render(draw({}))
+      const checkHeight = () => {
+        expect(screen.queryByText('Loading')).toBeNull()
+        expect(container.querySelector('figcaption')?.textContent).toBe('Revenue')
+        expect(container.querySelector('[data-slot="skeleton"]')?.classList).toContain('h-80')
+      }
+      checkHeight()
+      rerender(draw({ categories }))
+      checkHeight()
+      rerender(draw(complete))
+      checkHeight()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Revenue' }).classList).toContain('h-80')
+      expect(placeholders()).toBe(0)
+    })
+
+    it.each([
+      ['thumbnail', 'square', 'size-16'],
+      ['full', 'landscape', 'aspect-[4/3]']
+    ])('holds the %s Image shape before requesting its source', (size, aspect, shape) => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{ elements: [{ id: 'p', type: 'Image', props: { aspect, size, ...data } }] }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+        />
+      )
+      const src = 'https://example.org/map.png'
+      const complete = { src, alt: 'Map' }
+      const { container, rerender } = render(draw({}))
+      const checkShape = () => {
+        expect(container.querySelector('[data-slot="skeleton"]')?.className.split(' ') ?? []).toContain(shape)
+        expect(container.querySelector('img')).toBeNull()
+      }
+      checkShape()
+      rerender(draw({ src }))
+      checkShape()
+      rerender(draw(complete))
+      checkShape()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Map' }).classList).toContain(shape)
+      expect(placeholders()).toBe(0)
+    })
+
+    // Catches a chart that replays its entrance for every value that arrives.
+    it('draws a Chart once, when it is complete', () => {
+      const chart = (values: number[]) => ({
+        id: 'chart',
+        type: 'Chart',
+        props: { type: 'line', title: 'Weight', categories: ['1', '2'], series: [{ name: 'kg', values }] }
+      })
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([chart([7])], true))
+      expect(screen.getByText('Weight')).toBeTruthy()
+      expect(screen.queryByRole('img', { name: 'Weight' })).toBeNull()
+
+      rerender(draw([chart([78, 75]), {}], true))
+      expect(screen.getByRole('img', { name: 'Weight' })).toBeTruthy()
+      expect(placeholders()).toBe(0)
+    })
   })
 
   it('draws an Icon in its tone and hides it from assistive technology', () => {
@@ -399,36 +752,11 @@ describe('GenUiRenderer', () => {
       ''
     ])
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(spec.elements.table.props.cells).toEqual([
       ['Sparse', null, null, null, null, null],
       ['Own', null, 'Custom', 'own()', null, null]
     ])
-
-    const directSpec = toRenderSpec({
-      root: 'table',
-      fields: new Map(),
-      elements: {
-        table: {
-          id: 'table',
-          type: 'Table',
-          children: [],
-          props: {
-            columns: [
-              { key: 'name', label: 'Name' },
-              { key: '__proto__', label: '__proto__' }
-            ],
-            rows: [
-              Object.fromEntries([
-                ['name', 'Own'],
-                ['__proto__', 'null']
-              ])
-            ]
-          }
-        }
-      }
-    })
-    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
   })
 
   it('preserves an element with id "__proto__" as an own spec entry', () => {
@@ -436,8 +764,55 @@ describe('GenUiRenderer', () => {
     renderUi(input)
     expect(screen.getByText('Prototype key')).toBeTruthy()
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
     expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
+  })
+
+  // Catches one component that throws taking the whole UI, or the message around it, down.
+  it('blanks only an element that throws while rendering', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderUi({
+      elements: [
+        { id: 'title', type: 'Text', props: { text: 'Before the chart' } },
+        { id: 'chart', type: 'Chart', props: { type: 'bar', categories: ['A'], series: [{ name: 'S', values: [1] }] } },
+        {
+          id: 'broken',
+          type: 'Chart',
+          props: { type: 'bar', title: 'Broken chart', categories: ['A'], series: [{ name: 'S', values: [1] }] }
+        },
+        { id: 'after', type: 'Text', props: { text: 'After the chart' } }
+      ]
+    })
+    expect(screen.getByText('Before the chart')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'bar' })).toBeTruthy()
+    expect(screen.queryByText('Broken chart')).toBeNull()
+    expect(screen.getByText('After the chart')).toBeTruthy()
+  })
+
+  it('reads streaming tool arguments as far as they have arrived', () => {
+    const text = JSON.stringify({ elements: [{ id: 't', type: 'Text', props: { text: 'From a stream' } }] })
+    const { rerender } = render(
+      <GenUiRenderer input={text.slice(0, text.indexOf('stream') + 3)} interactive={false} streaming onSend={vi.fn()} />
+    )
+    expect(screen.getByText('From a str')).toBeTruthy()
+    rerender(<GenUiRenderer input={text} interactive={false} onSend={vi.fn()} />)
+    expect(screen.getByText('From a stream')).toBeTruthy()
+  })
+
+  // Catches a Skip button that stays disabled until the user answers the question it skips.
+  it('enables a Button that references no required field while one is empty', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['city', 'go', 'skip'] },
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+        { id: 'go', type: 'Button', props: { label: 'Go', message: 'Go to {city}' } },
+        { id: 'skip', type: 'Button', props: { label: 'Skip', message: 'Skip this, pick for me.' } }
+      ]
+    })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Go' }).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(onSend).toHaveBeenCalledWith('Skip this, pick for me.')
   })
 })

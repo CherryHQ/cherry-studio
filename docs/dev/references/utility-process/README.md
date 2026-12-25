@@ -20,7 +20,7 @@ The design rationale, ownership boundaries, and historical experiment evidence l
 
 ## What V1 is not
 
-No pooling, no keyed instances, no reverse RPC (child → main), no raw byte channel, no runtime schema validation, and no automatic restart. One live process per definition, spawned on the first request. Three processes are registered today — `inference.embedding`, `inference.ocr`, and `inference.asr` (local embedding, OCR, and speech recognition).
+No keyed pooling, eager restart, automatic request replay, runtime payload validation, or OS security sandbox. Cached clients own one live process per definition; independently owned instances have separate processes. Both start lazily on the first request or stream.
 
 ## Declaring a process
 
@@ -77,7 +77,20 @@ const client = application.get('UtilityProcessManager').client(embeddingInferenc
 const vectors = await client.request('embed', { modelDir, dtype, texts }, { signal })
 ```
 
-Nothing spawns until the first `request()`. The client exposes exactly three operations — `request`, `stop`, `withStopped` — and never a fork, pid, port, or generation number.
+Nothing spawns until the first request or stream. Clients expose `request`, `openStream`, `stop`, and `withStopped`, without exposing a fork, pid, port, or generation number.
+
+### Independently owned instances
+
+`client(definition)` caches one client per registered definition. `createInstance(definition, options?)` creates an independently owned client, whose `dispose()` permanently closes it. Stopping or disposing one instance does not stop siblings. The consumer owns instance identity and resource admission; core does not key instances by conversation or workspace.
+
+```typescript
+const instance = application.get('UtilityProcessManager').createInstance(terminalDefinition, {
+  createInitData: () => ({ conversationId, hostGeneration }),
+  restart: 'never'
+})
+```
+
+`createInitData` overrides the registered definition's factory for that instance only, retaining its declared init-data type and startup budget. `restart: 'never'` permits at most one generation, including a failed startup. After its exit, old requests and streams fail with `PROCESS_BLOCKED`; `stop({ resetFailures: true })` cannot reopen it. A cancelled request that never started the process does not consume this generation. Dispose the old instance and explicitly create a replacement after reconciling the consumer's resources. Instances without this option retain the recovery behavior below.
 
 ### Consumer recovery contract
 
@@ -98,6 +111,8 @@ Consumers must expose an unavailable/error state and an explicit retry or remedi
 ### Maintenance
 
 `withStopped(operation)` is the file-replacement gate: it stops the live process, runs `operation` only after a confirmed exit, and fails concurrent requests with `PROCESS_BLOCKED` meanwhile. Use it to delete or overwrite files the child holds open (a model directory on Windows, for instance). `stop()` alone is the short barrier — the next request lazily respawns.
+
+`client.setIdleTimeoutMs(ms)` changes the idle timeout for this client. A running request starts its countdown when it finishes. An idle process starts a new countdown when the value changes. Pass `undefined` to turn automatic shutdown off.
 
 Maintenance operations are serialized per definition, including calls made while the manager is stopped and across a service restart. The gate remains closed until every queued operation settles, even after the child exits. A callback failure propagates unchanged and does not prevent later queued operations from running.
 

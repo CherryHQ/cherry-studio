@@ -1,12 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { HTMLAttributes, PropsWithChildren, ReactNode, Ref } from 'react'
+import type { HTMLAttributes, ReactNode, Ref } from 'react'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 import { ChatAppShell } from '../ChatAppShell'
+import ConversationShell from '../ConversationShell'
 import {
   getRightPaneWidthPolicy,
   RESOURCE_LIST_PANE_COLLAPSE_DRAG_THRESHOLD,
@@ -54,11 +58,20 @@ interface RightPanelStateMockValue {
   paneResizing?: boolean
   userOpenSeq?: number
   activePaneWidth?: RightPaneWidthPolicy
+  dockPosition?: 'right' | 'bottom'
 }
 
 const composerElevatedMock = vi.hoisted(() => ({ current: false }))
+const platformMock = vi.hoisted(() => ({ isWin: false }))
 const rightPanelStateMock = vi.hoisted(() => ({
   current: undefined as RightPanelStateMockValue | undefined
+}))
+
+vi.mock(import('@renderer/utils/platform'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  get isWin() {
+    return platformMock.isWin
+  }
 }))
 
 vi.mock('@renderer/utils/style', () => ({
@@ -73,10 +86,6 @@ vi.mock('@data/hooks/useCache', () => ({
       return [persistCacheMock.state.listPaneWidth, persistCacheMock.setListPaneWidth]
     return [persistCacheMock.state.width, persistCacheMock.setWidth]
   })
-}))
-
-vi.mock('@renderer/components/ErrorBoundary', () => ({
-  ErrorBoundary: ({ children }: PropsWithChildren) => <>{children}</>
 }))
 
 vi.mock('../../panes/Shell', () => ({
@@ -121,6 +130,7 @@ describe('ChatAppShell', () => {
   beforeEach(() => {
     rightPanelStateMock.current = undefined
     composerElevatedMock.current = false
+    platformMock.isWin = false
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: 1200,
@@ -156,6 +166,71 @@ describe('ChatAppShell', () => {
     document.documentElement.style.removeProperty('--assistants-width')
     vi.restoreAllMocks()
     globalThis.ResizeObserver = originalResizeObserver
+  })
+
+  it('keeps the sidebar toggle in the minimal conversation header when the right pane opens', () => {
+    const view = () => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <ConversationShell
+            renderMainHeader={(bar) => <header>{bar}</header>}
+            center={<section />}
+            topRightTool={<button type="button">Toggle sidebar</button>}
+            showTopRightToolWhenPaneOpen
+            rightPane={<aside />}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const { rerender } = render(view())
+    const toggle = screen.getByRole('button', { name: 'Toggle sidebar' })
+    rightPanelStateMock.current = {
+      presentationOpen: true,
+      presentationMaximized: false,
+      layoutAnimationPending: false
+    }
+    rerender(view())
+
+    expect(screen.getByRole('banner')).toContainElement(toggle)
+    expect(toggle).toBeVisible()
+  })
+
+  it('keeps the Windows minimal-mode toolbar above both the conversation and the right pane', () => {
+    platformMock.isWin = true
+
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <ChatAppShell mainHeader={<header>Toolbar</header>} main={<section />} rightPane={<aside />} />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    const toolbar = screen.getByRole('banner')
+    expect(toolbar.parentElement?.nextElementSibling).toContainElement(screen.getByRole('complementary'))
+  })
+
+  it('keeps conversation content usable when the main header throws', async () => {
+    const user = userEvent.setup()
+    function BrokenHeader(): ReactNode {
+      throw new Error('header failed')
+    }
+    function Conversation() {
+      const [count, setCount] = useState(0)
+      return (
+        <button type="button" onClick={() => setCount(count + 1)}>
+          Messages: {count}
+        </button>
+      )
+    }
+    render(
+      <ErrorBoundary fallbackComponent={() => <div>Whole page failed</div>}>
+        <ChatAppShell mainHeader={<BrokenHeader />} main={<Conversation />} />
+      </ErrorBoundary>
+    )
+    expect(screen.queryByText('Whole page failed')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Messages: 0' }))
+    expect(screen.getByRole('button', { name: 'Messages: 1' })).toBeVisible()
   })
 
   it('scopes the message-well theme surface to the conversation center', () => {
@@ -869,6 +944,55 @@ describe('ChatAppShell', () => {
 
     expect(onPaneAutoCollapseChange).toHaveBeenCalledTimes(1)
     expect(onPaneAutoCollapseChange).toHaveBeenCalledWith(true)
+  })
+
+  it('renders bottomPane inside the conversation column while keeping main-region flex-row and omitting bottom height from sidebar auto-collapse', () => {
+    const onPaneAutoCollapseChange = vi.fn()
+    rightPanelStateMock.current = {
+      layoutAnimationPending: false,
+      presentationMaximized: false,
+      presentationOpen: true,
+      fullWidthActive: false,
+      userOpenSeq: 0
+    }
+
+    const { rerender } = render(
+      <ChatAppShell
+        pane={<aside>topics</aside>}
+        main={<div />}
+        bottomPane={<div data-testid="bottom-workbench-slot">bottom</div>}
+        paneOpen
+        onPaneAutoCollapseChange={onPaneAutoCollapseChange}
+      />
+    )
+
+    notifyObservedShellWidth(760)
+    expect(onPaneAutoCollapseChange).toHaveBeenCalledWith(true)
+
+    rightPanelStateMock.current = {
+      layoutAnimationPending: false,
+      presentationMaximized: false,
+      presentationOpen: false,
+      fullWidthActive: false,
+      userOpenSeq: 0
+    }
+    rerender(
+      <ChatAppShell
+        pane={<aside>topics</aside>}
+        main={<div />}
+        bottomPane={<div data-testid="bottom-workbench-slot">bottom</div>}
+        bottomPaneMaximized
+        paneOpen
+        onPaneAutoCollapseChange={onPaneAutoCollapseChange}
+      />
+    )
+
+    const region = document.querySelector('[data-chat-app-shell-main-region]') as HTMLElement
+    expect(region.className).toContain('flex-row')
+    expect(screen.getByTestId('bottom-workbench-slot')).toBeInTheDocument()
+    const center = document.querySelector('[data-chat-app-shell-center]') as HTMLElement
+    expect(center.className).toContain('!transform-none')
+    expect(onPaneAutoCollapseChange).toHaveBeenLastCalledWith(false)
   })
 })
 

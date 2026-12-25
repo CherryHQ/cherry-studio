@@ -1,6 +1,7 @@
 import { createContext, type RefObject, use, useCallback, useLayoutEffect, useRef } from 'react'
 
 import { loggerService } from '@logger'
+import { commandService } from '@renderer/services/command'
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
 import type { MenuPresentationMode } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
@@ -19,13 +20,19 @@ export type CommandHandler = (args?: unknown) => void | Promise<void>
 export type CommandHandlerSource = CommandHandler | Readonly<RefObject<CommandHandler>>
 
 export function runCommandHandler(command: CommandId, handler: CommandHandler, args?: unknown): void {
-  try {
-    void Promise.resolve(handler(args)).catch((error) =>
-      logger.error(`Renderer command handler failed: ${command}`, error as Error)
-    )
-  } catch (error) {
-    logger.error(`Renderer command handler failed: ${command}`, error as Error)
-  }
+  void commandService.runBuiltin(
+    command,
+    () => {
+      try {
+        void Promise.resolve(handler(args)).catch((error) =>
+          logger.error(`Renderer command handler failed: ${command}`, error as Error)
+        )
+      } catch (error) {
+        logger.error(`Renderer command handler failed: ${command}`, error as Error)
+      }
+    },
+    args
+  )
 }
 
 export interface CommandHandlerOptions {
@@ -98,7 +105,8 @@ export function useCommandHandler(command: CommandId, handler: CommandHandler, o
  * Direct `useMultiplePreferences(shortcutPreferenceKeys)` calls multiply IPC
  * listeners per render — N consumers × ~18 keys overload the shared command runtime.
  */
-export function useCommandShortcutPreferences(): Partial<Record<CommandId, PreferenceShortcutType>> {
+export function useCommandShortcutPreferences(active = true): Partial<Record<CommandId, PreferenceShortcutType>> {
+  if (!active) return EMPTY_SHORTCUT_PREFERENCES
   return use(CommandSharedPreferencesContext)?.shortcutPreferences ?? EMPTY_SHORTCUT_PREFERENCES
 }
 

@@ -183,6 +183,7 @@ describe('local agent model persistence', () => {
           />
         )
         await user.click(screen.getByRole('button', { name: '选择模型' }))
+        expect(await screen.findByRole('option', { name: 'First' })).toHaveAttribute('aria-selected', 'true')
         expect(await screen.findByRole('option', { name: 'Second' })).not.toHaveAttribute('aria-disabled', 'true')
         if (status === 'disconnected') {
           expect(screen.queryByRole('option', { name: 'Native model' })).not.toBeInTheDocument()
@@ -192,7 +193,6 @@ describe('local agent model persistence', () => {
             'true'
           )
         }
-        expect(screen.getByRole('option', { name: 'First' })).toHaveAttribute('aria-selected', 'true')
       } finally {
         catalog.models = []
         catalog.providers = []
@@ -270,8 +270,8 @@ describe('local agent model persistence', () => {
       )
       expect(trigger).toHaveTextContent(first.name)
       await user.click(trigger)
-      expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeInTheDocument()
       expect(screen.getByRole('option', { name: first.name })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeInTheDocument()
       const [secondOption] = screen.getAllByRole('option', { name: second.name })
       expect(screen.getAllByRole('option', { name: second.name })).toHaveLength(1)
       expect(secondOption).not.toHaveAttribute('aria-disabled', 'true')

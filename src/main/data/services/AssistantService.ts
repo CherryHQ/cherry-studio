@@ -19,6 +19,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
+import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type {
@@ -123,6 +124,10 @@ export class AssistantDataService {
 
   private get db() {
     return application.get('DbService').getDb()
+  }
+
+  assertActive(id: string): void {
+    this.assertActiveTx(this.db, id)
   }
 
   assertActiveTx(tx: DbOrTx, id: string): void {
@@ -674,6 +679,16 @@ export class AssistantDataService {
       }
       if (dto.groupId !== undefined) {
         this.validateAssistantGroupTx(tx, dto.groupId)
+      }
+      if (dto.modelId && dto.modelId !== current.modelId) {
+        const model = modelService.findByIdTx(tx, dto.modelId)
+        const settings = updates.settings ?? current.settings
+        if (model) {
+          const reasoningEffort = resolveReasoningEffortForModel(model, settings.reasoning_effort) ?? 'default'
+          if (reasoningEffort !== settings.reasoning_effort) {
+            updates.settings = { ...settings, reasoning_effort: reasoningEffort }
+          }
+        }
       }
 
       let next: AssistantRow

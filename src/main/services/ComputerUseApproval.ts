@@ -45,6 +45,13 @@ export class ComputerUseApproval {
     return !!toolApprovalRegistry.dispatch(approvalId, { approved: scope !== 'reject', applicationScope: scope })
   }
 
+  hasGrant(ownerId: string, identity: string): boolean {
+    return (
+      application.get('PreferenceService').get('app.computer_use.approved_apps').includes(identity) ||
+      this.grants.get(ownerId)?.has(identity) === true
+    )
+  }
+
   async authorize(
     ownerId: string,
     app: ComputerUseApp,
@@ -58,8 +65,7 @@ export class ComputerUseApproval {
     const identity = app.identity
     if (!identity) throw new Error('Cannot approve an application without a stable native identity')
     const preferences = application.get('PreferenceService')
-    if (preferences.get('app.computer_use.approved_apps').includes(identity) || this.grants.get(ownerId)?.has(identity))
-      return
+    if (this.hasGrant(ownerId, identity)) return
     if (!context.windowId) throw new Error('Application approval requires an interactive conversation')
     const key = JSON.stringify([ownerId, identity])
     const existing = this.pending.get(key)

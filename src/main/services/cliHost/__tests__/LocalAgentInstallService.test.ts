@@ -27,9 +27,13 @@ const state = vi.hoisted(() => ({
   root: '',
   name: 'kilo',
   manager: '',
+  pnpm: '',
+  bun: '',
   target: '',
   existing: '',
   managed: {} as Record<string, string>,
+  systemPaths: {} as Record<string, string>,
+  bundledClaude: undefined as { path: string; version: string } | undefined,
   exit: '0',
   busy: false,
   openSessions: [] as string[],
@@ -59,11 +63,19 @@ vi.mock('@application', async () => {
               availability:
                 name === 'bun' && state.runtimeAvailable
                   ? { source: 'system', path: '/user/bin/bun' }
-                  : fs.existsSync(path.join(state.root, name))
-                    ? { source: 'system', path: path.join(state.root, name) }
-                    : state.managed[name] || (name === state.name && state.existing)
-                      ? { source: 'mise', path: state.managed[name] || state.existing }
-                      : { source: 'none' }
+                  : state.systemPaths[name]
+                    ? { source: 'system', path: state.systemPaths[name] }
+                    : name === 'claude' && state.bundledClaude
+                      ? {
+                          source: 'bundled',
+                          path: state.bundledClaude.path,
+                          version: state.bundledClaude.version
+                        }
+                      : fs.existsSync(path.join(state.root, name))
+                        ? { source: 'system', path: path.join(state.root, name) }
+                        : state.managed[name] || (name === state.name && state.existing)
+                          ? { source: 'mise', path: state.managed[name] || state.existing }
+                          : { source: 'none' }
             }
           ])
         )
@@ -77,7 +89,10 @@ vi.mock('@application', async () => {
       }
     },
     ...{
-      ClaudeCodeBinaryService: { getInstalledExecutable: () => undefined },
+      ClaudeCodeBinaryService: {
+        getInstalledExecutable: () => state.bundledClaude?.path,
+        getStatus: () => (state.bundledClaude ? { version: state.bundledClaude.version } : undefined)
+      },
       LocalAgentWebUiService: { stop: async () => {} },
       CodeBuddyWebUiService: { stop: async () => {} },
       HermesDashboardService: { stop: async () => {} },
@@ -102,14 +117,14 @@ vi.mock('@main/utils/shellEnv', () => ({
 vi.mock('@main/utils/commandResolver', () => ({
   findExecutableInEnv: async (name: string) =>
     name === 'bun'
-      ? state.runtimeAvailable || fs.existsSync(path.join(state.root, 'bun'))
-        ? '/user/bin/bun'
-        : null
-      : name === 'amp'
-        ? fs.existsSync(path.join(state.root, 'amp'))
-          ? path.join(state.root, 'amp')
-          : null
-        : state.manager || null
+      ? state.bun || (state.runtimeAvailable || fs.existsSync(path.join(state.root, 'bun')) ? '/user/bin/bun' : null)
+      : name === 'pnpm'
+        ? state.pnpm || null
+        : name === 'amp'
+          ? fs.existsSync(path.join(state.root, 'amp'))
+            ? path.join(state.root, 'amp')
+            : null
+          : state.manager || null
 }))
 
 describe('local agent system installation', () => {
@@ -121,9 +136,13 @@ describe('local agent system installation', () => {
     state.name = 'kilo'
     state.root = await mkdtemp(path.join(os.tmpdir(), 'agent system install '))
     state.manager = path.join(state.root, 'npm')
+    state.pnpm = ''
+    state.bun = ''
     state.target = state.root
     state.existing = ''
     state.managed = {}
+    state.systemPaths = {}
+    state.bundledClaude = undefined
     state.exit = '0'
     state.busy = false
     state.openSessions = []
@@ -163,12 +182,13 @@ const dependencies = {'bun':'bun','@ampcode/cli':'amp','@earendil-works/pi-codin
 const dependency = process.argv.find(arg => dependencies[arg]);
 const native = dependency ? dependencies[dependency] : process.argv.some(arg => arg.includes('https://antigravity.google/cli/install')) ? 'agy' : undefined;
 if (native === 'agy' && process.env.VENDOR_NOTICE) process.stdout.write(process.env.VENDOR_NOTICE);
-if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
+if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nif (!process.env.SILENT_STUB) console.log("1.0.0")\\n'); fs.chmodSync(target, 0o755); } }
 for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.argv.includes(name)) {
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
 }
 }
-else process.stderr.write('installation failed');
+else if (process.env.INSTALL_STDOUT) process.stdout.write(process.env.INSTALL_STDOUT);
+else process.stderr.write(process.env.INSTALL_STDERR || 'installation failed');
 process.exit(Number(process.env.INSTALL_EXIT)); }
 `
     )
@@ -193,7 +213,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     await rm(state.root, { recursive: true, force: true })
   })
 
-  async function writeRunnableStub(filePath: string, body = '#!/usr/bin/env node\nprocess.exit(0)\n') {
+  async function writeRunnableStub(filePath: string, body = '#!/usr/bin/env node\nconsole.log("1.0.0")\n') {
     await mkdir(path.dirname(filePath), { recursive: true })
     await writeFile(filePath, body)
     await chmod(filePath, 0o755)
@@ -399,7 +419,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     state.manager = ''
     const executable = await writeRunnableStub(
       path.join(state.root, 'hermes'),
-      '#!/usr/bin/env node\n// existing source launcher\nprocess.exit(0)\n'
+      '#!/usr/bin/env node\n// existing source launcher\nconsole.log("1.0.0")\n'
     )
     expect(await new LocalAgentInstallService().install('hermes')).toEqual({ ok: true, reused: true, path: executable })
     expect(await readFile(executable, 'utf8')).toContain('existing source launcher')
@@ -434,6 +454,90 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await readFile(path.join(state.root, 'sources'), 'utf8')).toBe(
       source === 'env' ? 'https://packages.example.com/simple\n' : 'original\n'
     )
+  })
+
+  it('installs and detects the latest dsh prerelease', async () => {
+    state.name = 'dsh'
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: true,
+      reused: false,
+      path: path.join(state.root, 'dsh')
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses the POSIX npm symlink layout.
+  it.skipIf(process.platform === 'win32')('checks, upgrades and removes the installed dsh package', async () => {
+    state.name = 'dsh'
+    const directory = path.join(state.root, '@deepseek-ai/dsh')
+    const executable = path.join(state.root, 'dsh')
+    const cli = await writeRunnableStub(path.join(directory, 'cli.js'))
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({
+        name: '@deepseek-ai/dsh',
+        version: '0.3.0-rc.4',
+        bin: { dsh: 'cli.js' }
+      })
+    )
+    await symlink(cli, executable)
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.3.0-rc.5' }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('deepseek-harness', true)).toEqual({
+      current: '0.3.0-rc.4',
+      latest: '0.3.0-rc.5',
+      canUpgrade: true
+    })
+    expect(fetch).toHaveBeenCalledWith('https://registry.npmjs.org/%40deepseek-ai%2Fdsh/latest', expect.anything())
+    expect(await service.install('deepseek-harness', '0.3.0-rc.5')).toMatchObject({ ok: true, reused: false })
+    expect(await service.uninstall('deepseek-harness', executable)).toEqual({ ok: true })
+    expect(await installCalls()).toEqual([
+      ['install', '--global', '--engine-strict', '@deepseek-ai/dsh@0.3.0-rc.5'],
+      ['uninstall', '--global', '@deepseek-ai/dsh']
+    ])
+    expect(fs.existsSync(executable)).toBe(false)
+  })
+
+  it.each([
+    [
+      'deepseek-harness',
+      'INSTALL_STDERR',
+      'npm error code ETARGET\nnpm error notarget No matching version found for @deepseek-ai/dsh@*'
+    ],
+    ['deepseek-harness', 'INSTALL_STDOUT', 'npm error code E404'],
+    ['mistral-vibe', 'INSTALL_STDERR', 'No solution found when resolving dependencies']
+  ])('reports package resolution errors for %s on %s', async (presetId, stream, detail) => {
+    state.exit = '1'
+    state.env = { [stream]: detail }
+    expect(await new LocalAgentInstallService().install(presetId)).toEqual({
+      ok: false,
+      reason: 'package_resolution',
+      detail
+    })
+  })
+
+  it('rejects a silent dsh --version even when it exits successfully', async () => {
+    state.name = 'dsh'
+    state.env = { SILENT_STUB: '1' }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining('--version')
+    })
+  })
+
+  it('replaces a silent dsh instead of reusing it', async () => {
+    state.name = 'dsh'
+    await writeRunnableStub(path.join(state.root, 'dsh'), '#!/usr/bin/env node\nprocess.exit(0)\n')
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({ ok: true, reused: false })
+  })
+
+  it.each([
+    ['incompatible_runtime', 'npm error code EBADENGINE\nnpm error engine Unsupported engine'],
+    ['failed', 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai']
+  ])('reports %s while preserving npm diagnostics', async (reason, detail) => {
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: detail }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
   })
 
   it('reads a system package version without launching the agent and finds a newer release', async () => {
@@ -939,19 +1043,24 @@ else process.exit(1);
   )
 
   // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
-  it.skipIf(process.platform === 'win32').each([false, true])(
-    'removes only the verified standalone Kiro binary (symlink=%s)',
-    async (linked) => {
+  it.skipIf(process.platform === 'win32').each([
+    ['kiro', 'kiro-cli', false],
+    ['kiro', 'kiro-cli', true],
+    ['maki', 'maki', false],
+    ['maki', 'maki', true]
+  ] as const)(
+    'removes only the verified standalone %s binary (%s, symlink=%s)',
+    async (presetId, executable, linked) => {
       vi.mocked(application.getPath).mockImplementation((key, file) => {
         const directory = key === 'sys.home' || key === 'external.acp.bin' ? state.root : path.join(state.root, key)
         return file ? path.join(directory, file) : directory
       })
-      const binary = path.join(state.root, linked ? 'foreign-kiro' : 'kiro-cli')
-      await writeFile(binary, '#!/usr/bin/env node\nconsole.log("kiro-cli 3.0.0")\n')
+      const binary = path.join(state.root, linked ? `foreign-${presetId}` : executable)
+      await writeFile(binary, `#!/usr/bin/env node\nconsole.log("${executable} 3.0.0")\n`)
       await chmod(binary, 0o755)
-      const entry = path.join(state.root, 'kiro-cli')
+      const entry = path.join(state.root, executable)
       if (linked) await symlink(binary, entry)
-      expect(await new LocalAgentInstallService().uninstall('kiro', entry)).toEqual(
+      expect(await new LocalAgentInstallService().uninstall(presetId, entry)).toEqual(
         linked ? { ok: false, reason: 'unsupported' } : { ok: true }
       )
       expect(fs.existsSync(binary)).toBe(linked)
@@ -1184,4 +1293,281 @@ else process.exit(1);
     })
     expect(await readFile(existingPath, 'utf8')).toBe('broken placeholder')
   })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- These self-upgrade fixtures use POSIX paths and scripts.
+  it.skipIf(process.platform === 'win32')(
+    'upgrades a native Claude Code installation in place without npm and falls back to update',
+    async () => {
+      state.manager = ''
+      const versionFile = path.join(state.root, '.local', 'share', 'claude', 'versions', '2.1.325')
+      const entry = path.join(state.root, '.local', 'bin', 'claude')
+      const logFile = path.join(state.root, 'claude-calls')
+      await mkdir(path.dirname(versionFile), { recursive: true })
+      await mkdir(path.dirname(entry), { recursive: true })
+      await writeFile(
+        versionFile,
+        `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('2.1.325 (Claude Code)'); process.exit(0); }
+if (args[0] === 'install' && args[1] === '--help') { console.log('Usage: claude install [target]'); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+if (process.env.FAIL_EXACT === '1' && args[0] === 'install') { process.stderr.write('version not yet on channel'); process.exit(1); }
+process.exit(0);
+`
+      )
+      await chmod(versionFile, 0o755)
+      await symlink(versionFile, entry)
+      state.systemPaths.claude = entry
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: '2.1.355' })
+      } as Response)
+
+      const service = new LocalAgentInstallService()
+      expect(await service.getVersion('claude', true)).toEqual({
+        current: '2.1.325',
+        latest: '2.1.355',
+        canUpgrade: true
+      })
+      expect(await service.install('claude', '2.1.355')).toEqual({ ok: true, reused: false, path: entry })
+      expect(await readFile(logFile, 'utf8')).toBe('["install","2.1.355"]\n')
+
+      state.env.FAIL_EXACT = '1'
+      expect(await service.install('claude', '2.1.356')).toEqual({ ok: true, reused: false, path: entry })
+      expect(await readFile(logFile, 'utf8')).toBe('["install","2.1.355"]\n["install","2.1.356"]\n["update"]\n')
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- These self-upgrade fixtures use POSIX paths and scripts.
+  it.skipIf(process.platform === 'win32')(
+    'upgrades a native OpenCode installation with opencode upgrade --method curl',
+    async () => {
+      state.manager = ''
+      const entry = path.join(state.root, '.opencode', 'bin', 'opencode')
+      const logFile = path.join(state.root, 'opencode-calls')
+      await mkdir(path.dirname(entry), { recursive: true })
+      await writeFile(
+        entry,
+        `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+if (args[0] === 'upgrade' && args[1] === '--help') { console.log('Options: --method <name>'); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+process.exit(0);
+`
+      )
+      await chmod(entry, 0o755)
+      state.systemPaths.opencode = entry
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          agents: [
+            {
+              id: 'opencode',
+              version: '1.2.0',
+              distribution: {
+                binary: {
+                  'darwin-arm64': { archive: 'https://example.com/opencode.tar.gz', cmd: './opencode' },
+                  'darwin-aarch64': { archive: 'https://example.com/opencode.tar.gz', cmd: './opencode' },
+                  'darwin-x86_64': { archive: 'https://example.com/opencode.tar.gz', cmd: './opencode' },
+                  'linux-aarch64': { archive: 'https://example.com/opencode.tar.gz', cmd: './opencode' },
+                  'linux-x86_64': { archive: 'https://example.com/opencode.tar.gz', cmd: './opencode' }
+                }
+              }
+            }
+          ]
+        })
+      } as Response)
+
+      const service = new LocalAgentInstallService()
+      expect(await service.getVersion('opencode', true)).toEqual({
+        current: '1.0.0',
+        latest: '1.2.0',
+        canUpgrade: true
+      })
+      expect(await service.install('opencode', '1.2.0')).toEqual({ ok: true, reused: false, path: entry })
+      expect(await readFile(logFile, 'utf8')).toBe('["upgrade","1.2.0","--method","curl"]\n')
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses the POSIX fnm/nvm prefix layout.
+  it.skipIf(process.platform === 'win32')(
+    'upgrades an npm agent through its sibling prefix npm instead of the active npm',
+    async () => {
+      state.target = path.join(state.root, 'active-npm-root')
+      const siblingPrefix = path.join(state.root, 'fnm', 'v22', 'installation')
+      const siblingRoot = path.join(siblingPrefix, 'lib', 'node_modules')
+      const pkgDir = path.join(siblingRoot, '@openai', 'codex')
+      const siblingBinDir = path.join(siblingPrefix, 'bin')
+      await mkdir(pkgDir, { recursive: true })
+      await mkdir(siblingBinDir, { recursive: true })
+      await writeFile(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({ name: '@openai/codex', version: '0.1.0', bin: { codex: 'cli.js' } })
+      )
+      const cliFile = path.join(pkgDir, 'cli.js')
+      await writeFile(cliFile, '#!/usr/bin/env node\nconsole.log("0.1.0")\n')
+      await chmod(cliFile, 0o755)
+      const siblingCalls = path.join(state.root, 'sibling-calls')
+      const siblingNpm = path.join(siblingBinDir, 'npm')
+      await writeFile(
+        siblingNpm,
+        `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args[0] === 'root' || args[0] === 'prefix') { process.stdout.write(${JSON.stringify(siblingRoot)}); }
+else if (args[0] === 'config') { process.stdout.write('https://registry.npmjs.org/'); }
+else { fs.appendFileSync(${JSON.stringify(siblingCalls)}, JSON.stringify(args) + '\\n'); }
+`
+      )
+      await chmod(siblingNpm, 0o755)
+      const entry = path.join(state.root, 'codex')
+      await symlink(cliFile, entry)
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: '0.2.0' })
+      } as Response)
+
+      const service = new LocalAgentInstallService()
+      expect(await service.getVersion('codex', true)).toEqual({
+        current: '0.1.0',
+        latest: '0.2.0',
+        canUpgrade: true
+      })
+      expect(await service.install('codex', '0.2.0')).toEqual({ ok: true, reused: false, path: entry })
+      expect(await readFile(siblingCalls, 'utf8')).toBe('["install","--global","@openai/codex@0.2.0"]\n')
+      expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses a POSIX pnpm shell wrapper shim.
+  it.skipIf(process.platform === 'win32')(
+    'upgrades a globally pnpm-installed agent with pnpm add --global',
+    async () => {
+      state.manager = ''
+      const pnpmRoot = path.join(state.root, 'pnpm-global', 'node_modules')
+      const pkgDir = path.join(pnpmRoot, '@openai', 'codex')
+      const pnpmCalls = path.join(state.root, 'pnpm-calls')
+      const pnpmBin = path.join(state.root, 'pnpm')
+      await mkdir(pkgDir, { recursive: true })
+      await writeFile(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({ name: '@openai/codex', version: '0.1.0', bin: { codex: 'cli.js' } })
+      )
+      const cliFile = path.join(pkgDir, 'cli.js')
+      await writeFile(cliFile, '#!/usr/bin/env node\nconsole.log("0.1.0")\n')
+      await chmod(cliFile, 0o755)
+      await writeFile(
+        pnpmBin,
+        `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args[0] === 'root' && args[1] === '-g') { process.stdout.write(${JSON.stringify(pnpmRoot)}); }
+else { fs.appendFileSync(${JSON.stringify(pnpmCalls)}, JSON.stringify(args) + '\\n'); }
+`
+      )
+      await chmod(pnpmBin, 0o755)
+      state.pnpm = pnpmBin
+      const entry = path.join(state.root, 'codex')
+      await writeFile(
+        entry,
+        `#!/bin/sh\nbasedir=$(dirname "$0")\nexec node "$basedir/pnpm-global/node_modules/@openai/codex/cli.js" "$@"\n`
+      )
+      await chmod(entry, 0o755)
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: '0.2.0' })
+      } as Response)
+
+      const service = new LocalAgentInstallService()
+      expect(await service.getVersion('codex', true)).toEqual({
+        current: '0.1.0',
+        latest: '0.2.0',
+        canUpgrade: true
+      })
+      expect(await service.install('codex', '0.2.0')).toEqual({ ok: true, reused: false, path: entry })
+      expect(await readFile(pnpmCalls, 'utf8')).toBe('["add","--global","@openai/codex@0.2.0"]\n')
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses POSIX symlinks for bun global installs.
+  it.skipIf(process.platform === 'win32')('upgrades a globally bun-installed agent with bun add --global', async () => {
+    state.manager = ''
+    const bunRoot = path.join(state.root, '.bun', 'install', 'global', 'node_modules')
+    const pkgDir = path.join(bunRoot, '@openai', 'codex')
+    const bunCalls = path.join(state.root, 'bun-calls')
+    const bunBin = path.join(state.root, 'bun-bin')
+    await mkdir(pkgDir, { recursive: true })
+    await writeFile(
+      path.join(pkgDir, 'package.json'),
+      JSON.stringify({ name: '@openai/codex', version: '0.1.0', bin: { codex: 'cli.js' } })
+    )
+    const cliFile = path.join(pkgDir, 'cli.js')
+    await writeFile(cliFile, '#!/usr/bin/env node\nconsole.log("0.1.0")\n')
+    await chmod(cliFile, 0o755)
+    await writeFile(
+      bunBin,
+      `#!/usr/bin/env node
+const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(bunCalls)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+`
+    )
+    await chmod(bunBin, 0o755)
+    state.bun = bunBin
+    const entry = path.join(state.root, 'codex')
+    await symlink(cliFile, entry)
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ version: '0.2.0' })
+    } as Response)
+
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('codex', true)).toEqual({
+      current: '0.1.0',
+      latest: '0.2.0',
+      canUpgrade: true
+    })
+    expect(await service.install('codex', '0.2.0')).toEqual({ ok: true, reused: false, path: entry })
+    expect(await readFile(bunCalls, 'utf8')).toBe('["add","--global","@openai/codex@0.2.0"]\n')
+  })
+
+  it('does not advertise external upgrades for bundled Claude Code binaries', async () => {
+    const bundledPath = path.join(state.root, 'bundled-claude')
+    await writeFile(bundledPath, 'bundled')
+    state.bundledClaude = { path: bundledPath, version: '2.1.325' }
+
+    expect(await new LocalAgentInstallService().getVersion('claude', true)).toEqual({
+      current: '2.1.325',
+      canUpgrade: false
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Homebrew Caskroom paths are POSIX layouts.
+  it.skipIf(process.platform === 'win32')(
+    'returns a Homebrew upgradeHint without attempting in-app replacement',
+    async () => {
+      state.manager = ''
+      const caskFile = path.join(state.root, 'opt', 'homebrew', 'Caskroom', 'claude-code', '2.1.325', 'claude')
+      await mkdir(path.dirname(caskFile), { recursive: true })
+      await writeFile(caskFile, '#!/usr/bin/env node\nconsole.log("2.1.325")\n')
+      await chmod(caskFile, 0o755)
+      state.systemPaths.claude = caskFile
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ version: '2.1.355' })
+      } as Response)
+
+      const service = new LocalAgentInstallService()
+      expect(await service.getVersion('claude', true)).toEqual({
+        current: '2.1.325',
+        latest: '2.1.355',
+        canUpgrade: false,
+        upgradeHint: 'brew upgrade --cask claude-code'
+      })
+      expect(await service.install('claude', '2.1.355')).toEqual({ ok: false, reason: 'unsupported' })
+    }
+  )
 })

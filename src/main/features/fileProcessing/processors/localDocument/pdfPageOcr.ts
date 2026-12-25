@@ -69,12 +69,13 @@ export async function ocrPdfPagesToMarkdown(
         // fails indexing with only "no indexable text" (#24551). Fail the
         // file-processing task instead so the knowledge item surfaces which
         // OCR step produced nothing and what to do about it.
+        const pageUnit = pageCount === 1 ? 'page' : 'pages'
         if (renderedCount === 0) {
           logger.warn('Local OCR rendered none of the PDF pages; failing instead of emitting empty markdown', {
             pageCount
           })
           throw new Error(
-            `Local OCR could not render any of ${pageCount} PDF pages, so there was nothing to recognize. ` +
+            `Local OCR could not render any of ${pageCount} PDF ${pageUnit}, so there was nothing to recognize. ` +
               `The file may be corrupted or use an unsupported encoding. ` +
               `If the file opens normally, re-download the local OCR model (Settings → Local Models → OCR) and reindex.`
           )
@@ -85,10 +86,10 @@ export async function ocrPdfPagesToMarkdown(
           recognizedCount
         })
         throw new Error(
-          `Local OCR produced no readable text for ${pageCount} pages ` +
+          `Local OCR produced no readable text for ${pageCount} ${pageUnit} ` +
             `(rendered ${renderedCount}/${pageCount}, recognized ${recognizedCount}/${pageCount}). ` +
             `The scan may be blank, too low-contrast, handwritten, or in an unsupported language. ` +
-            `If the pages contain readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ` +
+            `If the ${pageCount === 1 ? 'page contains' : 'pages contain'} readable text, re-download the local OCR model (Settings → Local Models → OCR) and reindex. ` +
             `Note: System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.`
         )
       }

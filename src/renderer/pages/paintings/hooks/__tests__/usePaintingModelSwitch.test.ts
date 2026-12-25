@@ -74,6 +74,36 @@ beforeEach(() => {
   mockUseModels.mockReset()
 })
 
+describe('usePaintingModelSwitch size defaults', () => {
+  it.each([undefined, '1024x1024'])('keeps the size implicit unless the user selected it (%s)', async (size) => {
+    prefetchMock.mockImplementation(async (_path, options) => {
+      const { modelId } = (options as { params: { modelId: string } }).params
+      return modelId === 'gpt-image'
+        ? sizeSupport(['auto', '1024x1024'], '1024x1024')
+        : sizeSupport(['1024x1024'], '1024x1024')
+    })
+    mockUseModels.mockReturnValue({ models: [] })
+    let painting = basePainting({ providerId: 'openai', model: 'gpt-image', mode: 'generate', params: { size } })
+    const onPaintingChange = (updates: Partial<PaintingData>) => {
+      painting = { ...painting, ...updates }
+    }
+    const { result, rerender } = renderHook(
+      ({ current }) =>
+        usePaintingModelSwitch({
+          painting: current,
+          onPaintingChange,
+          ensureProviderCatalog: async () => []
+        }),
+      { initialProps: { current: painting } }
+    )
+    await result.current({ providerId: 'openai', modelId: 'dall-e-3' })
+    expect(painting.params?.size).toBe(size)
+    rerender({ current: painting })
+    await result.current({ providerId: 'openai', modelId: 'gpt-image' })
+    expect(painting.params?.size).toBe(size)
+  })
+})
+
 describe('usePaintingModelSwitch cross-provider same model', () => {
   it('preserves params, mode and inputFiles when moving the same model to another provider', async () => {
     const support = sizeSupport(['1024x1024', '2048x2048'], '1024x1024')
@@ -129,7 +159,7 @@ describe('usePaintingModelSwitch cross-provider same model', () => {
     await result.current({ providerId: 'aggregator', modelId: 'gemini-2.5-flash-image' })
 
     const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
-    expect(patch.params).toEqual({ size: '2048x2048' })
+    expect(patch.params).toStrictEqual({ size: undefined })
     expect(patch).not.toHaveProperty('mode')
     expect(patch).not.toHaveProperty('inputFiles')
   })
@@ -225,7 +255,7 @@ describe('usePaintingModelSwitch upscale mode and mask', () => {
     expect(patch).toHaveProperty('maskDataUrl', undefined)
     // Upscale-only values are cleared and fields reconcile against the generate mode.
     expect(patch.params).toHaveProperty('imageResolution', undefined)
-    expect(patch.params).toEqual({ size: '1024x1024' })
+    expect(patch.params).toStrictEqual({ imageResolution: undefined, aspectRatio: undefined })
   })
 
   it('keeps upscale when the next provider serves the same upscale-capable model', async () => {

@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { KeyboardSensor, PointerSensor, useDragDropManager } from '@dnd-kit/react'
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -535,6 +536,44 @@ describe('Sortable', () => {
       await waitFor(() => expect(states.some((state) => state.overlay)).toBe(true))
       expect(states.some((state) => state.dragging && !state.overlay)).toBe(true)
       await stopDrag(true)
+    })
+
+    it.each(['Space', 'pointer'])('keeps Enter for clicks and supports %s drags on a button handle', async (input) => {
+      const user = userEvent.setup()
+      const onClick = vi.fn()
+      const onDragStart = vi.fn()
+      render(
+        <Sortable
+          items={items}
+          itemKey="id"
+          dragHandle="button"
+          onDragStart={onDragStart}
+          onSortEnd={() => {}}
+          renderItem={(item, state) => (
+            <button type="button" ref={state.dragHandleProps?.ref} onClick={onClick}>
+              <ManagerProbe />
+              {item.id}
+            </button>
+          )}
+        />
+      )
+      const button = screen.getByRole('button', { name: 'a' })
+      await waitFor(() => expect(button).toHaveAttribute('aria-roledescription', 'draggable'))
+      const row = button.closest('[data-index]')
+      expect(row).not.toHaveAttribute('tabindex')
+      expect(row).not.toHaveAttribute('aria-roledescription')
+
+      await user.tab()
+      expect(button).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(onClick).toHaveBeenCalledOnce()
+      expect(onDragStart).not.toHaveBeenCalled()
+
+      if (input === 'Space') await user.keyboard('[Space]')
+      else await pressAndMove(button)
+      await waitFor(() => expect(onDragStart).toHaveBeenCalledExactlyOnceWith({ activeId: 'a' }))
+      expect(onClick).toHaveBeenCalledOnce()
+      await stopDrag()
     })
 
     it('routes activation to the handle in dragHandle mode', async () => {

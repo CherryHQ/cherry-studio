@@ -19,6 +19,8 @@ This document describes how Cherry Studio loads, parses, and merges provider/mod
 ├── data/
 │   ├── models.json           Preset models (capabilities, pricing, modalities...)
 │   ├── providers.json        Preset providers (endpoints, apiFeatures, metadata)
+│   ├── local-models.json     GGUF and MLX releases and hardware recommendations
+│   ├── local-runtimes.json   App-bundled native runtime versions and platform archives
 │   └── provider-models.json  Provider-specific model overrides (per-provider tweaks)
 ├── src/
 │   ├── registry-loader.ts    RegistryLoader: load, validate, cache, index, idle TTL
@@ -183,7 +185,7 @@ Cached, indexed access to registry JSON with idle auto-expiry.
 - **Idle TTL**: Auto-invalidates after 30s of no access
 - **Touch on access**: Every `findModel/findOverride/loadModels` resets the timer
 - **Fallback retry**: A file served from the in-bundle catalog is retried on its first access after 30s, even while other cached files stay active.
-- **Downloaded snapshots**: `ProviderRegistryService` validates both model files before serving either. If either fails, both come from the bundled directory until the downloaded pair can be read again. Provider routing stays bundled, and the provider seeder owns its own loader.
+- **Downloaded snapshots**: `ProviderRegistryService` validates the model and override files together with `local-models.json` when listed in the manifest. If validation fails, the bundled snapshot remains available. Older manifests use bundled local releases. Provider routing stays bundled, and the provider seeder owns its own loader.
 
 ### Indexes
 
@@ -199,6 +201,10 @@ Cached, indexed access to registry JSON with idle auto-expiry.
 | `overridesByProvider` | `providerId` | All overrides for a provider |
 
 ### Query API
+
+An exact provider API ID selects its own offer. A canonical model ID prefers
+the matching base offer when both it and a tagged offer share a model. The base
+offer can have a namespace and use a different version separator in its API ID.
 
 ```typescript
 loader.findModel(modelId)                    // O(1): exact → normalized fallback
@@ -267,6 +273,16 @@ Runtime models expose `hasCustomPricing` from whether the stored `pricing` colum
 is non-null. This is read-only provenance, not a persisted field or a comparison
 against current catalog prices. Automatic provider billing defaults use it to
 preserve user-owned model prices.
+
+When an offer sets both input and output prices to zero or changes the token
+currency, the desktop uses that offer's prices without inheriting cache rates
+or tiers from the base model. The effective input limit cannot exceed the
+offer's context window.
+
+CherryIN catalog prices apply to the exact API model ID. Its published price
+replaces the base model price. The catalog leaves flat rates blank for routes
+with time, modality, or cache-duration rules. The desktop can estimate eligible
+routes when it has the required [billing details](../ai/ai-usage-records.md).
 
 ## Provider Configuration Merge
 

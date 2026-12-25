@@ -44,9 +44,28 @@ import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import { installBinaryAgent } from './installBinary'
-import { cliInstallers, customRemoval, stopAgentHostForUninstall } from './installPolicy'
+import { cliInstallers, cliSelfUpgraders, customRemoval, stopAgentHostForUninstall } from './installPolicy'
 import { resolveInstallRecipe, resolveCliInstallRecipe } from './installRecipe'
 import { getBinaryAgentInstallation, ownsNpmExecutable, ownsUvExecutable, uninstallBinaryAgent } from './uninstall'
+import {
+  detectHomebrewUpgradeCommand,
+  findSiblingNpmPrefix,
+  ownsPnpmExecutable,
+  resolveBunGlobalRoot
+} from './upgradeOwnership'
+
+type PackageUpgradePlan = {
+  kind: 'package'
+  manager: 'npm' | 'pnpm' | 'bun' | 'uv'
+  command: string
+  package: string
+  args: string[]
+}
+
+type UpgradePlan =
+  | { kind: 'binary'; recipe: Extract<CliInstallPlan, { manager: 'binary' }> }
+  | { kind: 'self'; command: string; args: string[]; fallbackArgs?: string[] }
+  | PackageUpgradePlan
 
 const logger = loggerService.withContext('LocalAgentInstallService')
 type InstallTarget = Pick<
@@ -142,6 +161,20 @@ export function formatInstallErrorDetail(raw: string): string {
     ? lines.filter((line) => !/^npm (?:warn|WARN) cleanup(?:\s|$)/.test(line.trimStart()))
     : lines
   return filtered.join('\n').trim().slice(-2000)
+}
+
+function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
+  if (/^\s*npm (?:error|ERR!) (?:code EBADENGINE\b|engine Unsupported engine\b)/m.test(detail)) {
+    return 'incompatible_runtime'
+  }
+  if (
+    /^\s*npm (?:error|ERR!) (?:code (?:ETARGET|E404)\b|(?:notarget|404)\b)/m.test(detail) ||
+    /^\s*(?:×\s*)?No solution found when resolving dependencies\b/m.test(detail) ||
+    /^\s*(?:╰─▶\s*)?Because .+ was not found in the package registry\b/m.test(detail)
+  ) {
+    return 'package_resolution'
+  }
+  return 'failed'
 }
 
 @Injectable('LocalAgentInstallService')
@@ -320,11 +353,16 @@ export class LocalAgentInstallService extends BaseService {
         return { canUpgrade: false }
       }
     }
-    if (!latest || !current) return { current, canUpgrade: false }
+    if (!latest || !current || detected.source === 'bundled') return { current, canUpgrade: false }
     try {
+      const env = await getRawShellEnv(this.abort.signal)
       const recipe = await this.recipe(target)
       let available: string | undefined
-      if (recipe?.manager === 'binary' && (await getBinaryAgentInstallation(target.executable, detected.path)))
+      if (
+        recipe?.manager === 'binary' &&
+        ((await getBinaryAgentInstallation(target.executable, detected.path)) ||
+          (await this.matchesSelfUpgrader(target.executable, detected.path, env)))
+      )
         available = recipe.version
       else if (recipe?.manager === 'npm' || recipe?.manager === 'uv') {
         const name = recipe.package.replace(recipe.manager === 'npm' ? /@[^@/]+$/ : /[=[].*$/, '')
@@ -338,16 +376,18 @@ export class LocalAgentInstallService extends BaseService {
         available = valid(recipe.manager === 'npm' ? data.version : data.info?.version) ?? undefined
       }
       const newer = !!available && !!valid(current) && gt(available, current)
+      if (!newer) return { current, latest: available, canUpgrade: false }
+      const plan = await this.resolveUpgradePlan(target, recipe, detected.path, available, env).catch((error) => {
+        logger.debug('Agent package ownership lookup unavailable', { presetId, error })
+        return undefined
+      })
+      if (plan) return { current, latest: available, canUpgrade: true }
+      const upgradeHint = await detectHomebrewUpgradeCommand(detected.path).catch(() => undefined)
       return {
         current,
         latest: available,
-        canUpgrade:
-          newer &&
-          !!recipe &&
-          (await this.canUpgradeInstallation(recipe, target.executable, detected.path).catch((error) => {
-            logger.debug('Agent package ownership lookup unavailable', { presetId, error })
-            return false
-          }))
+        canUpgrade: false,
+        ...(upgradeHint ? { upgradeHint } : {})
       }
     } catch (error) {
       logger.debug('Agent update lookup unavailable', { presetId, error })
@@ -376,24 +416,121 @@ export class LocalAgentInstallService extends BaseService {
     }
   }
 
-  private async canUpgradeInstallation(
-    recipe: NonNullable<Awaited<ReturnType<LocalAgentInstallService['recipe']>>>,
+  private async matchesSelfUpgrader(
     executable: string,
-    installedPath: string
-  ) {
-    if (recipe.manager === 'script') return false
-    if (recipe.manager === 'binary') return !!(await getBinaryAgentInstallation(executable, installedPath))
-    const env = await getRawShellEnv(this.abort.signal)
-    const command = await findExecutableInEnv(recipe.manager, { env })
-    if (!command || (await this.isManagedPath(command))) return false
-    const root = (
-      await this.run(command, recipe.manager === 'npm' ? ['root', '--global'] : ['tool', 'dir'], env, 8000)
-    ).trim()
-    if (await this.isManagedPath(root)) return false
-    const name = recipe.package.replace(recipe.manager === 'npm' ? /@[^@/]+$/ : /[=[].*$/, '')
-    return recipe.manager === 'npm'
-      ? ownsNpmExecutable(root, name, installedPath)
-      : ownsUvExecutable(root, name.toLowerCase().replace(/[-_.]+/g, '-'), installedPath)
+    installedPath: string,
+    env: Readonly<Record<string, string>>
+  ): Promise<boolean> {
+    const upgrader = cliSelfUpgraders.get(executable)
+    if (!upgrader) return false
+    const resolveOrKeep = (value: string) => realpath(value).catch(() => value)
+    const resolved = await realpath(installedPath).catch(() => undefined)
+    if (!resolved) return false
+    const rawHome = application.getPath('sys.home')
+    const homeDir = await resolveOrKeep(rawHome)
+    // Normalize symlinked roots (e.g. macOS /var -> /private/var) so realPath comparisons stay accurate.
+    const normalizedEnv: Record<string, string> = { ...env }
+    for (const key of ['XDG_DATA_HOME', 'LOCALAPPDATA', 'OPENCODE_INSTALL_DIR'] as const) {
+      if (normalizedEnv[key]) normalizedEnv[key] = await resolveOrKeep(normalizedEnv[key])
+    }
+    return upgrader.matchesInstallation({
+      executablePath: installedPath,
+      realPath: resolved,
+      homeDir,
+      env: normalizedEnv,
+      platform: process.platform
+    })
+  }
+
+  private async resolveUpgradePlan(
+    target: InstallTarget,
+    recipe: Awaited<ReturnType<LocalAgentInstallService['recipe']>>,
+    installedPath: string,
+    targetVersion: string | undefined,
+    env: Record<string, string>
+  ): Promise<UpgradePlan | undefined> {
+    if (await this.isManagedPath(installedPath)) return undefined
+    if (recipe?.manager === 'binary' && (await getBinaryAgentInstallation(target.executable, installedPath))) {
+      return { kind: 'binary', recipe }
+    }
+    const upgrader = cliSelfUpgraders.get(target.executable)
+    if (upgrader && (await this.matchesSelfUpgrader(target.executable, installedPath, env))) {
+      let accepted = true
+      if (upgrader.probe && upgrader.accepts) {
+        const help = await this.run(installedPath, [...upgrader.probe], env, 8000, true).catch(() => '')
+        accepted = upgrader.accepts(help)
+      }
+      if (accepted) {
+        return {
+          kind: 'self',
+          command: installedPath,
+          args: [...upgrader.args(targetVersion)],
+          ...(upgrader.fallbackArgs ? { fallbackArgs: [...upgrader.fallbackArgs] } : {})
+        }
+      }
+    }
+    if (!recipe || recipe.manager === 'script' || recipe.manager === 'binary') return undefined
+    if (recipe.manager === 'uv') {
+      const command = await findExecutableInEnv('uv', { env })
+      if (!command || (await this.isManagedPath(command))) return undefined
+      const root = (await this.run(command, ['tool', 'dir'], env, 8000)).trim()
+      if (!root || (await this.isManagedPath(root))) return undefined
+      const name = recipe.package.replace(/[=[].*$/, '')
+      return (await ownsUvExecutable(root, name.toLowerCase().replace(/[-_.]+/g, '-'), installedPath))
+        ? { kind: 'package', manager: 'uv', command, package: recipe.package, args: recipe.args }
+        : undefined
+    }
+    const name = recipe.package.replace(/@[^@/]+$/, '')
+    const spec = targetVersion ? `${name}@${targetVersion}` : recipe.package
+    const npmCommand = await findExecutableInEnv('npm', { env })
+    if (npmCommand && !(await this.isManagedPath(npmCommand))) {
+      const root = (await this.run(npmCommand, ['root', '--global'], env, 8000).catch(() => '')).trim()
+      if (root && !(await this.isManagedPath(root)) && (await ownsNpmExecutable(root, name, installedPath))) {
+        return { kind: 'package', manager: 'npm', command: npmCommand, package: spec, args: recipe.args }
+      }
+    }
+    const sibling = await findSiblingNpmPrefix(installedPath, name).catch(() => undefined)
+    if (sibling && !(await this.isManagedPath(sibling.npmCommand)) && !(await this.isManagedPath(sibling.globalRoot))) {
+      const siblingRoot = (await this.run(sibling.npmCommand, ['root', '--global'], env, 8000).catch(() => '')).trim()
+      if (
+        siblingRoot &&
+        !(await this.isManagedPath(siblingRoot)) &&
+        (await ownsNpmExecutable(siblingRoot, name, installedPath))
+      ) {
+        return { kind: 'package', manager: 'npm', command: sibling.npmCommand, package: spec, args: recipe.args }
+      }
+    }
+    const pnpmCommand = await findExecutableInEnv('pnpm', { env })
+    if (pnpmCommand && !(await this.isManagedPath(pnpmCommand))) {
+      const pnpmRoot = (await this.run(pnpmCommand, ['root', '-g'], env, 8000).catch(() => '')).trim()
+      if (
+        pnpmRoot &&
+        !(await this.isManagedPath(pnpmRoot)) &&
+        (await ownsPnpmExecutable(pnpmRoot, name, installedPath))
+      ) {
+        return {
+          kind: 'package',
+          manager: 'pnpm',
+          command: pnpmCommand,
+          package: spec,
+          args: ['add', '--global', spec]
+        }
+      }
+    }
+    const bunCommand = await findExecutableInEnv('bun', { env })
+    if (bunCommand && !(await this.isManagedPath(bunCommand))) {
+      const bunRoot = resolveBunGlobalRoot(env, application.getPath('sys.home'))
+      if (!(await this.isManagedPath(bunRoot)) && (await ownsNpmExecutable(bunRoot, name, installedPath))) {
+        return {
+          kind: 'package',
+          manager: 'bun',
+          command: bunCommand,
+          package: spec,
+          args: ['add', '--global', spec]
+        }
+      }
+    }
+    return undefined
   }
 
   private async verifyRemoved(file: string) {
@@ -593,7 +730,8 @@ export class LocalAgentInstallService extends BaseService {
     systemOnly: boolean
   ): Promise<LocalAgentInstallResult> {
     const presetId = preset.id
-    if (targetVersion && cliInstallers.has(preset.executable)) return { ok: false, reason: 'unsupported' }
+    if (targetVersion && cliInstallers.has(preset.executable) && !cliSelfUpgraders.has(preset.executable))
+      return { ok: false, reason: 'unsupported' }
     try {
       this.abort.signal.throwIfAborted()
       await refreshShellEnv()
@@ -667,16 +805,52 @@ export class LocalAgentInstallService extends BaseService {
         if (preset.cli) throw error
         return { ok: false, reason: 'registry' }
       }
-      if (!recipe) return { ok: false, reason: 'unsupported' }
-      if (
-        targetVersion &&
-        !preset.cli &&
-        existing.source !== 'none' &&
-        !(await this.canUpgradeInstallation(recipe, preset.executable, existing.path))
-      )
+      if (!recipe && !(targetVersion && cliSelfUpgraders.has(preset.executable)))
         return { ok: false, reason: 'unsupported' }
-      if (targetVersion && preset.protocol && !(await this.closeIdleAgentSessions([preset.id])))
+      if (targetVersion && !preset.cli && existing.source !== 'none') {
+        const upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
+        if (!upgradePlan) return { ok: false, reason: 'unsupported' }
+        if (preset.protocol && !(await this.closeIdleAgentSessions([preset.id]))) return { ok: false, reason: 'failed' }
+        this.abort.signal.throwIfAborted()
+        if (upgradePlan.kind === 'self') {
+          try {
+            await this.run(upgradePlan.command, upgradePlan.args, env, 15 * 60_000, true)
+          } catch (error) {
+            if (!upgradePlan.fallbackArgs || this.abort.signal.aborted) throw error
+            logger.info('Exact version self-upgrade failed; retrying fallback command', {
+              presetId,
+              targetVersion
+            })
+            await this.run(upgradePlan.command, upgradePlan.fallbackArgs, env, 15 * 60_000, true)
+          }
+          await refreshShellEnv()
+          const installed = await this.detect(preset, { systemOnly })
+          application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+          if (installed.source === 'none') return { ok: false, reason: 'not_detected' }
+          await this.verifyInstalledExecutable(installed.path, verificationEnv(installed.source))
+          return { ok: true, reused: false, path: installed.path }
+        }
+        if (upgradePlan.kind === 'package') {
+          const failure = await this.runPackageUpgrade(upgradePlan, env)
+          if (failure) return failure
+          await refreshShellEnv()
+          const detected = await this.detect(preset, { systemOnly })
+          application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+          if (detected.source === 'none')
+            return {
+              ok: false,
+              reason: 'not_detected',
+              ...(upgradePlan.manager !== 'pnpm' ? { manager: upgradePlan.manager } : {})
+            }
+          await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
+          const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
+          if (dependencyFailure) return dependencyFailure
+          return { ok: true, reused: false, path: detected.path }
+        }
+      } else if (targetVersion && preset.protocol && !(await this.closeIdleAgentSessions([preset.id]))) {
         return { ok: false, reason: 'failed' }
+      }
+      if (!recipe) return { ok: false, reason: 'unsupported' }
       this.abort.signal.throwIfAborted()
       if (recipe.manager === 'binary') {
         const repairablePath =
@@ -733,13 +907,14 @@ export class LocalAgentInstallService extends BaseService {
       if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
       const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
       logger.warn('System agent installation failed', { presetId, detail })
-      return { ok: false, reason: 'failed', detail }
+      return { ok: false, reason: classifyInstallFailureReason(detail), detail }
     }
   }
 
   private async verifyInstalledExecutable(executablePath: string, env: Record<string, string>): Promise<void> {
     try {
-      await this.run(executablePath, ['--version'], env, 15_000, true)
+      const output = await this.run(executablePath, ['--version'], env, 15_000, true)
+      if (!output.trim()) throw new Error('Executable exited without version output')
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       throw new Error(`Installed executable failed verification (--version): ${detail}`)
@@ -818,6 +993,65 @@ export class LocalAgentInstallService extends BaseService {
     return undefined
   }
 
+  private async runPackageUpgrade(
+    plan: PackageUpgradePlan,
+    env: Record<string, string>
+  ): Promise<LocalAgentInstallResult | undefined> {
+    if (await this.isManagedPath(plan.command)) {
+      return {
+        ok: false,
+        reason: 'managed_runtime',
+        ...(plan.manager !== 'pnpm' ? { manager: plan.manager } : {})
+      }
+    }
+    if (plan.manager === 'npm' || plan.manager === 'uv') {
+      const target = await this.run(
+        plan.command,
+        plan.manager === 'npm' ? ['prefix', '--global'] : ['tool', 'dir'],
+        env
+      )
+      const binTarget = plan.manager === 'uv' ? await this.run(plan.command, ['tool', 'dir', '--bin'], env) : target
+      if ((await this.isManagedPath(target.trim())) || (await this.isManagedPath(binTarget.trim())))
+        return { ok: false, reason: 'managed_runtime', manager: plan.manager }
+    } else if (plan.manager === 'pnpm') {
+      const root = (await this.run(plan.command, ['root', '-g'], env)).trim()
+      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime' }
+    } else {
+      const root = resolveBunGlobalRoot(env, application.getPath('sys.home'))
+      if (await this.isManagedPath(root)) return { ok: false, reason: 'managed_runtime', manager: 'bun' }
+    }
+    logger.info('Upgrading local agent in system environment', {
+      manager: plan.manager,
+      package: plan.package
+    })
+    const environments =
+      plan.manager === 'npm' || plan.manager === 'uv'
+        ? await this.installEnvironments(plan.manager, plan.command, env)
+        : await this.jsMirrorEnvironments(env)
+    for (const [index, upgradeEnv] of environments.entries()) {
+      try {
+        await this.run(plan.command, plan.args, upgradeEnv, upgradeEnv === env ? 15 * 60_000 : 3 * 60_000)
+        break
+      } catch (error) {
+        this.abort.signal.throwIfAborted()
+        if (index === environments.length - 1) throw error
+        logger.info('Agent package mirror failed; trying next source', {
+          package: plan.package,
+          manager: plan.manager
+        })
+      }
+    }
+    return undefined
+  }
+
+  private async jsMirrorEnvironments(env: Record<string, string>) {
+    const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(3000)])
+    const inChina = await regionService.isInChina(signal).catch(() => false)
+    this.abort.signal.throwIfAborted()
+    if (!inChina || Object.keys(env).some((key) => key.toLowerCase() === 'npm_config_registry')) return [env]
+    return [{ ...env, NPM_CONFIG_REGISTRY: CHINA_NPM_REGISTRY }, env]
+  }
+
   private async installEnvironments(manager: 'npm' | 'uv', command: string, env: Record<string, string>) {
     const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(3000)])
     const inChina = await regionService.isInChina(signal).catch(() => false)
@@ -893,7 +1127,7 @@ export class LocalAgentInstallService extends BaseService {
         clearTimeout(timer)
         this.children.delete(child)
         if (code === 0) resolve(includeStderr ? `${stdout.read()}\n${stderr.read()}` : stdout.read())
-        else reject(new Error(stderr.read() || `Installer exited with code ${code}`))
+        else reject(new Error(stderr.read().trim() || stdout.read().trim() || `Installer exited with code ${code}`))
       })
     })
   }

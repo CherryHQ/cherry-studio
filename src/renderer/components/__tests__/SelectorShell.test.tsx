@@ -26,7 +26,6 @@ const originalResizeObserver = globalThis.ResizeObserver
 vi.mock('@cherrystudio/ui', () => ({
   Button: ({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => {
     const { variant, size, type = 'button', ...buttonProps } = props
-    void size
 
     return (
       <button type={type} data-variant={variant} {...buttonProps}>
@@ -72,8 +71,6 @@ vi.mock('@cherrystudio/ui', () => ({
     onInteractOutside?: (event: unknown) => void
   }) => {
     popoverContentProps.push({ align, side, sideOffset, collisionPadding, portalContainer })
-    void forceMount
-    void surface
     if (onInteractOutside) interactOutsideHandlers.push(onInteractOutside)
     const event = {
       preventDefault: vi.fn(() => {

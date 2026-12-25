@@ -1,7 +1,10 @@
 ---
 icon: clock
 ---
-# Scheduled Tasks, Heartbeats, and Run History
+
+<a id="scheduled-tasks-heartbeats-and-run-history"></a>
+
+# Scheduled Tasks and Run History
 
 <details>
 

@@ -126,9 +126,11 @@ const AgentSessionMessagesWithAgentRightPaneAction = (props: ComponentProps<type
     isAgentToolFlowActive,
     canOpenAgentToolFlow,
     canOpenArtifactFile,
+    canOpenDiffReview,
     canPreviewInputFileInRightPane,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     previewInputFileInRightPane,
     openBrowserUrl,
     openExternalUrl
@@ -139,6 +141,7 @@ const AgentSessionMessagesWithAgentRightPaneAction = (props: ComponentProps<type
       isAgentToolFlowActive={isAgentToolFlowActive}
       openAgentToolFlow={canOpenAgentToolFlow ? openAgentToolFlow : undefined}
       openArtifactFile={canOpenArtifactFile ? openArtifactFile : undefined}
+      openDiffReview={canOpenDiffReview ? openDiffReview : undefined}
       previewInputFile={canPreviewInputFileInRightPane ? previewInputFileInRightPane : undefined}
       openBrowserUrl={openBrowserUrl}
       openExternalUrl={openExternalUrl}
