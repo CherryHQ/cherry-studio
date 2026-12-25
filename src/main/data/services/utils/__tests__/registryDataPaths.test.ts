@@ -78,6 +78,17 @@ describe('registryDataPaths.resolveRegistryPaths', () => {
     expect(resolveRegistryPaths()).toEqual(activePaths())
   })
 
+  it('activates advertised local releases only once the snapshot is complete', () => {
+    writeCompleteOverride()
+    writeManifest({ files: { ...FILES, 'local-models.json': 'r2' } })
+    const file = resolve(overrideRoot, 'local-models.json')
+    expect(resolveRegistryPaths()).toEqual(bundledPaths())
+    writeFileSync(file, JSON.stringify({ version: 'r1' }))
+    expect(resolveRegistryPaths()).toEqual(bundledPaths())
+    writeFileSync(file, JSON.stringify({ version: 'r2', models: [], officialProfiles: [] }))
+    expect(resolveRegistryPaths()).toEqual({ ...activePaths(), localModels: file })
+  })
+
   it('resolves all three files to bundled data when no override manifest exists', () => {
     expect(resolveRegistryPaths()).toEqual(bundledPaths())
   })
@@ -170,5 +181,19 @@ describe('registryDataPaths.probeOverrideSnapshot', () => {
     writeFileSync(resolve(overrideRoot, 'provider-models.json'), JSON.stringify({ version: 'wrong', overrides: [] }))
     expect(probeOverrideSnapshot()).toEqual({ file: 'provider-models.json', cause: 'version-mismatch' })
     expect(readActiveOverrideManifest()).toBeNull()
+  })
+})
+
+it('binds a runtime-only update to the bundled model catalog and rejects a stale archive index', () => {
+  writeCompleteOverride()
+  writeManifest({ files: { ...FILES, 'local-runtimes.json': 'r2' } })
+  const localRuntimes = resolve(overrideRoot, 'local-runtimes.json')
+  writeFileSync(localRuntimes, JSON.stringify({ version: 'r1' }))
+  expect(resolveRegistryPaths()).toEqual(bundledPaths())
+  writeFileSync(localRuntimes, JSON.stringify({ version: 'r2', engineRuntimes: [] }))
+  expect(resolveRegistryPaths()).toEqual({
+    ...activePaths(),
+    localModels: resolve(bundledRoot, 'local-models.json'),
+    localRuntimes
   })
 })

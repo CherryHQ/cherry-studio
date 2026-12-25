@@ -50,9 +50,11 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(navigation.getByRole('button', { name: '模型服务', exact: true })).toBeVisible()
 
     // Soft checks preserve every requirement while allowing later steps to collect independent evidence.
-    for (const group of [/^效率$/, /^偏好$/, /^(工具|扩展)$/, /^(系统|其他)$/]) {
+    for (const group of [/^效率$/, /^偏好$/, /^(系统|其他)$/]) {
       await expect.soft(navigation.getByText(group).and(navigation.locator('div'))).toBeVisible({ timeout: 3_000 })
     }
+    const toolsName = /^(工具|内置工具)$/
+    await expect.soft(navigation.getByRole('button', { name: toolsName })).toBeVisible({ timeout: 3_000 })
     for (const section of ['模型服务', '数据', '快捷键', '关于我们']) {
       await expect(navigation.getByRole('button', { name: section, exact: true })).toBeVisible()
     }
@@ -85,7 +87,6 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(displayLanguage).toHaveClass(/\bsearch-hit-highlight\b/)
     await expect(navigation.getByRole('button', { name: '通用', exact: true })).toHaveAttribute('data-active', 'true')
 
-    const toolsName = /^(工具|内置工具)$/
     const builtinTools = settings.getByRole('navigation', { name: toolsName })
     await navigation.getByRole('button', { name: toolsName }).click()
     await expect(builtinTools).toBeVisible()

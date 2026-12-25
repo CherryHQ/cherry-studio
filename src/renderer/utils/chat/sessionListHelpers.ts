@@ -15,23 +15,28 @@ import {
   type ResourceListTimeBucket,
   withResourceListGroupIdPrefix
 } from '@renderer/utils/chat/resourceListBase'
+import type { AgentBackgroundActivity } from '@shared/ai/agentSessionBackgroundTasks'
 import type { TopicStatusSnapshotEntry } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
-import type { AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode } from '@shared/data/preference/preferenceTypes'
+import type {
+  AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode,
+  AgentSessionFilter
+} from '@shared/data/preference/preferenceTypes'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 
 import { compareConversationListItems } from './conversationListSort'
 
 export type AgentSessionDisplayMode = PreferenceAgentSessionDisplayMode
-export type AgentSessionStatusBucket = 'needs-you' | 'active' | 'done'
+export type AgentSessionStatusBucket = 'needs-you' | 'active' | 'idle' | 'done'
 
 export type SessionStatusStreamState = {
   readonly isAwaitingApproval: boolean
   readonly isPending: boolean
   readonly isStreaming?: boolean
-  readonly status: TopicStatusSnapshotEntry['status']
+  readonly status: TopicStatusSnapshotEntry['status'] | undefined
+  readonly background?: AgentBackgroundActivity
 }
 
 export type SessionDisplayAgent = {
@@ -102,7 +107,8 @@ const SESSION_TIME_BUCKET_RANK: Record<ResourceListTimeBucket, number> = {
 const SESSION_STATUS_BUCKET_RANK: Record<AgentSessionStatusBucket, number> = {
   'needs-you': 1,
   active: 2,
-  done: 3
+  idle: 3,
+  done: 4
 }
 
 export const SESSION_PINNED_GROUP_ID = 'session:pinned'
@@ -121,11 +127,12 @@ export const SESSION_STATUS_DONE_GROUP_ID = 'session:status:done'
 const SESSION_STATUS_GROUP_IDS: Record<AgentSessionStatusBucket, string> = {
   'needs-you': SESSION_STATUS_NEEDS_YOU_GROUP_ID,
   active: SESSION_STATUS_ACTIVE_GROUP_ID,
+  idle: 'session:status:idle',
   done: SESSION_STATUS_DONE_GROUP_ID
 }
 
 /**
- * Classifies a session into Needs you / Active / Done.
+ * Classifies a session into Needs you / Active / Idle / Done.
  * Approval beats live execution; live execution beats explicit completion so a running session
  * never hides inside Done; explicit completion beats historical errors so users can dismiss them.
  */
@@ -133,12 +140,12 @@ export function resolveAgentSessionStatusBucket(
   session: Pick<AgentSessionEntity, 'completedAt'>,
   streamState?: SessionStatusStreamState
 ): AgentSessionStatusBucket {
-  if (streamState?.isAwaitingApproval) return 'needs-you'
+  if (streamState?.isAwaitingApproval || streamState?.background === 'attention') return 'needs-you'
   const isLiveStream = streamState?.isStreaming ?? Boolean(streamState?.isPending && !streamState?.isAwaitingApproval)
-  if (isLiveStream) return 'active'
+  if (isLiveStream || streamState?.background === 'working') return 'active'
   if (session.completedAt != null) return 'done'
   if (streamState?.status === 'error') return 'needs-you'
-  return 'active'
+  return 'idle'
 }
 
 const SESSION_CUSTOM_GROUP_ID_PREFIX = 'session:custom:'
@@ -361,6 +368,7 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
     const statusLabels = labels.status ?? {
       'needs-you': 'Needs you',
       active: 'Active',
+      idle: 'Idle',
       done: 'Done'
     }
     return composeResourceListGroupResolvers(pinnedResolver, customGroupResolver, (session) => {
@@ -517,7 +525,28 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
     .map(({ session }) => session)
 }
 
+export function hasSessionStatusFilter(hidden: readonly AgentSessionFilter[] = []) {
+  return hidden.some((key) => key === 'active' || key === 'idle' || key === 'needs-you' || key === 'done')
+}
+
+export function filterSessionList<T extends SessionListItem>(
+  items: readonly T[],
+  hidden: readonly AgentSessionFilter[] = [],
+  streamStates?: ReadonlyMap<string, SessionStatusStreamState>
+): readonly T[] {
+  if (!hidden.length) return items
+  return items.filter((session) => {
+    const source = session.linkedSource ?? (session.importMetadata ? 'imported' : 'ordinary')
+    return (
+      !hidden.includes(source) &&
+      !hidden.includes(session.workspace.type) &&
+      !hidden.includes(resolveAgentSessionStatusBucket(session, streamStates?.get(session.id)))
+    )
+  })
+}
+
 export type SessionListViewOptions = {
+  hiddenFilters?: readonly AgentSessionFilter[]
   sort?: ConversationListSort
   sortLocale?: string
   agentById: ReadonlyMap<string, SessionDisplayAgent>
@@ -546,6 +575,7 @@ export function deriveSessionListView<T extends SessionListItem>(
     agentById,
     agentRankById,
     customGroups = [],
+    hiddenFilters = [],
     labels,
     mode,
     now,
@@ -559,8 +589,9 @@ export function deriveSessionListView<T extends SessionListItem>(
 ) {
   const customGroupById = new Map(customGroups.map((group) => [group.id, group] as const))
   const customGroupRankById = new Map(customGroups.map((group, index) => [group.id, index] as const))
-  const workdirDisplay = createSessionWorkdirDisplayMaps(items, workspaces)
-  const sorted = sortSessionsForDisplayGroups(items, {
+  const matching = filterSessionList(items, hiddenFilters, streamStateBySessionId)
+  const workdirDisplay = createSessionWorkdirDisplayMaps(matching, workspaces)
+  const sorted = sortSessionsForDisplayGroups(matching, {
     agentRankById,
     customGroupRankById,
     mode,

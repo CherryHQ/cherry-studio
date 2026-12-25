@@ -15,6 +15,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { cn } from '@renderer/utils/style'
 
+import { useAgentWorkbench } from './AgentWorkbenchContext'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
 
 const FILES_PANE_ID = 'files'
@@ -56,6 +57,7 @@ function OverviewNavButton({
 
 export function useOverviewNavigation(browserEnabled = true) {
   const { t } = useTranslation()
+  const { gridTools } = useAgentWorkbench()
   const panelState = useRightPanelState()
   const panelActions = useRightPanelActions()
   const details = useAgentSessionDetails()
@@ -65,13 +67,14 @@ export function useOverviewNavigation(browserEnabled = true) {
   usePluginsI18nVersion(plugins.map((entry) => entry.pluginId))
 
   function shortcut(panelId: string, label: string, icon: ReactNode, id = 'nav:' + panelId, visible = true) {
+    if (!panelActions.canOpen(panelId) || gridTools.some((tool) => tool.id === panelId)) return null
     const active = panelState.isActive(panelId)
     return {
       id,
       label,
       icon,
       visible,
-      content: panelActions.canOpen(panelId) ? (
+      content: (
         <OverviewNavButton
           panelId={panelId}
           icon={icon}
@@ -83,7 +86,7 @@ export function useOverviewNavigation(browserEnabled = true) {
             details.dismissPopup()
           }}
         />
-      ) : null
+      )
     }
   }
 
@@ -108,5 +111,5 @@ export function useOverviewNavigation(browserEnabled = true) {
       ? [shortcut(BROWSER_PANE_ID, t('agent.right_pane.tabs.browser'), <Globe className="size-3.5" />)]
       : []),
     shortcut(TRACE_PANE_ID, t('trace.label'), <Waypoints className="size-3.5" />)
-  ]
+  ].filter((item) => item !== null)
 }

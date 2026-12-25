@@ -21,6 +21,12 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  SelfUpdateToolInputSchema,
+  UpdateAgentToolInputSchema
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,
@@ -34,12 +40,15 @@ import {
   buildInitialAgentFormState,
   diffAgentUpdate
 } from '@shared/ai/agentForm'
+import { getAgentNativeTools } from '@shared/ai/agentNativeTools'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type AgentEntity, type AgentPermissionMode, type AgentType } from '@shared/data/api/schemas/agents'
@@ -48,17 +57,17 @@ import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
 import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { type CherryIpColorId, type CherryIpOutfitId, parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
+import {
+  type CherryIpColorId,
+  type CherryIpOutfitId,
+  isCherryIpColorId,
+  parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar
+} from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema,
-  UpdateAgentToolInputSchema
-} from './agentConfigToolSchemas'
 import { createAgent } from './createAgent'
 
 const logger = loggerService.withContext('AgentConfigTool')
@@ -67,10 +76,10 @@ const logger = loggerService.withContext('AgentConfigTool')
 const NEW_AGENT_TYPE: AgentType = 'pi-durable'
 const SUMMARY_TEXT_MAX_LENGTH = 60
 export const CREATE_AGENT_TOOL_DESCRIPTION =
-  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first. Omit model to use the default model.'
 
 export const CREATE_ASSISTANT_TOOL_DESCRIPTION =
-  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first. Omit model to use the default model.'
 
 type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string }
 
@@ -165,7 +174,11 @@ function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
 }
 
 function builtinToolIds(agentType: AgentType): Set<string> {
-  return new Set(AGENT_RUNTIME_CAPABILITIES[agentType].builtinTools(process.platform).map((tool) => tool.id))
+  const native = getAgentNativeTools(agentType, process.platform).map((tool) => tool.id)
+  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => entry.exposure === 'user').map((entry) =>
+    buildRawMcpToolName(entry.server, entry.tool)
+  )
+  return new Set([...native, ...plugin])
 }
 
 function unique(ids: readonly string[]): string[] {
@@ -198,7 +211,7 @@ function applySettingsInput(
   if (input.emoji !== undefined) {
     const emoji = toAvatarEmoji(input.emoji)
     if (!emoji && !creating) throw new Error(`'emoji' must be a single emoji (got "${input.emoji}").`)
-    patch.avatar = emoji ?? DEFAULT_AGENT_CREATE_AVATAR
+    patch.avatar = emoji ?? pickRandomCherryIpAvatar()
   }
   if (input.model !== undefined) patch.model = resolveModel(input.model, agentType)
   if (input.permissionMode !== undefined) patch.permissionMode = resolvePermissionMode(input.permissionMode, agentType)
@@ -424,7 +437,7 @@ function formatAvatarDisplayValue(avatar: string): string {
   if (!spec) return avatar
   return t('agent.config_tool.value.avatar_preset', {
     outfit: AVATAR_OUTFIT_LABEL[spec.outfit](),
-    color: AVATAR_COLOR_LABEL[spec.color]()
+    color: isCherryIpColorId(spec.color) ? AVATAR_COLOR_LABEL[spec.color]() : spec.color.toUpperCase()
   })
 }
 
@@ -577,7 +590,7 @@ function planAgentCreate(input: z.infer<typeof CreateAgentToolInputSchema>, fall
     ...form,
     model,
     permissionMode: form.permissionMode || caps.createDefaults.permissionMode,
-    avatar: form.avatar || DEFAULT_AGENT_CREATE_AVATAR
+    avatar: form.avatar || pickRandomCherryIpAvatar()
   }
   return { blank, created, model }
 }

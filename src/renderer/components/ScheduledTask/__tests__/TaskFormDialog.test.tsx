@@ -61,7 +61,11 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
   )
 }))
 
-vi.mock('@renderer/components/PromptEditorField', () => ({ default: () => null }))
+vi.mock('@renderer/components/PromptEditorField', () => ({
+  default: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+    <textarea aria-label="Prompt" value={value} onChange={(event) => onChange(event.target.value)} />
+  )
+}))
 vi.mock('@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions', () => ({
   PromptPolishActions: () => null
 }))
@@ -80,6 +84,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 const AgentSelector = ({ onChange }: { onChange: (id: string) => void }) => (
@@ -166,5 +171,68 @@ describe('TaskFormDialog run mode', () => {
     await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
     await screen.findByRole('listbox')
     expect(screen.queryByRole('option', { name: 'Conversation C' })).not.toBeInTheDocument()
+  })
+})
+
+describe('TaskFormDialog one-time schedule', () => {
+  const agents = [{ id: 'agent-1', name: 'Agent' }]
+  const task: ScheduledTaskEntity = {
+    ...boundTask,
+    trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 49, 45, 550).getTime() }
+  }
+
+  it.each(['hour first', 'minute first', 'calendar first'])(
+    'creates a task at the start of the displayed minute with %s entry',
+    async (order) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2026, 11, 22, 12, 48, 45, 550))
+      const user = userEvent.setup()
+      const onCreate = vi.fn(async () => true)
+      render(<TaskFormDialog open agents={agents} onOpenChange={vi.fn()} onCreate={onCreate} />)
+
+      await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), 'Summary')
+      await user.type(screen.getByLabelText('Prompt'), 'Summarize')
+      await user.click(screen.getByRole('combobox', { name: 'agent.tasks.frequency.label' }))
+      await user.click(screen.getByRole('option', { name: 'agent.tasks.schedule.once' }))
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.oncePlaceholder' }))
+      if (order === 'calendar first') await user.click(screen.getByText('22'))
+      const enterHour = () => user.type(screen.getByLabelText('agent.tasks.schedule.hour'), '{Control>}a{/Control}12')
+      if (order !== 'minute first') await enterHour()
+      await user.type(screen.getByLabelText('agent.tasks.schedule.minute'), '{Control>}a{/Control}49')
+      if (order === 'minute first') await enterHour()
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+
+      expect(onCreate).toHaveBeenCalledWith(
+        'agent-1',
+        expect.objectContaining({
+          trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 49).getTime() }
+        })
+      )
+    }
+  )
+
+  it('clears hidden seconds and milliseconds when the minute changes', async () => {
+    const user = userEvent.setup()
+    const onUpdate = vi.fn(async () => true)
+    render(<TaskFormDialog open task={task} agents={agents} onOpenChange={vi.fn()} onUpdate={onUpdate} />)
+
+    await user.click(screen.getByRole('button', { name: '2026-12-22 12:49' }))
+    await user.type(screen.getByLabelText('agent.tasks.schedule.minute'), '{Control>}a{/Control}50')
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+
+    expect(onUpdate).toHaveBeenCalledWith({ trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 50).getTime() } })
+  })
+
+  it('leaves an exact trigger untouched when only the name changes', async () => {
+    const user = userEvent.setup()
+    const onUpdate = vi.fn(async () => true)
+    render(<TaskFormDialog open task={task} agents={agents} onOpenChange={vi.fn()} onUpdate={onUpdate} />)
+
+    await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), ' edited')
+    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+
+    expect(onUpdate).toHaveBeenCalledWith({ name: 'Daily summary edited' })
   })
 })

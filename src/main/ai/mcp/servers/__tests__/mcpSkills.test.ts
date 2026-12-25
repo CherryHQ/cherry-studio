@@ -1,4 +1,5 @@
 import { InMemoryTransport, type Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
@@ -16,15 +17,18 @@ import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnectio
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
-import { evaluateClaudeToolGuards } from '@main/ai/runtime/claudeCode/guardRules'
-import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
-import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
+import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
 
-import { createSkillsServer } from '../skills'
+import { registerRemoteMcpSkills, registerSkillMarketplace } from '../skills'
 
 const transport = vi.hoisted(() => ({ connect: vi.fn<() => Promise<McpConnection>>() }))
 vi.mock('@main/ai/mcp/connections/ExternalMcpConnection', () => ({ createExternalMcpConnection: transport.connect }))
@@ -83,7 +87,14 @@ describe('remote skills MCP tools', () => {
       return connection
     })
     await runtime._doInit()
-    client = await connectMcpTestClient(() => createSkillsServer(agentId, sessionId))
+    client = await connectMcpTestClient(() => {
+      const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+      registerSkillMarketplace(server, agentId)
+      registerRemoteMcpSkills(server, agentId, sessionId)
+      return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, {
+        hostTools: Object.values(remoteSkillTools)
+      })
+    })
   })
 
   afterEach(async () => {
@@ -113,7 +124,6 @@ describe('remote skills MCP tools', () => {
   async function piRead(mode: AgentPermissionMode, toolName: string) {
     let prompts = 0
     const interactions = createPiInteractionPorts({
-      input: { sessionId, agentId, modelId: 'test::model' },
       root: () => thread,
       approval: {
         sessionId,
@@ -123,10 +133,13 @@ describe('remote skills MCP tools', () => {
         getPermissionMode: () => mode,
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         isDisabled: () => false,
-        autoApprovedTools: new Set(listBuiltinToolPolicies({ approval: 'auto' }).map(toMcpRuntimeName)),
-        approvalRequiredTools: new Set(listBuiltinToolPolicies({ approval: 'required' }).map(toMcpRuntimeName)),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        mcp: new Map([
+          [
+            toolName,
+            { serverId: 'extensions', serverName: 'extensions', name: toolName.replace(/^mcp__extensions__/, '') }
+          ]
+        ]),
+        mountedServers: new Set(['extensions'])
       },
       toolCallIdentity: async () => ({ toolCallId: 'read' }),
       emit: (event) => {
@@ -160,22 +173,20 @@ describe('remote skills MCP tools', () => {
       mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: permission } })
       expect(mcpServerService.getById(serverId).skillPermissions).toEqual({ [fixture.uri]: permission })
       for (const mode of ['default', 'auto', 'bypassPermissions'] as const) {
-        for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
-          const decision = await evaluateClaudeToolGuards(
-            {
-              toolName: name,
-              input: { server_id: serverId, skill_uri: fixture.uri },
-              permissionMode: mode,
-              builtinRole: undefined,
-              mountedServers: new Set(['skills']),
-              pluginDirectories: new Map(),
-              cwd: '/tmp',
-              agentDataPath: '/tmp/agent',
-              isDisabled: () => false,
-              interaction: { currentTurn: 'interactive', userResponse: 'stream' }
-            },
-            () => undefined
-          )
+        for (const name of ['mcp__extensions__load_mcp_skill', 'mcp__extensions__read_mcp_skill_file']) {
+          const input = { server_id: serverId, skill_uri: fixture.uri }
+          const mountedServers = new Set(['extensions'])
+          const decision = await createClaudeGate(mountedServers).guard(CLAUDE_TOOL_GUARD_RULES, {
+            toolName: name,
+            input,
+            permissionMode: mode,
+            builtinRole: undefined,
+            pluginDirectories: new Map(),
+            cwd: '/tmp',
+            agentDataPath: '/tmp/agent',
+            isDisabled: () => false,
+            interaction: { currentTurn: 'interactive', userResponse: 'stream' }
+          })
           expect(decision?.effect).toBe(
             permission === 'disabled'
               ? 'deny'
@@ -216,6 +227,18 @@ describe('remote skills MCP tools', () => {
       content: { uri: fixture.uri, text: fixture.files.get(fixture.uri) }
     })
     expect(reads()).toEqual([`read:${fixture.uri}`])
+  })
+
+  it('stops before reading a file if the user revokes automatic approval during manifest lookup', async () => {
+    mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'auto' } })
+    const get = runtime.getSkill.bind(runtime)
+    vi.spyOn(runtime, 'getSkill').mockImplementationOnce(async (...args) => {
+      const manifest = await get(...args)
+      mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'prompt' } })
+      return manifest
+    })
+    expect((await read()).isError).toBe(true)
+    expect(reads()).toEqual([])
   })
 
   it('reads a supporting file without loading or reading SKILL.md first', async () => {

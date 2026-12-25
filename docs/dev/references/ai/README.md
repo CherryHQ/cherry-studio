@@ -21,6 +21,7 @@ renderer-side transport that connects to them.
 | [Stream Manager](./stream-manager.md) | Active-stream registry, listeners, reconnect, abort, queue/yield/continuation steering, persistence backends |
 | [Agent Session Architecture](./agent-session-architecture.md) | Product vs. Harness Thread ownership, SQLite schema, boundary enforcement, transition policy, handoff, and scoped autoGC |
 | [Agent Session Runtime](./agent-session-runtime.md) | Agent-session host/driver split, follow-up admission, resume persistence, and the registered Claude Code and Pi Durable drivers |
+| [Agent Runtime Packages](./agent-runtime-packages.md) | Standalone `@cherrystudio/agent-runtime*` SDK contracts: unified `create`/`open`, measured `RuntimeCapabilities`, MCP resume policy, and harness adapters |
 | [Local Agent Runtime](./local-agent-runtime.md) | Installed CLI discovery, ACP and native connections, model ownership, and compatibility |
 | [Agent Session Fork](./agent-session-fork.md) | Native fork behavior, service ownership, opaque checkpoints, workspace handling, publication, and recovery |
 | [Agent Lifecycle](./agent-lifecycle.md) | Archive, restore, purge, workspace changes, schedule recovery, ownership boundaries, and Agent-side backup quiescing |
@@ -45,7 +46,7 @@ renderer-side transport that connects to them.
 | [Provider Resolution](./provider-resolution.md) | `Provider.endpointConfigs` schema, endpoint resolution chain, variant suffixes, custom provider extensions (aihubmix, newapi) |
 | [Model Retry & Fallback](./model-retry.md) | `ai-retry` integration: same-model transient retry + user-configured fallback models, `wrapModel` hook, `chat.retry.*` preferences, embedding/rerank policies |
 | [Observability (trace / telemetry)](./observability.md) | `AiSdkSpanAdapter`, root span propagation, OTel attribute shape, local span projection, sinks |
-| [Local Models](./local-models.md) | The local embedding / OCR bundle catalog, on-disk registry, and verified acquisition of models and shared native runtimes |
+| [Local Models](./local-models.md) | Local chat, embedding, OCR, ASR and TTS. Model installation, runtime dependencies and the AI SDK to worker path |
 | [AI Usage Records](./ai-usage-records.md) | Best-effort per-provider-invocation usage/cost analytics: capture ownership, immutable attribution snapshots, message projection, bounded query API, migration, freshness |
 | [Browser Use Design](./browser-use-design.md) | Browser automation ownership, capability gaps, and delivery roadmap |
 | [Browser Use Implementation](./browser-use-implementation.md) | Session engine, MCP contracts, and implementation plan |

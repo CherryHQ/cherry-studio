@@ -218,7 +218,7 @@ export class AgentJobsService extends BaseService {
       }
       return created
     })
-    agentTaskService.notifyReadModelChange([id], 'membership')
+    agentTaskService.notifyReadModelChange([id], 'membership', { sessionLinksChanged: Boolean(chosenSessionId) })
     jobManager.syncJobScheduleTimerById(id)
 
     const entity = agentTaskService.getTask(agentId, id)
@@ -310,7 +310,7 @@ export class AgentJobsService extends BaseService {
     })
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
-    agentTaskService.notifyReadModelChange([taskId])
+    agentTaskService.notifyReadModelChange([taskId], 'projection', { sessionLinksChanged: reuseConfigChanged })
     if (schedulePatch.trigger !== undefined) {
       jobManager.syncJobScheduleTimerById(taskId)
     }
@@ -388,7 +388,7 @@ export class AgentJobsService extends BaseService {
         throw error
       }
       if (deleted) {
-        agentTaskService.notifyReadModelChange([taskId], 'membership')
+        agentTaskService.notifyReadModelChange([taskId], 'membership', { sessionLinksChanged: true })
         logger.info('Task deleted', { taskId, agentId })
       }
       return deleted
@@ -458,7 +458,7 @@ export class AgentJobsService extends BaseService {
         expectedAgentId: params.agentId
       })
     })
-    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId])
+    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
     return bound
   }
 

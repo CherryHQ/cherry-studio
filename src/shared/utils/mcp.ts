@@ -6,6 +6,10 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 
+export function mcpToolTitle(tool: { title?: string; annotations?: { title?: string } }): string | undefined {
+  return tool.title?.trim() || tool.annotations?.title?.trim() || undefined
+}
+
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',

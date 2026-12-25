@@ -104,12 +104,35 @@ describe('decideAtIdle: the goal (fixtures 4–6, 8)', () => {
   // Catches a hint after the wrong streak, or a third round without progress that does not stop the goal.
   it('hints after two rounds without progress and stops after three', () => {
     const quiet = (n: number) => round(n, assistant('same'), result('read'))
-    expect(idle([goalEntry(goal()), ...quiet(1), ...quiet(2), ...quiet(3)], ended()).result).toMatchObject({
+    expect(idle([goalEntry(goal()), ...quiet(1), ...quiet(2)], ended()).result).toMatchObject({
       kind: 'start-round',
       round: { kind: 'hint' }
     })
-    const four = [goalEntry(goal()), ...quiet(1), ...quiet(2), ...quiet(3), ...quiet(4)]
-    expect(idle(four, ended()).result).toEqual({ kind: 'stop-goal', code: 'no_progress' })
+    const three = [goalEntry(goal()), ...quiet(1), ...quiet(2), ...quiet(3)]
+    expect(idle(three, ended()).result).toEqual({ kind: 'stop-goal', code: 'no_progress' })
+  })
+
+  // Catches rephrased blocked replies preventing hint/no_progress stops, or genuine tool progress not resetting them.
+  it('hints and stops on rephrased blocked replies without progress tools, and resets after tool progress', () => {
+    const twoBlocked = [
+      goalEntry(goal()),
+      ...round(1, result('read'), assistant('The required page is unavailable; I cannot continue.')),
+      ...round(2, result('bash', { isError: true }), assistant('The condition has not recovered, so I am blocked.'))
+    ]
+    expect(idle(twoBlocked, ended()).result).toMatchObject({
+      kind: 'start-round',
+      round: { kind: 'hint' }
+    })
+    const threeBlocked = [
+      ...twoBlocked,
+      ...round(3, result('get_goal'), assistant('The required state is still blocked; the file is unchanged.'))
+    ]
+    expect(idle(threeBlocked, ended()).result).toEqual({ kind: 'stop-goal', code: 'no_progress' })
+    const recovered = [...twoBlocked, ...round(3, result('edit'), assistant('Condition recovered; updated the file.'))]
+    expect(idle(recovered, ended()).result).toMatchObject({
+      kind: 'start-round',
+      round: { kind: 'work' }
+    })
   })
 
   // Catches a gate that blocks repeats but never stops the goal (R4), and a denial that stops it from a human turn (D9).

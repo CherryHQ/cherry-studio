@@ -26,6 +26,7 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
@@ -54,7 +55,10 @@ import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/MessagePartBody'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
-import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
+import {
+  AiUsageRecordStatsQuerySchema,
+  AiUsageRecordTimelineQuerySchema
+} from '@shared/data/api/schemas/aiUsageRecords'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
@@ -303,6 +307,432 @@ describe('AgentSessionMessageService', () => {
     expect(
       agentSessionMessageService.getSessionMessage('native-fork', FILE_ENTRY_ID).data.localTurnUsage
     ).toBeUndefined()
+  })
+
+  it('includes non-gateway local agent turns in unified stats, timeline, and list without double-counting gateway turns', async () => {
+    const localAgentId = 'local-claude-agent'
+    await dbh.db.insert(agentTable).values({
+      id: localAgentId,
+      type: 'agent',
+      name: 'Claude Reviewer',
+      instructions: '',
+      orderKey: 'a0'
+    })
+    agentProviderService.setBindingTx(dbh.db, localAgentId, { enabled: true, presetId: 'claude' })
+    const localSessionId = 'local-claude-session'
+    await seedSession({ id: localSessionId, agentId: localAgentId, name: 'Local Review', orderKey: 'a2' })
+
+    const baseTs = Date.UTC(2026, 5, 10, 12, 0, 0)
+    // Regular provider call (100 tokens, $0.01, cacheRead=20, noCache=60)
+    aiUsageRecordService.recordInvocation({
+      requestId: 'provider-req-1',
+      context: createAiUsageCaptureContext({
+        providerId: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'openai::gpt-4o',
+        modelName: 'GPT-4o',
+        credentialReceipt: { attribution: 'unknown' },
+        source: { type: 'assistant', id: 'assistant-1', name: 'Helper', icon: null },
+        messageRef: null
+      }),
+      modality: 'language',
+      usage: { inputTokens: 80, outputTokens: 20, totalTokens: 100, noCacheTokens: 60, cacheReadTokens: 20 },
+      localEstimate: { amount: 0.01, breakdown: { input: 0.005, output: 0.005 } },
+      completedAt: baseTs
+    })
+    // Legacy local-agent row in ai_usage_record (200 tokens)
+    aiUsageRecordService.recordInvocation({
+      requestId: 'legacy-local-req-1',
+      context: createAiUsageCaptureContext({
+        providerId: 'local-agent:codex',
+        providerName: 'Codex',
+        modelId: 'gpt-5-codex',
+        modelName: 'gpt-5-codex',
+        credentialReceipt: { attribution: 'auth', method: 'external-cli' },
+        source: { type: 'agent', id: 'codex-agent', name: 'Codex Agent', icon: null },
+        messageRef: null
+      }),
+      modality: 'language',
+      usage: { inputTokens: 150, outputTokens: 50, totalTokens: 200 },
+      completedAt: baseTs + 1_000
+    })
+    // Non-gateway native local agent turn (400 tokens, cacheRead=150, cacheWrite=50, noCache=100)
+    agentSessionMessageService.saveMessage({
+      sessionId: localSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'claude-native-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 2_000,
+        correlation: 'unknown',
+        usage: {
+          inputTokens: 300,
+          outputTokens: 100,
+          totalTokens: 400,
+          noCacheTokens: 100,
+          cacheReadTokens: 150,
+          cacheWriteTokens: 50
+        }
+      },
+      message: {
+        id: ASSISTANT_MESSAGE_ID,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: localAgentId, name: 'Claude Reviewer', emoji: '🤖' }
+      }
+    })
+    // Gateway-correlated native turn (999 tokens) — must NOT be double-counted in all/local-agent
+    agentSessionMessageService.saveMessage({
+      sessionId: localSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'claude-native-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 3_000,
+        correlation: 'gateway',
+        usage: { inputTokens: 700, outputTokens: 299, totalTokens: 999 }
+      },
+      message: {
+        id: FILE_ENTRY_ID,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: localAgentId, name: 'Claude Reviewer', emoji: '🤖' }
+      }
+    })
+
+    const range = { from: baseTs - 1_000, to: baseTs + 10_000, currency: 'USD' as const, metric: 'tokens' as const }
+
+    // Default / provider scope keeps only regular provider calls
+    const providerStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, groupBy: 'provider' })
+    )
+    expect(providerStats.totals).toMatchObject({ requestCount: 1, totalTokens: 100, totalCacheReadTokens: 20 })
+
+    // Local-agent scope counts non-gateway native turn + legacy local-agent row, excluding gateway-correlated turn
+    const localStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
+    )
+    expect(localStats.totals).toMatchObject({
+      requestCount: 0,
+      turnCount: 2,
+      totalTokens: 600,
+      totalNoCacheTokens: 100,
+      totalCacheReadTokens: 150,
+      totalCacheWriteTokens: 50
+    })
+    expect(localStats.buckets).toEqual([
+      expect.objectContaining({
+        groupBy: 'provider',
+        providerId: 'local-agent:claude',
+        providerName: 'Claude Code',
+        totalTokens: 400
+      }),
+      expect.objectContaining({
+        groupBy: 'provider',
+        providerId: 'local-agent:codex',
+        providerName: 'Codex',
+        totalTokens: 200
+      })
+    ])
+
+    // Source grouping attributes native turns to the local agent
+    const localSourceStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'source' })
+    )
+    expect(localSourceStats.buckets).toContainEqual(
+      expect.objectContaining({
+        groupBy: 'source',
+        sourceType: 'agent',
+        sourceId: localAgentId,
+        sourceName: 'Claude Reviewer',
+        totalTokens: 400
+      })
+    )
+
+    // Provider scope stays isolated from native turns
+    const providerModelStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'provider', groupBy: 'model' })
+    )
+    expect(providerModelStats.totals).toMatchObject({
+      requestCount: 1,
+      turnCount: 0,
+      totalTokens: 100
+    })
+    expect(providerModelStats.buckets.map((bucket) => (bucket.groupBy === 'model' ? bucket.modelId : null))).toEqual([
+      'openai::gpt-4o'
+    ])
+
+    // Local-agent scope includes only non-gateway native turns (never the 999-token gateway turn)
+    expect(localStats.totals).toMatchObject({
+      requestCount: 0,
+      turnCount: 2,
+      totalTokens: 600
+    })
+
+    // Local-agent timeline stays disjoint from provider scope
+    const localTimeline = aiUsageRecordService.timeline(
+      AiUsageRecordTimelineQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
+    )
+    expect(localTimeline.buckets).toHaveLength(2)
+    expect(localTimeline.buckets.reduce((sum, b) => sum + b.totalTokens, 0)).toBe(600)
+
+    // Unified list supports sorting & keyset pagination
+    const page1 = aiUsageRecordService.list({
+      scope: 'local-agent',
+      from: range.from,
+      to: range.to,
+      sortBy: 'totalTokens',
+      sortOrder: 'desc',
+      limit: 1
+    })
+    expect(page1.total).toBe(2)
+    expect(page1.items).toHaveLength(1)
+    expect(page1.items[0]).toMatchObject({
+      recordKind: 'local-turn',
+      requestCount: 0,
+      providerId: 'local-agent:claude',
+      providerName: 'Claude Code',
+      modelId: 'claude-sonnet-4-5',
+      totalTokens: 400
+    })
+    expect(page1.nextCursor).toBeDefined()
+    const page2 = aiUsageRecordService.list({
+      scope: 'local-agent',
+      from: range.from,
+      to: range.to,
+      sortBy: 'totalTokens',
+      sortOrder: 'desc',
+      limit: 1,
+      cursor: page1.nextCursor
+    })
+    expect(page2.items).toHaveLength(1)
+    expect(page2.items[0]).toMatchObject({ providerId: 'local-agent:codex', totalTokens: 200 })
+    expect(page2.nextCursor).toBeUndefined()
+
+    // Local usage summary aggregates per-agent totals, models, cache tokens, and native vs gateway turn counts
+    const summary = aiUsageRecordService.localUsageSummary({ from: range.from, to: range.to })
+    expect(summary.totals).toMatchObject({
+      agentCount: 2,
+      turnCount: 3,
+      totalTokens: 1599,
+      noCacheTokens: 100,
+      cacheReadTokens: 150,
+      cacheWriteTokens: 50
+    })
+    expect(summary.agents[0]).toMatchObject({
+      agentName: 'Claude Reviewer',
+      presetId: 'claude',
+      turnCount: 2,
+      nativeTurnCount: 1,
+      gatewayTurnCount: 1,
+      totalTokens: 1399,
+      models: [{ model: 'claude-sonnet-4-5', turnCount: 2, totalTokens: 1399 }]
+    })
+    expect(summary.agents[1]).toMatchObject({
+      agentName: 'Codex Agent',
+      presetId: 'codex',
+      turnCount: 1,
+      totalTokens: 200
+    })
+    // Filtering listLocalUsage by stable agentKey isolates that agent's turns
+    const filteredLocal = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentKey: `agent:${localAgentId}`,
+      limit: 10
+    })
+    expect(filteredLocal.items).toHaveLength(2)
+    expect(filteredLocal.items.every((item) => item.agentName === 'Claude Reviewer')).toBe(true)
+  })
+
+  it('excludes historical unknown turns backed by provider invocations and groups summaries by stable agent id', async () => {
+    const reviewerOneId = 'reviewer-agent-1'
+    const reviewerTwoId = 'reviewer-agent-2'
+    await dbh.db.insert(agentTable).values([
+      { id: reviewerOneId, type: 'agent', name: 'Reviewer', instructions: '', orderKey: 'a0' },
+      { id: reviewerTwoId, type: 'agent', name: 'Reviewer', instructions: '', orderKey: 'a1' }
+    ])
+    const sessionOneId = 'reviewer-session-1'
+    const sessionTwoId = 'reviewer-session-2'
+    await seedSession({ id: sessionOneId, agentId: reviewerOneId, name: 'Review One', orderKey: 'a2' })
+    await seedSession({ id: sessionTwoId, agentId: reviewerTwoId, name: 'Review Two', orderKey: 'a3' })
+
+    const baseTs = Date.UTC(2026, 6, 1, 12, 0, 0)
+    // Historical turn marked 'unknown' that actually has a linked gateway provider invocation
+    const gatewayMsgId = '019606a0-0000-7000-8000-000000000101'
+    agentSessionMessageService.saveMessage({
+      sessionId: sessionOneId,
+      localTurnUsage: {
+        nativeSessionId: 'native-rev-1',
+        model: 'gpt-5-codex',
+        reportedAt: baseTs,
+        correlation: 'unknown',
+        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 }
+      },
+      message: {
+        id: gatewayMsgId,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: reviewerOneId, name: 'Old Reviewer Name' }
+      }
+    })
+    aiUsageRecordService.recordInvocation({
+      requestId: 'gateway-backed-req',
+      context: createAiUsageCaptureContext({
+        providerId: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'openai::gpt-5-codex',
+        modelName: 'gpt-5-codex',
+        credentialReceipt: { attribution: 'unknown' },
+        source: { type: 'agent', id: reviewerOneId, name: 'Reviewer', icon: null },
+        messageRef: { kind: 'agent-session', id: gatewayMsgId }
+      }),
+      modality: 'language',
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      completedAt: baseTs
+    })
+    // Pure native turn for the second agent sharing the same display name "Reviewer"
+    agentSessionMessageService.saveMessage({
+      sessionId: sessionTwoId,
+      localTurnUsage: {
+        nativeSessionId: 'native-rev-2',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 1_000,
+        correlation: 'unknown',
+        usage: { inputTokens: 200, outputTokens: 100, totalTokens: 300 }
+      },
+      message: {
+        id: '019606a0-0000-7000-8000-000000000102',
+        role: 'assistant',
+        data: { parts: [] }
+      }
+    })
+
+    const range = { from: baseTs - 1_000, to: baseTs + 10_000, currency: 'USD' as const, metric: 'tokens' as const }
+    const providerStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'provider', groupBy: 'provider' })
+    )
+    expect(providerStats.totals).toMatchObject({ requestCount: 1, turnCount: 0, totalTokens: 150 })
+    const localStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
+    )
+    // Only the 300-token non-gateway turn is counted in local-agent scope
+    expect(localStats.totals).toMatchObject({ requestCount: 0, turnCount: 1, totalTokens: 300 })
+
+    const summary = aiUsageRecordService.localUsageSummary({ from: range.from, to: range.to })
+    expect(summary.agents).toHaveLength(2)
+    const firstCard = summary.agents.find((agent) => agent.agentKey === `agent:${reviewerOneId}`)
+    const secondCard = summary.agents.find((agent) => agent.agentKey === `agent:${reviewerTwoId}`)
+    expect(firstCard).toMatchObject({
+      agentName: 'Reviewer',
+      turnCount: 1,
+      gatewayTurnCount: 1,
+      nativeTurnCount: 0
+    })
+    expect(secondCard).toMatchObject({
+      agentName: 'Reviewer',
+      turnCount: 1,
+      gatewayTurnCount: 0,
+      nativeTurnCount: 1
+    })
+
+    // Details list agrees with summary's gateway attribution for message-linked historical turns
+    const drawerOne = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentKey: `agent:${reviewerOneId}`,
+      limit: 10
+    })
+    expect(drawerOne.items).toHaveLength(1)
+    expect(drawerOne.items[0]?.summary?.correlation).toBe('gateway')
+
+    const drawerTwo = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentKey: `agent:${reviewerTwoId}`,
+      limit: 10
+    })
+    expect(drawerTwo.items).toHaveLength(1)
+    expect(drawerTwo.items[0]?.id).toBe('019606a0-0000-7000-8000-000000000102')
+    expect(drawerTwo.items[0]?.agentName).toBe('Reviewer')
+  })
+
+  it('keeps historical turns and session costs attributed to the immutable snapshot agent after session reassignment', async () => {
+    const agentAId = 'snapshot-agent-a'
+    const agentBId = 'snapshot-agent-b'
+    await dbh.db.insert(agentTable).values([
+      { id: agentAId, type: 'agent', name: 'Agent A', instructions: '', orderKey: 'a0' },
+      { id: agentBId, type: 'agent', name: 'Agent B', instructions: '', orderKey: 'a1' }
+    ])
+    const sharedSessionId = 'reassigned-session-1'
+    await seedSession({ id: sharedSessionId, agentId: agentAId, name: 'Shared Session', orderKey: 'a2' })
+
+    const ts = Date.UTC(2026, 6, 2, 12, 0, 0)
+    agentSessionMessageService.saveMessage({
+      sessionId: sharedSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'native-reassigned-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: ts,
+        correlation: 'unknown',
+        usage: { inputTokens: 120, outputTokens: 80, totalTokens: 200 }
+      },
+      localSessionCost: {
+        nativeSessionId: 'native-reassigned-1',
+        reportedAt: ts,
+        cost: { amount: 1.5, currency: 'USD' }
+      },
+      message: {
+        id: '019606a0-0000-7000-8000-000000000201',
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: agentAId, name: 'Agent A' }
+      }
+    })
+
+    // Simulate reassigning the session to Agent B and deleting Agent A.
+    await dbh.db.update(agentSessionTable).set({ agentId: agentBId }).where(eq(agentSessionTable.id, sharedSessionId))
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, agentAId))
+
+    const range = { from: ts - 1_000, to: ts + 10_000 }
+    const summary = aiUsageRecordService.localUsageSummary(range)
+    expect(summary.agents).toHaveLength(1)
+    expect(summary.agents[0]).toMatchObject({
+      agentKey: `agent:${agentAId}`,
+      agentName: 'Agent A',
+      turnCount: 1,
+      totalTokens: 200,
+      sessionCosts: [{ currency: 'USD', amount: 1.5, sessionCount: 1 }]
+    })
+
+    const drawerA = aiUsageRecordService.listLocalUsage({
+      ...range,
+      scope: 'turn',
+      agentKey: `agent:${agentAId}`,
+      limit: 10
+    })
+    expect(drawerA.items).toHaveLength(1)
+    expect(drawerA.items[0]?.agentName).toBe('Agent A')
+
+    const localSourceStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({
+        ...range,
+        scope: 'local-agent',
+        groupBy: 'source',
+        currency: 'USD',
+        metric: 'tokens'
+      })
+    )
+    expect(localSourceStats.buckets).toEqual([
+      expect.objectContaining({
+        groupBy: 'source',
+        sourceType: 'agent',
+        sourceId: agentAId,
+        sourceName: 'Agent A',
+        totalTokens: 200
+      })
+    ])
   })
 
   it('reads the latest native cumulative cost as a snapshot, retaining zero, unknown and currency changes', () => {
@@ -3577,6 +4007,81 @@ describe('AgentSessionMessageService', () => {
       // the untrusted external CLI state, so the next connection must start without one.
       expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBeNull()
       expect(agentSessionMessageService.getLastRuntimeResumeToken(OTHER_SESSION_ID)).toBe('token-other')
+    })
+
+    it('preserves an active migrated or forked context without input_context_id when a pre-start pending placeholder crashes', () => {
+      const SETTLED = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d030'
+      const NEXT_USER = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d031'
+      const PRE_START_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d032'
+      const migratedCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-1111-4111-8111-111111111111',
+        status: 'active'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: migratedCtx.id,
+        message: { id: SETTLED, role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'ok' }] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: SETTLED,
+        message: { id: NEXT_USER, role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'next' }] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: NEXT_USER,
+        message: { id: PRE_START_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [{ id: PRE_START_PENDING, data: { parts: [] } }],
+        [SESSION_ID]
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PRE_START_PENDING).status).toBe('error')
+      expect(agentSessionContextService.context(migratedCtx.id).status).toBe('active')
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe(
+        '459f4526-1111-4111-8111-111111111111'
+      )
+      expect(agentSessionContextService.listActiveNativeThreadIds('claude-code')).toContain(
+        '459f4526-1111-4111-8111-111111111111'
+      )
+    })
+
+    it('preserves an active migrated context when an unactivated pending edit reservation crashes', () => {
+      const SETTLED = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d040'
+      const PENDING_EDIT = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d041'
+      const activeCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-2222-4222-8222-222222222222',
+        status: 'active'
+      })
+      const pendingEditCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: '459f4526-3333-4333-8333-333333333333',
+        status: 'pending'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: activeCtx.id,
+        message: { id: SETTLED, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        contextId: pendingEditCtx.id,
+        message: { id: PENDING_EDIT, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+
+      agentSessionMessageService.resolveCrashOrphanedMessages([{ id: PENDING_EDIT, data: { parts: [] } }], [SESSION_ID])
+
+      expect(agentSessionContextService.context(activeCtx.id).status).toBe('active')
+      expect(agentSessionContextService.listActiveNativeThreadIds('claude-code')).toContain(
+        '459f4526-2222-4222-8222-222222222222'
+      )
     })
   })
 

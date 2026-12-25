@@ -182,12 +182,18 @@ const ctx = { senderId: 'w1' }
 describe('aiHandlers', () => {
   it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
+    const targetEnvironment = {
+      kind: 'provision' as const,
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'child' }
+    }
     await expect(
       aiHandlers['ai.agent.session.fork'](
         {
           sourceSessionId: 'source',
           messageId: 'selected',
-          targetEnvironment: { kind: 'workspace-root' },
+          targetEnvironment,
           operationId: 'operation'
         },
         ctx
@@ -196,7 +202,7 @@ describe('aiHandlers', () => {
     expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith(
       'source',
       'selected',
-      { kind: 'workspace-root' },
+      targetEnvironment,
       'operation'
     )
   })

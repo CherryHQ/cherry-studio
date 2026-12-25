@@ -9,6 +9,7 @@ const providerState = vi.hoisted(() => ({
 }))
 
 vi.mock('../../MessageListProvider', () => ({
+  useMessageItemActions: () => providerState.actions,
   useMessageListActions: () => providerState.actions,
   useMessageListEditingId: () => undefined,
   useMessageListItemActivityState: () => ({

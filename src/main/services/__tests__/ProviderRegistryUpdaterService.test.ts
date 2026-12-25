@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as Lifecycle from '@main/core/lifecycle'
+
 const {
   netFetchMock,
   getCatalogVersionMock,
@@ -30,7 +32,8 @@ vi.mock('@logger', () => ({
   }
 }))
 
-vi.mock('@main/core/lifecycle', () => ({
+vi.mock('@main/core/lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof Lifecycle>()),
   BaseService: class {},
   Injectable: () => (target: unknown) => target,
   ServicePhase: () => (target: unknown) => target,
@@ -102,6 +105,8 @@ function mockRemote(
     revision?: number
     manifest?: string | null
     dataVersion?: string
+    runtimes?: unknown
+    local?: unknown
     dataOk?: boolean
     country?: string | null
   } = {}
@@ -115,7 +120,13 @@ function mockRemote(
     dataOk = true,
     country = 'US'
   } = opts
-  const files = { 'models.json': dataVersion, 'providers.json': dataVersion, 'provider-models.json': dataVersion }
+  const files = {
+    ...(opts.runtimes !== undefined && { 'local-runtimes.json': 'rt1' }),
+    ...(opts.local !== undefined && { 'local-models.json': 'local-v1' }),
+    'models.json': dataVersion,
+    'providers.json': dataVersion,
+    'provider-models.json': dataVersion
+  }
   const manifestBody =
     manifest === undefined
       ? JSON.stringify({ minAppVersion, sourceAppVersion, revision, schemaVersion: REGISTRY_SCHEMA_VERSION, files })
@@ -125,6 +136,8 @@ function mockRemote(
       if (country === null) throw new Error('Region lookup unavailable')
       return { ok: true, json: async () => ({ country_code: country }) }
     }
+    if (url.endsWith('/local-runtimes.json')) return response(JSON.stringify(opts.runtimes))
+    if (url.endsWith('/local-models.json')) return response(JSON.stringify(opts.local))
     if (url.endsWith('/manifest.json')) {
       return manifestBody === null ? response('', false) : response(manifestBody)
     }
@@ -149,6 +162,22 @@ describe('ProviderRegistryUpdaterService.check', () => {
     service = new ProviderRegistryUpdaterService()
   })
 
+  it('activates releases only with the matching validated registry snapshot', async () => {
+    const local = { version: 'local-v1', models: [], officialProfiles: [] }
+    mockRemote({ local: { ...local, models: [{ id: 'invalid' }] } })
+    await service.check()
+    mockRemote({ local: { ...local, version: 'local-v2' } })
+    await service.check()
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    mockRemote({ local, runtimes: { version: 'wrong' } })
+    await service.check()
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    const runtimes = { version: 'rt1', engineRuntimes: [] }
+    mockRemote({ local, runtimes })
+    await service.check()
+    expect(writeSnapshotMock.mock.calls[0][0]['local-runtimes.json']).toBe(JSON.stringify(runtimes))
+    expect(writeSnapshotMock.mock.calls[0][0]['local-models.json']).toBe(JSON.stringify(local))
+  })
   it('applies only remote-safe model metadata and notifies mounted DataApi projections', async () => {
     mockRemote({ dataVersion: 'v2' })
 

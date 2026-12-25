@@ -1,7 +1,7 @@
 import { getToolName, isToolUIPart } from 'ai'
 
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { projectToolCall } from './projectToolCall'
@@ -46,7 +46,7 @@ export function parseScheduledTaskResult(value: unknown): ScheduledTaskResult | 
 export function isTaskWriteToolResponse(view: ToolCallView): boolean {
   const { mcp } = view.identity
   if (
-    normalizeCherryMcpServerId(mcp?.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS ||
+    !matchesCherryServer(mcp?.serverId, CHERRY_MCP_SERVER.SCHEDULES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) ||
     mcp?.toolName !== CRON_TOOL_NAME
   ) {
     return false

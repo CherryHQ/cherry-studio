@@ -571,7 +571,9 @@ function FileTokenPreviewCard({
             )}
           </div>
           {secondaryAction && (
-            <div className="flex min-h-4 shrink-0 items-center justify-end" onMouseDown={stopTokenActionEvent}>
+            <div
+              className="flex min-h-4 shrink-0 items-center justify-end empty:hidden"
+              onMouseDown={stopTokenActionEvent}>
               {secondaryAction}
             </div>
           )}

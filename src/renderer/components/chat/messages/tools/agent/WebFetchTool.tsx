@@ -1,6 +1,8 @@
 import { Globe } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import Favicon from '@renderer/components/icons/FallbackFavicon'
+import { cn } from '@renderer/utils/style'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
@@ -25,6 +27,8 @@ function pageResult(requestUrl: string, result: unknown) {
   const code = typeof record?.code === 'number' ? record.code : undefined
   return { requestUrl, source, title, code, text: toOutputText(body).slice(0, 2000) }
 }
+
+const MAX_VISIBLE_FETCH_SOURCES = 2
 
 function PageLink({ page }: { page: ReturnType<typeof pageResult> }) {
   const { t } = useTranslation()
@@ -73,7 +77,11 @@ export function WebFetchTool({ input, output }: { input?: unknown; output?: unkn
   const pages = Array.from(urls, (url) => pageResult(url, results.get(url) ?? (single ? output : undefined)))
   return {
     key: AgentToolsType.WebFetch,
-    header: <FetchLabel output={output} count={pages.length} empty={empty} />,
+    header: single ? (
+      <FetchLabel output={output} count={pages.length} empty={empty} />
+    ) : (
+      <FetchSourceStack pages={pages} output={output} />
+    ),
     headerLink: single ? <PageLink page={pages[0]} /> : undefined,
     renderBody: single
       ? pages[0].text
@@ -101,6 +109,64 @@ function FetchLabel({ count, empty, output }: { output: unknown; count: number; 
       <span className="sr-only">{t('message.tools.labels.webFetch')}</span>
       {count > 1 && count}
       {empty && <span className="text-muted-foreground text-xs">{t('message.tools.noData')}</span>}
+    </span>
+  )
+}
+
+function FetchSourceStack({ pages, output }: { pages: ReturnType<typeof pageResult>[]; output: unknown }) {
+  const { t } = useTranslation()
+  const visible = pages.slice(0, MAX_VISIBLE_FETCH_SOURCES)
+  const overflow = pages.length - visible.length
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className="sr-only">
+        {t('message.tools.labels.webFetch')} {pages.length}
+      </span>
+      <WebProviderMark output={output} fallback={<Globe size={14} aria-hidden className="shrink-0" />} />
+      <span aria-hidden className="shrink-0 text-[13px]">
+        {t('message.tools.labels.webFetch')}
+      </span>
+      <span aria-hidden className="flex min-w-0 items-center -space-x-8 pl-0.5">
+        {visible.map((page, index) => (
+          <FetchSourceChip
+            key={page.requestUrl || `fetch-source-${index}`}
+            page={page}
+            className={index < visible.length - 1 || overflow > 0 ? 'pr-9' : undefined}
+          />
+        ))}
+        {overflow > 0 && (
+          <span className="relative flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-muted pr-2 pl-2.5 text-xs text-muted-foreground shadow-xs ring-2 ring-background">
+            +{overflow}
+          </span>
+        )}
+      </span>
+    </span>
+  )
+}
+
+function compactSourceLabel(source: NonNullable<ReturnType<typeof sourceUrl>>) {
+  const path = source.label.slice(source.domain.length)
+  const segments = path.split('/').filter(Boolean)
+  return segments.length > 2 ? `${source.domain}/…/${segments.at(-1)}` : source.label
+}
+
+function FetchSourceChip({ page, className }: { page: ReturnType<typeof pageResult>; className?: string }) {
+  const { t } = useTranslation()
+  const { source } = page
+  const label = source ? compactSourceLabel(source) : t('message.tools.labels.webFetch')
+  return (
+    <span
+      title={source?.label ?? label}
+      className={cn(
+        'relative flex h-6 min-w-0 max-w-[340px] shrink items-center gap-1 rounded-full border border-border-subtle bg-card pr-2 pl-2 text-xs text-muted-foreground shadow-xs ring-2 ring-background',
+        className
+      )}>
+      {source ? (
+        <Favicon hostname={source.domain} alt="" className="size-3.5 shrink-0" />
+      ) : (
+        <Globe size={13} aria-hidden className="shrink-0" />
+      )}
+      <span className="min-w-0 truncate">{label}</span>
     </span>
   )
 }
