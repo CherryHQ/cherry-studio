@@ -187,9 +187,14 @@ const OcrTaskWatcher: FC<{
     handledRef.current = true
 
     if (task.status === 'completed') {
-      if (task.artifact.kind === 'text') {
+      if (task.artifact.kind === 'text' && task.artifact.text.trim()) {
         onCompleted(task.artifact.text)
         toast.success(t('translate.files.ocr_completed'))
+      } else if (task.artifact.kind === 'text') {
+        // System OCR normalizes a blank image to an empty artifact (#26764);
+        // Translate has nothing to append, so explain instead of reporting success.
+        logger.warn('Image OCR completed without readable text.', { taskId })
+        rejectTask(null, t('error.ocr_detail_empty'))
       } else {
         logger.warn('Image OCR task completed without a text artifact.', { taskId })
         rejectTask(null, 'Image OCR completed without a text artifact')

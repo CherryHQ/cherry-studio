@@ -129,6 +129,24 @@ describe('paddleocr handlers', () => {
     ).rejects.toThrow('PaddleOCR image OCR returned empty text content')
   })
 
+  it('fails as malformed, not empty, when rec_texts is not a string array', async () => {
+    const prepared = await paddleImageToTextHandler.prepare(imageFile, createConfig('image_to_text', 'PP-OCRv6'))
+    if (prepared.mode !== 'background') {
+      throw new Error('Expected paddle image handler to prepare a background task')
+    }
+
+    ocrMock.mockResolvedValueOnce({
+      pages: [{ prunedResult: { rec_texts: 'recognized text' } }]
+    })
+
+    await expect(
+      prepared.execute({
+        signal: new AbortController().signal,
+        reportProgress: vi.fn()
+      })
+    ).rejects.toThrow('PaddleOCR image OCR returned malformed rec_texts (expected a string array)')
+  })
+
   it('fails when a completed document parsing job returns empty markdown', async () => {
     getStatusMock.mockResolvedValueOnce({ state: 'done' })
     waitDocumentParsingResultMock.mockResolvedValueOnce({
