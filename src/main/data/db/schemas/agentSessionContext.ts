@@ -23,7 +23,19 @@ export interface ClaudeCodeReplayState {
 
 export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
+export interface ManagedScheduleScope {
+  taskId: string
+  planRevision: number
+  scopeKey: string
+}
+
+// Malformed and retired bindings still belong to the private history.
+export function isManagedScheduleContext(context?: Pick<AgentSessionContextRow, 'projectionState'>): boolean {
+  return !!context?.projectionState && Object.hasOwn(context.projectionState, 'managedSchedule')
+}
+
 export interface AgentSessionProjectionState {
+  managedSchedule?: ManagedScheduleScope & { v: 1; retired?: true }
   referenceHistory?: boolean
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {

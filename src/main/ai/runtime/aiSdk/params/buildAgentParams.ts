@@ -117,6 +117,7 @@ const logger = loggerService.withContext('buildAgentParams')
 const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' }
 
 export interface BuildAgentParamsInput {
+  privateDiagnostics?: true
   traceContext?: AgentRuntimeTraceContext
   providerExchangeAttempt?: ProviderExchangeAttempt
   request: AiChatRequest & {
@@ -167,17 +168,19 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     request.utilityTask
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
-  applyHttpTrace(sdkConfig.providerSettings, {
-    attempt: request.utilityTask
-      ? undefined
-      : resolveHttpTraceAttempt(
-          input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
-          input.providerExchangeAttempt?.messageId ?? request.messageId,
-          input.providerExchangeAttempt
-        ),
-    topicId: input.traceContext?.topicId ?? request.conversation.topicId,
-    modelName: model.name ?? model.id
-  })
+  if (!input.privateDiagnostics) {
+    applyHttpTrace(sdkConfig.providerSettings, {
+      attempt: request.utilityTask
+        ? undefined
+        : resolveHttpTraceAttempt(
+            input.providerExchangeAttempt?.topicId ?? request.conversation.topicId,
+            input.providerExchangeAttempt?.messageId ?? request.messageId,
+            input.providerExchangeAttempt
+          ),
+      topicId: input.traceContext?.topicId ?? request.conversation.topicId,
+      modelName: model.name ?? model.id
+    })
+  }
   // Prefer the request-carried retained context: the persistent chat provider
   // computes it from the RAW message path, so attachments and persisted tool
   // outputs folded away by durable compaction stay readable via read_file /
@@ -396,6 +399,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     serviceTierControl,
     requestContext,
     traceContext: input.traceContext,
+    privateDiagnostics: input.privateDiagnostics,
     mcpToolIds,
     mcpResourceServerIds,
     contextSettings,

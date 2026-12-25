@@ -10,6 +10,10 @@ sources:
   - src/shared/ai/transport/stream.ts
   - src/shared/ipc/schemas/ai.ts
   - src/main/ipc/handlers/ai.ts
+  - src/renderer/pages/personalAssistant
+  - src/renderer/routes/app/personal-assistant.tsx
+  - src/renderer/routes/app/projects.tsx
+  - src/main/services/file/personalAssistantUploads.ts
 ---
 
 # IPC Transport
@@ -44,6 +48,80 @@ Detach only removes a delivery lease. It never aborts a model or releases a nati
 `streamDispatchService` returns and broadcasts the admission result, including reserved messages, active executions and branch-preservation facts. Existing optimistic-message consumers keep this result path. Blocked admission uses the existing localized toast; request failures reach the command caller. The service does not serialize submissions: Main arbitrates concurrent input, chat steering and Agent follow-ups.
 
 Quick Assistant keeps submitted inputs in its temporary conversation. Home and Agent Chat read inputs from their history queries. `useStreamCommands` sends commands and fences late failures after a topic switch without attaching a projection. Views that need replies use `useProjectedStream`, which also reports runtime errors to the supplied handler.
+
+## Personal Assistant
+
+The global route `/app/personal-assistant` and a project conversation under
+`/app/projects` call `POST /pa/scopes/ensure` and read `GET /pa/conversation`.
+The main window and detached windows resolve the same binding for each scope.
+Opening a project overview reads work by `workspaceId` without allocating a
+coordinator. It reads plans only when the project returned by `GET /pa/scopes`
+has `schedulingEnabled: true`.
+
+The desktop `workRef` is the same stable ID the coordinator sees as `work_id`.
+It opens a read-only inspector for the current assignment. The inspector
+reads [work activity](./agent-session-runtime.md#public-responses-and-work-cards)
+through `GET /pa/works/:id/process`. Large results and image previews use
+the same readers as ordinary sessions. A `pa-work:` topic identifies the
+work, revision, worker and optional child path. Main resolves that scope
+against the current assignment on each read. This reference conveys no
+permission to open a worker session.
+An eligible private worker exposes its next model through the
+[work model endpoint](./agent-session-runtime.md#project-configuration).
+The card's continuation identifies the
+conversation that can accept the next input. Main rechecks the reference,
+project and revision at submission. A stale or mismatched link shows that the
+work is unavailable. An ordinary session used for work still opens normally. Managed session
+links go through `GET /pa/entry/:sessionId` before any chat surface mounts.
+An authorized work link opens its global or project card. Previewing a
+second card while composing a revision preserves the draft and selected
+work. A late submission acknowledgement cannot navigate another view.
+
+A trusted desktop window uses `ai.personal_assistant.projects.create` for a
+named project with no selected folder. It sends the display name and a UUID
+operation key. Reuse that key only to retry the same intent. Main allocates a
+persistent directory and commits the workspace and project together. The command
+accepts neither a path nor an agent or session identity. To [enable an existing
+workspace](./agent-session-runtime.md#project-configuration), use its DataApi ID.
+
+The composer calls `ai.personal_assistant.submit` with text and current
+[upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
+**Send** and the send shortcut allow the runtime to steer an eligible active turn.
+**Send next turn** sets `followUp: true` on that same command. A busy coordinator
+queues the full input, including attachments and any selected work reference.
+An idle coordinator can start it immediately. Both actions keep the draft until
+Main accepts the input.
+
+With an active project selected, the global composer offers project files
+through `@` and the quick panel. `ai.personal_assistant.workspace_file.select`
+accepts an optional suggestion with the project revision and a path.
+Main validates the candidate before using it to position the native picker.
+Only the file confirmed in that picker can produce a reference. The same
+window submits its opaque ID as a `workspace-file` part. Main rechecks the
+project and original input before reading the current file. Ordinary uploads
+use saved bytes.
+
+On the global route, `workspaceId` limits one input to a project and keeps
+the global conversation open. For a project conversation,
+`coordinatorWorkspaceId` selects its fixed session for history, submission
+and approval commands. Main checks the project and work selection together,
+then returns a small admission result. Accepted inputs, replies and work cards update through
+[committed DataApi reads](./agent-session-runtime.md#public-responses-and-work-cards).
+A blocked input keeps the draft. A lost response calls for checking the
+conversation before resending.
+
+`ai.personal_assistant.approvals.changed` carries no arguments. Windows
+read pending previews through `ai.personal_assistant.approvals.list` and
+respond through `ai.personal_assistant.approvals.respond`. Each live request
+keeps the `createdAt` timestamp Main assigned on registration so a refresh
+preserves its position in the conversation. The originating
+PA entry receives the worker's name and work title. For a `question`
+preview, submit `approved: true` with `updatedInput.answers` and optional
+`updatedInput.annotations`, or decline with `approved: false` and no input.
+Permission decisions reject `updatedInput`. Main checks the live request and
+returns the response to that worker even if the coordinator is idle.
+The ordinary session cannot respond through `ai.tool.respond_approval`.
+See [Tool approval](./tool-approval.md#personal-assistant-approvals).
 
 ## Tool result reads
 

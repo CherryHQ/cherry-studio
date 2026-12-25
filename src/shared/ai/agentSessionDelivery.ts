@@ -45,6 +45,21 @@ export type AgentSessionScheduledRun = z.infer<typeof AgentSessionScheduledRunSc
 export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
+  /** Controls model-visible metadata. Main always rechecks the separate work record. */
+  coordinated: z.literal(true).optional(),
+  /** The tool could not be offered for approval on this delivery. No user decision was made. */
+  approvalUnavailable: z.literal(true).optional(),
+  checkoutIdentity: z.string().min(1).optional(),
+  projectEvent: z
+    .strictObject({
+      kind: z.enum(['progress', 'final', 'review']),
+      startId: z.string().min(1),
+      sourceId: z.string().min(1),
+      fingerprint: z.string().min(1),
+      recordOnly: z.literal(true).optional()
+    })
+    .refine((event) => !event.recordOnly || event.kind === 'progress')
+    .optional(),
   scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,

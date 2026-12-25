@@ -1,11 +1,20 @@
 import path from 'node:path'
 
-import { resolveAutomationAccess, resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { listPaSkills, resolveSessionAgentSettings } from '@data/services/paSettings'
+import {
+  resolveAgentMcpToolExposure,
+  resolveAutomationAccess,
+  resolveAgentCapabilities
+} from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
-import { automationPreferences, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
+import {
+  allowsBuiltinSkill,
+  automationPreferences,
+  enabledRoleSkills
+} from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
@@ -20,13 +29,20 @@ export function piRoleSkillPaths(agent: Pick<AgentEntity, 'configuration'>) {
 }
 
 export async function listPiSessionSkillSources(
-  agent: AgentEntity,
+  source: AgentEntity,
   session: AgentSessionEntity,
-  channelLinked: boolean
+  channelLinked: boolean,
+  shared?: ReturnType<typeof resolveSessionAgentSettings>['settings']
 ) {
+  const { agent, settings } = shared
+    ? { agent: source, settings: shared }
+    : resolveSessionAgentSettings(session.id, source)
   if (resolveAgentCapabilities(agent).environment === 'sealed') return { enabledSkills: [], workspaceSkillPaths: [] }
+  const hostTools = settings && resolveAgentMcpToolExposure(agent, { channelLinked }).hostTools
   const [skills, workspaceSkillPaths] = await Promise.all([
-    skillService.list({ agentId: agent.id }),
+    settings
+      ? listPaSkills(settings.agentId).filter((skill) => allowsBuiltinSkill(skill, agent.disabledTools, hostTools))
+      : skillService.list({ agentId: agent.id }),
     skillService.listLocalSkillPaths(getSessionWorkingDirectory(session))
   ])
   const access = resolveAutomationAccess(agent, {

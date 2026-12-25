@@ -66,6 +66,32 @@ describe('saveAttachmentToWorkspace', () => {
     ])
   })
 
+  it.each(['before copy', 'while staging'])(
+    'leaves the workspace untouched when a managed source is revoked %s',
+    async (when) => {
+      let authorized = when !== 'before copy'
+      withTempCopy.mockImplementation(async (_id: string, publish: (file: string) => Promise<void>) => {
+        authorized = false
+        await publish(sourcePath)
+      })
+      const validate = async (file: FileAttachmentRef) => {
+        if (!authorized || file.fileEntryId !== attachment.fileEntryId) throw new Error('Grant no longer applies')
+      }
+      await expect(
+        saveAttachmentToWorkspace(
+          workspacePath,
+          { filename: attachment.handle, output_path: 'blocked.csv' },
+          [attachment],
+          signal,
+          validate
+        )
+      ).rejects.toThrow()
+      if (when === 'before copy') expect(withTempCopy).not.toHaveBeenCalled()
+      else expect(withTempCopy).toHaveBeenCalledOnce()
+      await expect(readFile(path.join(workspacePath, 'blocked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  )
+
   it('copies the original attachment bytes into a new workspace file', async () => {
     const result = await saveAttachmentToWorkspace(
       workspacePath,

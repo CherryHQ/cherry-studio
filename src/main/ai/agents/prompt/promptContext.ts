@@ -121,14 +121,15 @@ export class PromptBuilder {
     agentDataPath = workspacePath,
     agentName?: string | null,
     configTool?: string | null,
-    memoryAvailable = true
+    memoryAvailable = true,
+    workspaceSystemPromptEnabled = true
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
 
     // File presence is the explicit choice: even an empty system.md replaces only
     // the SDK base preset, while Cherry-owned context remains appended separately.
     const systemPath =
-      resolveAgentCapabilities({ configuration: config }).environment === 'open'
+      workspaceSystemPromptEnabled && resolveAgentCapabilities({ configuration: config }).environment === 'open'
         ? await resolveFile(workspacePath, 'system.md', true)
         : undefined
     const base: AgentPromptBase = systemPath

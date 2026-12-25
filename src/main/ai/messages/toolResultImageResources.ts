@@ -46,11 +46,11 @@ export function parseToolResultImageUrl(url: URL) {
 }
 
 export async function readToolResultImage(ref: DeferredToolResultRef, imageIndex: number) {
-  const { topicId, toolCallId } = ref
+  const { toolCallId } = ref
   const resolved = resolveToolResultRead(ref)
   if (!resolved) return undefined
-  const { live, messageId } = resolved
-  const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId)
+  const { live, messageId, topicId } = resolved
+  const result = live.found ? live : await findPersistedToolOutput(topicId, messageId, toolCallId, true, ref.partId)
   if (!result.found) return undefined
   const output = isPersistedToolOutput(result.output) ? await resolvePersistedToolOutput(result.output) : result.output
 

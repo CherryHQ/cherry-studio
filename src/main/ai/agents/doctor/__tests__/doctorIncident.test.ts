@@ -20,6 +20,7 @@ vi.mock('@application', async () => {
   const base = (await import('@test-mocks/main/application')).mockApplicationFactory()
   return { ...base, application: { ...base.application, getPath: () => logsDir } }
 })
+vi.mock('@data/services/coordinatedMessageVisibility', () => ({ hasCoordinatedHistoryTx: () => false }))
 vi.mock('@data/services/TemporaryChatService', () => ({
   temporaryChatService: { hasTopic: () => false, listMessages: () => [] }
 }))

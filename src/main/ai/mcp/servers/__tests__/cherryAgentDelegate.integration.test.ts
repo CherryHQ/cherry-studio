@@ -1,8 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentSessionMessageHandlers } from '@data/api/handlers/agentSessionMessages'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -11,6 +13,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -102,6 +105,75 @@ describe('agent_delegate project and admission contract', () => {
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
   })
+
+  it.each(['failure', 'trash and restore', 'retained session'] as const)(
+    'hides managed requests and results from ordinary delivery queries after %s',
+    async (operation) => {
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession: async () => {},
+        connect: async () => {
+          throw new Error('unused')
+        }
+      })
+      const host = seedCoordinatorTurn(dbh.db)
+      agentSessionService.update(context.sessionId, { model: seedCoordinatorTargetModel(dbh.db) })
+      const receipt = await dispatchWork(host.next('request', 'Managed memo'), {
+        message: 'Managed memo',
+        target_session_id: context.sessionId
+      })
+      const current = agentSessionMessageService.getSessionMessage(receipt.sessionId, receipt.deliveryId)
+      if (operation === 'trash and restore') {
+        dbh.db.transaction((tx) => agentSessionService.trashByIdsTx(tx, [receipt.sessionId]))
+        agentSessionService.restore(receipt.sessionId)
+      } else if (operation === 'retained session') {
+        dbh.db.transaction((tx) =>
+          agentSessionMessageService.prepareRetainedSessionAgentDeletionTx(tx, [receipt.sessionId])
+        )
+      } else {
+        agentSessionMessageService.failSessionDelivery(current, {
+          code: 'TARGET_UNAVAILABLE',
+          message: 'Agent ' + host.agentId + ' has no model'
+        })
+      }
+      const [completion] = agentSessionMessageService.listAcceptedSessionDeliveries(host.sessionId)
+      expect(completion?.delivery?.inReplyTo).toBe(receipt.deliveryId)
+      expect(JSON.stringify(completion.data)).not.toContain(host.agentId)
+      const params = { sessionId: context.sessionId, messageId: receipt.deliveryId }
+      const page = await agentSessionMessageHandlers['/agent-sessions/:sessionId/messages'].GET({
+        params,
+        query: { limit: 10 }
+      })
+      const detail = await agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId'].GET({
+        params,
+        query: {}
+      })
+      for (const response of [page, detail]) {
+        expect(JSON.stringify(response)).toContain('Managed memo')
+        expect(JSON.stringify(response)).not.toContain(host.agentId)
+        expect(JSON.stringify(response)).not.toContain(host.sessionId)
+      }
+      const generic = agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: context.agentId,
+        senderSessionId: context.sessionId,
+        receiverSessionId: context.sessionId,
+        content: 'Visible memo'
+      })
+      for (const args of [
+        { direction: 'incoming' },
+        { direction: 'outgoing' },
+        { request_id: receipt.deliveryId },
+        { request_id: completion.id }
+      ]) {
+        const result = await callBuiltinTool(createServer, 'session_deliveries', args)
+        const text = toolText(result)
+        expect(result.isError, text).not.toBe(true)
+        if ('direction' in args) expect(text).toContain(generic.id)
+        for (const id of [receipt.deliveryId, host.sessionId, host.agentId, completion.id])
+          expect(text).not.toContain(id)
+      }
+    }
+  )
 
   it('discovers enabled local targets without claiming their CLI is ready or requiring a Cherry model', async () => {
     const result = await callBuiltinTool(createServer, 'agent_list', {})

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import * as z from 'zod'
@@ -101,6 +101,8 @@ async function reportSubmodules(
 export const BRANCH_SOURCE_REMOTE_CONFIG_KEY = 'cherrySourceRemote'
 export const BRANCH_SOURCE_REF_CONFIG_KEY = 'cherrySourceRef'
 
+const CommitOidSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+
 const OptionsSchema = z.object({
   branch: z.string().trim().max(512).optional(),
   baseRef: z.string().trim().max(1024).optional(),
@@ -111,7 +113,8 @@ const OptionsSchema = z.object({
     .trim()
     .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i)
     .optional(),
-  allowBranchFallback: z.boolean().optional()
+  allowBranchFallback: z.boolean().optional(),
+  preserveChangesOnRollback: z.literal(true).optional()
 })
 
 const StateSchema = z.object({
@@ -120,13 +123,13 @@ const StateSchema = z.object({
   branch: z.string(),
   baseRef: z.string(),
   branchCreatedByCherry: z.boolean(),
-  createdBranchOid: z
-    .string()
-    .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
-    .optional(),
+  createdBranchOid: CommitOidSchema.optional(),
   fetchRemote: z.string().optional(),
   fetchRef: z.string().optional(),
-  managedRoot: z.string().optional()
+  managedRoot: z.string().optional(),
+  preserveChangesOnRollback: z.literal(true).optional(),
+  rollbackHeadOid: CommitOidSchema.optional(),
+  rollbackAdminIdentity: z.string().min(1).optional()
 })
 
 export type WorktreeOptions = z.infer<typeof OptionsSchema>
@@ -350,6 +353,14 @@ export function createWorktreeProvisioner(deps: {
             allowFallback: Boolean(fetchRefUsed) || Boolean(options.allowBranchFallback)
           }
         )
+        const protectedRollback = options.preserveChangesOnRollback && source
+        const rollbackHeadOid = protectedRollback
+          ? CommitOidSchema.parse(
+              created
+                ? baseCommitOid
+                : (await git.run(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`], { cwd, signal })).trim()
+            )
+          : undefined
 
         const bucketDir = path.join(canonicalWorktreesRoot, repoBucket(repo.root, repo.commonDir))
         const worktreePath = path.join(bucketDir, `${slug(branch, 'branch', 40)}-${randomBytes(4).toString('hex')}`)
@@ -366,19 +377,22 @@ export function createWorktreeProvisioner(deps: {
         }
 
         const state: WorktreeState = {
-          repoRoot: repo.root,
-          commonDir: repo.commonDir,
+          repoRoot: protectedRollback ? await realpath(repo.root) : repo.root,
+          commonDir: protectedRollback ? await realpath(repo.commonDir) : repo.commonDir,
           branch,
           baseRef,
           branchCreatedByCherry: false,
           ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
-          managedRoot: canonicalWorktreesRoot
+          managedRoot: canonicalWorktreesRoot,
+          ...(rollbackHeadOid && { preserveChangesOnRollback: true as const, rollbackHeadOid })
         }
         try {
           await assertSafeProvisionDestination()
           await mkdir(bucketDir, { recursive: true })
           await assertSafeProvisionDestination()
           const journal = await source?.prepareDirectory(worktreePath, state)
+          const checkoutIdentity = protectedRollback ? await readDirectoryIdentity(worktreePath) : undefined
+          if (protectedRollback && !checkoutIdentity) throw new Error('Missing reserved worktree directory')
           if (created) {
             // Zero old-oid fails atomically if another process creates `branch` first.
             await git.run(['update-ref', `refs/heads/${branch}`, baseCommitOid, '0'.repeat(baseCommitOid.length)], {
@@ -408,16 +422,23 @@ export function createWorktreeProvisioner(deps: {
                 `Branch "${branch}" changed concurrently during worktree creation (expected ${baseCommitOid}, got ${checkedOutOid})`
               )
             }
-            if (fetchRemoteUsed && fetchRefUsed) {
-              await git.run(
-                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`, fetchRemoteUsed],
-                { cwd, signal, timeoutMs: 30_000 }
-              )
-              await git.run(
-                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
-                { cwd, signal, timeoutMs: 30_000 }
-              )
-            }
+          }
+          if (checkoutIdentity) {
+            const registration = await readRollbackRegistration(worktreePath, state, signal)
+            if ((await readDirectoryIdentity(worktreePath)) !== checkoutIdentity)
+              throw new Error('The reserved worktree directory changed during checkout')
+            state.rollbackAdminIdentity = registration.identity
+            await journal?.checkpoint(state)
+          }
+          if (created && fetchRemoteUsed && fetchRefUsed) {
+            await git.run(
+              ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`, fetchRemoteUsed],
+              { cwd, signal, timeoutMs: 30_000 }
+            )
+            await git.run(
+              ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
+              { cwd, signal, timeoutMs: 30_000 }
+            )
           }
           await reportSubmodules(git, worktreePath, signal, onProgress)
         } catch (error) {
@@ -458,7 +479,16 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
-    async rollback({ path: worktreePath, state, directoryMissing }) {
+    async rollback({ path: worktreePath, state, directoryMissing }, { signal }) {
+      if (state.preserveChangesOnRollback) {
+        try {
+          await rollbackProtectedWorktree(worktreePath, state, directoryMissing, signal)
+        } catch (error) {
+          // Preservation is terminal. Retrying could see different user content or locks.
+          logger.warn('Preserved worktree during protected rollback', { worktreePath, error })
+        }
+        return
+      }
       await assertInsideManagedRoot(worktreePath, state)
       if (directoryMissing) {
         await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath, state.branch)
@@ -472,20 +502,7 @@ export function createWorktreeProvisioner(deps: {
           await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
         })
       }
-      // A deferred rollback cannot assume the branch still points at the commit we created.
-      if (state.branchCreatedByCherry && state.createdBranchOid) {
-        const checkedOut = parseCheckedOutBranches(await runInRepo(state, ['worktree', 'list', '--porcelain']))
-        if (checkedOut.has(state.branch)) return
-        const ref = `refs/heads/${state.branch}`
-        try {
-          await runInRepo(state, ['update-ref', '--no-deref', '-d', ref, state.createdBranchOid])
-          await clearFetchSource(state, (args) => runInRepo(state, args))
-        } catch (error) {
-          // Only a missing or advanced branch completes rollback. A lock failure must keep the journal retryable.
-          const refs = await runInRepo(state, ['for-each-ref', '--format=%(refname) %(objectname)', ref])
-          if (refs.split(/\r?\n/).includes(`${ref} ${state.createdBranchOid}`)) throw error
-        }
-      }
+      await rollbackCreatedBranch(state)
     },
 
     async inspectRelease({ path: worktreePath, state }, { signal }) {
@@ -626,6 +643,146 @@ export function createWorktreeProvisioner(deps: {
             })
           }
         }
+      }
+    }
+  }
+
+  async function rollbackProtectedWorktree(
+    worktreePath: string,
+    state: WorktreeState,
+    directoryMissing: boolean | undefined,
+    signal: AbortSignal
+  ): Promise<void> {
+    if (
+      !state.rollbackHeadOid ||
+      (state.branchCreatedByCherry && state.createdBranchOid !== state.rollbackHeadOid) ||
+      !state.managedRoot ||
+      !(await isSafeManagedRoot(state.managedRoot)) ||
+      (await realpath(state.managedRoot)) !== state.managedRoot ||
+      !(await isInside(state.managedRoot, worktreePath))
+    )
+      throw new Error('Protected rollback no longer has evidence of the managed checkout')
+    const repo = await readRepo(git, state.repoRoot, signal)
+    const commonDir = await realpath(state.commonDir)
+    if (!repo || (await realpath(repo.root)) !== state.repoRoot || (await realpath(repo.commonDir)) !== commonDir)
+      throw new Error('The original repository is unavailable')
+    const repoIdentity = await readDirectoryIdentity(commonDir)
+    if (!repoIdentity) throw new Error('The original repository identity is unavailable')
+    const runInOriginalRepo = async (args: readonly string[]) => {
+      if ((await readDirectoryIdentity(commonDir)) !== repoIdentity)
+        throw new Error('The original repository changed during rollback')
+      return git.run([`--git-dir=${commonDir}`, ...args], { cwd: commonDir, signal, timeoutMs: 30_000 })
+    }
+    const identity = await readDirectoryIdentity(worktreePath)
+    const registrations = await findRegisteredWorktreeAdminDirs(commonDir, [worktreePath])
+    const refLocks = [
+      path.join(commonDir, 'refs', 'heads', `${state.branch}.lock`),
+      path.join(commonDir, 'packed-refs.lock')
+    ]
+    const checkRefLocks = async () => {
+      if ((await Promise.all(refLocks.map(rollbackPathExists))).some(Boolean))
+        throw new Error('The worktree branch is locked')
+    }
+    await checkRefLocks()
+
+    if (!identity || directoryMissing) {
+      if (identity || !directoryMissing || registrations.length)
+        throw new Error('The missing worktree may have moved or been replaced')
+    } else if (registrations.length === 0) {
+      if (state.rollbackAdminIdentity || (await readDirectoryIdentity(worktreePath)) !== identity)
+        throw new Error('The reserved worktree directory is unavailable')
+      signal.throwIfAborted()
+      // rmdir refuses every entry in a pre-checkout directory, even ignored files.
+      await rmdir(worktreePath)
+    } else {
+      const registration = await readRollbackRegistration(worktreePath, state, signal)
+      if (registration.identity !== state.rollbackAdminIdentity)
+        throw new Error('Worktree registration is not owned by this operation')
+      const [submodules, flags] = await Promise.all([
+        inspectSubmodules(git, worktreePath, signal),
+        git.run(['ls-files', '-v', '-z'], { cwd: worktreePath, signal })
+      ])
+      // Git status can hide ordinary files inside an uninitialized gitlink directory.
+      if (
+        submodules.hasGitlinks ||
+        submodules.count ||
+        submodules.inspectionFailed ||
+        flags.split('\0').some((entry) => /^[a-zS] /.test(entry))
+      )
+        throw new Error('Worktree content cannot be safely verified')
+      const status = await git.run(
+        [
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.trustctime=true',
+          '-c',
+          'core.checkStat=default',
+          'status',
+          '--porcelain=v1',
+          '-z',
+          '--untracked-files=all',
+          '--ignored=matching',
+          '--ignore-submodules=none'
+        ],
+        { cwd: worktreePath, signal }
+      )
+      if (status.length) throw new Error('The worktree contains local changes')
+      const current = await readRollbackRegistration(worktreePath, state, signal)
+      if (current.identity !== registration.identity || (await readDirectoryIdentity(worktreePath)) !== identity)
+        throw new Error('The worktree changed during rollback inspection')
+      await checkRefLocks()
+      await runInOriginalRepo(['worktree', 'remove', worktreePath])
+    }
+    signal.throwIfAborted()
+    await rollbackCreatedBranch(state, runInOriginalRepo)
+  }
+
+  async function readRollbackRegistration(worktreePath: string, state: WorktreeState, signal: AbortSignal) {
+    const options = { cwd: worktreePath, signal }
+    const [checkout, registrations, headRef, headOid, adminPath] = await Promise.all([
+      readRepo(git, worktreePath, signal),
+      findRegisteredWorktreeAdminDirs(state.commonDir, [worktreePath]),
+      currentHeadRef(git, worktreePath, signal),
+      git.run(['rev-parse', '--verify', 'HEAD'], options),
+      git.run(['rev-parse', '--absolute-git-dir'], options)
+    ])
+    const [registration] = registrations
+    if (
+      !checkout?.isLinkedWorktree ||
+      (await realpath(checkout.root)) !== worktreePath ||
+      (await realpath(checkout.commonDir)) !== (await realpath(state.commonDir)) ||
+      !registration ||
+      registrations.length !== 1 ||
+      registration.isLocked ||
+      (await realpath(adminPath.replace(/\r?\n$/, ''))) !== registration.adminDir ||
+      headRef !== `refs/heads/${state.branch}` ||
+      headOid.trim() !== state.rollbackHeadOid
+    )
+      throw new Error('Worktree registration, branch or original HEAD changed')
+    const identity = await readDirectoryIdentity(registration.adminDir)
+    const locks = ['index.lock', 'HEAD.lock'].map((name) => path.join(registration.adminDir, name))
+    if (!identity || (await Promise.all(locks.map(rollbackPathExists))).some(Boolean))
+      throw new Error('The worktree registration is unavailable or locked')
+    return { identity }
+  }
+
+  async function rollbackCreatedBranch(
+    state: WorktreeState,
+    run = (args: readonly string[]) => runInRepo(state, args)
+  ): Promise<void> {
+    // A deferred rollback cannot assume the branch still points at the commit we created.
+    if (state.branchCreatedByCherry && state.createdBranchOid) {
+      const checkedOut = parseCheckedOutBranches(await run(['worktree', 'list', '--porcelain']))
+      if (checkedOut.has(state.branch)) return
+      const ref = `refs/heads/${state.branch}`
+      try {
+        await run(['update-ref', '--no-deref', '-d', ref, state.createdBranchOid])
+        await clearFetchSource(state, run)
+      } catch (error) {
+        // Only a missing or advanced branch completes rollback. A lock failure must keep the journal retryable.
+        const refs = await run(['for-each-ref', '--format=%(refname) %(objectname)', ref])
+        if (refs.split(/\r?\n/).includes(`${ref} ${state.createdBranchOid}`)) throw error
       }
     }
   }
@@ -1036,13 +1193,15 @@ async function inspectSubmodules(
   git: Git,
   worktreePath: string,
   signal: AbortSignal
-): Promise<{ readonly count: number; readonly inspectionFailed: boolean }> {
+): Promise<{ readonly count: number; readonly hasGitlinks: boolean; readonly inspectionFailed: boolean }> {
   const found = new Set<string>()
+  let hasGitlinks = false
   let inspectionFailed = false
 
   const subPaths: string[] = []
   const onStageRecord = (entry: string) => {
     if (!entry.startsWith('160000 ')) return
+    hasGitlinks = true
     const tabIndex = entry.indexOf('\t')
     if (tabIndex < 0) return
     const subPath = entry.slice(tabIndex + 1)
@@ -1119,7 +1278,7 @@ async function inspectSubmodules(
     inspectionFailed = true
   }
 
-  return { count: found.size, inspectionFailed }
+  return { count: found.size, hasGitlinks, inspectionFailed }
 }
 
 async function collectSubmoduleAdminDirs(
@@ -1291,6 +1450,28 @@ async function inspectPathState(target: string): Promise<PathState> {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
     return 'inaccessible'
+  }
+}
+
+async function readDirectoryIdentity(target: string): Promise<string | undefined> {
+  try {
+    const info = await lstat(target, { bigint: true })
+    if (!info.isDirectory() || !info.ino || (await realpath(target)) !== target)
+      throw new Error('Worktree directory identity is unavailable')
+    return [info.dev, info.ino, info.birthtimeNs].join(':')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
+  }
+}
+
+async function rollbackPathExists(target: string): Promise<boolean> {
+  try {
+    await lstat(target)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return false
   }
 }
 

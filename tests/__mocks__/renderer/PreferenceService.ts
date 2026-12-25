@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 /**
@@ -10,6 +11,9 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 // Default preference values used in tests
 export const mockPreferenceDefaults: Record<string, any> = {
   // Export preferences
+  ...Object.fromEntries(
+    Object.entries(DefaultPreferences.default).filter(([key]) => key.startsWith('data.export.menus.'))
+  ),
   'data.export.markdown.force_dollar_math': false,
   'data.export.markdown.exclude_citations': false,
   'data.export.markdown.standardize_citations': true,

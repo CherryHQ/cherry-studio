@@ -4,6 +4,7 @@ import { application } from '@application'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { resolveSessionAgentSettings } from '@data/services/paSettings'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { approveLocalAutomation } from '@main/ai/toolApproval/mcpApproval'
@@ -56,9 +57,13 @@ export function createAutomationReplController(
   let active: { id: string; run: AutomationRun } | undefined
   let finishing = Promise.resolve()
   let closed = false
+  const currentAgent = () => {
+    const owner = agentService.getAgent(agentId)
+    return owner && resolveSessionAgentSettings(sessionId, owner).agent
+  }
   const capabilities = (
     tool = 'js',
-    agent = agentService.getAgent(agentId),
+    agent = currentAgent(),
     channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
   ) => {
     const browserEnabled = isPluginToolEnabled(browserPlugin, tool)
@@ -72,7 +77,7 @@ export function createAutomationReplController(
     })
   }
   const access = (): AutomationAccess => {
-    const agent = agentService.getAgent(agentId)
+    const agent = currentAgent()
     if (
       closed ||
       !agent ||
@@ -133,7 +138,7 @@ export function createAutomationReplController(
         requestSignal,
         options.permissionMode ?? (() => undefined),
         () => runtime.getInteractionState(sessionId),
-        () => agentService.getAgent(agentId)?.disabledTools,
+        () => currentAgent()?.disabledTools,
         (request) => runtime.presentLocalToolApproval(sessionId, request)
       )
       requestSignal.throwIfAborted()

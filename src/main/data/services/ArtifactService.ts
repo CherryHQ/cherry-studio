@@ -1,10 +1,10 @@
 import path from 'node:path'
 
-import { and, count, desc, eq, inArray, isNotNull, isNull, like, or, type SQL, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNotNull, isNull, like, not, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessagePartTable, agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
@@ -29,6 +29,7 @@ import {
 import { FILE_TYPE } from '@shared/types/file'
 import { fileTypeMap } from '@shared/utils/file'
 
+import { coordinatedMessageSql, hasRunningCoordinatedDeliveryTx } from './coordinatedMessageVisibility'
 import { timestampToISO } from './utils/rowMappers'
 
 export interface ReportedAgentArtifact {
@@ -115,7 +116,8 @@ export class ArtifactService {
     const changed = application.get('DbService').withWriteTx((tx) => {
       const session = this.getArtifactSession(tx, sessionId)
       if (!session) throw new Error('Artifact session does not exist')
-      if (session.agentId !== agentId) return false
+      if (session.agentId !== agentId || !session.ordinary || hasRunningCoordinatedDeliveryTx(tx, sessionId))
+        return false
       for (const artifact of artifacts) {
         this.upsertAgentArtifactTx(
           tx,
@@ -188,7 +190,7 @@ export class ArtifactService {
       if (this.hasBackfilledPastOutputsTx(tx)) return false
       for (const report of reports) {
         const session = this.getArtifactSession(tx, report.sessionId)
-        if (!session?.agentId) continue
+        if (!session?.agentId || !session.ordinary) continue
         this.upsertAgentArtifactTx(
           tx,
           { agentId: session.agentId, sessionId: report.sessionId, workspacePath: session.workspacePath },
@@ -215,7 +217,11 @@ export class ArtifactService {
 
   private getArtifactSession(tx: DbOrTx, sessionId: string) {
     return tx
-      .select({ agentId: agentSessionTable.agentId, workspacePath: agentWorkspaceTable.path })
+      .select({
+        agentId: agentSessionTable.agentId,
+        workspacePath: agentWorkspaceTable.path,
+        ordinary: sql`${ordinarySessionPurposeFilter}`.mapWith(Boolean)
+      })
       .from(agentSessionTable)
       .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, agentSessionTable.workspaceId))
       .where(eq(agentSessionTable.id, sessionId))
@@ -314,6 +320,8 @@ export class ArtifactService {
       .where(
         and(
           isNotNull(agentSessionTable.agentId),
+          ordinarySessionPurposeFilter,
+          not(coordinatedMessageSql()),
           or(eq(toolName, REPORT_ARTIFACTS_TOOL_NAME), sql`${toolName} GLOB ${`*__${REPORT_ARTIFACTS_TOOL_NAME}`}`),
           sql`${part.payload} ->> '$.state' = 'output-available'`
         )
@@ -416,7 +424,7 @@ export class ArtifactService {
             owned: and(eq(artifactTable.agentId, owner.agentId), eq(agentSessionTable.agentId, owner.agentId)),
             table: agentSessionTable,
             join: eq(agentSessionTable.id, artifactTable.sessionId),
-            live: isNull(agentSessionTable.deletedAt),
+            live: and(isNull(agentSessionTable.deletedAt), ordinarySessionPurposeFilter),
             id: agentSessionTable.id,
             name: agentSessionTable.name,
             workspacePath: sql<

@@ -14,11 +14,13 @@ import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 
-export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string> = {
+export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string | undefined> = {
   marketplace: marketplaceIcon,
   scheduled_tasks: scheduledTasksIcon,
   assistants: assistantsIcon,
   agents: agentsIcon,
+  personal_assistant: undefined,
+  projects: undefined,
   paintings: paintingsIcon,
   translate: translateIcon,
   mini_app: miniAppIcon,

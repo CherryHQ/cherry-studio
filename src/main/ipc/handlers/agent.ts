@@ -15,6 +15,7 @@ import {
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/ai/runtime/agentPromptPreview'
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
@@ -265,8 +266,10 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
     workspaceEnvironmentService.setWorkspaceDefault(workspaceId, selection),
   'agent.workspace.environment.list_by_workspace': async ({ workspaceId }) =>
     workspaceEnvironmentService.listByWorkspace(workspaceId),
-  'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) =>
-    workspaceEnvironmentService.setSessionEnvironment(sessionId, environmentId),
+  'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) => {
+    assertSessionAccess(sessionId, ordinarySessionAccess)
+    return workspaceEnvironmentService.setSessionEnvironment(sessionId, environmentId)
+  },
   'agent.workspace.environment.create_session': (input) => workspaceEnvironmentService.createSession(input),
   'agent.workspace.environment.cancel': async ({ operationId }) => ({
     cancelled: workspaceEnvironmentService.cancel(operationId)

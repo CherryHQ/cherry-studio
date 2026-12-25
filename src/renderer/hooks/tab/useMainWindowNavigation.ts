@@ -105,10 +105,15 @@ function useMainRouteEventBridge(handleRoute: (path: string) => void) {
  *   re-attached (openTabInMainWindow rebuilt the window around it); same
  *   request-id dedupe, delivered to `attachTab`.
  *
- * Settings and Notes requests reuse their existing tab, as do bare Knowledge, Chat and Agents
- * requests; everything else goes through `openTab`'s exact-URL dedupe.
+ * Bare Knowledge, Chat, Work and PA requests reuse their existing tab, as do Settings and Notes.
+ * Other requests use `openTab`'s exact-URL dedupe.
  */
-const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set(['/app/knowledge', '/app/chat', '/app/agents'])
+const BARE_REUSED_ROUTES: ReadonlySet<string> = new Set([
+  '/app/knowledge',
+  '/app/chat',
+  '/app/agents',
+  '/app/personal-assistant'
+])
 
 export function useMainWindowNavigation() {
   const openSettingsRoute = useOpenSettingsRoute()

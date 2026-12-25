@@ -610,6 +610,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     agentContextId?: string
     cacheSessionId?: string
     sessionId: string
+    privateDiagnostics?: true
     replayRouteId?: string
     omitGeminiSignaturesFor?: ReadonlySet<number>
     headers?: ProviderHeaders
@@ -632,6 +633,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
       requestHeaders: headers,
       agentContext: {
         agentSessionId: sessionId,
+        privateDiagnostics: input.privateDiagnostics,
         agentContextId: input.agentContextId,
         cacheSessionId: input.cacheSessionId,
         replayRouteId: input.replayRouteId,
@@ -648,6 +650,8 @@ export class ApiGatewayService extends BaseService implements Activatable {
               ? captured
               : undefined
             : application.get('AgentSessionRuntimeService').getActiveUsageContext(sessionId, responseId)
+          if (input.privateDiagnostics && usage)
+            return { ...usage, traceContext: undefined, providerExchangeAttempt: undefined }
           const traceContext = key ? (captured?.traceContext ?? input.traceContext) : input.traceContext
           return usage && traceContext ? { ...usage, traceContext } : usage
         }

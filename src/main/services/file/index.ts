@@ -88,6 +88,24 @@ export { openRequestPath, resolveRequestedPath } from './utils/requestedPath'
 // (pending IpcApi migration).
 export { listDirectory, listDirectoryEntries } from './tree/search'
 
+export {
+  assertPersonalAssistantUploadTx,
+  consumePersonalAssistantUploads,
+  createPersonalAssistantUpload,
+  requirePersonalAssistantSender
+} from './personalAssistantUploads'
+
+export {
+  assertClaimedWorkspaceFilesTx,
+  claimPersonalAssistantWorkspaceFiles,
+  openPersonalAssistantWorkspaceFile,
+  type PendingWorkspaceFile,
+  personalAssistantWorkspaceFilePath,
+  resolveWorkspaceFileProjectTx,
+  selectPersonalAssistantWorkspaceFile,
+  workspaceFilePart
+} from './personalAssistantWorkspaceFiles'
+
 export { FileIntakeService, FileIntakeError, type FileIntakeOwner } from './FileIntakeService'
 
 export { FileObservationService } from './observation/FileObservationService'

@@ -545,7 +545,7 @@ export function LaunchpadContent({
       resourceId={item.id}
       text={item.label}
       menuItems={item.menuItems}
-      icon={<LaunchpadAppIcon src={item.iconSrc} size={56} className="relative overflow-hidden" />}
+      icon={<LaunchpadAppIcon appId={item.id} src={item.iconSrc} size={56} className="relative overflow-hidden" />}
       onClick={() => {
         if (!shouldSuppressLaunchClick(item.id)) onOpen(item.url)
       }}

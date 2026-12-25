@@ -2,6 +2,8 @@
   "agent.builtin.cherry_assistant.description": "Cherry Studio 內建顧問，可診斷問題、引導操作、彙整 FAQ、提交錯誤或功能需求，以及搜尋或建立 Skill。",
   "agent.builtin.cherry_doctor.description": "內建系統診斷分析員。讀取診斷報告和執行階段狀態，解釋根因並提出有限範圍的修復",
   "agent.builtin.cherry_support.description": "Cherry Studio 官方支援智能體，提供設定引導、問題診斷、FAQ 與意見回饋",
+  "agent.builtin.personal_assistant.binding_invalid": "個人助理的主工作階段無法使用，需要修復現有的繫結。",
+  "agent.builtin.personal_assistant.name": "個人助理",
   "agent.config_tool.field.avatar": "頭像",
   "agent.config_tool.field.description": "描述",
   "agent.config_tool.field.disabled_tools": "已關閉的內建工具",

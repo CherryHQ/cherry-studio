@@ -4,6 +4,7 @@ import type { AgentRouteSearch } from '@renderer/pages/agents/routeSearch'
 import type { ChatRouteSearch } from '@renderer/pages/home/routeSearch'
 
 const mocks = vi.hoisted(() => ({
+  resolveAgentEntryDestination: vi.fn(),
   resolveAgentEntrySessionId: vi.fn(),
   resolveAgentEntrySessionIdForAgent: vi.fn(),
   resolveChatEntryTopicId: vi.fn(),
@@ -24,6 +25,7 @@ const agentBeforeLoad = AgentRoute.options.beforeLoad as EntryBeforeLoad<AgentRo
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.resolveAgentEntryDestination.mockResolvedValue({ kind: 'ordinary' })
   mocks.resolveChatEntryTopicId.mockResolvedValue(null)
   mocks.resolveAgentEntrySessionId.mockResolvedValue(null)
   mocks.resolveChatEntryTopicIdForAssistant.mockResolvedValue(null)
@@ -53,6 +55,32 @@ describe('conversation entry route guards', () => {
 
   it('does not resolve an agent entry that already carries a session id', async () => {
     await expect(agentBeforeLoad({ search: { sessionId: 'session-a' } })).resolves.toBeUndefined()
+  })
+
+  it.each([
+    [{ kind: 'personal-assistant' }, {}],
+    [{ kind: 'work-card', workRef: 'public-work' }, { workRef: 'public-work' }]
+  ])('redirects an internal link to the authorized assistant view %o', async (target, search) => {
+    mocks.resolveAgentEntryDestination.mockResolvedValue(target)
+    await expect(agentBeforeLoad({ search: { sessionId: 'internal' } })).rejects.toMatchObject({
+      options: { to: '/app/personal-assistant', search, replace: true }
+    })
+  })
+
+  it('opens a project-owned card in its own overview without forwarding the private session id', async () => {
+    mocks.resolveAgentEntryDestination.mockResolvedValue({
+      kind: 'work-card',
+      workspaceId: 'owner',
+      workRef: 'public-work'
+    })
+    await expect(agentBeforeLoad({ search: { sessionId: 'worker-a' } })).rejects.toMatchObject({
+      options: {
+        to: '/app/projects',
+        search: { workspaceId: 'owner', view: 'overview', workRef: 'public-work' },
+        replace: true
+      }
+    })
+    expect(mocks.resolveAgentEntrySessionId).not.toHaveBeenCalled()
   })
 
   it('binds canonically and preserves that session on a later load after a newer session exists', async () => {

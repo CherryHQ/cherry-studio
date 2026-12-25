@@ -93,6 +93,25 @@ volume × audience width**.
 | Audience | narrow (one window per listener typically) | wide (every sidebar / indicator across all windows) |
 | Cost of irrelevant pushes | high (bandwidth + deserialization) | negligible |
 
+### Private conversation turns
+
+Personal Assistant inputs, coordinated deliveries and their queued
+continuations use the original persistence and terminal listeners. The
+host stores project selections separately for each admitted input, even
+when several are steered into one turn. Main
+sets `privateConversationTurn` before opening the stream, which suppresses
+the shared status mirror, ordinary live projection, attachment by late
+observers and completion notifications. A runtime handoff across this
+boundary discards inherited subscribers. The
+[public conversation](./agent-session-runtime.md#public-responses-and-work-cards)
+has its own data change signals.
+
+Main also sets `privateDiagnostics` for managed plan turns and for
+Pi requests that can replay scheduled deliveries. Each model request
+checks its retained context, including on a reused binding. This suppresses
+prompt tracing, HTTP content capture and raw provider errors while
+preserving usage accounting. Only Main can set this request option.
+
 ### Channel selection rule
 
 Choose by **consumer / producer fanout**:

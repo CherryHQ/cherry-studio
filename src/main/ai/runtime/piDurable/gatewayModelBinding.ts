@@ -31,6 +31,7 @@ import { isExternalCliProvider, matchesPreset, resolveEndpointDialect } from '@s
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
+import { privateModelRequestError } from '../../utils/privateModelRequestError'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
@@ -48,14 +49,16 @@ type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffor
   agentContextId?: string
 }
 interface BindingOptions {
+  privateDiagnostics?: true
+  requiresPrivateDiagnostics?: () => boolean
   nativeProviders?: readonly [string, ...string[]]
   transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
 }
 
 type PiGatewayModelBinding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 
-// The routed attempt a call belongs to; per call, because one binding serves every attempt on its model.
-const routingAttemptScope = new AsyncLocalStorage<RoutingAttempt>()
+// A cached model binding can serve both private and ordinary calls, including pinned tool continuations.
+const boundCallScope = new AsyncLocalStorage<{ attempt?: RoutingAttempt; privateDiagnostics?: true }>()
 
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
@@ -108,7 +111,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures, requiresPrivateDiagnostics } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const boundModelUniqueId = model.id
   const modalities: ('text' | 'image')[] = ['text']
@@ -187,10 +190,16 @@ export async function createPiGatewayModelBinding(
     ],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
+      const boundCall = boundCallScope.getStore()
+      let privateDiagnostics = bindingOptions?.privateDiagnostics ?? boundCall?.privateDiagnostics
       let answeredModel: ModelSnapshot | undefined
       void (async () => {
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
+          if (!privateDiagnostics && requiresPrivateDiagnostics) {
+            privateDiagnostics = true
+            if (!requiresPrivateDiagnostics()) privateDiagnostics = undefined
+          }
           options?.signal?.throwIfAborted()
           const target = await resolveGatewayModelAddress(model.id, true)
             .then((current) => ({
@@ -212,6 +221,7 @@ export async function createPiGatewayModelBinding(
               options,
               output,
               bindTo,
+              privateDiagnostics,
               onAnswered: (model) => (answeredModel = model)
             })
             return
@@ -221,7 +231,9 @@ export async function createPiGatewayModelBinding(
               throw new ToolContinuationRouteError()
             })
             const binding = await bindTo(origin.provider, origin.model)
-            const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
+            const stream = boundCallScope.run({ privateDiagnostics }, () =>
+              binding.modelRuntime.streamSimple(binding.model, context, options)
+            )
             for await (const event of stream) output.push(event)
             output.end(await stream.result())
             return
@@ -241,12 +253,13 @@ export async function createPiGatewayModelBinding(
               ...input,
               cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
-              routingAttempt: routingAttemptScope.getStore(),
+              routingAttempt: boundCall?.attempt,
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
               headers: options?.headers,
-              traceContext: getPiTraceContext(options?.telemetry),
+              privateDiagnostics,
+              traceContext: privateDiagnostics ? undefined : getPiTraceContext(options?.telemetry),
               onRetryEvent: (event) => {
                 if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
               },
@@ -268,9 +281,13 @@ export async function createPiGatewayModelBinding(
               if (needsPlainToolReasoning(endpoint.endpointType, current.model, current.provider))
                 message.cherryRequiresToolReasoning = true
             }
+            if (privateDiagnostics && event.type === 'error')
+              event.error.errorMessage = privateModelRequestError().message
             output.push(event)
           }
           const result = await stream.result()
+          if (privateDiagnostics && result.stopReason === 'error')
+            result.errorMessage = privateModelRequestError().message
           if (transportFailure && !options?.signal?.aborted && result.stopReason === 'error') {
             transportFailures?.set(result, transportFailure)
           }
@@ -279,9 +296,10 @@ export async function createPiGatewayModelBinding(
           const reason = options?.signal?.aborted ? 'aborted' : 'error'
           // Log unexpected causes with their stack (#27853); deliberate route errors already carry a user-facing message.
           if (reason === 'error' && !(cause instanceof ToolContinuationRouteError))
-            loggerService
-              .withContext('PiGatewayModelBinding')
-              .error('Pi gateway model request failed', { error: cause, modelId: model.id })
+            loggerService.withContext('PiGatewayModelBinding').error('Pi gateway model request failed', {
+              error: privateDiagnostics ? privateModelRequestError(cause) : cause,
+              modelId: model.id
+            })
           const error: AssistantMessage = {
             role: 'assistant',
             content: [],
@@ -298,7 +316,11 @@ export async function createPiGatewayModelBinding(
             },
             timestamp: Date.now(),
             stopReason: reason,
-            errorMessage: cause instanceof Error ? cause.message : String(cause)
+            errorMessage: privateDiagnostics
+              ? privateModelRequestError().message
+              : cause instanceof Error
+                ? cause.message
+                : String(cause)
           }
           if (transportFailure && reason === 'error') transportFailures?.set(error, transportFailure)
           output.push({ type: 'error', reason, error })
@@ -311,7 +333,9 @@ export async function createPiGatewayModelBinding(
           if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId, answeredModel)
         })
         .catch((error) => {
-          loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', { error })
+          loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', {
+            error: privateDiagnostics ? privateModelRequestError(error) : error
+          })
         })
       return output
     }
@@ -347,6 +371,7 @@ export async function createPiGatewayModelBinding(
  */
 async function streamRoutedAttempts(args: {
   router: ModelRouter
+  privateDiagnostics?: true
   input: BindingInput
   context: Parameters<PiStreamSimple>[1]
   options: Parameters<PiStreamSimple>[2]
@@ -377,7 +402,7 @@ async function streamRoutedAttempts(args: {
         args.onAnswered(answeredModelSnapshot(uniqueModelId))
       }
     }
-    const stream = routingAttemptScope.run(attempt, () =>
+    const stream = boundCallScope.run({ attempt, privateDiagnostics: args.privateDiagnostics }, () =>
       binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
     )
     // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.

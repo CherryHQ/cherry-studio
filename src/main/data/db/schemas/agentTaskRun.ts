@@ -1,5 +1,5 @@
 import { desc, sql } from 'drizzle-orm'
-import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import {
   AGENT_TASK_RUN_REPORT_STATES,
@@ -22,6 +22,12 @@ export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[numb
 
 /** Where an existing-session run's context came from; a new-session run has none. */
 export type AgentTaskRunContext = { source: 'fork' } | { source: 'fresh'; reason: AgentTaskRunFreshReason }
+
+export type ManagedPlanDelivery = (
+  | { kind: 'requested'; text: string; attachments: string[]; callId: string }
+  | { kind: 'no-change' | 'unable'; callId: string }
+  | { kind: 'automatic' | 'reminder'; text: string; attachments: string[] }
+) & { publication?: { sourceId: string; workspaceId?: string; at: number } }
 
 const sqlEnumValues = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ')
 
@@ -49,6 +55,22 @@ export const agentTaskRunTable = sqliteTable(
     lastFireAt: integer(),
     // Planned fire time; for a missed record, the time the miss was detected.
     scheduledAt: integer().notNull(),
+    planRevision: integer(),
+    operationId: text(),
+    operationKind: text({ enum: ['initialize', 'manual'] }),
+    handoffAt: integer(),
+    targetSessionId: text(),
+    inputMessageId: text(),
+    assistantMessageId: text(),
+    executionStartedAt: integer(),
+    resultRef: text(),
+    requestedDelivery: text({ mode: 'json' }).$type<ManagedPlanDelivery>(),
+    localPublicationId: text(),
+    // A deleted private input must not make this settled run eligible for another owner wake.
+    ownerAwarenessInputId: text(),
+    workRef: text(),
+    observationRef: text(),
+    observedAt: integer(),
     startedAt: integer(),
     finishedAt: integer(),
     runSessionId: text().references(() => agentSessionTable.id, { onDelete: 'set null' }),
@@ -61,6 +83,21 @@ export const agentTaskRunTable = sqliteTable(
     ...createUpdateTimestamps
   },
   (t) => [
+    uniqueIndex('agent_task_run_managed_occurrence_uq')
+      .on(t.taskId, t.planRevision, t.scheduledAt)
+      .where(sql`${t.planRevision} IS NOT NULL AND ${t.operationId} IS NULL`),
+    uniqueIndex('agent_task_run_managed_operation_uq')
+      .on(t.taskId, t.operationId)
+      .where(sql`${t.planRevision} IS NOT NULL AND ${t.operationId} IS NOT NULL`),
+    index('agent_task_run_target_status_idx')
+      .on(t.targetSessionId, t.status)
+      .where(sql`${t.targetSessionId} IS NOT NULL`),
+    index('agent_task_run_owner_awareness_idx')
+      .on(t.ownerAwarenessInputId)
+      .where(sql`${t.ownerAwarenessInputId} IS NOT NULL`),
+    uniqueIndex('agent_task_run_managed_reply_uq')
+      .on(t.assistantMessageId)
+      .where(sql`${t.assistantMessageId} IS NOT NULL`),
     index('agent_task_run_task_scheduled_at_idx').on(t.taskId, t.scheduledAt),
     index('agent_task_run_agent_scheduled_at_idx').on(t.agentId, t.scheduledAt),
     index('agent_task_run_scheduled_at_idx').on(t.scheduledAt),

@@ -99,7 +99,7 @@ export class AgentSessionForkService {
       .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
       .where(eq(agentSessionTable.id, sourceSessionId))
       .get()
-    if (!source || source.session.deletedAt || source.agent.deletedAt)
+    if (!source || source.session.purpose !== 'ordinary' || source.session.deletedAt || source.agent.deletedAt)
       throw new AgentSessionForkSourceError('source_missing')
     const messages = agentSessionMessageService.readForkPrefixTx(tx, sourceSessionId, messageId, excludedIds)
     if (!messages) throw new AgentSessionForkSourceError('source_missing')

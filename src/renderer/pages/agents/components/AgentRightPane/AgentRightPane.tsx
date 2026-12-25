@@ -39,6 +39,22 @@ import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentC
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
+import {
+  type AgentRightPaneStatus,
+  type AgentRunLiveness,
+  buildAgentRightPaneStatus,
+  isAgentStatusPart
+} from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
+import {
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
+import {
+  SessionChangesContext,
+  useSessionChangeIndex,
+  useSessionChanges
+} from '@renderer/components/chat/messages/tools/model/useSessionChanges'
+import { TaskStatusIcon } from '@renderer/components/chat/messages/tools/shared/TaskStatusIcon'
 import type { MessageInputFilePreview, MessageStreamingLayers } from '@renderer/components/chat/messages/types'
 import {
   type ArtifactPaneFileSelection,
@@ -136,8 +152,6 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
-import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
 import { AgentBrowserView } from './AgentBrowserView'
@@ -146,21 +160,17 @@ import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPre
 import {
   type AgentPreviewUrlCandidate,
   type AgentPreviewUrlFrontier,
-  type AgentRightPaneStatus,
-  type AgentRunLiveness,
   type AgentToolFlowOpenInput,
   type AgentToolFlowProjection,
-  buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
   getAgentPreviewUrlFrontier,
   isAgentFlowPart,
   isAgentPreviewPart,
-  isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
-import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
+import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -991,11 +1001,8 @@ function AgentRightPaneStateProvider({
     },
     [sessionId]
   )
-  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [workspacePath, sessionId])
   const diffToolParts = useAgentToolParts(sessionId, partsByMessageId, isAgentDiffToolPart)
-  useLayoutEffect(() => {
-    index.reconcile(messages, diffToolParts, hasOlder)
-  }, [index, messages, diffToolParts, hasOlder])
+  const index = useSessionChangeIndex(sessionId, workspacePath, messages, diffToolParts, hasOlder)
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })

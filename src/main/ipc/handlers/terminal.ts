@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { agentSessionService } from '@data/services/AgentSessionService'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { terminalConversationId, terminalGeneration, terminalResourceId } from '@main/services/terminal/contracts'
 import type { TerminalResourceRef } from '@main/services/terminal/TerminalService'
 import type { terminalRequestSchemas } from '@shared/ipc/schemas/terminal'
@@ -12,7 +12,7 @@ function owner(senderId: WindowId | null): WindowId {
   return senderId
 }
 function resourceRef(input: { host: { conversationId: string; generation: string }; id: string }): TerminalResourceRef {
-  agentSessionService.getById(input.host.conversationId)
+  assertSessionAccess(input.host.conversationId, ordinarySessionAccess)
   return {
     host: {
       conversationId: terminalConversationId.parse(input.host.conversationId),
@@ -37,7 +37,7 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
   },
   'terminal.list': async ({ sessionId, selectedId, call }, { senderId }) => {
     owner(senderId)
-    agentSessionService.getById(sessionId)
+    assertSessionAccess(sessionId, ordinarySessionAccess)
     return service().listForView(terminalConversationId.parse(sessionId), selectedId, call)
   },
   'terminal.create': async ({ sessionId, shell, operationId }, { senderId }) => {

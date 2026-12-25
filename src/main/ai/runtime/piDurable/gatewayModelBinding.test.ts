@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 
 import { normalizeContext } from '@earendil-works/pi-ai'
-import type { Message } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import { imageLimits } from '@earendil-works/pi-durable/tools'
 import { setupTestDatabase } from '@test-helpers/db'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -15,6 +15,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { modelRouterRegistry } from '@main/ai/routing'
+import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
@@ -62,6 +63,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
+  privateDiagnostics: [] as Array<true | undefined>,
   requests: [] as { api: string; body: unknown; cacheSessionId?: string }[],
   /** Scripts a transport answer in place of the local HTTP server. */
   respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
@@ -73,6 +75,7 @@ vi.mock('@application', async () => {
     ...defaultServiceInstances,
     ApiGatewayService: {
       createAgentObjectTransports: (input: {
+        privateDiagnostics?: true
         cacheSessionId?: string
         headers?: Record<string, string | null>
         reasoningEffort?: string
@@ -81,6 +84,7 @@ vi.mock('@application', async () => {
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
+              gateway.privateDiagnostics.push(input.privateDiagnostics)
               gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
               if (gateway.respond) return gateway.respond(input, body)
               if (!gateway.baseUrl) throw new Error('request capture')
@@ -128,6 +132,7 @@ vi.mock('@application', async () => {
 
 beforeEach(() => {
   gateway.requests.length = 0
+  gateway.privateDiagnostics.length = 0
   gateway.baseUrl = ''
   gateway.respond = undefined
   const getPath = vi.mocked(application.getPath).getMockImplementation()!
@@ -147,6 +152,59 @@ afterEach(() => {
   modelRouterRegistry.clearForTest()
   vi.restoreAllMocks()
   providerRegistryService.clearCache()
+})
+
+it('delegated trace follows each request on the same native model binding', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'delegated-fixture',
+    name: 'Delegated fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://fixture.invalid'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    id: 'delegated-fixture::fixture',
+    providerId: provider.id,
+    name: 'Model fixture',
+    apiModelId: 'fixture',
+    supportsStreaming: true,
+    capabilities: []
+  })
+  registerGatewayModels(provider, [model])
+  let privateTurn = false
+  const binding = await createPiGatewayModelBinding(
+    { sessionId: 'fixture' },
+    provider,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    { requiresPrivateDiagnostics: () => privateTurn }
+  )
+  const errors: (string | undefined)[] = []
+  for (const next of [false, true, false]) {
+    privateTurn = next
+    const reply = await binding.modelRuntime.completeSimple(binding.model, {
+      messages: [{ role: 'user', content: 'Synthetic fixture message', timestamp: 1 }]
+    })
+    expect(reply.stopReason).toBe('error')
+    errors.push(reply.errorMessage)
+  }
+  expect(gateway.privateDiagnostics).toEqual([undefined, true, undefined])
+  expect(errors[0]).toContain('request capture')
+  expect(errors[1]).toBe('Model request failed.')
+  expect(errors[2]).toContain('request capture')
 })
 
 it.each([
@@ -1450,6 +1508,41 @@ describe('Cherry Cloud Auto', () => {
     expect(gateway.requests).toHaveLength(3)
     expect(register).toHaveBeenCalledTimes(1)
     expect(commit).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps privacy per call across cached Auto attempts and reports the final transport failure', async () => {
+    let privateTurn = false
+    const transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
+    gateway.respond = async (input, body) => {
+      const model = (body as { model: string }).model
+      if (model === 'cherryai-subscription:flash') {
+        const attempt = input.routingAttempt as { canSwitch: (failure: unknown, address: string) => boolean }
+        attempt.canSwitch(upstreamFailure, model)
+        throw upstreamFailure
+      }
+      const report = input.onModelTransportFailure as (failure: 'interrupted') => void
+      report('interrupted')
+      throw new Error('provider detail')
+    }
+    const binding = await createPiGatewayModelBinding(
+      { sessionId: 'session-1' },
+      cloud,
+      cloudModel('auto'),
+      undefined,
+      undefined,
+      undefined,
+      { requiresPrivateDiagnostics: () => privateTurn, transportFailures }
+    )
+    for (const next of [false, true, false]) {
+      privateTurn = next
+      const result = await binding.modelRuntime.completeSimple(
+        binding.model,
+        normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
+      )
+      expect(result.errorMessage).toContain(next ? 'Model request failed.' : 'provider detail')
+      expect(transportFailures.get(result)).toBe('interrupted')
+    }
+    expect(gateway.privateDiagnostics).toEqual([undefined, undefined, true, true, undefined, undefined])
   })
 
   it('ends the step with the error when the policy does not move on', async () => {

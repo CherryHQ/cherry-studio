@@ -15,6 +15,7 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 const HOST_FILE_TOOL_SET = new Set<string>(HOST_FILE_TOOL_NAMES)
 
 export interface FilesServerOptions extends CherryDocumentContext, ReportArtifactsContext {
+  coordinator?: boolean
   hostFiles: boolean
   workspaceType: AgentWorkspaceType
   allowedTools?: ReadonlySet<string>
@@ -35,6 +36,7 @@ export function createFilesServer(options: FilesServerOptions): McpServer {
   registerArtifacts(server, options)
   if (options.hostFiles) {
     registerAssistantFileTools(server, {
+      coordinator: options.coordinator,
       sessionId: options.sessionId,
       workspacePath: options.workspacePath,
       workspaceType: options.workspaceType

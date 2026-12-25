@@ -14,6 +14,15 @@ const requestSchema = z.object({
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),
   headless: z.boolean().optional(),
+  managedScheduleInitialization: z.boolean().optional(),
+  managedScheduleWake: z.boolean().optional(),
+  managedSchedule: z
+    .object({
+      runId: z.string().min(1),
+      inputMessageId: z.string().min(1),
+      assistantMessageId: z.string().min(1)
+    })
+    .optional(),
   permissionModeOverride: AgentPermissionModeSchema.optional(),
   knowledgeBaseIds: z.array(z.string()).optional()
 })

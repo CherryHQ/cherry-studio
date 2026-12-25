@@ -23,8 +23,8 @@ Agent conversations combine several independently stored prompt sources. They ar
 | Priority | Source | Storage | Scope and lifecycle |
 |---:|---|---|---|
 | 1 | Platform and runtime safety constraints | Application and runtime code | Non-overridable runtime policy; materialized with the connection |
-| 2 | Agent System Prompt | `agent.instructions` in Agent configuration | Authoritative role, goals, capability scope, and behavioral constraints; applies from the next fresh model turn after save |
-| 3 | Workspace Instructions | `<workspace>/system.md` plus runtime-native `CLAUDE.md` / scoped `AGENTS.md` context | For open Agents, an explicit `system.md` replaces the runtime's native base, including when the file is empty |
+| 2 | Agent System Prompt | `agent.instructions` in Agent configuration or the [bound coordinator role](#personal-assistant) | Authoritative role, goals, capability scope, and behavioral constraints; applies from the next fresh model turn after save |
+| 3 | Workspace Instructions | `<workspace>/system.md` plus runtime-native `CLAUDE.md` / scoped `AGENTS.md` context | For open Agents other than [bound PA roots](#personal-assistant), an explicit `system.md` replaces the runtime's native base, including when the file is empty |
 | 4 | Agent Persona | `<agent-data>/SOUL.md` | Persistent name, personality, tone, and communication style across workspaces |
 
 Lower-priority guidance still applies when it does not conflict with a higher-priority source. `USER.md`, `memory/FACT.md`, journal entries, and retrieved knowledge are context rather than behavioral authority. This hierarchy is injected only when `agent.instructions` resolves to non-blank content. Agents without a configured System Prompt retain the legacy role-discovery and role-bearing `SOUL.md` fallback instead of receiving a hierarchy that points to a missing authority source.
@@ -34,6 +34,85 @@ The hierarchy is an explicit instruction contract provided to the model, not a d
 Remote MCP skill instructions enter as origin-labeled tool results, not System
 Prompt authority or local skill installations. Their tool approval and
 integrity boundary is described in [MCP Skills Client](./mcp-skills-client.md).
+
+## Personal Assistant
+
+Pi Durable uses the fixed English instructions from the bundled Personal
+Assistant definition for verified global and project roots and their prompt previews.
+The role directs replies to follow the user's language. The Agent role alone
+does not establish a coordinator binding.
+
+Bound roots share Cherry Assistant's product guidance, feedback skills
+and common tool capabilities. The coordinator owns the user-facing reply.
+It delegates independently tracked work to sessions and can use subagents
+to verify a decision. A project can coordinate related work when needed.
+Use `vcc_recall` for missing prior decisions and `list_work` for current facts.
+They also load enabled skills and native project instructions such as `AGENTS.md`.
+Their fixed role uses the native base and skips the workspace `system.md` override.
+The global coordinator owns the external MCP selections, enabled library skills,
+disabled tools and default permission mode for both coordinator levels. The
+shared settings view reads and patches these choices through `/pa/settings`.
+Tool installation checks the calling session and targets the same settings.
+Workspace skills, session history, memory and individual approvals stay local.
+A project opened before the global coordinator exists uses the bundled defaults.
+
+A permission mode change applies to the next check on a live connection.
+Revoked tools cannot continue through an old connection. Pi refreshes the tool
+catalog and skill paths when it rebuilds the connection. It keeps prior reminder
+messages unchanged.
+
+A root's role and execution profile determine which coordination and schedule
+tools Pi registers. A new event can add a reminder. It leaves the declared
+tools and their order alone. Main checks the current input and authority
+again when a tool runs.
+
+The global and project coordinator roots omit `AskUserQuestion` from
+their tool sets. A coordinator can clarify a direct request with
+`send_to_user` or an available `render_ui` view and end the turn. The reply
+arrives as a new input. An assigned project reports the blocker through
+`reply`. Ordinary sessions keep their existing question flow. A worker's
+`AskUserQuestion` and tool approvals go to the original user entry.
+Answering a worker does not start a coordinator turn or add a reminder.
+
+Each user message has an `input_id`. A card selection adds the stable
+`work_id` and its observed `revision`. A project selection adds the
+`workspace_id` and project revision recorded with that input. Editing
+project instructions leaves earlier reminders intact. Use `list_work` to
+read the current instructions. When several inputs share a turn, the
+coordinator identifies the source of each action by `input_id`. If a
+request ends without a public answer or work card, the host can request
+one correction naming only the outstanding input IDs.
+
+Project starts and reviews identify the original assignment by
+`assignment_id`. The assignment reminder tells the project coordinator that
+new work inherits this project and that verified results go to the assigning
+coordinator via `reply`. Only progress marked `needs_attention: true` produces
+a pending update. A child result can
+carry both the parent assignment and the child's separate `delivery_id`.
+The coordinator uses the assignment ID to report back across turns.
+A final project report carries the outcome committed by the project owner.
+
+The original receipt stays in native history. Main verifies it before
+adding a separate reminder after the input. A result identifies its
+input, delivery and status, plus the work ID and revision when available.
+The IDs match the [work tools](./agent-session-runtime.md#personal-assistant-work-requests)
+and confer no authority.
+
+The first model request for a bound input records the exact rendered facts
+in private source metadata (`paReminder`). An empty string records that
+there was nothing to add. Later requests, including retries and cold starts,
+reuse that value at the original input position. A later plan revision or
+archived target cannot rewrite those facts or grant permission to act.
+New facts belong to a subsequent eligible input. Editing a queued follow-up
+preserves its native input key until placement.
+
+Older inputs with a native key and no saved reminder use the verifiable
+facts available on first replay. Inputs without keys receive no backfill.
+
+The reminder is local to the root request. Inherited child requests and
+compaction retain the original text without the reminder or its private key.
+The preview contains only the static prompt. These rules preserve comparable
+request prefixes and do not guarantee a cache hit at the provider.
 
 ## System Prompt authoring
 
@@ -49,7 +128,7 @@ precedence hierarchy is injected.
 
 For open Agents, an explicit `system.md` selects a custom base across runtimes,
 including an empty custom base when the file is empty. The common prompt builder
-skips the file lookup for sealed Agents. Each driver maps the common
+skips the file lookup for sealed Agents and bound PA roots. Each driver maps the common
 `{ base, append }` result into its SDK: Claude Code uses its preset/custom base,
 Pi uses system/append overrides. Runtime-
 native workspace context can still load according to that driver's trust

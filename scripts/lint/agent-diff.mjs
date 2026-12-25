@@ -2,7 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const renderer = fileURLToPath(new URL('../../src/renderer/', import.meta.url))
-const model = 'pages/agents/diff/agentTurnDiffModel'
+const model = 'components/chat/messages/tools/model/agentTurnDiffModel'
 const service = 'services/agentDiff'
 const parser = 'components/diff/diffParser'
 
@@ -76,11 +76,11 @@ const rules = {
     },
     { modules: [service + '/jobs'], names: ['statsLane'], owners: [service + '/fileEdits.ts'] }
   ]),
-  'single-session-index': guard('Use the index provided by AgentRightPaneStateProvider.', [
+  'single-session-index': guard('Use the shared index from useSessionChangeIndex.', [
     {
       modules: [model],
       names: ['SessionChangeIndex'],
-      owners: ['pages/agents/components/AgentRightPane/AgentRightPane.tsx']
+      owners: ['components/chat/messages/tools/model/useSessionChanges.ts']
     }
   ]),
   'no-session-rebuild': guard('Subscribe to the session index. Full session rebuilds are test helpers.', [

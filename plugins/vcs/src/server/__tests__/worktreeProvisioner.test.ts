@@ -1,6 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -92,6 +104,215 @@ describe('worktree provisioner', () => {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
   }
+
+  async function provisionWithProtectedRollback(
+    branch: string,
+    provider = provisioner(),
+    inspect?: (directory: string, state: WorktreeState) => void
+  ) {
+    return provider.provision(
+      {
+        parentPath: repo,
+        options: { branch, preserveChangesOnRollback: true },
+        source: {
+          kind: 'fork',
+          workingDirectory: repo,
+          async prepareDirectory(directory, state) {
+            inspect?.(directory, state)
+            await mkdir(directory)
+            return {
+              async checkpoint(next) {
+                inspect?.(directory, next)
+              }
+            }
+          }
+        },
+        onProgress() {}
+      },
+      call()
+    )
+  }
+
+  it('checkpoints the protected rollback before checkout and removes only the clean checkout it created', async () => {
+    const checkpoints: WorktreeState[] = []
+    const result = await provisionWithProtectedRollback('protected-clean', provisioner(), (_directory, state) =>
+      checkpoints.push({ ...state })
+    )
+    const oid = sh(repo, 'rev-parse', 'HEAD')
+    expect(checkpoints[0]).toMatchObject({ preserveChangesOnRollback: true, rollbackHeadOid: oid })
+    expect(checkpoints[0]?.rollbackAdminIdentity).toBeUndefined()
+    expect(checkpoints.at(-1)?.rollbackAdminIdentity).toEqual(expect.any(String))
+    await provisioner().rollback(result, call())
+    expect(existsSync(result.path)).toBe(false)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(result.path)
+    expect(sh(repo, 'branch', '--list', 'protected-clean')).toBe('')
+  })
+
+  it.each(['clean', 'dirty'] as const)(
+    'keeps branch provenance for a %s protected checkout only when rollback retains it',
+    async (kind) => {
+      const remote = path.join(tmp, 'team.git')
+      sh(repo, 'init', '--bare', remote)
+      sh(repo, 'remote', 'add', 'team', remote)
+      sh(repo, 'push', 'team', 'main')
+      const branch = 'protected-fetched'
+      const fetchRef = 'refs/heads/main'
+      const provider = provisioner()
+      const result = await provider.provision(
+        {
+          parentPath: repo,
+          options: { branch, fetchRemote: 'team', fetchRef, preserveChangesOnRollback: true },
+          source: {
+            kind: 'fork',
+            workingDirectory: repo,
+            async prepareDirectory(directory) {
+              await mkdir(directory)
+              return { async checkpoint() {} }
+            }
+          },
+          onProgress() {}
+        },
+        call()
+      )
+      expect(await readBranchFetchSource(git, repo, branch)).toEqual({ remote: 'team', ref: fetchRef })
+      const dirty = kind === 'dirty'
+      if (dirty) await writeFile(path.join(result.path, 'keep.txt'), 'user content')
+
+      await provider.rollback(result, call())
+
+      expect(existsSync(result.path)).toBe(dirty)
+      expect(await readBranchFetchSource(git, repo, branch)).toEqual(dirty ? { remote: 'team', ref: fetchRef } : null)
+      expect(sh(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/' + branch)).toBe(dirty ? branch : '')
+      if (dirty) expect(await readFile(path.join(result.path, 'keep.txt'), 'utf8')).toBe('user content')
+    }
+  )
+
+  it.each(['tracked', 'untracked', 'ignored'] as const)('preserves managed checkout with %s changes', async (kind) => {
+    await writeFile(path.join(repo, '.gitignore'), '*.ignored\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore')
+    const result = await provisionWithProtectedRollback('protected-dirty')
+    const filename = { tracked: 'a.txt', untracked: 'new.txt', ignored: 'keep.ignored' }[kind]
+    const target = path.join(result.path, filename)
+    await writeFile(target, kind)
+    await provisioner().rollback(result, call())
+    expect(await readFile(target, 'utf8')).toBe(kind)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+    expect(sh(repo, 'rev-parse', 'refs/heads/protected-dirty')).toBe(result.state.rollbackHeadOid)
+  })
+
+  it.each(['worktree lock', 'ref lock', 'advanced branch'] as const)(
+    'preserves a protected checkout with a %s',
+    async (risk) => {
+      const result = await provisionWithProtectedRollback('protected-changed')
+      if (risk === 'worktree lock') sh(repo, 'worktree', 'lock', result.path)
+      else if (risk === 'ref lock')
+        await writeFile(path.join(result.state.commonDir, 'refs/heads/protected-changed.lock'), '')
+      else sh(result.path, 'commit', '--allow-empty', '-m', 'new external commit')
+      const oid = sh(result.path, 'rev-parse', 'HEAD')
+      await provisioner().rollback(result, call())
+      expect(existsSync(path.join(result.path, 'a.txt'))).toBe(true)
+      expect(sh(repo, 'rev-parse', 'refs/heads/protected-changed')).toBe(oid)
+      expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+    }
+  )
+
+  it('cleans a protected checkout of an unchanged existing branch while keeping the branch', async () => {
+    sh(repo, 'branch', 'protected-existing')
+    sh(repo, 'commit', '--allow-empty', '-m', 'advance base only')
+    const oid = sh(repo, 'rev-parse', 'refs/heads/protected-existing')
+    const result = await provisionWithProtectedRollback('protected-existing')
+    expect(result.state.rollbackHeadOid).toBe(oid)
+    await provisioner().rollback(result, call())
+    expect(existsSync(result.path)).toBe(false)
+    expect(sh(repo, 'rev-parse', 'refs/heads/protected-existing')).toBe(oid)
+  })
+
+  it('keeps a missing protected registration that may point to a checkout moved by the user', async () => {
+    const result = await provisionWithProtectedRollback('protected-moved')
+    const moved = path.join(tmp, 'moved')
+    await rename(result.path, moved)
+    await writeFile(path.join(moved, 'personal.txt'), 'survives')
+    await provisioner().rollback({ ...result, directoryMissing: true }, call())
+    expect(await readFile(path.join(moved, 'personal.txt'), 'utf8')).toBe('survives')
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+    expect(sh(repo, 'rev-parse', 'refs/heads/protected-moved')).toBe(result.state.rollbackHeadOid)
+  })
+
+  it.each([
+    { scenario: 'an initialized submodule', initialized: true, hasUserFile: true },
+    { scenario: 'an uninitialized submodule containing a user file', initialized: false, hasUserFile: true },
+    { scenario: 'an empty uninitialized submodule', initialized: false, hasUserFile: false }
+  ])('keeps $scenario in a protected checkout', async ({ initialized, hasUserFile }) => {
+    const source = path.join(tmp, 'submodule')
+    await mkdir(source)
+    sh(source, 'init', '-b', 'main')
+    await writeFile(path.join(source, 'tracked.txt'), 'submodule file')
+    sh(source, 'add', 'tracked.txt')
+    sh(source, 'commit', '-m', 'seed')
+    sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', source, 'modules/submodule')
+    sh(repo, 'commit', '-m', 'record submodule')
+    const result = await provisionWithProtectedRollback('protected-submodule')
+    const submodulePath = path.join(result.path, 'modules', 'submodule')
+    const userFile = path.join(submodulePath, 'personal.txt')
+    if (initialized) sh(result.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+    if (hasUserFile) await writeFile(userFile, 'survives rollback')
+    if (!initialized) {
+      expect(existsSync(path.join(submodulePath, '.git'))).toBe(false)
+      expect(
+        sh(
+          result.path,
+          'status',
+          '--porcelain=v1',
+          '--untracked-files=all',
+          '--ignored=matching',
+          '--ignore-submodules=none'
+        )
+      ).toBe('')
+    }
+
+    await provisioner().rollback(result, call())
+
+    if (hasUserFile) expect(await readFile(userFile, 'utf8')).toBe('survives rollback')
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+    expect(sh(repo, 'rev-parse', 'refs/heads/protected-submodule')).toBe(result.state.rollbackHeadOid)
+  })
+
+  it('preserves a checkout whose Git registration was never checkpointed by this operation', async () => {
+    const result = await provisionWithProtectedRollback('protected-unverified')
+    const state = { ...result.state, rollbackAdminIdentity: undefined }
+    await provisioner().rollback({ ...result, state }, call())
+    expect(existsSync(path.join(result.path, 'a.txt'))).toBe(true)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+  })
+
+  it.each(['update-ref', 'worktree add'])(
+    'cleans only the empty reserved directory after %s fails',
+    async (failure) => {
+      let checkpoint: { path: string; state: WorktreeState } | undefined
+      const failing = createWorktreeProvisioner({
+        git: {
+          ...git,
+          async run(args, options) {
+            const command = failure === 'worktree add' ? args.slice(0, 2).join(' ') : args[0]
+            if (command === failure) throw new Error('injected provisioning failure')
+            return git.run(args, options)
+          }
+        },
+        worktreesRoot: root,
+        logger
+      })
+      await expect(
+        provisionWithProtectedRollback('protected-uncreated', failing, (path, state) => {
+          checkpoint = { path, state: { ...state } }
+        })
+      ).rejects.toThrow('injected provisioning failure')
+      expect(checkpoint).toBeDefined()
+      await provisioner().rollback(checkpoint!, call())
+      expect(existsSync(checkpoint!.path)).toBe(false)
+      expect(sh(repo, 'branch', '--list', 'protected-uncreated')).toBe('')
+    }
+  )
 
   it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
     const events: Array<{ logLine?: string; completed?: number; total?: number }> = []

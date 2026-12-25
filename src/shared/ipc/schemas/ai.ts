@@ -2,6 +2,7 @@ import type { EmbeddingModelUsage, LanguageModelUsage, ModelMessage } from 'ai'
 import * as z from 'zod'
 
 import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
+import { CanonicalToolCallSchema } from '@cherrystudio/agent-runtime/tools'
 import { imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
@@ -25,6 +26,7 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
+import { AskUserQuestionResponseSchema, PersonalAssistantQuestionPreviewSchema } from '@shared/ai/nativeInteraction'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamAttachResponse,
@@ -61,8 +63,16 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
+import { type PlanCardData, PlanChangeInputSchema } from '@shared/data/api/schemas/paSchedules'
+import {
+  CoordinatorQuerySchema,
+  CreateManagedProjectSchema,
+  type PersonalAssistantBinding,
+  ProjectQuerySchema,
+  type ProjectScope
+} from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -226,6 +236,77 @@ const aiImagePayloadSchema = z.strictObject({
 
 // Keep the public output named so declaration emit does not expose FileEntry's private path brand.
 const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({ files: z.array(FileEntrySchema) })
+
+const personalAssistantSubmitInputSchema = z
+  .strictObject({
+    userMessageParts: z
+      .array(
+        z.discriminatedUnion('type', [
+          z.strictObject({ type: z.literal('text'), text: z.string() }),
+          z.strictObject({
+            type: z.literal('file'),
+            fileEntryId: FileEntryIdSchema,
+            composerFileKind: z.literal('pasted-text').optional()
+          }),
+          z.strictObject({ type: z.literal('workspace-file'), id: z.uuid() })
+        ])
+      )
+      .refine((parts) => parts.some((part) => part.type !== 'text' || part.text.trim()), {
+        message: 'Expected text or an attachment'
+      }),
+    followUp: z.literal(true).optional(),
+    workRef: z.string().min(1).optional(),
+    workspaceId: z.string().min(1).optional(),
+    ...CoordinatorQuerySchema.shape,
+    expectedRevision: z.int().positive().optional()
+  })
+  .refine((value) => (value.workRef === undefined) === (value.expectedRevision === undefined), {
+    message: 'Work reference and expected revision must be supplied together'
+  })
+
+const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
+  PersonalAssistantQuestionPreviewSchema,
+  z.strictObject({
+    kind: z.literal('shell'),
+    shell: z.enum(['bash', 'powershell']),
+    command: z.string(),
+    cwd: z.string(),
+    scope: z.enum(['sandbox', 'host']),
+    timeoutSeconds: z.number().positive().optional(),
+    risks: z.array(z.enum(['destructive', 'irreversible', 'network']))
+  }),
+  z.strictObject({
+    kind: z.literal('dispatch-work'),
+    effect: z.enum(['create', 'ordinary-conversation', 'revise', 'coordinate-project', 'transfer', 'new-worktree']),
+    scope: z.enum(['private', 'workspace', 'ordinary']),
+    agentName: z.string(),
+    agentLabel: z.string().optional(),
+    workTitle: z.string(),
+    workRef: z.string().optional(),
+    revision: z.int().positive().optional(),
+    conversationName: z.string().optional(),
+    conversationLabel: z.string().optional(),
+    workingDirectory: z.string().optional(),
+    instructions: z.array(z.string()),
+    attachments: z.array(z.strictObject({ name: z.string(), position: z.int().positive().optional() }))
+  }),
+  z.strictObject({
+    kind: z.literal('tool'),
+    toolName: z.string().min(1),
+    input: z.record(z.string(), z.json()),
+    canonicalTool: CanonicalToolCallSchema
+  }),
+  z.strictObject({ kind: z.literal('preview-unavailable') })
+])
+export type PersonalAssistantApprovalPreview = z.infer<typeof personalAssistantApprovalPreviewSchema>
+
+const personalAssistantApprovalSchema = z.strictObject({
+  approvalId: z.string(),
+  createdAt: z.number(),
+  preview: personalAssistantApprovalPreviewSchema,
+  source: z.strictObject({ workTitle: z.string(), agentName: z.string() }).optional()
+})
+export type PersonalAssistantApproval = z.infer<typeof personalAssistantApprovalSchema>
 
 const aiStreamRegenerateShape = {
   trigger: z.literal('regenerate-message'),
@@ -460,6 +541,55 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
+  'ai.pa.schedule.change': defineRoute({
+    input: PlanChangeInputSchema,
+    output: z.custom<PlanCardData>().nullable()
+  }),
+  'ai.personal_assistant.restore_session': defineRoute({
+    input: ProjectQuerySchema,
+    output: z.custom<PersonalAssistantBinding>()
+  }),
+  'ai.personal_assistant.projects.create': defineRoute({
+    input: CreateManagedProjectSchema,
+    output: z.custom<ProjectScope>()
+  }),
+  'ai.personal_assistant.workspace_file.select': defineRoute({
+    input: z.strictObject({
+      workspaceId: z.string().min(1),
+      suggestion: z.strictObject({ path: AbsoluteFilePathSchema, expectedRevision: z.int().positive() }).optional()
+    }),
+    output: z.strictObject({ id: z.uuid(), filename: z.string().min(1) }).nullable()
+  }),
+  'ai.personal_assistant.submit': defineRoute({
+    input: personalAssistantSubmitInputSchema,
+    output: z.discriminatedUnion('mode', [
+      z.strictObject({ mode: z.literal('accepted') }),
+      z.strictObject({
+        mode: z.literal('blocked'),
+        reason: z.enum([
+          'paused',
+          'agent-session-workspace',
+          'binding-unavailable',
+          'work-unavailable',
+          'attachment-unavailable'
+        ])
+      })
+    ])
+  }),
+  'ai.personal_assistant.approvals.list': defineRoute({
+    input: CoordinatorQuerySchema.optional(),
+    output: z.array(personalAssistantApprovalSchema)
+  }),
+  'ai.personal_assistant.approvals.respond': defineRoute({
+    input: z.strictObject({
+      approvalId: z.string().min(1),
+      approved: z.boolean(),
+      reason: z.string().optional(),
+      updatedInput: AskUserQuestionResponseSchema.optional(),
+      ...CoordinatorQuerySchema.shape
+    }),
+    output: z.custom<AiToolApprovalRespondResponse>()
+  }),
   'ai.stream.open': defineRoute({
     // Variant union mirrors AiStreamOpenRequest. `userMessageParts` is opaque pass-through
     // (main persists it), so its items are `z.custom<CherryMessagePart>()`.
@@ -1011,6 +1141,7 @@ export const aiRequestSchemas = {
  * its coalescing/liveness intact — it does not `broadcast`.
  */
 export type AiEventSchemas = {
+  'ai.personal_assistant.approvals.changed': undefined
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }

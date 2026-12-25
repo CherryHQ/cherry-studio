@@ -206,14 +206,15 @@ not trigger approval when the entire invocation, including redirects, is read-on
 A matching risk rule or
 incomplete analysis asks for that invocation only. A saved tool grant cannot bypass these asks.
 An applicable `deny` blocks every mode, including Full Access, and exposes no approval action.
-The built-in Assistant, Support and Doctor retain their destructive-operation denial; role
-scope is independent of a rule's effect. Children use their root's mode and protected role.
+The command policy must deny destructive operations for every built-in role. A rule's
+scope determines which roles it covers independently of its effect. Children use their
+root's mode and protected role.
 
 Runtimes reach the policy only through the `commandPolicy` barrel's `checkCommand`. It takes
 the command, its dialect (from the tool name), cwd, built-in role and the root's permission
 mode, and returns `deny`, `ask` (only in `auto`) or `allow`, the localized policy reason, card
 evidence and a `context` fingerprint. A runtime compares the fingerprint after a grant instead
-of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard and the
+of re-deriving the policy inputs. The feedback-submission guard shared by Cherry Assistant and Personal Assistant and the
 dependency-install guard (`dependencyGuard.ts`) also use
 the barrel's `resolveInvocationCommands`, which returns every command and redirection an invocation
 runs (wrapped, substituted and nested-shell commands included) and whether any part stayed
@@ -427,13 +428,102 @@ Claude session gate. The Claude per-call grant binds and consumes a single
 tool and arguments; client-side MCP retries (for example header mismatch or
 `input_required` continuations) still run inside that single approved call.
 
+## Personal Assistant approvals
+
+The shared PA permission mode defaults to `auto`. Workers retain their
+own permission mode and approvals. The Pi Durable
+coordinator can assign, resume and transfer work within the current scope.
+A verified `dispatch_work` or `coordinate_project` call needs no separate
+confirmation for routing. Main binds the native
+call to its request, target, revision, policy and selected files. An
+invalid destination or attachment returns a tool error without opening
+an approval card. An unavailable Git worktree provider returns a correction
+before asking for approval. With the VCS extension enabled, creating an isolated
+Git worktree still requires a separate approval in `auto`. Its preview includes the destination,
+instructions and selected files. A batch cannot request a new checkout.
+Main verifies each target when its item is admitted, including after an
+earlier item in the batch has started. An ordinary session ID identifies a
+candidate. Main determines current access from the input and the target.
+
+The coordinator uses Cherry Assistant's built-in tool policies. For a current upload,
+`read_file` and `save_attachment` check the live attachment grant. The handle grants
+no directory access. In `auto` mode, saving an attachment still requires approval.
+
+For a mounted Cherry tool that requires approval, the coordinator shows the call
+and its inputs. Creating an Agent or Assistant or updating another Agent also
+requires the standard configuration preview. Approval stays disabled until that
+preview succeeds. If Main cannot verify the operation, it blocks the call without
+offering a generic approval.
+
+Pi applies the worker's own tool policy. When a tool needs a decision,
+the original PA conversation shows the agent, work title and operation.
+This also covers foreground subagent calls within the live worker turn.
+Work started in a project returns there. Work started globally returns
+to the global PA even when a project coordinator assigned the worker.
+Neither coordinator has to be running. The ordinary conversation receiving the
+work cannot answer the approval request.
+
+The worker remains headless. Main uses the same pending approval ID and
+the original tool call for both approval and denial. It verifies the
+current turn, delivery, target access and project chain again before accepting
+the decision. Stopping the turn, cancelling the work or pausing the project
+withdraws affected requests. A second click cannot repeat the action.
+Unsupported shell previews and agent configuration changes that require a separate review cannot
+be authorized through a generic worker preview.
+
+If a required approval cannot be offered, the action does not run. Main
+records `approvalUnavailable` once on the verified work delivery and
+projects the reason onto the existing work card. The coordinator may still
+complete other steps. A live question or approval takes display priority.
+No extra approval, model turn or notification is created. A window that is
+temporarily closed can still recover a valid request from the registry.
+
+A Pi worker's root `AskUserQuestion` uses the same live route. Its answer
+resumes only that question. It grants no tool permission. Native subagents
+and unattended schedules gain no question responder. Closing a question
+declines it. Collapsing a card leaves the request pending.
+
+Each pending question or approval appears in the PA conversation at its
+registration time. Cards scroll with the conversation as new messages
+arrive below them. Each card starts expanded, keeps its own expansion
+state and disappears when resolved or withdrawn. New cards leave keyboard
+focus where it is. The composer
+continues to send messages to the coordinator. Windows re-read live
+requests on opening. Pi Durable can register a fresh request after restart.
+The usual stream idle timeout still applies. Expired calls stay closed.
+
+The [coordinator cron tool](./agent-session-runtime.md#personal-assistant-managed-plans)
+uses the built-in cron approval policy. Main verifies the root, current input
+and scope for each action. Only an interactive global coordinator can manage
+plans. A project coordinator can only query its own runs. Forked threads
+do not receive coordinator plan results. An ordinary conversation keeps
+its Agent-scoped cron permissions even when it executes PA work.
+
+An exact replay of previously accepted work reads its receipt without
+asking again. Main checks the original sender, input, item, argument
+fingerprint and current access before returning it. A changed request
+cannot reuse the receipt.
+
+A verified project assignment lets the fixed project root use
+`dispatch_work` for its default executor in that workspace. Main verifies
+the active input, assignment, project revision and selected file grants at
+the point of use. This assignment cannot select a custom executor, ordinary
+conversation, separate checkout or different project. Ordinary background
+turns, child threads and calls from Code Mode have no such delegation authority.
+The project's `reply` tool can return a result only to its verified
+direct caller.
+
+The local publication tool `send_to_user` cannot address an external
+recipient. It does not satisfy a separate tool's approval requirement.
+Coordinators ask their own questions in the conversation.
+
 ## Pi Durable headless tool approval
 
 Unattended interaction state carries four orthogonal facts:
 
 - `currentTurn` (`'interactive' | 'headless' | 'none'`) — whether an active turn exists and whether a non-desktop trigger started it;
 - `userResponse` (`'stream' | 'message' | 'unavailable'`) — whether a live responder can answer an approval card;
-- `autoApproveHeadlessTools` — scoped write/schedule/external-MCP grant held only by active scheduled tasks (including Heartbeat) and validated cross-session deliveries (never expands reads outside working roots);
+- `autoApproveHeadlessTools` — scoped write/schedule/external-MCP grant held only by ordinary scheduled tasks (including Heartbeat) and ordinary validated cross-session deliveries (never expands reads outside working roots);
 - `readonlyEventTurn` — strict read-only inspection and notification allowlist for `readonly_notify` MCP event turns (blocks `delegation_cancel` and task cancellations).
 
 In Pi Durable Auto, native `read` can access files outside the working roots (including
@@ -445,13 +535,22 @@ confirmation. Active headless turns can call `agent_list`, `session_deliveries`,
 (outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
 reads, renames, and new delegations stay marked `interactiveOnlyTools`.
 
-Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
-`autoApproveHeadlessTools` for their active headless turn. Pi can run native file
+Managed PA work and its completion receipts do not acquire the unattended grant.
+Only a live worker on a user-initiated PA request can route a tool decision or
+question to the owning conversation. Scheduled work and its descendants have no
+such responder. With the unattended grant, Pi can run native file
 edits within their allowed roots without a card (outside reads still require Auto or
 interactive approval). MCP tools use the same
 consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).
+For a scheduled Personal Assistant coordinator, Main authorizes
+`dispatch_work` only for a fresh built-in worker. The global coordinator
+can use `coordinate_project` for its authorized project. Initialization
+and status wakes cannot dispatch. The private review can stage a local
+notice after validating the original plan. These checks grant no
+additional file or channel permissions.
+
 An external `filesystem` server can write or delete within its own `baseDir` as
 checked by `validatePath`. Pi's native roots do not constrain that server. Use
 `disabledTools` to prevent the Agent from calling a tool.
@@ -464,7 +563,7 @@ cross-session delegation retain their own checks. Plan restrictions, disabled to
 protected SQLite files and native path checks still apply. Claude Code keeps its
 existing SDK and workspace rules.
 
-Pi Durable checks the calling root's own turn for `cron` mutations. External
+For ordinary Agent tasks, Pi Durable checks the calling root’s own turn for `cron` mutations. External
 channels and other headless turns without the grant can use `cron list`
 but cannot create, update, pause, resume, or remove scheduled tasks through `cron`. This applies
 even when the channel uses Full Access.

@@ -14,6 +14,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
@@ -46,6 +47,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { BUILTIN_PLUGIN_TOOL_CATALOG } from '@shared/ai/builtinPluginTools'
+import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
@@ -714,12 +716,12 @@ function executeAssistantCreate(
   }
 }
 
-/** The model of the Agent that owns the Session, which a create falls back to like the tool does. */
-/** The fallback each server's create tools use: Cherry Assistant's captures the session's model, cherry-tools the Agent's. */
-function callerModel(sessionId: string, serverPart: string): string | undefined {
+/** Match the creation tool's fallback model when preparing its approval preview. */
+function callerModel(sessionId: string, toolName: string): string | undefined {
   const session = agentSessionService.getById(sessionId)
-  const agentModel = session.agentId ? agentService.getAgent(session.agentId)?.model : undefined
-  return (serverPart === 'assistant' ? (session.model ?? agentModel) : agentModel) || undefined
+  const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+  if (toolName === AGENT_CREATE_TOOL_NAME || toolName === ASSISTANT_CREATE_TOOL_NAME) return agent?.model ?? undefined
+  return (agent ? resolveSessionModel(sessionId, agent, session.model) : session.model) ?? undefined
 }
 
 function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self: boolean }) {
@@ -793,7 +795,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
     let prepared: ConfigPlan
     if (kind === 'create_agent') {
       const input = CreateAgentToolInputSchema.parse(call.originalInput)
-      const data = planAgentCreate(input, callerModel(call.sessionId, name.serverPart))
+      const data = planAgentCreate(input, callerModel(call.sessionId, name.toolPart))
       const { created } = data
       prepared = {
         kind,
@@ -811,7 +813,7 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
       }
     } else if (kind === 'create_assistant') {
       const input = CreateAssistantToolInputSchema.parse(call.originalInput)
-      const plan = planAssistantCreate(input, callerModel(call.sessionId, name.serverPart))
+      const plan = planAssistantCreate(input, callerModel(call.sessionId, name.toolPart))
       prepared = {
         kind,
         data: { input, plan },

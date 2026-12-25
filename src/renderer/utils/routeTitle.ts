@@ -9,6 +9,8 @@ const pathnameOf = (url: string) => parseAppRouteUrl(url)?.pathname ?? ''
 const routeTitleKeys: Record<string, string> = {
   '/app/chat': 'agent.session.group.conversation',
   '/app/agents': 'title.work',
+  '/app/personal-assistant': 'title.personal_assistant',
+  '/app/projects': 'title.projects',
   '/app/scheduled-tasks': 'settings.scheduledTasks.title',
   '/app/paintings': 'title.paintings',
   '/app/marketplace': 'extensions.title',

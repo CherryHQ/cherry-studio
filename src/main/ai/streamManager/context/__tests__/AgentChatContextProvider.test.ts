@@ -1,3 +1,4 @@
+import { defaultServiceInstances } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
@@ -34,9 +35,16 @@ vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: mocks.getSession, ensureTraceIdTx: mocks.ensureTraceIdTx }
 }))
 
-vi.mock('@data/services/agentSessionMessageTree', () => ({ getAgentSessionHead: () => mocks.captureHead() }))
+vi.mock(import('@data/services/agentSessionMessageTree'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getAgentSessionHead: () => mocks.captureHead()
+}))
 vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
+
+vi.mock('@data/services/PersonalAssistantService', () => ({
+  personalAssistantService: { getPurpose: () => 'ordinary' }
+}))
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: mocks.getAgent }
@@ -168,7 +176,7 @@ describe('AgentChatContextProvider', () => {
           editSession: mocks.runtimeEditSession
         }
       }
-      if (name === 'DbService') return { getDb: () => ({}), withWriteTx: (fn) => fn({}) }
+      if (name === 'DbService') return defaultServiceInstances.DbService
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.runtimeBeginTurn.mockReturnValue({

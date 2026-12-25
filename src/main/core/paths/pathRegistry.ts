@@ -307,6 +307,7 @@ export function buildPathRegistry() {
     'feature.agents.forks': path.join(appUserDataData, 'Agents', '.forks'), // owned fork snapshots; retained for Pi lineage
     'feature.agents.system_workspaces': path.join(appUserDataData, 'Agents', 'system'), // app-owned session workspaces
     'feature.agents.projects': path.join(CHERRY_HOME, 'projects'), // user-created empty project directories
+    'feature.personal_assistant.project_workspaces': path.join(appUserDataData, 'PersonalAssistant', 'Projects'),
     'feature.agents.builtin': path.join(appRootResources, 'builtin-agents'), // bundled agent templates (read-only)
     'feature.agents.assistant.manifest.file': path.join(
       appRootResources,
@@ -612,6 +613,7 @@ const NO_ENSURE = [
   'feature.agents.system_workspaces',
   // Materialized lazily only when the user creates an empty project inside it.
   'feature.agents.projects',
+  'feature.personal_assistant.project_workspaces',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.

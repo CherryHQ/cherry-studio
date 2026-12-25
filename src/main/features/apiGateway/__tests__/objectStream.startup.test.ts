@@ -2,6 +2,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { StreamListener } from '@main/ai/streamManager/types'
+import type { InProcessUsageContext } from '@main/ai/types'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
@@ -23,6 +24,7 @@ vi.mock('@data/services/ModelService', () => ({
   modelService: { list: mockListModels }
 }))
 
+import { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 
 const agentContext = {
@@ -78,6 +80,66 @@ beforeEach(() => {
 afterEach(() => MockApplicationUtils.resetServices())
 
 describe('createGatewayObjectTransports (tool-input-error & file startup commitment)', () => {
+  it('schedule privacy keeps the object request usage owner and excludes diagnostic captures', async () => {
+    const service = new ApiGatewayService()
+    const recordInvocation = vi.fn()
+    const usage: InProcessUsageContext = {
+      agentSessionId: 'session-1',
+      assistantMessageId: 'scheduled-assistant-message',
+      source: null,
+      recordInvocation,
+      traceContext: {
+        sessionId: 'session-1',
+        turnId: 'fixture-turn',
+        topicId: 'fixture-topic',
+        traceId: '1'.repeat(32),
+        rootSpanId: '2'.repeat(16)
+      },
+      providerExchangeAttempt: {
+        topicId: 'fixture-topic',
+        messageId: 'scheduled-assistant-message',
+        executionId: 'fixture-turn',
+        reference: 'fixture-attempt',
+        exchanges: [],
+        state: 'active'
+      }
+    }
+    MockApplicationUtils.setService('AgentSessionRuntimeService', { getActiveUsageContext: () => usage })
+    for (const privateDiagnostics of [true, undefined] as const) {
+      captured.listener = undefined
+      const transports = service.createAgentObjectTransports({ sessionId: 'session-1', privateDiagnostics })
+      const pending = transports['openai-completions'](
+        { model: 'openai:gpt-4', messages: [], stream: true, stream_options: { include_usage: true } },
+        {}
+      )
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const options = mockStreamPrompt.mock.lastCall?.[0]
+      const listener = options.listener as StreamListener
+      listener.onChunk({
+        type: 'finish',
+        finishReason: 'stop',
+        messageMetadata: { stats: { inputTokens: 7, outputTokens: 3 } }
+      })
+      await listener.onDone({ status: 'success' } as never)
+      const response = await pending
+
+      expect(await collectEvents(response.events)).toContainEqual(
+        expect.objectContaining({ usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } })
+      )
+
+      expect(options.privateDiagnostics).toBe(privateDiagnostics)
+      expect(options.usageContext).toMatchObject({
+        assistantMessageId: usage.assistantMessageId,
+        agentSessionId: usage.agentSessionId,
+        recordInvocation
+      })
+      expect(options.usageContext.traceContext).toBe(privateDiagnostics ? undefined : usage.traceContext)
+      expect(options.usageContext.providerExchangeAttempt).toBe(
+        privateDiagnostics ? undefined : usage.providerExchangeAttempt
+      )
+    }
+  })
+
   it('opens a Responses object transport before a tool-first argument is complete', async () => {
     const transports = createGatewayObjectTransports({ agentContext })
     const pending = transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})

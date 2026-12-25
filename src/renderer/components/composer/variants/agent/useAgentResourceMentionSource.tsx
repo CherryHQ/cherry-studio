@@ -86,6 +86,8 @@ interface AgentResourceMentionOptions {
   supportedExts?: readonly string[]
   /** Whether the agent session exposes any accessible workspace paths to mention. */
   enabled: boolean
+  /** File-only consumers that authorize the selected original instead of constructing an upload. */
+  onSelectFile?: (path: AbsoluteFilePath) => void
   /** Extra items appended after the workspace resources, sharing the same `@` panel. */
   getAdditionalItems?: (options: { query: string; editor: Editor }) => Promise<ComposerSuggestionItem[]>
 }
@@ -102,6 +104,7 @@ export function useAgentResourceMentionSource({
   setFiles,
   supportedExts,
   enabled,
+  onSelectFile,
   getAdditionalItems
 }: AgentResourceMentionOptions): ComposerSuggestionSource[] {
   const { t } = useTranslation()
@@ -111,6 +114,8 @@ export function useAgentResourceMentionSource({
   const resourceMentionStateRef = useRef({
     accessiblePaths,
     accessiblePathsKey,
+    onSelectFile,
+    enabled,
     files,
     setFiles,
     supportedExts,
@@ -120,6 +125,8 @@ export function useAgentResourceMentionSource({
   resourceMentionStateRef.current = {
     accessiblePaths,
     accessiblePathsKey,
+    onSelectFile,
+    enabled,
     files,
     setFiles,
     supportedExts,
@@ -140,13 +147,14 @@ export function useAgentResourceMentionSource({
   const queryWorkspaceResources = useCallback(
     (searchPaths: readonly string[], normalizedQuery: string): Promise<ResourceSearchResult> => {
       const requestGeneration = invalidateResourceSearch()
+      const includeDirectories = !resourceMentionStateRef.current.onSelectFile
       const options = normalizedQuery
         ? {
             recursive: true,
             maxDepth: RESOURCE_SEARCH_MAX_DEPTH,
             includeHidden: false,
             includeFiles: true,
-            includeDirectories: true,
+            includeDirectories,
             maxEntries: RESOURCE_RESULT_LIMIT,
             searchPattern: normalizedQuery
           }
@@ -154,7 +162,7 @@ export function useAgentResourceMentionSource({
             recursive: false,
             includeHidden: false,
             includeFiles: true,
-            includeDirectories: true,
+            includeDirectories,
             maxEntries: RESOURCE_RESULT_LIMIT,
             searchPattern: '.'
           }
@@ -186,18 +194,28 @@ export function useAgentResourceMentionSource({
     [accessiblePathsKey, invalidateResourceSearch]
   )
 
+  const fileOnly = Boolean(onSelectFile)
   const resourceMentionSource = useMemo<ComposerSuggestionSource>(
     () => ({
       pluginKey: 'agent-resource-mention-suggestion',
       char: '@',
-      title: t('chat.input.resource_panel.title'),
+      isEnabled: fileOnly ? () => resourceMentionStateRef.current.enabled : undefined,
+      title: fileOnly ? t('files.title') : t('chat.input.resource_panel.title'),
       allowedPrefixes: [' ', '\n'],
       onExit: () => {
         invalidateResourceSearch()
       },
       items: async ({ query, editor }) => {
-        const { accessiblePaths, accessiblePathsKey, files, setFiles, supportedExts, getAdditionalItems, t } =
-          resourceMentionStateRef.current
+        const {
+          accessiblePaths,
+          accessiblePathsKey,
+          files,
+          setFiles,
+          supportedExts,
+          getAdditionalItems,
+          onSelectFile,
+          t
+        } = resourceMentionStateRef.current
         const normalizedQuery = query.trim()
         // Settled here, not at the await below: a rejection there would reject the whole source
         // and the suggestion wrapper would replace the loaded file results with a single error row.
@@ -249,6 +267,7 @@ export function useAgentResourceMentionSource({
             for (const [entryPath, entry] of collectedResources) {
               const relativePath = getAccessiblePathRelativePath(entryPath, accessiblePaths)
               if (entry.isDirectory) {
+                if (onSelectFile) continue
                 const entryPathKey = getPathComparisonKey(entryPath)
                 resourceItems.push({
                   id: createAgentResourceItemId(entryPath),
@@ -277,6 +296,17 @@ export function useAgentResourceMentionSource({
               }
 
               const filePath = entryPath
+              const item = {
+                id: createAgentResourceItemId(filePath),
+                label: getBaseName(filePath),
+                description: relativePath,
+                icon: <FileIcon path={filePath} width={16} height={16} />,
+                filterText: `${relativePath} ${filePath}`
+              }
+              if (onSelectFile) {
+                resourceItems.push({ ...item, command: () => onSelectFile(filePath) })
+                continue
+              }
               const file = files.find((currentFile) => currentFile.path === filePath)
               const tokenFile = file ?? createAttachmentFromPath(filePath)
               const token = agentFileToComposerToken(tokenFile)
@@ -288,11 +318,7 @@ export function useAgentResourceMentionSource({
               )
 
               resourceItems.push({
-                id: createAgentResourceItemId(filePath),
-                label: getBaseName(filePath),
-                description: relativePath,
-                icon: <FileIcon path={filePath} width={16} height={16} />,
-                filterText: `${relativePath} ${filePath}`,
+                ...item,
                 disabled: files.some(isSelectedFile) || isUnsupported,
                 command: ({ editor }) => {
                   if (isUnsupported) return
@@ -346,11 +372,10 @@ export function useAgentResourceMentionSource({
         return [...resourceItems, ...additionalItems]
       }
     }),
-    [invalidateResourceSearch, queryWorkspaceResources, t]
+    [fileOnly, invalidateResourceSearch, queryWorkspaceResources, t]
   )
 
-  return useMemo(
-    () => (enabled || getAdditionalItems ? [resourceMentionSource] : []),
-    [enabled, getAdditionalItems, resourceMentionSource]
-  )
+  // A project can be selected after Tiptap installs the suggestion plugin.
+  const registered = Boolean(enabled || getAdditionalItems || fileOnly)
+  return useMemo(() => (registered ? [resourceMentionSource] : []), [registered, resourceMentionSource])
 }

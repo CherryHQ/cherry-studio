@@ -163,8 +163,9 @@ const appProvider: SidebarShortcutProvider = {
       url,
       title: i18n.t(getSidebarIconLabelKey(id)),
       matchesCurrent: (currentUrl) => this.isActive!(target, { url: currentUrl }),
-      // Reuse any open Extensions tab across sub-views; other apps replace the active tab.
-      matchesTab: id === 'marketplace' ? (tabUrl) => isExtensionsPath(tabUrl) : () => false
+      matchesTab: (tabUrl) =>
+        (id === 'marketplace' && isExtensionsPath(tabUrl)) ||
+        ((id === 'personal_assistant' || id === 'projects') && tabBelongsToApp(app, tabUrl))
     })
   },
   subscribe: (_targets, invalidate) => languageSubscription(invalidate),

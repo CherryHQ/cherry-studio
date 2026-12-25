@@ -22,6 +22,7 @@ import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePar
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
 import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
+import { MessageBody } from '../layout/shared'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
@@ -53,6 +54,7 @@ interface Props {
   messageParts?: CherryMessagePart[]
   index?: number
   total?: number
+  hideMenuBar?: boolean
   style?: React.CSSProperties
   isGrouped?: boolean
   isStreaming?: boolean
@@ -63,6 +65,8 @@ interface Props {
   aiDisclaimer?: string
   showModelIdentity?: boolean
   lockedMentionedModels?: Model[]
+  /** Override the displayed body while keeping the supplied parts for message actions. */
+  contentSlot?: React.ReactNode
   messageTail?: React.ReactNode
   messageFooter?: React.ReactNode
 }
@@ -71,6 +75,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   message,
   // assistant,
   index,
+  hideMenuBar = false,
   isGrouped,
   onSelectContext,
   isGroupContextMessage,
@@ -79,6 +84,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   aiDisclaimer,
   showModelIdentity = false,
   lockedMentionedModels,
+  contentSlot,
   messageTail,
   messageFooter
 }) => {
@@ -131,7 +137,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isProcessing = activityState.isProcessing
   const isStreamTarget = activityState.isStreamTarget
   const isApprovalAnchor = activityState.isApprovalAnchor
-  const showMenuBar = !isEditing && !isStreamTarget && !isApprovalAnchor
+  const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
@@ -155,7 +161,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
   const isHeaderHidden =
     isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
-  const showContextMenu = simplified && !isMultiSelectMode && !isEditing && (showMenuBar || isAssistantMessage)
+  const showContextMenu =
+    simplified && !hideMenuBar && !isMultiSelectMode && !isEditing && (showMenuBar || isAssistantMessage)
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false && !simplified
   const showUserFooterActions =
     showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage && !simplified
@@ -244,11 +251,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
     fontSize
   }
-  const messageBody = (
-    <MessageErrorBoundary>
-      <MessageContent message={message} />
-    </MessageErrorBoundary>
-  )
+  const messageBody = <MessageErrorBoundary>{contentSlot ?? <MessageContent message={message} />}</MessageErrorBoundary>
   const scheduledRun = getScheduledRunReport(message)
   if (message.presentation === 'marker' || message.presentation === 'interrupted')
     return (
@@ -283,17 +286,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </ScrollArea>
       ) : (
-        <div
-          data-ui="part:message-content"
-          className={cn(
-            messageContentClassName,
-            simplified &&
-              isAssistantMessage &&
-              'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
-          )}
-          style={{ ...messageContentStyle, overflowY: 'visible' }}>
+        <MessageBody
+          className={
+            simplified && isAssistantMessage
+              ? 'message-assistant-bubble w-fit rounded-3xl bg-muted/60 px-4 py-3 empty:hidden [&_.markdown>p:last-child]:mb-0!'
+              : undefined
+          }>
           {messageBody}
-        </div>
+        </MessageBody>
       )}
       {isAssistantMessage ? (
         <>
@@ -354,6 +354,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
+  ) : hideMenuBar && aiDisclaimer ? (
+    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
@@ -392,15 +394,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
         <UserBubbleMessage
           simplified={simplified}
           message={message}
+          contentSlot={contentSlot}
           isLastMessage={isLastMessage}
           isGrouped={isGrouped}
           isProcessing={isProcessing}
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
           onStartEditing={canStartEditing ? handleStartEditing : undefined}
           onSelectContext={onSelectContext}
-          messageFont={messageFont}
-          fontSize={fontSize}
-          isEditing={isEditing}
+          showFooter={!isEditing && !hideMenuBar && !simplified}
         />
       ) : (
         <MessageHeader
@@ -586,27 +587,25 @@ const DeliveredAgentMessage = ({
 const UserBubbleMessage = ({
   simplified,
   message,
+  contentSlot,
   isLastMessage,
   isGrouped,
   isProcessing,
   messageContainerRef,
   onStartEditing,
   onSelectContext,
-  messageFont,
-  fontSize,
-  isEditing
+  showFooter
 }: {
   simplified: boolean
   message: MessageListItem
+  contentSlot?: React.ReactNode
   isLastMessage: boolean
   isGrouped?: boolean
   isProcessing: boolean
   messageContainerRef: React.RefObject<HTMLDivElement>
   onStartEditing?: (messageId: string) => void
   onSelectContext?: (msgId: string) => void
-  messageFont: string
-  fontSize: number
-  isEditing: boolean
+  showFooter: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
   const { openFile, previewFile, previewInputFile } = useMessageListActions('frame')
@@ -633,24 +632,16 @@ const UserBubbleMessage = ({
             ))}
           </div>
         )}
-        <div
-          data-ui="part:message-content"
-          className={cn(
-            'message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!',
-            simplified && 'message-user-bubble-emphasized rounded-3xl text-foreground'
-          )}
-          style={{
-            fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
-            fontSize,
-            overflowY: 'visible'
-          }}>
+        <MessageBody
+          bubble
+          className={simplified ? 'message-user-bubble-emphasized rounded-3xl text-foreground' : undefined}>
           <MessageErrorBoundary>
-            <MessageContent message={message} hoistAttachments />
+            {contentSlot ?? <MessageContent message={message} hoistAttachments />}
           </MessageErrorBoundary>
-        </div>
+        </MessageBody>
         <UserMessageNotice message={message} />
       </MessageUserLayout>
-      {!isEditing && !simplified && (
+      {showFooter && (
         <div className="MessageFooter relative mt-1 flex min-h-6.5 w-full max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
             <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>

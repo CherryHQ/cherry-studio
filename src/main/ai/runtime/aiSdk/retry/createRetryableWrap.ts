@@ -32,6 +32,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
+import { privateModelRequestError } from '../../../utils/privateModelRequestError'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
@@ -94,6 +95,7 @@ export interface CreateRetryableWrapOptions {
   labelClaudeCodeRuntimeContext?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
+  privateDiagnostics?: true
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
   shouldRetryError?: (error: unknown) => boolean
@@ -332,7 +334,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           onError: events.reportError,
           onFailure: (context) => {
             if (context.attempts.length === 1 && !options.retryPolicy.enabled) return
-            const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
+            const failure = options.privateDiagnostics
+              ? privateModelRequestError(context.error)
+              : context.error instanceof Error
+                ? context.error
+                : new Error(String(context.error))
             logger.error('model call failed after retries', failure, {
               ...options.diagnosticContext,
               attempts: context.attempts.length,
@@ -342,8 +348,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                   ? [
                       {
                         modelId: attempt.model.modelId,
-                        reason:
-                          attempt.error instanceof Error ? `${attempt.error.name}: ${attempt.error.message}` : 'unknown'
+                        reason: options.privateDiagnostics
+                          ? privateModelRequestError(attempt.error).message
+                          : attempt.error instanceof Error
+                            ? `${attempt.error.name}: ${attempt.error.message}`
+                            : 'unknown'
                       }
                     ]
                   : []
@@ -457,7 +466,12 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       middleware: {
         specificationVersion: 'v3',
         wrapGenerate: async ({ params }) => {
-          const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
+          const events = createModelRetryEvents(
+            options.onRetryEvent,
+            options.diagnosticContext,
+            params.abortSignal,
+            options.privateDiagnostics
+          )
           try {
             const call = await createCall(params, events)
             return await call.model.doGenerate(call.params)
@@ -466,7 +480,12 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           }
         },
         wrapStream: async ({ params }) => {
-          const events = createModelRetryEvents(options.onRetryEvent, options.diagnosticContext, params.abortSignal)
+          const events = createModelRetryEvents(
+            options.onRetryEvent,
+            options.diagnosticContext,
+            params.abortSignal,
+            options.privateDiagnostics
+          )
           try {
             const call = await createCall(params, events)
             return events.observeStream(await call.model.doStream(call.params))

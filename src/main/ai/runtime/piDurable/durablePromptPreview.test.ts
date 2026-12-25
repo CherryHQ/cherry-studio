@@ -1,11 +1,12 @@
 import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -13,17 +14,20 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { CherrySupportSeeder } from '@data/db/seeding/seeders/cherrySupportSeeder'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
-import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
   AgentPromptInstructionsDraft,
@@ -130,6 +134,160 @@ describe('previewAgentSystemPrompt', () => {
       `---\nname: ${folderName}\ndescription: ${description}\n---\n\nSteps.`
     )
   }
+
+  it('previews fixed English instructions only for the bound coordinator session', async () => {
+    const { agentId, mainSessionId } = personalAssistantService.ensureGlobal()
+    const siblingId = randomUUID()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: siblingId,
+        agentId,
+        workspaceId: agentSessionService.getById(mainSessionId).workspaceId,
+        name: 'Ordinary session',
+        orderKey: 'a1'
+      })
+      .run()
+    const instructions = 'Use different instructions from the preview form.'
+    const selected = await previewAgentSystemPrompt(
+      draft({ agentId, sessionId: mainSessionId, instructions, language: 'Chinese' })
+    )
+    await mkdir(agentSessionService.getById(siblingId).workspace.path, { recursive: true })
+    const unbound = await previewAgentSystemPrompt(
+      draft({ agentId, sessionId: siblingId, instructions, language: 'Chinese' })
+    )
+    const fixed = loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!
+
+    expect(block(selected, 'instructions')?.text).toContain(fixed)
+    expect(block(selected, 'instructions')?.text).not.toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(selected, 'language')).toBeUndefined()
+    expect(block(unbound, 'instructions')?.text).toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(unbound, 'progress_commentary')).toBeDefined()
+    expect(block(unbound, 'language')?.text).toContain('respond in Chinese')
+  })
+
+  it('uses the same fixed coordinator instructions for global and project roots without moving project facts into the prefix', async () => {
+    const previousGenUi = application.get('PreferenceService').get('chat.gen_ui.enabled')
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', previousGenUi))
+    const global = personalAssistantService.ensureGlobal()
+    const projectRoot = path.join(root, 'project')
+    await mkdir(projectRoot)
+    const ws = agentWorkspaceService.findOrCreateByPath(projectRoot)
+    const enabled = personalAssistantService.enableProject({ workspaceId: ws.id })
+    const local = personalAssistantService.ensureProjectCoordinator(ws.id)
+    const preview = (binding: typeof local) =>
+      previewAgentSystemPrompt(draft({ agentId: binding.agentId, sessionId: binding.mainSessionId }))
+    const [main, before] = await Promise.all([preview(global), preview(local)])
+    personalAssistantService.updateProject(ws.id, {
+      expectedRevision: enabled.revision,
+      instructions: 'Project scope only.'
+    })
+    const after = await preview(local)
+    const fixed = block(main, 'instructions')?.text
+    expect(fixed).toContain(loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!)
+    expect(block(before, 'instructions')?.text).toBe(fixed)
+    expect(block(after, 'instructions')?.text).toBe(fixed)
+    expect(JSON.stringify(after)).not.toContain('Project scope only.')
+    expect(block(after, 'cwd')?.text).toBe(projectRoot)
+
+    for (const coordinator of [main, before, after]) {
+      expect(block(coordinator, 'progress_commentary')).toBeUndefined()
+      const configTools = block(coordinator, 'config_tools')?.text
+      expect.soft(configTools).toContain('mcp__workspace__create_agent')
+      expect.soft(configTools).not.toContain('mcp__schedules__cron')
+      expect.soft(configTools).not.toContain('mcp__workspace__agent_list')
+      expect.soft(block(coordinator, 'gen_ui')?.text).toContain('mcp__gen_ui__render_ui')
+      expect.soft(block(coordinator, 'gen_ui')?.text).not.toContain('AskUserQuestion')
+    }
+
+    const ordinary = await previewAgentSystemPrompt(draft())
+    expect(block(ordinary, 'config_tools')?.text).toContain('mcp__workspace__config_update')
+    expect(block(ordinary, 'gen_ui')?.text).toContain('AskUserQuestion')
+  })
+
+  it('ignores workspace system.md only for the bound coordinator instead of overriding its fixed prompt base', async () => {
+    const project = path.join(root, 'fixed-coordinator-project')
+    await mkdir(project)
+    const systemFile = path.join(project, 'system.md')
+    const customBase = 'Workspace-defined custom prompt base.'
+    await writeFile(systemFile, customBase)
+    const workspace = agentWorkspaceService.findOrCreateByPath(project)
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const { agentId, mainSessionId } = personalAssistantService.ensureProjectCoordinator(workspace.id)
+    const siblingId = randomUUID()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: siblingId, agentId, workspaceId: workspace.id, name: 'Ordinary session', orderKey: 'a1' })
+      .run()
+    const preview = (sessionId: string) => previewAgentSystemPrompt(draft({ agentId, sessionId }))
+    const coordinator = await preview(mainSessionId)
+    const ordinary = await preview(siblingId)
+    expect(block(coordinator, 'workspace_system')).toBeUndefined()
+    expect(block(ordinary, 'workspace_system')?.text).toBe(customBase)
+
+    await rm(systemFile)
+    await mkdir(systemFile)
+    const withNonFile = await preview(mainSessionId)
+    expect(block(withNonFile, 'workspace_system')).toBeUndefined()
+    expect(block(withNonFile, 'instructions')?.text).toBe(block(coordinator, 'instructions')?.text)
+    await expect(preview(siblingId)).rejects.toThrow('Required agent prompt file is not a regular file')
+  })
+
+  it('loads the Assistant skill bundle and open workspace resources for the project coordinator', async () => {
+    const project = path.join(root, 'coordinator-project')
+    const localSkill = path.join(project, '.agents', 'skills', 'workspace-skill')
+    await mkdir(localSkill, { recursive: true })
+    await writeFile(path.join(project, 'AGENTS.md'), 'Coordinator workspace instructions.')
+    await writeFile(
+      path.join(localSkill, 'SKILL.md'),
+      '---\nname: workspace-skill\ndescription: Workspace skill\n---\n'
+    )
+    await seedSkill('global-skill', 'global-skill', 'Global skill')
+    const workspace = agentWorkspaceService.findOrCreateByPath(project)
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const coordinator = personalAssistantService.ensureProjectCoordinator(workspace.id)
+    const { id: assistantId } = dbh.db
+      .insert(agentTable)
+      .values({
+        type: 'pi-durable',
+        name: 'Cherry Assistant',
+        instructions: '',
+        orderKey: 'a0',
+        configuration: { bootstrap_completed: true, builtin_role: 'assistant' }
+      })
+      .returning()
+      .get()
+    const assistantSession = agentSessionService.create({
+      agentId: assistantId,
+      name: 'Assistant in project',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const preview = (agentId: string, sessionId: string) =>
+      previewAgentSystemPrompt(draft({ agentId, sessionId, skillIds: ['global-skill'] }))
+    const assistant = await preview(assistantId, assistantSession.id)
+    const pa = await preview(coordinator.agentId, coordinator.mainSessionId)
+    const bundled = JSON.parse(
+      await readFile(application.getPath('feature.agents.builtin', 'cherry-assistant/agent.json'), 'utf8')
+    ) as { skills: string[] }
+
+    const assistantSkills = block(assistant, 'skills')?.text
+    expect(bundled.skills.length).toBeGreaterThan(0)
+    for (const name of [...bundled.skills, 'global-skill', 'workspace-skill']) {
+      expect(assistantSkills).toContain(`<name>${name}</name>`)
+    }
+    expect(block(pa, 'skills')?.text).toBe(assistantSkills)
+    expect(block(pa, 'project_context')?.text).toContain('Coordinator workspace instructions.')
+    expect(block(pa, 'instructions')?.text).toContain(
+      loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!
+    )
+    expect(pa.builtinInstructions).not.toBe(assistant.builtinInstructions)
+
+    expect(block(assistant, 'instructions')?.text).toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(pa, 'instructions')?.text).toContain('`cherry-assistant-guide`')
+    expect(block(pa, 'instructions')?.text).toContain('`cherry-studio-feedback`')
+    expect(block(pa, 'instructions')?.text).not.toContain(AGENT_INSTRUCTIONS_SLOT)
+  })
 
   it('uses the selected session workspace instead of the Agent’s latest workspace', async () => {
     const agent = agentService.createAgentWithId(randomUUID(), { type: 'pi-durable', name: 'Reviewer', model })

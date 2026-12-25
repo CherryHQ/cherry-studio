@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 const renderer = 'src/renderer/'
-const model = '@renderer/pages/agents/diff/agentTurnDiffModel'
+const model = '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
 
 it('blocks value imports that bypass the session index or worker lanes', () => {
   const cases = [
@@ -32,9 +32,9 @@ it('blocks value imports that bypass the session index or worker lanes', () => {
 
 it('allows the owning modules, type references and test helpers', () => {
   const { diagnostics } = lintSources({
-    [renderer + 'pages/agents/components/AgentRightPane/AgentRightPane.tsx']:
+    [renderer + 'components/chat/messages/tools/model/useSessionChanges.ts']:
       `import { SessionChangeIndex } from '${model}'; export const index = new SessionChangeIndex()`,
-    [renderer + 'pages/agents/diff/agentTurnDiffModel.ts']:
+    [renderer + 'components/chat/messages/tools/model/agentTurnDiffModel.ts']:
       "import { projectFileEdits } from '@renderer/services/agentDiff'; export const read = () => projectFileEdits()",
     [renderer + 'hooks/agent/useToolChanges.ts']:
       "import { projectFileEdits } from '@renderer/services/agentDiff'; export const read = () => projectFileEdits()",

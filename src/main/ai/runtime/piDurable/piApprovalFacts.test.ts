@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ConversationId, TaskId } from '@earendil-works/pi-durable'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -79,6 +80,8 @@ function buildGate(
     getInteractionState: PiApprovalContext['getInteractionState']
     isDisabled: (toolName: string) => boolean
     accessFor: FixtureAccess
+    mountedServers: ReadonlySet<string>
+    coordinatorTools: ReadonlySet<string>
     builtinRole: string
     sandboxed: boolean
   }> = {}
@@ -147,7 +150,7 @@ function buildGate(
     if (result.args && typeof result.args === 'object') Object.assign(event.input, result.args)
     return undefined
   }
-  return { handler, emitted, authorizeTool: (event: ToolEvent) => handler(event, {}) }
+  return { context, handler, emitted, authorizeTool: (event: ToolEvent) => handler(event, {}) }
 }
 
 const extCtx = { signal: undefined }
@@ -176,6 +179,41 @@ beforeEach(() => {
 })
 
 describe('desktop facts and approvals through the shared behavior gate', () => {
+  it.each(['mcp__workspace__session_read', 'mcp__workspace__session_search', 'mcp__schedules__cron'])(
+    'rejects a native coordinator operation when its extension has been disabled: %s',
+    async (tool) => {
+      const server = tool.split('__')[1]
+      mockBuiltinPlugins(['builtin.' + server])
+      const { handler, emitted } = buildGate({
+        mountedServers: new Set([server]),
+        coordinatorTools: new Set([tool]),
+        getPermissionMode: () => 'bypassPermissions'
+      })
+      await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(0)
+    }
+  )
+
+  it('respects the cron policy without granting other status tools an approval exemption', async () => {
+    const tool = 'mcp__schedules__cron'
+    const { context, handler, emitted } = buildGate({
+      accessFor: (name) => (name === tool ? { enabled: true, approval: 'auto' } : undefined)
+    })
+    const args = { action: 'runs' }
+    await expect(handler(toolEvent(tool, args), extCtx)).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+    for (const other of ['schedule_run_status', 'mcp__external__cron']) {
+      const pending = handler(toolEvent(other, args), extCtx)
+      await flush()
+      const event = emitted.at(-1)!.request
+      expect(event.toolName).toBe(other)
+      toolApprovalRegistry.dispatch(event.approvalId, { approved: false })
+      await expect(pending).resolves.toMatchObject({ block: true })
+    }
+    context.isDisabled = () => true
+    await expect(handler(toolEvent(tool, args), extCtx)).resolves.toMatchObject({ block: true })
+  })
+
   // Catch session-wide shell grants bypassing each invocation or role constraints on a child.
   it('asks again for each risky command in auto mode', async () => {
     const { handler, emitted } = buildGate({
@@ -210,18 +248,73 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   )
 
   // Catches PowerShell reaching the guards as Bash, whose parser misses a submitter only PowerShell resolves.
-  it('asks before the Assistant submits feedback through PowerShell syntax', async () => {
-    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
-    void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
-    await flush()
-    expect(emitted).toHaveLength(1)
-    expect(emitted[0].request).toMatchObject({
-      toolName: 'powershell',
-      providerMetadata: {
-        cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
-      }
-    })
-  })
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'asks before %s submits feedback through PowerShell syntax',
+    async (role) => {
+      const { handler, emitted } = buildGate({ builtinRole: role, getPermissionMode: () => 'acceptEdits' })
+      void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      expect(emitted[0].request).toMatchObject({
+        toolName: 'powershell',
+        providerMetadata: {
+          cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+        }
+      })
+    }
+  )
+
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'blocks %s feedback submission on authorized headless turns',
+    async (role) => {
+      const { handler, emitted } = buildGate({
+        builtinRole: role,
+        getPermissionMode: () => 'bypassPermissions',
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+      })
+      await expect(
+        handler(toolEvent('bash', { command: 'gh issue create --title "bug"' }), extCtx)
+      ).resolves.toMatchObject({
+        block: true,
+        reason: expect.stringContaining('Headless channel or scheduled turns cannot submit Cherry Studio feedback')
+      })
+      expect(emitted).toHaveLength(0)
+    }
+  )
+
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'allows %s to prepare diagnostic drafts only for interactive users',
+    async (role) => {
+      const tool = 'mcp__assistant__prepare_diagnostic_report'
+      const input = { description: 'Product feedback' }
+      const interactive = buildGate({
+        builtinRole: role,
+        accessFor: (name) => (name === tool ? { enabled: true, approval: 'auto' } : undefined)
+      })
+      await expect(interactive.handler(toolEvent(tool, input), extCtx)).resolves.toBeUndefined()
+      expect(interactive.emitted).toHaveLength(0)
+
+      const unattended = buildGate({
+        builtinRole: role,
+        accessFor: (name) => (name === tool ? { enabled: true, approval: 'auto' } : undefined),
+        getPermissionMode: () => 'bypassPermissions',
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+      })
+      await expect(unattended.handler(toolEvent(tool, input), extCtx)).resolves.toMatchObject({
+        block: true,
+        reason: expect.stringContaining('cannot present a diagnostic report for user review')
+      })
+      expect(unattended.emitted).toHaveLength(0)
+    }
+  )
 
   // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
   it('blocks render_ui from a child task and leaves it to the session', async () => {
@@ -647,6 +740,64 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         }
       }
     )
+  })
+
+  describe('coordinator delegation in Auto', () => {
+    const dispatch = 'mcp__workspace__dispatch_work'
+    const coordinate = 'mcp__workspace__coordinate_project'
+    const coordinatorTools = new Set([dispatch, coordinate])
+
+    it('allows ordinary dispatch and asks separately for a new Git worktree', async () => {
+      const { handler, emitted } = buildGate({
+        builtinRole: 'personal-assistant',
+        coordinatorTools,
+        getPermissionMode: () => 'auto'
+      })
+      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
+      await expect(
+        handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
+      ).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+
+      const checkout = { ...work, workspace_id: 'project', new_worktree: true }
+      const pending = handler(toolEvent(dispatch, checkout), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+      await expect(pending).resolves.toMatchObject({ block: true })
+    })
+
+    it('keeps headless dispatch limited to the authorized managed target shape', async () => {
+      const { context, handler, emitted } = buildGate({
+        builtinRole: 'personal-assistant',
+        coordinatorTools,
+        getPermissionMode: () => 'auto',
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+      })
+      context.canDispatchScheduledWork = (name) => coordinatorTools.has(name)
+      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
+      await expect(
+        handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
+      ).resolves.toBeUndefined()
+      const invalidTargets: Record<string, JsonValue>[] = [
+        { agent_id: 'agent' },
+        { session_id: 'session' },
+        { environment_id: 'environment' },
+        { work_id: 'work', expected_revision: 1 },
+        { new_worktree: true }
+      ]
+      for (const target of invalidTargets) {
+        await expect(handler(toolEvent(dispatch, { ...work, ...target }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+      }
+      await expect(
+        handler(toolEvent(dispatch, { items: [work, { ...work, item: 2, session_id: 'session' }] }), extCtx)
+      ).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(0)
+    })
   })
 
   it('fails closed immediately when an approval-required tool has no responder', async () => {

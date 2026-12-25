@@ -3,8 +3,13 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
-import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import {
+  AgentSessionDeliveryRoutingError,
+  agentSessionMessageService,
+  type SessionSearchScope
+} from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
@@ -101,6 +106,7 @@ const SessionSendInputSchema = z.object({
 type SessionToolAccess = 'interactive' | 'inspect' | 'cancel-own'
 
 function assertSessionToolsAuthorized(ctx: AutonomyToolsContext, access: SessionToolAccess): void {
+  assertSessionAccess(ctx.sessionId, ordinarySessionAccess)
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
   if (
     interaction.currentTurn === 'headless' &&
@@ -176,6 +182,7 @@ function listAgents(): CallToolResult {
 
 function renameSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionRenameInputSchema>): CallToolResult {
   const sessionId = args.session_id ?? ctx.sessionId
+  assertSessionAccess(sessionId, ordinarySessionAccess)
   const updated = agentSessionService.update(sessionId, { name: args.title })
   return {
     content: [{ type: 'text', text: JSON.stringify({ sessionId: updated.id, sessionName: updated.name }) }]
@@ -183,11 +190,19 @@ function renameSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionR
 }
 
 function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof SessionSearchInputSchema>): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify({ sessions: searchSessionEvidence(ctx.sessionId, args) }) }] }
+}
+
+export function searchSessionEvidence(
+  currentId: string,
+  args: z.output<typeof SessionSearchInputSchema>,
+  scope?: SessionSearchScope
+) {
   const query = args.query.trim()
   if (!query) throw new Error("'query' is required")
   const agentId = args.agent_id?.trim() || undefined
   const limit = clampLimit(args.limit, 20)
-  const matches = agentSessionMessageService.searchRanked({ q: query, limit, agentId, addressableOnly: true })
+  const matches = agentSessionMessageService.searchRanked({ q: query, limit, agentId, addressableOnly: true, scope })
   const sessions = new Map<
     string,
     {
@@ -206,7 +221,7 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
       agentName: match.agentName,
       sessionId: match.sessionId,
       sessionName: match.sessionName,
-      isCurrent: match.sessionId === ctx.sessionId,
+      isCurrent: match.sessionId === currentId,
       matches: [],
       metadataMatches: []
     }
@@ -217,7 +232,8 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
     q: query,
     limit,
     agentId,
-    addressableOnly: true
+    addressableOnly: true,
+    ...(scope && { workspaceId: scope.workspaceId, sessionId: scope.sessionId, eligible: scope.eligible })
   })) {
     const match = result.item
     const existing = sessions.get(match.id)
@@ -231,12 +247,12 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
       agentName: match.subtitle,
       sessionId: match.id,
       sessionName: match.title,
-      isCurrent: match.id === ctx.sessionId,
+      isCurrent: match.id === currentId,
       matches: [],
       metadataMatches: result.matches
     })
   }
-  return { content: [{ type: 'text', text: JSON.stringify({ sessions: [...sessions.values()] }) }] }
+  return [...sessions.values()]
 }
 
 async function readSession(args: z.output<typeof SessionReadInputSchema>): Promise<CallToolResult> {
@@ -268,6 +284,7 @@ function listSessionDeliveries(
 ): CallToolResult {
   const deliveries = agentSessionMessageService
     .listSessionDeliveries({
+      ordinaryOnly: true,
       sessionId: ctx.sessionId,
       direction: args.direction ?? 'incoming',
       requestId: args.request_id?.trim(),

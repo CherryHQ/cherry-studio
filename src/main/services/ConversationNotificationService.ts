@@ -1,4 +1,9 @@
 import { application } from '@application'
+import {
+  hasRunningCoordinatedDeliveryTx,
+  isCoordinatedMessage,
+  isManagedSessionTx
+} from '@data/services/coordinatedMessageVisibility'
 import type { ConversationCompletedEvent, ConversationUnsuccessfulEvent } from '@main/ai/streamManager'
 import type { ApprovalRequestedEvent } from '@main/ai/types'
 import { stripCitationMarkers } from '@main/ai/utils/citationIds'
@@ -35,6 +40,13 @@ export class ConversationNotificationService extends BaseService {
 
   private handleConversationUnsuccessful(event: ConversationUnsuccessfulEvent): void {
     const target = this.resolveConversationTarget(event.topicId)
+    if (
+      !target ||
+      (event.messageId &&
+        target.conversationType === 'agent' &&
+        isCoordinatedMessage(target.conversationId, event.messageId))
+    )
+      return
     void application.get('NotificationService').publishTaskResult({
       ...event,
       source: target.conversationType,
@@ -54,6 +66,7 @@ export class ConversationNotificationService extends BaseService {
     completedTaskCount
   }: ConversationCompletedEvent): void {
     const target = this.resolveConversationTarget(topicId)
+    if (!target) return
     const fallbackTitle =
       target.conversationType === 'agent' ? t('notification.completion.agent') : t('notification.completion.assistant')
     const conversationName = resolveNotificationConversationName(target, fallbackTitle)
@@ -83,6 +96,7 @@ export class ConversationNotificationService extends BaseService {
 
   private handleApprovalRequested({ topicId, approvalId, requestedAt }: ApprovalRequestedEvent): void {
     const target = this.resolveConversationTarget(topicId)
+    if (!target) return
     const title =
       target.conversationType === 'agent'
         ? t('notification.action_required.agent')
@@ -102,9 +116,11 @@ export class ConversationNotificationService extends BaseService {
     })
   }
 
-  private resolveConversationTarget(topicId: string): ConversationNavigationTarget {
-    return isAgentSessionTopic(topicId)
-      ? { conversationType: 'agent', conversationId: extractAgentSessionId(topicId) }
-      : { conversationType: 'assistant', conversationId: topicId }
+  private resolveConversationTarget(topicId: string): ConversationNavigationTarget | undefined {
+    if (!isAgentSessionTopic(topicId)) return { conversationType: 'assistant', conversationId: topicId }
+    const sessionId = extractAgentSessionId(topicId)
+    const db = application.get('DbService').getDb()
+    if (isManagedSessionTx(db, sessionId) || hasRunningCoordinatedDeliveryTx(db, sessionId)) return undefined
+    return { conversationType: 'agent', conversationId: sessionId }
   }
 }

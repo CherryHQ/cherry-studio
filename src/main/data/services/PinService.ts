@@ -20,14 +20,15 @@
  *   variant emits a single aggregated log line and a single SQL round trip.
  */
 
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, not, notExists, or } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentSessionTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { type PinRow, pinTable } from '@data/db/schemas/pin'
 import { classifySqliteError } from '@data/db/sqliteErrors'
-import type { DbType } from '@data/db/types'
+import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -41,6 +42,18 @@ import { timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:PinService')
 const SQLITE_INARRAY_CHUNK = 500
+
+function visiblePin(db: DbOrTx) {
+  return or(
+    ne(pinTable.entityType, 'session'),
+    notExists(
+      db
+        .select({ id: agentSessionTable.id })
+        .from(agentSessionTable)
+        .where(and(eq(agentSessionTable.id, pinTable.entityId), not(ordinarySessionPurposeFilter)))
+    )
+  )
+}
 
 function rowToPin(row: PinRow): Pin {
   return {
@@ -91,7 +104,7 @@ export class PinService {
     const rows = this.db
       .select()
       .from(pinTable)
-      .where(eq(pinTable.entityType, entityType))
+      .where(and(eq(pinTable.entityType, entityType), visiblePin(this.db)))
       .orderBy(asc(pinTable.orderKey))
       .all()
     return rows.map(rowToPin)
@@ -101,7 +114,12 @@ export class PinService {
    * Get a pin by ID.
    */
   getById(id: string): Pin {
-    const [row] = this.db.select().from(pinTable).where(eq(pinTable.id, id)).limit(1).all()
+    const [row] = this.db
+      .select()
+      .from(pinTable)
+      .where(and(eq(pinTable.id, id), visiblePin(this.db)))
+      .limit(1)
+      .all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('Pin', id)
@@ -127,6 +145,14 @@ export class PinService {
    */
   pin(dto: CreatePinDto): Pin {
     const result = this.db.transaction((tx) => {
+      if (dto.entityType === 'session') {
+        const managed = tx
+          .select({ id: agentSessionTable.id })
+          .from(agentSessionTable)
+          .where(and(eq(agentSessionTable.id, dto.entityId), not(ordinarySessionPurposeFilter)))
+          .get()
+        if (managed) throw DataApiErrorFactory.notFound('Session', dto.entityId)
+      }
       const [existing] = tx
         .select()
         .from(pinTable)

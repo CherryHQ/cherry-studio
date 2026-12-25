@@ -8,6 +8,7 @@ import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } fr
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionContextTable as contexts,
+  isManagedScheduleContext,
   type AgentSessionContextRow,
   type AgentSessionContextRuntimeKind,
   type AgentSessionProjectionState,
@@ -93,7 +94,12 @@ class AgentSessionContextService {
     branchHeadId: string,
     preferredKind?: AgentSessionContextRuntimeKind
   ): BranchContextResolution {
-    const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
+    const sessionContexts = tx
+      .select()
+      .from(contexts)
+      .where(eq(contexts.sessionId, sessionId))
+      .all()
+      .filter((ctx) => !isManagedScheduleContext(ctx))
     const byId = new Map(sessionContexts.map((row) => [row.id, row]))
     const rank = (ctx: AgentSessionContextRow) =>
       (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
@@ -176,6 +182,7 @@ class AgentSessionContextService {
             ) THEN 1 ELSE 0 END
           FROM agent_session_message m
           WHERE m.session_id = ${sessionId} AND m.id = ${startId}
+            AND json_type(m.data, '$.managedScheduleRunId') IS NULL
           UNION ALL
           SELECT
             parent.id,
@@ -372,7 +379,7 @@ class AgentSessionContextService {
       .get()
 
     const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
-    if (!shouldSupersede) return { activated, superseded: [] }
+    if (!shouldSupersede || isManagedScheduleContext(row)) return { activated, superseded: [] }
 
     return { activated, superseded: this.supersedeIncompatibleRootsTx(tx, row, now) }
   }
@@ -390,13 +397,15 @@ class AgentSessionContextService {
         )
       )
       .all()
-    const incompatible = candidates.filter(
-      (candidate) =>
-        candidate.runtimeKind !== row.runtimeKind ||
-        (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
-        (row.runtimeKind === 'claude-code' &&
-          (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
-    )
+    const incompatible = candidates
+      .filter((candidate) => !isManagedScheduleContext(candidate))
+      .filter(
+        (candidate) =>
+          candidate.runtimeKind !== row.runtimeKind ||
+          (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
+          (row.runtimeKind === 'claude-code' &&
+            (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
+      )
     if (incompatible.length === 0) return []
 
     return tx
@@ -888,10 +897,12 @@ class AgentSessionContextService {
         .get()
       if (found) return found
       const parentSession = tx.select().from(sessions).where(eq(sessions.id, parent.sessionId)).get()!
+      // Archive ownership is flattened for cleanup; visibility follows the native parent.
       const sessionId = agentSessionService.createChildArchiveTx(
         tx,
         parentSession.ownerSessionId ?? parent.sessionId,
-        name
+        name,
+        parentSession.purpose
       )
       return tx
         .insert(contexts)
@@ -926,7 +937,13 @@ class AgentSessionContextService {
       })
       .from(contexts)
       .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
-      .where(and(eq(sessions.ownerSessionId, ownerSessionId), eq(contexts.spawnToolCallId, toolCallId)))
+      .where(
+        and(
+          eq(sessions.ownerSessionId, ownerSessionId),
+          eq(sessions.purpose, 'ordinary'),
+          eq(contexts.spawnToolCallId, toolCallId)
+        )
+      )
       .limit(2)
       .all()
     return rows.length === 1 ? rows[0] : undefined
@@ -966,6 +983,23 @@ class AgentSessionContextService {
         }
       })
       .where(eq(contexts.id, contextId))
+      .run()
+  }
+
+  retireManagedScheduleContextsTx(tx: DbOrTx, sessionId: string, taskId?: string) {
+    tx.update(contexts)
+      .set({
+        projectionState: sql`json_set(${contexts.projectionState}, '$.managedSchedule.retired', json('true'))`
+      })
+      .where(
+        and(
+          eq(contexts.sessionId, sessionId),
+          sql`json_type(${contexts.projectionState}, '$.managedSchedule') = 'object'`,
+          taskId !== undefined
+            ? sql`json_extract(${contexts.projectionState}, '$.managedSchedule.taskId') = ${taskId}`
+            : undefined
+        )
+      )
       .run()
   }
 
@@ -1094,7 +1128,13 @@ class AgentSessionContextService {
       tx
         .select()
         .from(contexts)
-        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, nativeId)))
+        .where(
+          and(
+            eq(contexts.sessionId, sessionId),
+            eq(contexts.nativeThreadId, nativeId),
+            sql`json_type(${contexts.projectionState}, '$.managedSchedule') IS NULL`
+          )
+        )
         .get()
     if (context?.nativeThreadId !== nativeId) throw new Error('Native edit identity does not match the selected branch')
     const messageIds = Object.keys(checkpointMapping)
@@ -1216,10 +1256,35 @@ class AgentSessionContextService {
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */
-  confirmNativeAdmission(contextId: string): ActivateContextResult | undefined {
+  confirmNativeAdmission(
+    contextId: string,
+    resumed?: { inputId: string; storeId: string; threadId: string }
+  ): ActivateContextResult | undefined {
     const result = application.get('DbService').withWriteTx((tx) => {
       const row = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
       if (!row || !row.nativeThreadId || row.status !== 'pending') return undefined
+      if (resumed) {
+        if (
+          row.runtimeKind !== 'pi-durable' ||
+          row.parentContextId !== null ||
+          row.durableStoreId !== resumed.storeId ||
+          row.nativeThreadId !== resumed.threadId
+        )
+          return undefined
+        const input = tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, resumed.inputId),
+              eq(messages.sessionId, row.sessionId),
+              eq(messages.role, 'user'),
+              eq(messages.inputContextId, row.id)
+            )
+          )
+          .get()
+        if (!input) return undefined
+      }
       return this.activateContextTx(tx, row.id, row.nativeThreadId, {
         supersedeSession: row.parentContextId === null
       })

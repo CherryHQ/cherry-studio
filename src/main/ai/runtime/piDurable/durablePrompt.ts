@@ -1,7 +1,9 @@
 import type { PromptSection } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
@@ -16,6 +18,7 @@ import {
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -42,6 +45,7 @@ function describeCurrentDate(now = new Date()): string {
 
 interface DurablePromptOptions {
   agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
+  coordinatorRoot?: boolean
   cwd: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
@@ -61,12 +65,28 @@ interface DurablePromptOptions {
   instructionsSlot?: string
 }
 
+export function isCoordinatorSession(
+  agent: Pick<AgentEntity, 'id' | 'type' | 'configuration'>,
+  sessionId: string
+): boolean {
+  if (
+    agent.type !== 'pi-durable' ||
+    agent.configuration?.builtin_role !== BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT ||
+    personalAssistantService.getPurpose(sessionId) !== 'coordinator'
+  )
+    return false
+  const binding = personalAssistantService.getCoordinatorBinding(sessionId)
+  return binding?.agentId === agent.id && binding.mainSessionId === sessionId
+}
+
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
 export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOptions) {
   const { agent, cwd, agentDataPath } = options
   const overrides = agent.configuration?.prompt_overrides
-  const prompt = await buildPiAgentPrompt({
+  const promptOptions = {
     workspacePath: cwd,
+    workspaceSystemPromptEnabled: !options.coordinatorRoot,
+    coordinatorRoot: options.coordinatorRoot,
     agentDataPath,
     agent,
     effectiveLanguage: options.effectiveLanguage,
@@ -79,7 +99,19 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     disabledTools: options.disabledTools,
     knowledgeBaseScope: options.knowledgeBaseScope,
     pluginContext: null
-  })
+  }
+  const resolvedPrompt = await buildPiAgentPrompt(promptOptions)
+  let prompt = resolvedPrompt
+  if (options.coordinatorRoot) {
+    const instructions = loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)?.instructions
+    if (!instructions) throw new Error('Personal Assistant instructions are unavailable')
+    prompt = await buildPiAgentPrompt({
+      ...promptOptions,
+      agent: { ...agent, instructions },
+      effectiveLanguage: null,
+      instructionsSlot: undefined
+    })
+  }
   const agentDir = application.getPath('feature.agents.pi.root')
   const capabilities = resolveAgentCapabilities(agent)
   const disabledList = [...options.disabledTools]
@@ -176,13 +208,14 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
       }
     }
   }) satisfies PromptSection[]
+  const renderInstructions = ({ base, append }: typeof prompt) =>
+    [base.kind === 'custom' ? base.content : undefined, append].filter(Boolean).join('\n\n')
   return {
     sections: resolvedSections,
     childSections: resolvedSections.filter((section) => CHILD_DESKTOP_SECTION_KEYS.has(section.key)),
     skillPaths,
-    instructions: [prompt.base.kind === 'custom' ? prompt.base.content : undefined, prompt.append]
-      .filter(Boolean)
-      .join('\n\n'),
+    instructions: renderInstructions(prompt),
+    inheritedInstructions: renderInstructions(resolvedPrompt),
     mcpGuidance: prompt.mcpInstructions,
     mcpGuidanceByServer: prompt.mcpInstructionsByServer,
     blocks: prompt.blocks

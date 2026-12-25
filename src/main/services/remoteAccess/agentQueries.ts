@@ -28,6 +28,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -340,6 +341,10 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
 
 export function getSession(sessionId: string): AgentSessionEntity {
   return notFound(() => agentSessionService.getConversationById(sessionId))
+}
+
+export function assertUnmanagedSession(sessionId: string): void {
+  notFound(() => agentSessionService.assertUnmanagedSessions([sessionId]))
 }
 
 export type ProjectedPart = { part: AgentPart; text: string }
@@ -696,10 +701,12 @@ export function listMessages(
   const session = getSession(sessionId)
   if (revisionOf(session.updatedAt) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
-  const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
+  const userTurnCount = cursor
+    ? undefined
+    : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId, 'external'))
   const page = queryPage<AgentMessageListItem>((attemptLimit) => {
     const page = notFound(() =>
-      agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
+      agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit, visibility: 'external' })
     )
     return {
       items: page.items.map((message) =>
@@ -718,7 +725,10 @@ export async function listParts(
   cursor?: string,
   limit?: number
 ): Promise<{ items: AgentPart[]; nextCursor: string | null }> {
-  const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
+  getSession(sessionId)
+  const message = notFound(() =>
+    agentSessionMessageService.getSessionMessage(sessionId, messageId, { visibility: 'external' })
+  )
   if (revisionOf(message.updatedAt) !== messageRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Message revision expired')
   const precomputedFileRefs = await precomputeManagedFileRefs(message.data.parts ?? [])
@@ -731,7 +741,9 @@ export async function listParts(
 
 export function readPersistedContent(sessionId: string, contentId: string, revision: string): Uint8Array | undefined {
   const [messageId] = contentId.split(':')
-  const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
+  const message = notFound(() =>
+    agentSessionMessageService.getSessionMessage(sessionId, messageId, { visibility: 'external' })
+  )
   const rest = contentId.slice(messageId.length + 1)
   const [indexText] = rest.split(':')
   const index = Number(indexText)
@@ -793,7 +805,7 @@ function describePersistedInteraction(
 
 /** Approval cards persisted after a turn ended; their anchor message stands in as the execution. */
 export function listPersistedInteractions(sessionId: string, includeForm = true): AgentInteraction[] {
-  const messages = notFound(() => agentSessionMessageService.listApprovalMessages(sessionId))
+  const messages = notFound(() => agentSessionMessageService.listApprovalMessages(sessionId, 'external'))
   const interactions: AgentInteraction[] = []
   for (const message of messages) {
     for (const part of message.data.parts ?? []) {
@@ -942,9 +954,15 @@ function selectableLocalGatewayModels(
   })
 }
 
-export async function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+function getRemoteAgent(agentId: string) {
   const agent = agentService.getAgent(agentId)
-  if (!agent) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+  if (!agent || agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)
+    throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+  return agent
+}
+
+export async function listModels({ agentId, cursor, limit, search }: AgentParams<'agent.models.list'>) {
+  const agent = getRemoteAgent(agentId)
   const keywords = search?.toLowerCase().trim().split(/\s+/) ?? []
   let rawOptions: Array<{ providerId: string; modelId: string; name: string; providerName: string }>
 
@@ -996,7 +1014,7 @@ export async function listModels({ agentId, cursor, limit, search }: AgentParams
 }
 
 export function listWorkspaces(agentId: string, cursor?: string, limit?: number) {
-  if (!agentService.agentExists(agentId)) throw new RemoteRpcError('NOT_FOUND', 'Agent not found')
+  getRemoteAgent(agentId)
   return {
     ...pageOf(
       agentWorkspaceService.list().map((workspace) => ({ workspaceId: workspace.id, name: workspace.name })),
@@ -1035,7 +1053,7 @@ export function createSessionTx(
   let model: UniqueModelId | undefined
   let localModel: LocalAgentModelSelection | null = null
   if (input.model) {
-    const agentType = notFound(() => agentService.getActiveTypeTx(tx, input.agentId))
+    const agentType = getRemoteAgent(input.agentId).type
     if (agentType === 'local') {
       const txBinding = agentProviderService.getBindingTx(tx, input.agentId)
       if (!txBinding?.enabled) {
@@ -1183,7 +1201,7 @@ export async function readPersistedFileContent(params: AgentParams<'agent.conten
   if (`${messageId}:${index}` !== params.contentId) return undefined
   let message: AgentSessionMessageEntity
   try {
-    message = agentSessionMessageService.getSessionMessage(params.sessionId, messageId)
+    message = agentSessionMessageService.getSessionMessage(params.sessionId, messageId, { visibility: 'external' })
   } catch (error) {
     if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return undefined
     throw error

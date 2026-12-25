@@ -11,10 +11,16 @@ import {
   initAgentWorkbenchTabGroupsStore
 } from '@data/services/agentWorkbenchTabGroupsStore'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { assertNoOpenAssignmentSessionsTx } from '@data/services/assistantAssignmentAnchors'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -28,6 +34,7 @@ import {
   type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 import { KeyedMutex } from '@shared/utils/async'
 
 import {
@@ -71,6 +78,7 @@ export class AgentSessionArchiveBusyError extends Error {
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
   private readonly sessionLocks = new KeyedMutex()
+  private readonly assignmentTargetsLocked = new Set<string>()
   private readonly ingressHolds = new Set<symbol>()
   private readonly inFlight = new Map<Promise<unknown>, string>()
   private isShuttingDown = false
@@ -107,25 +115,26 @@ export class AgentLifecycleService extends BaseService {
       this.sessionLocks.runExclusive(sessionId, async () => {
         const current = agentSessionService.getConversationById(sessionId)
         if (agentId === current.agentId) return current
-        const targetAgent = agentService.getAgent(agentId)
-        if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', agentId)
+        agentSessionService.assertOrdinaryAgent(agentId)
 
-        const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
-        if (runtimeService?.assertSessionEditable) {
-          try {
-            runtimeService.assertSessionEditable(sessionId)
-          } catch {
-            throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'an active turn or queued input')
+        return this.withAssignmentTargetLocks([sessionId], async () => {
+          const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
+          if (runtimeService?.assertSessionEditable) {
+            try {
+              runtimeService.assertSessionEditable(sessionId)
+            } catch {
+              throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'an active turn or queued input')
+            }
           }
-        }
-        if (agentSessionMessageService.hasUnsettledWork(sessionId)) {
-          throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')
-        }
+          if (agentSessionMessageService.hasUnsettledWork(sessionId)) {
+            throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')
+          }
 
-        if (runtimeService?.closeSessionForArchive) {
-          await runtimeService.closeSessionForArchive(sessionId)
-        }
-        return agentSessionService.update(sessionId, { agentId })
+          if (runtimeService?.closeSessionForArchive) {
+            await runtimeService.closeSessionForArchive(sessionId)
+          }
+          return agentSessionService.update(sessionId, { agentId })
+        })
       })
     )
   }
@@ -152,6 +161,8 @@ export class AgentLifecycleService extends BaseService {
     return this.runOperation('restore-agent:' + agentId, () =>
       this.agentLocks.runExclusive(agentId, () =>
         this.withOperationLocks(agentSessionService.listIdsByAgent(agentId), async () => {
+          agentService.assertAgentNotBound(agentId)
+          agentSessionService.assertUnmanagedSessions(agentSessionService.listIdsByAgent(agentId))
           const workspaces = agentSessionService
             .listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
             .filter((workspace) => workspace.deletedAt !== null && workspace.deletedAt === workspace.agentDeletedAt)
@@ -213,11 +224,13 @@ export class AgentLifecycleService extends BaseService {
     options: { deleteConversations?: boolean; onAdmitted?: () => Promise<void> } = {}
   ) {
     return this.runOperation('delete-task:' + taskId, async () => {
+      if (isPaPlanMetadata(jobScheduleService.getById(taskId)?.metadata)) return false
       const taskSessionIds = () =>
         options.deleteConversations ? agentTaskService.listRelatedConversationIds(taskId) : []
       return this.withStableSessions(
         taskSessionIds,
         async (stableSessionIds) => {
+          agentSessionService.assertUnmanagedSessions(stableSessionIds)
           await options.onAdmitted?.()
           const runSessionIds = agentSessionService.listTaskSessionIds(taskId)
           if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
@@ -306,6 +319,7 @@ export class AgentLifecycleService extends BaseService {
 
   createUserTerminal(input: { sessionId: string; shell: 'default' | 'bash' | 'powershell'; operationId: string }) {
     return this.runOperation('create-user-terminal:' + input.sessionId, async () => {
+      assertSessionAccess(input.sessionId, ordinarySessionAccess)
       const session = agentSessionService.getById(input.sessionId)
       const terminal = application.get('TerminalService')
       const revision = terminal.workspaceRevision(input.sessionId)
@@ -345,8 +359,30 @@ export class AgentLifecycleService extends BaseService {
   }
 
   restoreSession(id: string) {
+    return this.restoreCheckedSession(id, () => agentSessionService.assertUnmanagedSessions([id]))
+  }
+
+  async restoreCoordinatorSession(workspaceId?: string) {
+    const { binding, archive } = personalAssistantService.requireArchivedBinding(workspaceId)
+    await this.restoreCheckedSession(binding.mainSessionId, () => {
+      const current = personalAssistantService.requireArchivedBinding(workspaceId)
+      if (
+        current.binding.mainSessionId !== binding.mainSessionId ||
+        current.binding.agentId !== binding.agentId ||
+        current.archive.workspaceId !== archive.workspaceId ||
+        current.archive.path !== archive.path ||
+        current.archive.deletedAt !== archive.deletedAt
+      )
+        throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
+    })
+    personalAssistantService.notifyBindingRestored(workspaceId)
+    return binding
+  }
+
+  private restoreCheckedSession(id: string, check: () => void) {
     return this.runOperation('restore-session:' + id, () =>
       this.sessionLocks.runExclusive(id, async () => {
+        check()
         const workspaces = agentSessionService
           .listSystemWorkspaceSessions([id])
           .filter((workspace) => workspace.deletedAt !== null)
@@ -354,9 +390,15 @@ export class AgentLifecycleService extends BaseService {
         try {
           await this.settlePendingWorkspaceArchives(workspaces)
           await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
-          const restored = await application
-            .get('AgentWorkspaceStorageService')
-            .restoreWorkspaces(workspaces, () => agentSessionService.restore(id), this.quiesceWorkspace)
+          const restored = await application.get('AgentWorkspaceStorageService').restoreWorkspaces(
+            workspaces,
+            () => {
+              // Workspace preparation awaited I/O. Validate the original owner again before activation.
+              check()
+              return agentSessionService.restore(id)
+            },
+            this.quiesceWorkspace
+          )
           // Cancel the queued packs only after activation committed: a rollback
           // leaves them replayable so the still-archived session packs later
           // (issue #21645).
@@ -372,12 +414,17 @@ export class AgentLifecycleService extends BaseService {
 
   archiveAgentSessions(agentId: string) {
     return this.runOperation('archive-agent-sessions:' + agentId, () =>
-      this.agentLocks.runExclusive(agentId, () => this.deleteAgentSessionsInternal(agentId))
+      this.agentLocks.runExclusive(agentId, () => {
+        agentSessionService.assertOrdinaryAgent(agentId)
+        return this.deleteAgentSessionsInternal(agentId)
+      })
     )
   }
 
   deleteWorkspace(workspaceId: string) {
-    return this.runOperation('delete-workspace:' + workspaceId, () => this.deleteWorkspaceInternal(workspaceId))
+    return this.runOperation('delete-workspace:' + workspaceId, () =>
+      agentWorkspaceService.withWorkspaceDeletion(workspaceId, () => this.deleteWorkspaceInternal(workspaceId))
+    )
   }
 
   reuseOrCreateSession(input: ReuseOrCreateAgentSessionDto) {
@@ -544,6 +591,32 @@ export class AgentLifecycleService extends BaseService {
     }
   }
 
+  isAssignmentTargetLocked(sessionId: string): boolean {
+    return this.assignmentTargetsLocked.has(sessionId)
+  }
+
+  private holdAssignmentTargets(sessionIds: readonly string[]): Disposable {
+    assertNoOpenAssignmentSessionsTx(application.get('DbService').getDb(), sessionIds)
+    for (const id of sessionIds) this.assignmentTargetsLocked.add(id)
+    return {
+      dispose: () => {
+        for (const id of sessionIds) this.assignmentTargetsLocked.delete(id)
+      }
+    }
+  }
+
+  private async withAssignmentTargetLocks<T>(
+    sessionIds: readonly string[],
+    operation: () => T | Promise<T>
+  ): Promise<T> {
+    const hold = this.holdAssignmentTargets(sessionIds)
+    try {
+      return await operation()
+    } finally {
+      hold.dispose()
+    }
+  }
+
   private async drainSessions(ids: string[]): Promise<void> {
     const results = await Promise.allSettled(
       ids.map(async (id) => {
@@ -565,6 +638,7 @@ export class AgentLifecycleService extends BaseService {
       if (sessionIds.length === 0) return { purgedIds: [], hasMore: false, deferredWorkspacePaths: [] }
 
       const releases: Array<() => void> = []
+      let assignmentHold: Disposable | undefined
       try {
         for (const sessionId of [...sessionIds].sort()) {
           releases.push(await this.sessionLocks.acquire(sessionId))
@@ -573,6 +647,7 @@ export class AgentLifecycleService extends BaseService {
         const expiredSessionIds = sessionIds.filter((sessionId) =>
           agentSessionService.isExpiredTrash(sessionId, cutoffMs)
         )
+        assignmentHold = this.holdAssignmentTargets(expiredSessionIds)
         const drains = await Promise.allSettled(
           expiredSessionIds.map(async (sessionId) => {
             await application
@@ -610,6 +685,7 @@ export class AgentLifecycleService extends BaseService {
         if (purgedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(purgedEnvIds)
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
       } finally {
+        assignmentHold?.dispose()
         for (const release of releases.reverse()) release()
       }
     } finally {
@@ -624,6 +700,7 @@ export class AgentLifecycleService extends BaseService {
     abortRunning = false,
     releaseEnvironments = targetState === 'trashed'
   ): Promise<{ deletedIds: string[] }> {
+    agentSessionService.assertUnmanagedSessions(ids)
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
@@ -664,21 +741,27 @@ export class AgentLifecycleService extends BaseService {
     if (permanent && targetState === 'trashed')
       return this.withOperationLocks(ids, async () => {
         const eligibleIds = ids.filter((id) => agentSessionService.isExpiredTrash(id, Number.MAX_SAFE_INTEGER))
-        await this.drainSessions(eligibleIds)
-        ids = eligibleIds
-        return deleteSessions()
+        return this.withAssignmentTargetLocks(eligibleIds, async () => {
+          await this.drainSessions(eligibleIds)
+          ids = eligibleIds
+          return deleteSessions()
+        })
       })
 
     if (abortRunning)
-      return this.withOperationLocks(ids, async () => {
-        await this.drainSessions(ids)
+      return this.withOperationLocks(ids, () =>
+        this.withAssignmentTargetLocks(ids, async () => {
+          await this.drainSessions(ids)
+          return deleteSessions()
+        })
+      )
+
+    return this.withSessionLocks(ids, () =>
+      this.withAssignmentTargetLocks(ids, () => {
+        this.assertSessionsSettled(ids)
         return deleteSessions()
       })
-
-    return this.withSessionLocks(ids, async () => {
-      this.assertSessionsSettled(ids)
-      return deleteSessions()
-    })
+    )
   }
 
   private async reuseOrCreateSessionInternal(
@@ -699,6 +782,7 @@ export class AgentLifecycleService extends BaseService {
     permanent: boolean,
     targetState: 'active' | 'trashed' = 'trashed'
   ): Promise<{ deleted: boolean; deletedSessionIds?: string[] }> {
+    agentService.assertAgentNotBound(agentId)
     if (permanent && agentService.getLifecycleState(agentId) !== targetState) return { deleted: false }
     const deleteAgent = async () => {
       const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
@@ -768,7 +852,11 @@ export class AgentLifecycleService extends BaseService {
     }
 
     return this.withStableSessions(
-      () => agentSessionService.listIdsByAgent(agentId),
+      () => {
+        const ids = agentSessionService.listIdsByAgent(agentId)
+        agentSessionService.assertUnmanagedSessions(ids)
+        return ids
+      },
       deleteAgent,
       permanent && targetState === 'trashed'
     )
@@ -922,20 +1010,21 @@ export class AgentLifecycleService extends BaseService {
   private async deleteAgentSessionsInternal(agentId: string): Promise<{ deletedIds: string[] }> {
     // Scope both sameIds and assertSessionsSettled to conversations so a running
     // task run outside this archive cannot trigger a retry or block admission.
+    const activeOrdinaryIds = () =>
+      agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'], ordinaryOnly: true })
     return this.withStableSessions(
-      () => agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] }),
+      activeOrdinaryIds,
       async () => {
         // Recycle Bin moves: the only caller is the "clear this agent's sessions" command, which is undoable.
-        const targetIds = agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] })
+        const targetIds = activeOrdinaryIds()
         await application.get('AgentDelegationService').cancelOwnedBy(targetIds)
         const hasSystemWorkspaces = agentSessionService.listSystemWorkspaceSessions(targetIds).length > 0
         const archiveHold = hasSystemWorkspaces
           ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
           : undefined
         try {
-          const result = agentSessionService.deleteByAgentIdWithImpact(agentId, {
+          const result = agentSessionService.deleteByIdsWithImpact(targetIds, {
             permanent: false,
-            sessionTypes: ['conversation'],
             onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
           })
           await this.finishDeletion(result.deletedIds, result.deliveryResults, [], true)
@@ -950,7 +1039,11 @@ export class AgentLifecycleService extends BaseService {
 
   private async deleteWorkspaceInternal(workspaceId: string): Promise<{ deletedIds: string[] }> {
     return this.withStableSessions(
-      () => agentSessionService.listIdsByWorkspace(workspaceId),
+      () => {
+        const ids = agentSessionService.listIdsByWorkspace(workspaceId)
+        agentSessionService.assertUnmanagedSessions(ids)
+        return ids
+      },
       async () => {
         await application
           .get('AgentDelegationService')
@@ -1023,13 +1116,14 @@ export class AgentLifecycleService extends BaseService {
   ): Promise<T> {
     for (;;) {
       const sessionIds = readIds()
-      const apply = async () => {
-        if (permanent) await this.drainSessions(sessionIds)
-        const currentSessionIds = readIds()
-        if (!this.sameIds(sessionIds, currentSessionIds)) return RETRY_AGENT_SESSION_ARCHIVE
-        if (!permanent) this.assertSessionsSettled(sessionIds)
-        return operation(sessionIds)
-      }
+      const apply = () =>
+        this.withAssignmentTargetLocks<T | typeof RETRY_AGENT_SESSION_ARCHIVE>(sessionIds, async () => {
+          if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
+          if (permanent) await this.drainSessions(sessionIds)
+          if (!this.sameIds(sessionIds, readIds())) return RETRY_AGENT_SESSION_ARCHIVE
+          if (!permanent) this.assertSessionsSettled(sessionIds)
+          return operation(sessionIds)
+        })
       const result = await (permanent
         ? this.withOperationLocks(sessionIds, apply)
         : this.withSessionLocks(sessionIds, apply))

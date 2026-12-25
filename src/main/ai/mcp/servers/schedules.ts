@@ -6,6 +6,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
+import { isActivePaInitialization } from '@main/ai/agents/paScheduleObservation'
+import { PA_OBSERVATION_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { schedulesMcp } from '@main/services/plugins/builtin/schedules/plugin'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
@@ -43,8 +45,10 @@ function parseDurationToMs(duration: string): number {
 const CRON_DESCRIPTION =
   "Manage scheduled jobs for this Agent. Add, update, list, remove, pause, resume, or use runs to read history. Prefer updating over recreating. Pause for temporary stops. One-time jobs use an RFC3339 'at'."
 
+export const CRON_ACTIONS = ['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs'] as const
+
 const CronInputSchema = z.strictObject({
-  action: z.enum(['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']).describe('The action to perform'),
+  action: z.enum(CRON_ACTIONS).describe('The action to perform'),
   name: z
     .string()
     .min(1)
@@ -318,6 +322,7 @@ function assertCronMutationAuthorized(ctx: ScheduleContext): void {
 }
 
 async function runCron(ctx: ScheduleContext, args: CronInput): Promise<CallToolResult> {
+  if (isActivePaInitialization(ctx.sessionId)) throw new Error(PA_OBSERVATION_BLOCK_REASON)
   if (args.action !== 'list' && args.action !== 'runs') assertCronMutationAuthorized(ctx)
   try {
     switch (args.action) {

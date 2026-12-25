@@ -67,16 +67,19 @@ async function extract(entryId: FileEntryId, ext: string, signal?: AbortSignal):
  */
 export async function extractDocumentText(
   entryId: FileEntryId,
-  opts: { signal?: AbortSignal } = {}
+  opts: { signal?: AbortSignal; readCurrent?: boolean } = {}
 ): Promise<string | null> {
   const fileManager = application.get('FileManager')
   const cache = application.get('CacheService')
 
   opts.signal?.throwIfAborted()
-  const version = await fileManager.getVersion(entryId)
-  const cacheKey = `doc-extraction:${entryId}:${version.mtime}:${version.size}`
-  const cached = cache.get<string | null>(cacheKey)
-  if (cached !== undefined) return cached
+  let cacheKey: string | undefined
+  if (!opts.readCurrent) {
+    const version = await fileManager.getVersion(entryId)
+    cacheKey = `doc-extraction:${entryId}:${version.mtime}:${version.size}`
+    const cached = cache.get<string | null>(cacheKey)
+    if (cached !== undefined) return cached
+  }
 
   if (opts.signal?.aborted) throw opts.signal.reason ?? new Error('Aborted')
   const entry = await fileManager.getById(entryId)
@@ -84,6 +87,6 @@ export async function extractDocumentText(
   const text = await extract(entryId, ext, opts.signal)
 
   logger.debug('Processed document text', { entryId, ext, chars: text?.length ?? 0, binary: text === null })
-  cache.set(cacheKey, text, CACHE_TTL_MS)
+  if (cacheKey) cache.set(cacheKey, text, CACHE_TTL_MS)
   return text
 }

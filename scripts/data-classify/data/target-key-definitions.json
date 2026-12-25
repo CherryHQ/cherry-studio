@@ -452,6 +452,11 @@
           "id": "sidebar-shortcut:core.app:marketplace",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
           "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.app:personal_assistant",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "personal_assistant" } },
+          "type": "shortcut"
         }
       ],
       "status": "classified",
@@ -605,6 +610,13 @@
       "description": "Agent session resource pane position (left/right), independent of the Home topic pane"
     },
     {
+      "targetKey": "feature.personal_assistant.model_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Shared coordinator model (provider::modelId). Null before initial selection, empty when no model is selected."
+    },
+    {
       "targetKey": "feature.quick_assistant.model_id",
       "type": "string",
       "defaultValue": null,
@@ -715,6 +727,20 @@
       },
       "status": "classified",
       "description": "Command shortcut: app.fullscreen.exit (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.app.personal_assistant.open",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [
+          "CommandOrControl",
+          "Shift",
+          "P"
+        ],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: app.personal_assistant.open (unified command system)"
     },
     {
       "targetKey": "shortcut.app.print",

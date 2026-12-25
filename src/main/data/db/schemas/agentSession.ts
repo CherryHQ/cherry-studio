@@ -1,4 +1,4 @@
-import { asc, desc, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
@@ -19,6 +19,9 @@ export const agentSessionTable = sqliteTable(
     type: text({ enum: ['conversation', 'background'] })
       .notNull()
       .default('conversation'),
+    purpose: text({ enum: ['ordinary', 'coordinator', 'worker'] })
+      .notNull()
+      .default('ordinary'),
     agentId: text().references(() => agentTable.id, { onDelete: 'set null' }),
     // Optional custom group for organizing sessions across all group views.
     groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
@@ -76,3 +79,12 @@ export const agentSessionTable = sqliteTable(
 export type AgentSessionRow = typeof agentSessionTable.$inferSelect
 export type InsertAgentSessionRow = typeof agentSessionTable.$inferInsert
 export type AgentSessionType = AgentSessionRow['type']
+export type AgentSessionPurpose = AgentSessionRow['purpose']
+
+// Use SQL names to avoid a reverse dependency on the binding schemas, whose foreign keys reference this table.
+export const ordinarySessionPurposeFilter = and(
+  eq(agentSessionTable.purpose, 'ordinary'),
+  sql`NOT EXISTS (SELECT 1 FROM personal_assistant WHERE personal_assistant.main_session_id = ${agentSessionTable.id})`,
+  sql`NOT EXISTS (SELECT 1 FROM assistant_project WHERE assistant_project.main_session_id = ${agentSessionTable.id})`
+)!
+export const visibleConversationFilter = and(eq(agentSessionTable.type, 'conversation'), ordinarySessionPurposeFilter)!

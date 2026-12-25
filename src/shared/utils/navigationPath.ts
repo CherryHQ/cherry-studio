@@ -42,6 +42,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/app/release-notes',
   '/app/scheduled-tasks',
   '/app/chat',
+  '/app/projects',
   '/app/paintings',
   '/app/marketplace',
   '/app/marketplace/scan',

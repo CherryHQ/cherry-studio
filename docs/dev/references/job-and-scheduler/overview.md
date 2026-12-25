@@ -27,6 +27,16 @@ Two independent main-process lifecycle services:
 
 For chained intervals, SchedulerService installs the next timeout after the callback settles. A query made from the tail of that callback predicts `now + interval`; the installed timeout follows immediately after the final synchronous persistence write.
 
+### Handler-owned schedules
+
+A handler can own a subset of schedules of its job type. JobManager uses the committed next occurrence to arm a one-shot timer. An idle target can request registration of the same occurrence while SchedulerService still holds the timer. The target waits for queue admission even if it discovered the occurrence itself. Both paths use the same [registration contract](handler-authoring.md#handler-owned-fires). Only the business handler advances that automatic calendar.
+
+If registration rolls back after the one-shot has been consumed, JobManager checks the persisted occurrence after one second. It records elapsed occurrences through the handler and re-arms future ones. Further installation failures and unfinished batches use the ordinary 60-second retry for that ID. A timer never grants permission to execute. The handler checks access again at each occurrence. Startup and system wake restore schedules without a separate periodic scan of all plans.
+
+Personal Assistant uses this path for `agent.task` schedules carrying `metadata.paPlan`. A natural occurrence is unique by plan, configuration revision and planned UTC time. Manual requests and the initial observation use separate operation IDs and leave the automatic calendar unchanged.
+
+A queued job carries only the plan ID. Run receipts survive job cleanup. The task owner checks the actual execution outcome separately from the job that handed it off. Pause and resume account for elapsed occurrences using the previous state. If recovery cannot establish a single cause, the missed count is kept with no reason.
+
 ## DB-driven dispatch
 
 `jobTable` is the **single source of truth**. Memory state (handlers Map, queues Map, AbortControllers) is a derived view that JobManager rebuilds on every startup.

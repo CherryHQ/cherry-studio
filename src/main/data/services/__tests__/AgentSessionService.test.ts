@@ -12,8 +12,10 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { artifactTable } from '@data/db/schemas/artifact'
 import { groupTable } from '@data/db/schemas/group'
 import { jobTable } from '@data/db/schemas/job'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -26,6 +28,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { artifactService } from '@data/services/ArtifactService'
+import { isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
@@ -130,6 +134,127 @@ describe('AgentSessionService', () => {
       status: 'success'
     })
   }
+
+  describe.each(['global', 'project'] as const)('coordinator purpose damage (%s)', (scope) => {
+    async function damageCoordinatorPurpose() {
+      const workspace = await createWorkspace('coordinator')
+      const sessionId = crypto.randomUUID()
+      const agentId = dbh.db.transaction((tx) => {
+        const { agent } = agentService.ensureBuiltinAgentTx(
+          tx,
+          {
+            builtinRole: 'personal-assistant',
+            type: 'pi-durable',
+            name: 'Personal Assistant',
+            configuration: {},
+            preferredModelId: null
+          },
+          { createScopedIdentity: true }
+        )
+        agentSessionService.createTx(
+          tx,
+          sessionId,
+          { agentId: agent.id, name: 'Hidden consultation', workspace: { type: 'user', workspaceId: workspace.id } },
+          { type: 'conversation', purpose: 'coordinator' }
+        )
+        const binding = { agentId: agent.id, mainSessionId: sessionId }
+        if (scope === 'global') {
+          tx.insert(personalAssistantTable)
+            .values({ scope: 'global', ...binding })
+            .run()
+        } else {
+          tx.insert(assistantProjectTable)
+            .values({ workspaceId: workspace.id, ...binding })
+            .run()
+        }
+        return agent.id
+      })
+
+      dbh.db.update(agentSessionTable).set({ purpose: 'ordinary' }).where(eq(agentSessionTable.id, sessionId)).run()
+      return { sessionId, agentId, workspace }
+    }
+
+    it('hides a bound Session from ordinary reads while preserving internal reads', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+
+      expect(agentSessionService.getById(sessionId).id).toBe(sessionId)
+      expect(() => agentSessionService.getConversationById(sessionId)).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(() => agentSessionService.getById(sessionId, { ordinaryOnly: true })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+    })
+
+    it('omits the bound Session from ordinary and addressable lists', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+      const ordinary = await createSession('Open consultation')
+
+      expect(agentSessionService.listByCursor({ ids: [sessionId, ordinary.id] }).items.map(({ id }) => id)).toEqual([
+        ordinary.id
+      ])
+      expect(agentSessionService.listAddressableByCursor({}).items.map(({ sessionId }) => sessionId)).toEqual([
+        ordinary.id
+      ])
+    })
+
+    it('omits the bound Session from metadata and full-text message search', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+      const ordinary = await createSession('Open consultation')
+      await insertSessionMessage(sessionId, 'managed-session-message')
+      await insertSessionMessage(ordinary.id, 'ordinary-session-message')
+
+      expect(agentSessionService.search({ q: 'consultation', limit: 10 }).map(({ id }) => id)).toEqual([ordinary.id])
+      expect(agentSessionMessageService.search({ q: 'hello' }).items.map(({ sessionId }) => sessionId)).toEqual([
+        ordinary.id
+      ])
+    })
+
+    it('rejects bound Sessions as ordinary move and reorder anchors', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+      const ordinary = await createSession('Open consultation')
+      const anchor = { before: sessionId }
+
+      expect(() => agentSessionService.move(ordinary.id, { order: anchor })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(() => agentSessionService.reorderBatch([{ id: ordinary.id, anchor }])).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(agentSessionService.getById(ordinary.id).orderKey).toBe(ordinary.orderKey)
+    })
+
+    it('hides an existing pin to a bound Session and rejects pinning it', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+      dbh.db.insert(pinTable).values({ entityType: 'session', entityId: sessionId, orderKey: 'a0' }).run()
+      const ordinary = await createSession('Open consultation')
+      const ordinaryPin = pinService.pin({ entityType: 'session', entityId: ordinary.id })
+
+      expect(pinService.listByEntityType('session').map(({ id }) => id)).toEqual([ordinaryPin.id])
+      expect(() => pinService.pin({ entityType: 'session', entityId: sessionId })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+    })
+
+    it('keeps a bound Session classified as managed for notification suppression', async () => {
+      const { sessionId } = await damageCoordinatorPurpose()
+
+      expect(isManagedSessionTx(dbh.db, sessionId)).toBe(true)
+    })
+
+    it('skips indexing reported files from a bound Session', async () => {
+      const { agentId, sessionId, workspace } = await damageCoordinatorPurpose()
+      const ordinary = await createSession('Open consultation', workspace.id)
+      const file = { path: path.join(workspace.path, 'result.txt'), title: 'Result', size: 8 }
+
+      artifactService.recordAgentArtifacts(agentId, sessionId, [file])
+      artifactService.recordAgentArtifacts('agent-session-test', ordinary.id, [file])
+
+      expect(dbh.db.select({ sessionId: artifactTable.sessionId }).from(artifactTable).all()).toEqual([
+        { sessionId: ordinary.id }
+      ])
+    })
+  })
 
   function createTaskSchedule(agentId = 'agent-session-test') {
     return jobScheduleService.create({

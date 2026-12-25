@@ -9,7 +9,12 @@ import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import { CHERRY_MCP_SERVER, matchesCherryServer, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import {
+  CHERRY_MCP_SERVER,
+  isKnownCherryMcpServer,
+  matchesCherryServer,
+  normalizeCherryMcpServerId
+} from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -221,7 +226,12 @@ function projectPiToolOutput(toolName: string, result: unknown): unknown {
     const mcpResult = toolResult.structuredContent as { structuredContent?: unknown } | undefined
     // The automation card renders the REPL's content blocks; its structuredContent is metadata only.
     if (toolName.startsWith('mcp__automation__')) return mcpResult ?? toolResult
-    return mcpResult?.structuredContent ?? unwrapMcpContent(toolResult)
+    // Durable can carry a Cherry MCP result in details separately from its bounded model-facing text.
+    const details =
+      isKnownCherryMcpServer(toolName.split('__')[1]) && isPlainRecord(toolResult.details)
+        ? toolResult.details
+        : undefined
+    return mcpResult?.structuredContent ?? details?.structuredContent ?? unwrapMcpContent(toolResult)
   }
   return toolName === PI_TOOL_CALL_TOOL_NAME ? unwrapMcpContent(toolResult) : toolResult
 }

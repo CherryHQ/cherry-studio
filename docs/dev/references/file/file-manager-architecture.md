@@ -182,6 +182,22 @@ codes and entry IDs where available. They do not log physical paths or raw files
 and removes the directory in `finally`. Cleanup failure is logged without replacing the caller's
 original error.
 
+### Personal Assistant uploads
+
+The Personal Assistant composer uses `file.create_internal_entry` with
+purpose `personal-assistant-upload`. Main copies selected files from an
+opened snapshot or from submitted bytes. The new ID is eligible for one
+accepted submission in its originating desktop window. Only the most
+recent 100 pending entries per window are retained for admission, each
+for up to 15 minutes. This limit applies to the temporary permission.
+Persistent references keep their normal lifetime.
+
+Before accepting the input, Main verifies the exact stored file, its
+version and the absence of prior persistent references. A successful
+admission consumes that permission. Already admitted files recover from
+their existing message references. The [work material rules](../ai/agent-session-runtime.md#selected-work-materials)
+control subsequent access by an executor.
+
 ## 3. Backing-File Presence
 
 `DanglingState` reports backing-file presence at runtime.

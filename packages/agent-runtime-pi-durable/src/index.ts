@@ -8,7 +8,7 @@ export {
   type DurableRecoveryWork,
   type FollowupProjection
 } from './recovery'
-export { readDurableInput } from './inputLookup'
+export { readDurableInput, readPiInputReference } from './inputLookup'
 export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
 export type { ThreadHost as DurableThreadHost } from './behavior/ports/host'
@@ -17,9 +17,10 @@ export type { BehaviorEvent, SubagentView } from './behavior/core/decisions'
 export { createPiDurableRuntime, piDurableRuntimeCapabilities } from './runtime'
 export type {
   PiDurableRuntime,
-  PiDurableInputDraft,
   PiDurableRuntimeOptions,
+  PiDurableAgentChange,
   PiDurableThreadHandle,
+  PiDurableInputDraft,
   PiDurableSessionOptions,
   ShellTaskContinuationDraft,
   ShellTaskLookupResult,

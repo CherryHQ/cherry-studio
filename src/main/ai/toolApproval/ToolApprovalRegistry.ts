@@ -1,5 +1,6 @@
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
+import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 const logger = loggerService.withContext('ToolApprovalRegistry')
 
@@ -20,9 +21,25 @@ export type DispatchDecision = {
   updatedInput?: Record<string, unknown>
 }
 
+type CoordinatorApproval = {
+  contextId: string
+  turnRef: string
+  preview: PersonalAssistantApprovalPreview
+  canApprove: () => boolean
+  /** The execution session still owns the call, cancellation and policy changes. */
+  worker?: {
+    ownerSessionId: string
+    deliveryId: string
+    rootDeliveryId: string
+    source: NonNullable<PersonalAssistantApproval['source']>
+    isCurrent(): boolean
+  }
+}
+
 type PendingApproval = {
   contextId?: string
   approvalId: string
+  createdAt: number
   sessionId: string
   toolCallId: string
   toolName: string
@@ -32,10 +49,11 @@ type PendingApproval = {
   reevaluate?: () => Promise<DispatchDecision | undefined>
   signal?: AbortSignal
   abortListener?: () => void
+  coordinator?: CoordinatorApproval
 }
 
 type ApprovalRegistration = Pick<PendingApproval, 'sessionId' | 'contextId' | 'toolCallId' | 'presentation'>
-type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation'> & {
+type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation' | 'createdAt'> & {
   presentation?: PendingApproval['presentation']
 }
 
@@ -95,7 +113,7 @@ class ToolApprovalRegistry {
       return false
     }
 
-    const stored: PendingApproval = { ...entry, presentation: entry.presentation ?? 'stream' }
+    const stored: PendingApproval = { ...entry, createdAt: Date.now(), presentation: entry.presentation ?? 'stream' }
     if (signal) {
       const abortListener = () => this.cancel([approvalId], 'aborted')
       stored.abortListener = abortListener
@@ -125,6 +143,38 @@ class ToolApprovalRegistry {
     }
   }
 
+  peekCoordinatorApproval(approvalId: string) {
+    const pending = this.pending.get(approvalId)
+    if (!pending?.coordinator || pending.presentation !== 'stream') return
+    return {
+      ...pending.coordinator,
+      createdAt: pending.createdAt,
+      sessionId: pending.sessionId,
+      ownerSessionId: pending.coordinator.worker?.ownerSessionId ?? pending.sessionId
+    }
+  }
+
+  pendingWorkInteraction(deliveryId: string): 'question' | 'approval' | undefined {
+    let hasApproval = false
+    for (const entry of this.pending.values()) {
+      const worker = entry.coordinator?.worker
+      if (entry.presentation !== 'stream' || !worker) continue
+      if (worker.deliveryId !== deliveryId && worker.rootDeliveryId !== deliveryId) continue
+      if (!worker.isCurrent()) continue
+      if (entry.coordinator?.preview.kind === 'question') return 'question'
+      hasApproval = true
+    }
+    return hasApproval ? 'approval' : undefined
+  }
+
+  listCoordinatorApprovalIds(sessionId: string): string[] {
+    return [...this.pending.keys()].filter((id) => this.peekCoordinatorApproval(id)?.ownerSessionId === sessionId)
+  }
+
+  withdraw(approvalId: string, reason: string): void {
+    this.cancel([approvalId], reason)
+  }
+
   listForSession(sessionId: string) {
     return [...this.pending.values()]
       .filter((entry) => entry.sessionId === sessionId)
@@ -138,6 +188,18 @@ class ToolApprovalRegistry {
 
   /** Returns `undefined` for unknown ids (already dispatched / session expired). */
   dispatch(approvalId: string, decision: DispatchDecision): ApprovalRegistration | undefined {
+    if (this.pending.get(approvalId)?.coordinator?.preview.kind === 'question') return
+    return this.settle(approvalId, decision)
+  }
+
+  /** Only the originating PA can supply an answer. Ordinary approval decisions cannot settle these calls. */
+  dispatchWorkerQuestion(approvalId: string, decision: DispatchDecision): ApprovalRegistration | undefined {
+    const pending = this.peekCoordinatorApproval(approvalId)
+    if (pending?.preview.kind !== 'question' || !pending.worker?.isCurrent()) return
+    return this.settle(approvalId, decision)
+  }
+
+  private settle(approvalId: string, decision: DispatchDecision): ApprovalRegistration | undefined {
     const entry = this.pending.get(approvalId)
     if (!entry) return undefined
     this.pending.delete(approvalId)
@@ -222,7 +284,7 @@ class ToolApprovalRegistry {
   private cancel(approvalIds: readonly string[], reason: string): number {
     const aborted: AbortedApproval[] = []
     for (const approvalId of approvalIds) {
-      const registration = this.dispatch(approvalId, { approved: false, reason })
+      const registration = this.settle(approvalId, { approved: false, reason })
       if (registration) aborted.push({ ...registration, approvalId, reason })
     }
     // Notify after the sweep so listeners can register new approvals.

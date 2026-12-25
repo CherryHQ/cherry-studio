@@ -19,6 +19,8 @@ describe('answers and repeats', () => {
     expect(answerVerdict({ kind: 'granted', args: { a: 2 } })).toEqual({ args: { a: 2 } })
     expect(answerVerdict({ kind: 'granted' })).toEqual({})
     expect(answerVerdict({ kind: 'unavailable' })).toEqual({ block: NOBODY_TO_APPROVE })
+    const unavailable = answerVerdict({ kind: 'unavailable', reason: 'Cannot preview.' })
+    expect(unavailable.block).toBe(NOBODY_TO_APPROVE + ' Cannot preview.')
   })
 
   // Catches the third identical call running, a different call in between not resetting the count, or nested calls counted.

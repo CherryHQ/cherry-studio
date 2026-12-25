@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chat, sourceCode, translation, writing } from '../settings'
 import { StreamFollow } from '../StreamFollow'
 import { StreamText } from '../StreamText'
+import { StreamWait } from '../StreamWait'
 
 const resizeObserver = ResizeObserver
 
@@ -38,6 +39,19 @@ describe('stream presentation', () => {
     expect(view.queryByRole('status')).toBeNull()
     expect(view.getByText('Hi')).toBeVisible()
   })
+
+  it.each(['', '   '])(
+    'falls back to the default waiting text when StreamWait receives blank label %j',
+    async (label) => {
+      vi.useFakeTimers()
+      const view = render(<StreamWait label={label} />)
+      await act(async () => vi.advanceTimersByTimeAsync(299))
+      expect(view.queryByRole('status')).toBeNull()
+      await act(async () => vi.advanceTimersByTimeAsync(1))
+      const status = view.getByRole('status')
+      expect(status.textContent?.trim()).toBeTruthy()
+    }
+  )
 
   it('reveals short Markdown replies progressively and stops painting after the last word', async () => {
     vi.useFakeTimers()

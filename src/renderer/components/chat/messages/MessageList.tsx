@@ -953,7 +953,6 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
             bottomPadding={bottomPadding}
             keepMountedKeys={afterMessages ? [...keepMountedKeys, AFTER_MESSAGES.key] : keepMountedKeys}
             showScrollToBottomButton
-            scrollToBottomButtonBottomOffset={Math.max(24, bottomPadding)}
             topicId={scrollPositionKey ?? topic.id}
             hasMoreTop={hasOlder}
             onScrollContainerReady={handleScrollContainerReady}

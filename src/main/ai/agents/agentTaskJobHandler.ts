@@ -28,21 +28,18 @@ import { loggerService } from '@logger'
 import type { JobHandler, JobMissEvent } from '@main/core/job/types'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 
+import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { publishScheduledTaskResult } from './agentTaskNotification'
+import { handoffRun } from './paScheduleAdmission'
+import { accountBlockedPaFire, reconcilePaHandoffs, recoverPaSchedule } from './paScheduleRecovery'
+import { isPaScheduleJobInput, type PaScheduleJobInput, registerDuePaRun } from './paScheduleRuns'
 import { type AgentTaskInput, runAgentTask } from './runAgentTask'
 
 declare module '@main/core/job/jobRegistry' {
   interface JobRegistry {
-    'agent.task': {
-      agentId: string
-      prompt: string
-      workspace?: AgentTaskInput['workspace']
-      reuseRevision: number
-      /** Per-task timeout in minutes. Enforced inside `runAgentTask`; handler-level
-       *  `defaultTimeoutMs` is intentionally unset so each task may set its own value. */
-      timeoutMinutes: number
-    }
+    'agent.task': AgentTaskInput | PaScheduleJobInput
   }
 }
 
@@ -115,25 +112,42 @@ function recordRunsMissed(event: JobMissEvent): void {
   if (runId) agentTaskService.notifyRunChange(event.scheduleId, runId, 'membership')
 }
 
-export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
+function isManagedScheduleId(id: string | null | undefined): boolean {
+  return !!id && isPaPlanMetadata(jobScheduleService.getById(id)?.metadata)
+}
+
+export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput> = {
   /** Preserve the existing at-least-once recovery contract; reuse mode inherits its crash-replay limitation. */
   recovery: 'retry',
   retainTerminalHistoryForTtl: true,
 
   /** Bound same-agent parallelism to limit subprocess and workspace contention. */
-  defaultQueue: (input) => `agent:${input.agentId}`,
+  defaultQueue: (input) => (isPaScheduleJobInput(input) ? `pa-plan:${input.paPlanId}` : `agent:${input.agentId}`),
 
   defaultConcurrency: 3,
 
   /**
-   * Schedule-driven tasks do not retry inside the Job runtime — failure
+   * Ordinary model tasks do not retry inside the Job runtime — failure
    * surfaces to `onSettled` and the circuit breaker decides whether to pause.
    * Re-attempting an LLM call automatically is rarely helpful and can rack
    * up token spend without diagnostic value.
    */
   defaultRetryPolicy: { maxAttempts: 1, backoff: 'none', baseDelayMs: 0, maxDelayMs: 0 },
 
+  ownsScheduleFires(schedule) {
+    return isPaPlanMetadata(schedule.metadata)
+  },
+
+  recoverSchedule: recoverPaSchedule,
+
+  tryRegisterFire(schedule, now) {
+    if (!isPaPlanMetadata(schedule.metadata)) return false
+    if (!registerDuePaRun(schedule, now)) accountBlockedPaFire(schedule, now)
+    return true
+  },
+
   onEnqueued(snapshot) {
+    if (isPaScheduleJobInput(snapshot.input) || isManagedScheduleId(snapshot.scheduleId)) return
     if (snapshot.scheduleId) {
       recordRunQueued(snapshot)
       agentTaskService.notifyRunChange(snapshot.scheduleId, snapshot.id, 'membership')
@@ -144,6 +158,13 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
     // The row is already `running` here; publish so open task lists leave the
     // previous run's state. JobContext carries no scheduleId — resolve the row.
     const job = jobService.getById(ctx.jobId)
+    if (isPaScheduleJobInput(ctx.input)) {
+      if (typeof ctx.input.paPlanId !== 'string' || ctx.input.paPlanId !== job?.scheduleId)
+        throw new Error('Managed schedule job has a mismatched plan')
+      await handoffRun(ctx.jobId, ctx.input.paPlanId)
+      return
+    }
+    if (isManagedScheduleId(job?.scheduleId)) throw new Error('Managed schedule job has no plan reference')
     const start = job ? recordRunStarted(job) : 'started'
     const scheduleId = job?.scheduleId
     if (scheduleId) {
@@ -156,15 +177,24 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
         reasonCode: AGENT_TASK_RUN_COALESCED_REASON
       }
     }
-    return await runAgentTask(ctx)
+    return await runAgentTask({ ...ctx, input: ctx.input })
   },
 
   /** Records missed fires only; `skip-missed` never runs them. */
   onMissed(event) {
+    if (isManagedScheduleId(event.scheduleId)) return
     recordRunsMissed(event)
   },
 
   async onSettled(event) {
+    if (isPaScheduleJobInput(event.input) || isManagedScheduleId(event.scheduleId)) {
+      const run = agentTaskRunService.getManagedRunTx(application.get('DbService').getDb(), event.jobId)
+      if (run?.handoffAt === null && (event.status === 'failed' || event.status === 'cancelled'))
+        reconcilePaHandoffs(event.jobId)
+      if (run?.handoffAt !== null && run?.targetSessionId)
+        publishCoordinatorEvent({ kind: 'schedule', sessionId: run.targetSessionId, ref: run.id })
+      return
+    }
     recordRunSettled(event.jobId)
     if (event.status === 'completed' && event.scheduleId) {
       application

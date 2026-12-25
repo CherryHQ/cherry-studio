@@ -2,11 +2,13 @@ import { asc, desc, sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
+import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
 
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
 import { agentSessionContextTable } from './agentSessionContext'
+import type { AssistantInput } from './personalAssistant'
 import { userModelTable } from './userModel'
 
 export const agentSessionMessageTable = sqliteTable(
@@ -120,11 +122,45 @@ export type ForbiddenHarnessFields = {
   runtimeResumeToken?: never
 }
 
+/** Stored only on a Main-validated busy coordinator input, never in a public message. */
+export type CoordinatorInputOptions = Pick<
+  Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
+  'reasoningEffort' | 'serviceTier' | 'fastMode' | 'followUp'
+>
+
+export interface CoordinatorArtifactRegistration {
+  path: string
+  fileEntryId: string
+  url: string
+  mediaType: string
+}
+
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
+  coordinatorInput?: CoordinatorInputOptions
+  paInput?: AssistantInput
+  /** Main-rendered facts only. An empty string commits the absence of a reminder. */
+  paReminder?: string
+  paCorrected?: true
+  /** Pre-declaration releases only. New turns store content in Pi parts. */
+  paHistorical?: readonly {
+    id: string
+    createdAt: number
+    kind: 'answer' | 'notice' | 'progress'
+    text: string
+    files: string[]
+    workRef?: string | null
+    revision?: number | null
+    intent: string
+    workspaceId?: string | null
+  }[]
+  /** Main-registered results on the work request, kept outside public message data. */
+  coordinatorArtifacts?: readonly CoordinatorArtifactRegistration[]
+  coordinatedWork?: true
+  managedScheduleRunId?: string
 } & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect

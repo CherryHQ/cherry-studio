@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import {
   assistantReply,
@@ -6,8 +8,10 @@ import {
   respondingModel,
   scriptedModel
 } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -183,6 +187,83 @@ describe('Pi behavior host model lookup', () => {
       throw new Error('Catalog should already be cached')
     }
     expect((await configureChild({ thread: child, modelKey: openRouterKey })).model.id).toBe('router::sonnet')
+  })
+})
+
+describe('Personal Assistant approvals', () => {
+  const dbh = setupTestDatabase()
+  beforeEach(() => {
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    const paths = vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
+      if (key === 'app.userdata') return dirname(dbh.sqlite.name)
+      if (key === 'app.database.file') return dbh.sqlite.name
+      return original(key, file)
+    })
+    return () => paths.mockRestore()
+  })
+  async function request(name: string, args: Record<string, string>, thread = root) {
+    const call = { thread, key: callKeyOf('request') }
+    const sessionId = 'coordinator'
+    const previews: unknown[] = []
+    MockApplicationUtils.setService('AgentSessionRuntimeService', { getLiveAssistantMessageId: () => 'turn' })
+    try {
+      const ports = createPiInteractionPorts({
+        input: { sessionId, agentId: 'agent', modelId: 'test::model' },
+        root: () => root,
+        coordinatorRoot: true,
+        contextId: 'context',
+        approval: {
+          sessionId,
+          workspacePath: dirname(dbh.sqlite.name),
+          agentDataPath: '/agent',
+          additionalReadOnlyRoots: [],
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          isDisabled: () => false
+        },
+        toolCallIdentity: async () => ({ toolCallId: 'request' }),
+        emit(event) {
+          if (event.type !== 'tool-approval-request') return
+          const id = event.request.approvalId
+          const pending = toolApprovalRegistry.peekCoordinatorApproval(id)!
+          previews.push(pending.preview)
+          toolApprovalRegistry.dispatch(id, { approved: pending.canApprove() })
+        }
+      })
+      const result = await ports.approvals.authorize(
+        { ...call, tool: name, args, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
+      )
+      return { previews, result }
+    } finally {
+      MockApplicationUtils.resetServices()
+    }
+  }
+
+  it('uses the shared tool preview with the submitted path and complete write contents', async () => {
+    const input = { path: join(dirname(dbh.sqlite.name), 'report.csv'), content: 'item,price' }
+    const { previews, result } = await request('write', input)
+    expect(previews).toMatchObject([
+      {
+        kind: 'tool',
+        toolName: 'write',
+        input,
+        canonicalTool: { kind: 'write', filePath: input.path, content: input.content }
+      }
+    ])
+    expect(result.kind).toBe('granted')
+  })
+
+  it('blocks a missing review target, unsafe command preview or child without a denial-only card', async () => {
+    for (const { previews, result } of [
+      await request('write', { path: '', content: 'draft' }),
+      await request('bash', { command: 'echo \u202Ehidden' }),
+      await request('write', { path: 'report.csv', content: 'item,price' }, child.id)
+    ]) {
+      expect(previews).toEqual([])
+      expect(result).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/review/) })
+    }
   })
 })
 

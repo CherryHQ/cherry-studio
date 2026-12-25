@@ -1,5 +1,19 @@
 import * as z from 'zod'
 
+import { ToolAskUserQuestionItemSchema } from '@cherrystudio/agent-runtime/tools'
+
+export const PersonalAssistantQuestionPreviewSchema = z.strictObject({
+  kind: z.literal('question'),
+  questions: z.array(ToolAskUserQuestionItemSchema).min(1)
+})
+
+// The original call owns the questions. Only the user's answers and notes cross back to the worker.
+export const AskUserQuestionResponseSchema = z.object({
+  answers: z.record(z.string(), z.string()),
+  annotations: z.record(z.string(), z.object({ notes: z.string().optional() })).optional()
+})
+export type AskUserQuestionResponse = z.infer<typeof AskUserQuestionResponseSchema>
+
 export const NativeInteractionInputSchema = z.object({ responseMode: z.literal('native-request') })
 
 export const InterviewActionSchema = z.enum(['discuss', 'skip-interview'])

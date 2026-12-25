@@ -229,6 +229,20 @@ describe('globalSearchGroups', () => {
     ])
   })
 
+  it('keeps Personal Assistant visits and card references out of ordinary recents', () => {
+    for (const url of ['/app/personal-assistant', '/app/personal-assistant?workRef=authorized-card']) {
+      expect(
+        createRecentRouteEntryFromTab({
+          id: 'pa',
+          type: 'route',
+          url,
+          title: 'Personal Assistant',
+          lastAccessTime: 30
+        })
+      ).toBeNull()
+    }
+  })
+
   it('creates entity-level recent entries and skips coarse chat routes', () => {
     expect(
       createRecentRouteEntryFromTab({

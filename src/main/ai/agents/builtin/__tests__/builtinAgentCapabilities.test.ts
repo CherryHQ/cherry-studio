@@ -8,6 +8,7 @@ import {
   hostToolsEnabled,
   resolveAgentCapabilities,
   resolveAgentMcpToolExposure,
+  resolveAutomationAccess,
   resolveMountedMcpServers
 } from '../builtinAgentCapabilities'
 import { builtinMcpContext } from '../builtinMcpContext'
@@ -82,6 +83,55 @@ describe('hostToolsEnabled', () => {
   it.each(AGENT_TYPES)('keeps host tools off channel-linked Cherry Assistant sessions on %s', (type) => {
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: false })).toBe(true)
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: true })).toBe(false)
+  })
+
+  it('offers local Pi coordinators the same general capabilities as Cherry Assistant', () => {
+    const agent = agentOf('pi-durable', BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)
+    const assistant = agentOf('pi-durable', BUILTIN_AGENT_ROLE.ASSISTANT)
+    const local = { channelLinked: false, genUiEnabled: true, browserEnabled: true, computerUseEnabled: true }
+    expect(resolveMountedMcpServers(agent, local)).toEqual(resolveMountedMcpServers(assistant, local))
+    const exposure = resolveAgentMcpToolExposure(agent, local)
+    expect(exposure.hostTools).toEqual(resolveAgentMcpToolExposure(assistant, local).hostTools)
+    expect(exposure.allowsTool('workspace', 'create_agent')).toBe(true)
+    expect(exposure.allowsTool('app', 'apply_setting')).toBe(true)
+    expect(exposure.selfConfigEnabled).toBe(false)
+    expect(exposure.resourceCreateEnabled).toBe(false)
+    expect(exposure.genUiEnabled).toBe(true)
+    expect(resolveAgentCapabilities(agent)).toMatchObject({ environment: 'open', allKnowledgeBases: true })
+    expect(resolveAgentCapabilities(agent).hostTools?.files).toBeUndefined()
+  })
+
+  it('keeps host tools off channel-linked Personal Assistant sessions and non-Pi runtimes', () => {
+    const agent = agentOf('pi-durable', BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)
+    const linked = { channelLinked: true, genUiEnabled: true, browserEnabled: true, computerUseEnabled: true }
+    const assistant = agentOf('pi-durable', BUILTIN_AGENT_ROLE.ASSISTANT)
+    expect(resolveMountedMcpServers(agent, linked)).toEqual(resolveMountedMcpServers(assistant, linked))
+    expect(hostToolsEnabled(agent, { channelLinked: true })).toBe(false)
+    expect(resolveAgentMcpToolExposure(agent, linked).genUiEnabled).toBe(false)
+    for (const type of AGENT_TYPES.filter((type) => type !== 'pi-durable')) {
+      expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT), { channelLinked: false })).toBe(
+        false
+      )
+    }
+  })
+
+  it('honors disabled user switches and tool opt-outs for Personal Assistant', () => {
+    const agent = {
+      type: 'pi-durable' as const,
+      configuration: { builtin_role: BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT },
+      disabledTools: ['mcp__browser', 'mcp__agent-memory']
+    }
+    const local = { channelLinked: false, genUiEnabled: false, browserEnabled: true, computerUseEnabled: true }
+    const enabled = resolveAutomationAccess(agent, local)
+    expect(enabled).toEqual({ browser: false, computer: true })
+    const disabled = { ...local, computerUseEnabled: false }
+    expect(resolveMountedMcpServers(agent, disabled)).not.toContain('automation')
+    expect(resolveMountedMcpServers(agent, local)).not.toContain('agent-memory')
+    expect(resolveAgentMcpToolExposure(agent, local).genUiEnabled).toBe(false)
+    expect(resolveAutomationAccess({ ...agent, disabledTools: ['mcp__computer'] }, local)).toEqual({
+      browser: true,
+      computer: false
+    })
   })
 
   it('keeps Cherry Support host tools on Claude Code and Pi Durable, including channel-linked sessions', () => {

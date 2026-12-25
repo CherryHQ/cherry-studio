@@ -19,8 +19,18 @@ export function buildDeliveryTurnContextText(delivery: AgentSessionDelivery): st
     return null
   }
 
-  // Editable sender snapshots stay out of this trusted reminder; host-issued IDs identify the sender.
   const isCompletion = delivery.replyPolicy === 'completion'
+  if (delivery.coordinated) {
+    if (!isCompletion || delivery.projectEvent) return null
+    return [
+      '<system-reminder>',
+      'Write the result in your final answer. It returns automatically to the assigning coordinator.',
+      'Do not search other sessions for the recipient or send the report through another session.',
+      '</system-reminder>'
+    ].join('\n')
+  }
+
+  // Editable sender snapshots stay out of this trusted reminder; host-issued IDs identify the sender.
   const replyContract = isCompletion
     ? "Reply policy: completion — the sender requested this turn's result, and your final assistant output is returned to the sender's Session automatically as the delivery result. Write your answer as this turn's normal output."
     : "Reply policy: none — nothing is returned to the sender's Session automatically."

@@ -248,7 +248,7 @@ const DictationComposerRuntime = ({ context }: { context: DictationContext }) =>
 const dictationTool = defineTool({
   key: 'dictation',
   label: DICTATION_TOOLBAR_MANIFEST.label,
-  visibleInScopes: [TopicType.Chat, TopicType.Session, 'painting'],
+  visibleInScopes: [TopicType.Chat, TopicType.Session, 'painting', 'personal-assistant'],
   availableWithoutModel: true,
   composer: {
     runtime: ({ context }) => <DictationComposerRuntime context={context} />

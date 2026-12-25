@@ -13,12 +13,16 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import '@data/services/AgentTaskService'
+import { listArchives } from '@data/services/archive'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { pinService } from '@data/services/PinService'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { ErrorCode } from '@shared/data/api/errors'
 
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notify }))
 
-describe('background session isolation', () => {
+describe('ordinary session visibility', () => {
   const dbh = setupTestDatabase()
 
   beforeEach(() => {
@@ -253,6 +257,194 @@ describe('background session isolation', () => {
     expect(agentSessionService.search({ q: 'needle', limit: 10 }).map((row) => row.id)).toEqual([active.id])
     expect(agentSessionService.listAddressableByCursor({}).items.map((row) => row.sessionId)).toEqual([active.id])
     expect(agentSessionService.getById(background.id).id).toBe(background.id)
+  })
+
+  it.each(['coordinator', 'worker'] as const)(
+    'rejects a managed %s ID through ordinary session and history routes',
+    async (purpose) => {
+      const ordinary = create('ordinary')
+      const managed = create('managed')
+      dbh.db.update(agentSessionTable).set({ purpose }).where(eq(agentSessionTable.id, managed.id)).run()
+
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId'].GET({ params: { sessionId: managed.id } })
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      await expect(
+        agentSessionMessageHandlers['/agent-sessions/:sessionId/messages'].GET({ params: { sessionId: managed.id } })
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      await expect(
+        agentSessionHandlers['/agent-sessions/:sessionId'].GET({ params: { sessionId: ordinary.id } })
+      ).resolves.toMatchObject({ id: ordinary.id })
+      expect(agentSessionService.getById(managed.id).id).toBe(managed.id)
+    }
+  )
+
+  it('excludes managed work before pin pagination, latest selection, and exact-ID lists while preserving task bindings', () => {
+    const ordinary = create('ordinary')
+    const sticky = create('bound task')
+    const worker = create('worker')
+    const workerInTrash = create('worker trash')
+    const ordinaryInTrash = create('ordinary trash')
+    const now = Date.now()
+    dbh.db
+      .insert(jobScheduleTable)
+      .values({
+        id: 'task',
+        type: 'agent.task',
+        name: 'task',
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: {},
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      .run()
+    dbh.db
+      .insert(agentTaskConversationTable)
+      .values({
+        taskId: 'task',
+        sessionId: sticky.id,
+        isBound: true,
+        hasDelivered: false,
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+    dbh.db
+      .update(agentSessionTable)
+      .set({ lastActivityAt: now + 1000 })
+      .where(eq(agentSessionTable.id, sticky.id))
+      .run()
+    dbh.db
+      .update(agentSessionTable)
+      .set({ purpose: 'worker', lastActivityAt: now + 2000 })
+      .where(eq(agentSessionTable.id, worker.id))
+      .run()
+    dbh.db
+      .update(agentSessionTable)
+      .set({ purpose: 'worker', deletedAt: now })
+      .where(eq(agentSessionTable.id, workerInTrash.id))
+      .run()
+    agentSessionService.delete(ordinaryInTrash.id)
+    dbh.db
+      .insert(pinTable)
+      .values({ id: 'worker-pin', entityType: 'session', entityId: worker.id, orderKey: 'a0' })
+      .run()
+
+    expect(pinService.listByEntityType('session')).toEqual([])
+    expect(() => pinService.getById('worker-pin')).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
+    expect(() => pinService.pin({ entityType: 'session', entityId: worker.id })).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+    const first = agentSessionService.listByCursor({
+      agentId: 'agent',
+      limit: 1,
+      sortBy: 'lastActivityAt'
+    })
+    expect(first.items.map((row) => row.id)).toEqual([sticky.id])
+    expect(
+      agentSessionService
+        .listByCursor({ limit: 1, sortBy: 'lastActivityAt', cursor: first.nextCursor })
+        .items.map((row) => row.id)
+    ).toEqual([ordinary.id])
+    expect(agentSessionService.getLatestActive({ agentId: 'agent' })?.id).toBe(sticky.id)
+    expect(agentSessionService.listByCursor({ ids: [ordinary.id, worker.id] }).items.map((row) => row.id)).toEqual([
+      ordinary.id
+    ])
+    expect(agentSessionService.listByCursor({ inTrash: true }).items.map((row) => row.id)).toEqual([ordinaryInTrash.id])
+    expect(listArchives({ domain: 'sessions', limit: 10 }).items.map((row) => row.entityId)).toEqual([
+      ordinaryInTrash.id
+    ])
+  })
+
+  it('filters managed titles and message text from both search paths and addressable sessions', () => {
+    const ordinary = create('needle 项目')
+    const worker = create('needle 项目')
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+    for (const session of [ordinary, worker]) {
+      insertAgentSessionMessages(dbh.db, {
+        parentId: seedSessionRoot(dbh.db, session.id),
+        id: crypto.randomUUID(),
+        sessionId: session.id,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'needle 项目' }] },
+        searchableText: 'needle 项目',
+        status: 'success'
+      })
+    }
+    expect(agentSessionService.search({ q: 'needle', limit: 10 }).map((row) => row.id)).toEqual([ordinary.id])
+    expect(agentSessionService.listAddressableByCursor({}).items.map((row) => row.sessionId)).toEqual([ordinary.id])
+    for (const q of ['needle', '项']) {
+      expect(agentSessionMessageService.search({ q }).items.map((row) => row.sessionId)).toEqual([ordinary.id])
+      expect(agentSessionMessageService.searchRanked({ q }).map((row) => row.sessionId)).toEqual([ordinary.id])
+    }
+  })
+
+  it('admits only the fixed coordinator input or an accepted Main delivery addressed to the worker', () => {
+    const binding = personalAssistantService.ensureGlobal()
+    const ordinary = create('ordinary work')
+    const worker = create('managed work')
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+
+    expect(() => assertSessionAccess(binding.mainSessionId, { kind: 'coordinator-input' })).not.toThrow()
+    expect(() => assertSessionAccess(ordinary.id, { kind: 'coordinator-input' })).toThrow()
+    expect(() => assertSessionAccess(worker.id, ordinarySessionAccess)).toThrow()
+    expect(() => assertSessionAccess(ordinary.id, ordinarySessionAccess)).not.toThrow()
+    expect(() => assertSessionAccess(worker.id, { kind: 'work-card', workRef: worker.id })).toThrow()
+    expect(() =>
+      agentSessionMessageService.acceptSessionDelivery({
+        senderAgentId: 'agent',
+        senderSessionId: ordinary.id,
+        receiverSessionId: worker.id,
+        content: 'unauthorized'
+      })
+    ).toThrow(expect.objectContaining({ code: 'TARGET_SESSION_NOT_FOUND' }))
+
+    const deliveryId = crypto.randomUUID()
+    const turnRef = crypto.randomUUID()
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, worker.id),
+      id: deliveryId,
+      sessionId: worker.id,
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'authorized work request' }] },
+      status: 'success',
+      delivery: {
+        version: 1,
+        sender: { agentId: binding.agentId, sessionId: binding.mainSessionId },
+        receiver: { agentId: 'agent', sessionId: worker.id },
+        replyPolicy: 'completion',
+        sourceMessageId: null,
+        outcome: null,
+        error: null,
+        statusAt: new Date().toISOString()
+      },
+      deliveryStatus: 'accepted'
+    })
+    const access = { kind: 'authorized-delivery', deliveryId } as const
+    expect(() => assertSessionAccess(worker.id, access)).not.toThrow()
+    expect(() => assertSessionAccess(ordinary.id, access)).toThrow()
+    expect(() => assertSessionAccess(worker.id, { ...access, deliveryId: crypto.randomUUID() })).toThrow()
+    agentSessionMessageService.transitionSessionDelivery(worker.id, deliveryId, 'delivering', {
+      expected: ['accepted'],
+      turnRef
+    })
+    expect(() => assertSessionAccess(worker.id, access)).toThrow()
+    expect(() => assertSessionAccess(worker.id, { ...access, turnRef })).not.toThrow()
+    agentSessionMessageService.transitionSessionDelivery(worker.id, deliveryId, 'consumed', {
+      expected: ['delivering']
+    })
+    expect(() => assertSessionAccess(worker.id, { ...access, turnRef })).toThrow()
+  })
+
+  it('does not reuse or remove a managed placeholder when opening an ordinary session', () => {
+    const worker = create('')
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+    const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'agent',
+      workspace: { type: 'system' }
+    })
+    expect(result.created).toBe(true)
+    expect(result.session.id).not.toBe(worker.id)
+    expect(agentSessionService.getById(worker.id).id).toBe(worker.id)
   })
 
   it('rejects a background ID at the conversation API while retaining internal execution access', async () => {

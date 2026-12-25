@@ -10,6 +10,10 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
+import {
+  SessionChangesContext,
+  useChangedTurnIds
+} from '@renderer/components/chat/messages/tools/model/useSessionChanges'
 import { hasPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
@@ -56,7 +60,6 @@ import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
-import { SessionChangesContext, useChangedTurnIds } from '../diff/useSessionChanges'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'

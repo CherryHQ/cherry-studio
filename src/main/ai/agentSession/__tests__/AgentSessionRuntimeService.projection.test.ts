@@ -1,7 +1,7 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
-import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
@@ -38,6 +38,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import { AsyncEventQueue } from '@shared/utils/async'
 import { markReportingHandled } from '@shared/utils/errorReporting'
 
+import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 import { RootMessageProjection } from '../RootMessageProjection'
 
@@ -53,7 +54,8 @@ async function fixture(
   agentType: 'pi-durable' | 'claude-code' = 'pi-durable',
   lastPos = 0,
   onPartAppend: Parameters<typeof pipeMessageStream>[5] = () => {},
-  retainWhileIdle = true
+  retainWhileIdle = true,
+  options: { delivery?: boolean } = {}
 ) {
   dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
   dbh.db
@@ -82,14 +84,30 @@ async function fixture(
     .run()
   const context =
     agentType === 'claude-code' ? prepareClaudeBranch('root', '/test/claude') : prepareDurableBranch('root')
-  const user = messages.saveMessage({
-    sessionId: 'root',
-    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
-  })
+  if (options.delivery) {
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'sender', agentId: 'agent', workspaceId: 'workspace', name: 'Sender', orderKey: 'a1' })
+      .run()
+  }
+  const user = options.delivery
+    ? messages.acceptSessionDelivery({
+        senderAgentId: 'agent',
+        senderSessionId: 'sender',
+        receiverSessionId: 'root',
+        replyPolicy: 'completion',
+        content: 'Delivered work'
+      })
+    : messages.saveMessage({
+        sessionId: 'root',
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Prompt' }] } }
+      })
   const reply = messages.saveMessage({
     sessionId: 'root',
     message: { role: 'assistant', status: 'pending', data: { parts: [] } }
   })
+  if (options.delivery)
+    application.get('DbService').withWriteTx((tx) => messages.claimSessionDeliveryTx(tx, 'root', user.id, reply.id))
   let queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
   const closed = Promise.withResolvers<void>()
   // Durable's record of every input state the test reports.
@@ -119,6 +137,7 @@ async function fixture(
           }
         },
         send: async ({ message }) => {
+          if (message.delivery) prepareNativeSubmission('root', message.id, context.id)
           connections.sent.push(message.id)
         },
         threadInput: {
@@ -169,6 +188,7 @@ async function fixture(
     modelId: 'test::model',
     assistantMessageId: reply.id,
     userMessage: user,
+    headless: options.delivery,
     shouldAutoName: true
   })
   const source = service.openTurnStream({
@@ -990,6 +1010,185 @@ it('keeps a reply paused when Stop ends its background continuation', async () =
   expect(messages.getSessionMessage('root', f.reply.id).status).toBe('paused')
 })
 
+describe('interrupting a delivery', () => {
+  function deliveryFixture(interrupt: NonNullable<Parameters<typeof fixture>[0]>) {
+    return fixture(interrupt, true, undefined, undefined, undefined, undefined, { delivery: true })
+  }
+
+  it('stops the exact delivery and leaves the ordinary follow-up available to run', async () => {
+    let next: StartRuntimeTurnInput | undefined
+    MockApplicationUtils.setService('AiStreamManager', {
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => false,
+      startRuntimeTurn: (turn: StartRuntimeTurnInput) => {
+        next = turn
+      },
+      withDispatchLock: () => {
+        throw new Error('The caller already holds the topic lock')
+      }
+    })
+    const interrupt = vi.fn(async (emit: (event: AgentRuntimeEvent) => Promise<void>) => {
+      await emit({ type: 'turn-complete', status: 'paused' })
+      await emit({ type: 'stop-confirmed' })
+    })
+    const f = await deliveryFixture(interrupt)
+    await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+    await expect(f.service.interruptDelivery('root', 'another-delivery-turn')).resolves.toBe(false)
+    expect(interrupt).not.toHaveBeenCalled()
+    const followup = messages.saveMessage({
+      sessionId: 'root',
+      parentId: f.reply.id,
+      stageFollowup: true,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Independent follow-up' }] }
+      }
+    })
+    f.service.enqueueUserMessage('root', followup, { followUp: true })
+
+    const stopping = f.service.interruptDelivery('root', f.reply.id)
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    const paused: StreamPausedResult = {
+      status: 'paused',
+      isTopicDone: true,
+      finalMessage: (await f.done).finalMessage
+    }
+    await f.handle.listeners[0].onPaused(paused)
+    await f.handle.listeners[1].onPaused(paused)
+
+    expect(await stopping).toBe(true)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('paused')
+    await expect.poll(() => next).toBeDefined()
+    const successor = next!
+    await expect(f.service.interruptDelivery('root', f.reply.id)).resolves.toBe(false)
+    await expect(f.service.interruptDelivery('root', successor.request.messageId!)).resolves.toBe(false)
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    const answered = await answerSuccessor(f, successor, 'Independent answer', followup.id)
+    expect(messages.replyTo('root', followup.id)?.id).toBe(answered.id)
+    expect(answered.data.parts).toEqual(text('', 'Independent answer').parts)
+  })
+
+  it('keeps the completed native result when completion wins the interruption', async () => {
+    MockApplicationUtils.setService('AiStreamManager', {
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => false
+    })
+    const requested = Promise.withResolvers<void>()
+    const f = await deliveryFixture(async () => requested.resolve())
+    await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+    MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+    const deliveries = new AgentSessionDeliveryService()
+    await deliveries._doInit()
+    onTestFinished(() => deliveries._doStop())
+    const receipts = () =>
+      messages
+        .listSessionDeliveries({ sessionId: 'sender', requestId: f.user.id })
+        .filter(({ delivery }) => delivery?.inReplyTo === f.user.id)
+    const terminals: string[] = []
+    f.service.onTurnTerminal((event) => void terminals.push(event.status))
+    const stopping = f.service.interruptDelivery('root', f.reply.id)
+    await requested.promise
+
+    await f.project([text('answer', 'Completed work')])
+    await f.emit({
+      type: 'input-state',
+      contextId: f.context.id,
+      input: { inputId: runtimeId(f.user.id), facts: ['accepted', 'placed'], outcome: 'completed' }
+    })
+    await f.emit({ type: 'turn-complete', status: 'paused' })
+    const paused: StreamPausedResult = { status: 'paused', finalMessage: (await f.done).finalMessage }
+    await f.handle.listeners[0].onPaused(paused)
+    await f.handle.listeners[1].onPaused(paused)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('paused')
+    deliveries.kick('root')
+    await deliveries.drainSessionQueues(['root'])
+    expect(receipts()).toEqual([])
+    expect(messages.getSessionMessage('root', f.user.id).delivery?.status).toBe('delivering')
+
+    await f.emit({ type: 'stop-confirmed' })
+
+    await stopping
+    expect(messages.getSessionMessage('root', f.reply.id)).toMatchObject({
+      status: 'success',
+      data: { parts: text('', 'Completed work').parts }
+    })
+    expect(terminals).toEqual(['success'])
+    expect(receipts()).toMatchObject([{ delivery: { outcome: 'success' } }])
+  })
+
+  it('leaves the running delivery and its connection intact after native rejection', async () => {
+    MockApplicationUtils.setService('AiStreamManager', {
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => false
+    })
+    const interrupt = vi.fn(async () => {
+      throw new Error('Native interruption rejected')
+    })
+    const f = await deliveryFixture(interrupt)
+    await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+
+    await expect(f.service.interruptDelivery('root', f.reply.id)).resolves.toBe(false)
+
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    expect(f.connections.closed).toBe(0)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('pending')
+    await settleFirstTurn(f)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('success')
+  })
+
+  it('refuses to interrupt a delivery while an independent goal owns native work', async () => {
+    const interrupt = vi.fn(async () => {
+      throw new Error('The independent goal still owns native work')
+    })
+    const f = await deliveryFixture(interrupt)
+    await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+    await f.emit({
+      type: 'goal-status',
+      contextId: f.context.id,
+      status: { id: 'ordinary-goal', objective: 'Original goal', phase: 'active', canResume: false, armed: true }
+    })
+
+    await expect(f.service.interruptDelivery('root', f.reply.id)).resolves.toBe(false)
+    expect(interrupt).not.toHaveBeenCalled()
+    await settleFirstTurn(f)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('success')
+  })
+
+  it('keeps the later input queued after an interruption times out until the native reply releases ownership', async () => {
+    const startRuntimeTurn = vi.fn<(turn: StartRuntimeTurnInput) => void>()
+    MockApplicationUtils.setService('AiStreamManager', {
+      drainRuntimeReply: async () => {},
+      pauseRuntimeTurn: () => false,
+      startRuntimeTurn
+    })
+    const release = Promise.withResolvers<void>()
+    const f = await deliveryFixture(async (emit) => {
+      await release.promise
+      await emit({ type: 'stop-confirmed' })
+    })
+    await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+    const followup = savedUser(f.reply.id, 'Independent follow-up')
+    f.service.enqueueUserMessage('root', followup, { followUp: true })
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const stopping = f.service.interruptDelivery('root', f.reply.id)
+    await vi.advanceTimersByTimeAsync(20_000)
+    await expect(stopping).resolves.toBe(false)
+    vi.useRealTimers()
+
+    await settleFirstTurn(f)
+    expect(startRuntimeTurn).not.toHaveBeenCalled()
+    expect(f.connections.closed).toBe(0)
+    release.resolve()
+    await expect.poll(() => startRuntimeTurn.mock.calls.length).toBe(1)
+    const [[successor]] = startRuntimeTurn.mock.calls
+    const answered = await answerSuccessor(f, successor, 'Independent answer', followup.id)
+    expect(messages.replyTo('root', followup.id)?.id).toBe(answered.id)
+  })
+})
+
 // The run completed natively before the user's Stop landed; the reply keeps Durable's outcome.
 it.each(['before', 'after'] as const)(
   'replaces a paused reply with the Durable outcome reported %s Stop registers',
@@ -1066,7 +1265,12 @@ it('ends a retained Stop whose native interrupt never returns', async () => {
 })
 
 /** Streams the successor reply that the host launched for a placed input and persists it. */
-async function answerSuccessor(f: Awaited<ReturnType<typeof fixture>>, next: StartRuntimeTurnInput, value: string) {
+async function answerSuccessor(
+  f: Awaited<ReturnType<typeof fixture>>,
+  next: StartRuntimeTurnInput,
+  value: string,
+  sentInputId?: string
+) {
   const runtime = next.request.runtime
   if (runtime?.kind !== 'agent-session') throw new Error('Expected a runtime turn')
   const source = f.service.openTurnStream({
@@ -1083,6 +1287,7 @@ async function answerSuccessor(f: Awaited<ReturnType<typeof fixture>>, next: Sta
     () => {},
     () => {}
   )
+  if (sentInputId) await expect.poll(() => f.connections.sent).toContain(sentInputId)
   await f.project([text('second', value)])
   await f.emit({ type: 'turn-complete' })
   await next.listeners[0].onDone({ status: 'success', finalMessage: (await done).finalMessage })

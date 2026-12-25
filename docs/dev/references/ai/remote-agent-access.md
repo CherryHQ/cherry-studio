@@ -350,6 +350,13 @@ It does not expose provider secrets, Agent configuration, or arbitrary filesyste
 access; normal resource existence, lifecycle, runtime and concurrency checks remain.
 Tool decisions still apply to individual pending interactions, never blanket approval.
 
+Personal Assistant coordinator and worker sessions stay local. When PA uses an
+ordinary session, remote history, content reads and live subscriptions omit
+private work inputs and replies. A remote send fails with
+`TARGET_UNAVAILABLE` if its reserved parent still carries private work in
+the native context. Selecting another branch during admission cannot change
+that check. An ordinary branch without that history remains available.
+
 Persist this state on the existing paired-device record, separately from provider
 pairing: `agentRemoteAccess: null | { grantId, status: 'enabled' | 'revoked' }` plus
 its proven device-key binding. Null means never approved. `grantId` is an opaque,
@@ -413,6 +420,11 @@ including concurrency preconditions, is part of its idempotency identity.
 | `agent.interactions.get` | `{ sessionId, interactionId }` | `{ interaction: Interaction }` |
 | `agent.interactions.respond` | `{ commandId, sessionId, interactionId, expectedRevision, expectedExecutionId, inputDigest, response }`; legacy `decision` also accepted | `CommandReceipt` |
 | `agent.commands.get` | `{ commandId }` | `CommandReceipt` |
+
+Personal Assistant coordinator and worker sessions stay outside remote session
+discovery. Direct session, message and part reads apply the same
+[session visibility rules](agent-session-runtime.md#background-sessions-and-conversation-navigation).
+An ordinary conversation remains available even when the same Agent also runs a worker.
 
 The optional session-list `taskId` filter reads task-owned conversations independently
 of retained run history. It intersects with Agent/workspace filters and preserves

@@ -27,9 +27,16 @@ type AskUserQuestionComposerProps = {
   conversationShortcuts?: boolean
 }
 
-type AskUserQuestionComposerOverrideOptions = {
-  request: AskUserQuestionComposerRequest
-  onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
+type QuestionResponse = Omit<MessageToolApprovalInput, 'match'>
+
+type AskUserQuestionFormProps = {
+  request: Pick<AskUserQuestionComposerRequest, 'approvalId' | 'input'> &
+    Partial<Pick<AskUserQuestionComposerRequest, 'messageId' | 'toolCallId'>>
+  /** Return false for a handled rejection that leaves the question open. */
+  onRespond: (input: QuestionResponse) => void | Promise<void | boolean>
+  className?: string
+  embedded?: boolean
+  conversationShortcuts?: boolean
 }
 
 type AnswersByIndex = Record<number, string[]>
@@ -37,7 +44,7 @@ type AnswersByIndex = Record<number, string[]>
 export function createAskUserQuestionComposerOverride({
   request,
   onRespond
-}: AskUserQuestionComposerOverrideOptions): ComposerOverride {
+}: Omit<AskUserQuestionComposerProps, 'className'>): ComposerOverride {
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
@@ -54,6 +61,23 @@ export default function AskUserQuestionComposer({
   className,
   conversationShortcuts
 }: AskUserQuestionComposerProps) {
+  return (
+    <AskUserQuestionForm
+      request={request}
+      onRespond={(decision) => onRespond({ match: request.match, ...decision })}
+      className={className}
+      conversationShortcuts={conversationShortcuts}
+    />
+  )
+}
+
+export function AskUserQuestionForm({
+  request,
+  onRespond,
+  className,
+  embedded,
+  conversationShortcuts
+}: AskUserQuestionFormProps) {
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
@@ -89,6 +113,7 @@ export default function AskUserQuestionComposer({
   const [panelMaxHeight, setPanelMaxHeight] = useState<number | null>(null)
 
   useLayoutEffect(() => {
+    if (embedded) return
     const stage = rootRef.current?.closest<HTMLElement>('[data-composer-stage]')
     if (!stage) return
 
@@ -111,7 +136,7 @@ export default function AskUserQuestionComposer({
     const observer = new ResizeObserver(update)
     observer.observe(stage)
     return () => observer.disconnect()
-  }, [])
+  }, [embedded])
 
   useEffect(() => {
     writeAskUserQuestionDraftCache(request.approvalId, { selectedAnswers, customAnswers, currentIndex })
@@ -189,10 +214,10 @@ export default function AskUserQuestionComposer({
   )
 
   const respond = useCallback(
-    async (input: MessageToolApprovalInput) => {
+    async (input: QuestionResponse) => {
       setIsSubmitting(true)
       try {
-        await onRespond(input)
+        if ((await onRespond(input)) === false) setIsSubmitting(false)
       } catch (error) {
         logger.error('Failed to send ask-user-question response', error as Error, {
           approvalId: request.approvalId,
@@ -236,7 +261,6 @@ export default function AskUserQuestionComposer({
             }
           : undefined
       await respond({
-        match: request.match,
         approved: true,
         updatedInput: {
           ...request.input,
@@ -257,7 +281,6 @@ export default function AskUserQuestionComposer({
       hasAnyAnswer,
       isSubmitting,
       request.input,
-      request.match,
       respond,
       selectedAnswers
     ]
@@ -273,7 +296,6 @@ export default function AskUserQuestionComposer({
       })
     }
     return respond({
-      match: request.match,
       approved: true,
       updatedInput: { questions, responseMode: request.input.responseMode, interviewActions, ...reply }
     })
@@ -283,11 +305,10 @@ export default function AskUserQuestionComposer({
     if (isSubmitting) return
 
     await respond({
-      match: request.match,
       approved: false,
       ...(form && { updatedInput: { elicitationAction: 'cancel' } })
     })
-  }, [form, isSubmitting, request.match, respond])
+  }, [form, isSubmitting, respond])
 
   const completeCurrentQuestion = useCallback(
     (answersByIndex: AnswersByIndex) => {
@@ -352,12 +373,17 @@ export default function AskUserQuestionComposer({
   return (
     <div
       ref={rootRef}
-      data-composer-viewport-inset-target=""
+      data-composer-viewport-inset-target={embedded ? undefined : ''}
       // pointer-events-auto: the composer dock stack is click-through; override
       // composers re-enable interaction on their own root.
-      className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
+      className={cn(
+        'flex min-w-0 flex-col',
+        !embedded && 'pointer-events-auto relative z-2 px-4.5 pt-0 pb-4.5',
+        className
+      )}>
       <DecisionDock
         maxHeight={panelMaxHeight}
+        embedded={embedded}
         conversationShortcuts={conversationShortcuts}
         onOptionShortcut={(index) => {
           const option = currentQuestion.options[index]
@@ -447,7 +473,6 @@ export default function AskUserQuestionComposer({
                 disabled={isSubmitting}
                 onClick={() =>
                   void respond({
-                    match: request.match,
                     approved: false,
                     updatedInput: { elicitationAction: 'decline' }
                   })
@@ -534,7 +559,7 @@ export default function AskUserQuestionComposer({
                     )}
                   </span>
 
-                  {optionIndex < 9 && (
+                  {!embedded && optionIndex < 9 && (
                     <Kbd aria-hidden className="shrink-0 bg-muted text-muted-foreground">
                       {isMac ? '⌥' : 'Alt+'}
                       {optionIndex + 1}

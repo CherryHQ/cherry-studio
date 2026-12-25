@@ -439,7 +439,7 @@ function getShellPreview(
   return { command, ...(cwd && { cwd }) }
 }
 
-function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
+export function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
   const { t } = useTranslation()
   const tailStart = cwd ? Math.max(cwd.lastIndexOf('/'), cwd.lastIndexOf('\\')) + 1 : 0
   return (
@@ -532,12 +532,14 @@ function CommandPolicySummary({
   )
 }
 
-function PermissionPreview({
+export function PermissionPreview({
   toolCall,
-  configPreview
+  configPreview = null,
+  showOriginalInput = false
 }: {
   toolCall: ToolCallView
-  configPreview: ConfigPreviewProps | null
+  configPreview?: ConfigPreviewProps | null
+  showOriginalInput?: boolean
 }) {
   const { t } = useTranslation()
   const { identity, canonical, input } = toolCall
@@ -570,7 +572,17 @@ function PermissionPreview({
       {showMcpPreview ? (
         <McpPermissionPreview toolCall={toolCall} configPreview={configPreview} />
       ) : (
-        <BuiltinPermissionPreview toolCall={toolCall} />
+        <>
+          <BuiltinPermissionPreview toolCall={toolCall} />
+          {showOriginalInput && isPlainRecord(input) && Object.keys(input).length ? (
+            <details className="px-3 py-2" open={canonical?.kind === 'read' || undefined}>
+              <summary className="cursor-pointer text-xs text-muted-foreground">
+                {t('agent.toolPermission.inputPreview')}
+              </summary>
+              <ToolArgsTable args={input} />
+            </details>
+          ) : null}
+        </>
       )}
     </>
   )
@@ -601,9 +613,8 @@ const RISK_EFFECT_TONE: Record<PermissionRiskEffect, string> = {
   network: 'text-warning'
 }
 
-function PermissionRiskSummary({ toolName, args }: { toolName: string; args: unknown }) {
+export function PermissionRiskSummary({ effects }: { effects: readonly PermissionRiskEffect[] }) {
   const { t } = useTranslation()
-  const effects = getPermissionRiskEffects(toolName, args)
   if (effects.length === 0) return null
   const effectLabels: Record<PermissionRiskEffect, string> = {
     destructive: t('agent.toolPermission.risk.destructive'),
@@ -975,15 +986,15 @@ export default function PermissionRequestComposer({
         </div>
         {request.commandPolicy ? null : (
           <PermissionRiskSummary
-            toolName={request.toolCall.identity.displayName}
-            args={
+            effects={getPermissionRiskEffects(
+              request.toolCall.identity.displayName,
               shellPreview
                 ? {
                     ...(isPlainRecord(request.toolCall.input) ? request.toolCall.input : {}),
                     command: shellPreview.command
                   }
                 : request.toolCall.input
-            }
+            )}
           />
         )}
         {shellPreview ? (

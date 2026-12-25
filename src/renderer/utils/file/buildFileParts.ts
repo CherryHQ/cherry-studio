@@ -51,7 +51,14 @@ export function withComposerFilePartMeta(
  * A rejected `createInternalEntry` still leaves that residue — this batch is not
  * atomic — but that failure mode is independent of the caller's input.
  */
-export async function buildFilePartsForAttachments(attachments: ComposerAttachment[]): Promise<FileUIPart[]> {
+export async function buildFilePartsForAttachments(
+  attachments: ComposerAttachment[],
+  options?: { purpose?: 'personal-assistant-upload' }
+): Promise<FileUIPart[]> {
+  const storage = {
+    cleanupPolicy: 'delete_when_unreferenced' as const,
+    ...(options?.purpose && { purpose: options.purpose })
+  }
   const paths = attachments.map((attachment) => {
     if (!attachment.path && !attachment.blob) {
       throw new Error(
@@ -68,12 +75,12 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
             data: new Uint8Array(await attachment.blob.arrayBuffer()),
             name: attachment.origin_name || attachment.name,
             ext: attachment.ext.replace(/^\./, '') || null,
-            cleanupPolicy: 'delete_when_unreferenced'
+            ...storage
           })
         : await ipcApi.request('file.create_internal_entry', {
             source: 'path',
             path: paths[index]!,
-            cleanupPolicy: 'delete_when_unreferenced'
+            ...storage
           })
       const physicalPath = await ipcApi.request('file.get_physical_path', { id: entry.id })
       const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(physicalPath))

@@ -22,6 +22,7 @@ import { usesAnthropicMessagesSdk } from '../../messages/anthropicThinking'
 import { ALL_MEDIA, routeToolResultMedia } from '../../messages/messageCapabilities'
 import { toModelMessages } from '../../messages/messageRules'
 import type { AppProviderSettingsMap } from '../../types'
+import { privateModelRequestError } from '../../utils/privateModelRequestError'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
 import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
@@ -131,7 +132,10 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
       }
       return {
         stream: (input: { messages: ModelMessage[]; abortSignal?: AbortSignal }) =>
-          executor.streamText({ ...singleStep, ...input }, params.wrapModel),
+          executor.streamText(
+            { ...singleStep, ...input, ...(params.privateDiagnostics && { onError: () => undefined }) },
+            params.wrapModel
+          ),
         generate: (input: ({ prompt: string } | { messages: ModelMessage[] }) & { abortSignal?: AbortSignal }) =>
           executor.generateText({ ...singleStep, ...input }, params.wrapModel)
       }
@@ -403,6 +407,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
             : undefined,
         onError: (error) => {
           capturedUiErrors.push({ error })
+          if (params.privateDiagnostics) return privateModelRequestError(error).message
           return error instanceof Error ? error.message : String(error)
         },
         generateMessageId: () => {
@@ -505,22 +510,23 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         )
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)
+        const diagnosticError = params.privateDiagnostics ? privateModelRequestError(streamError) : streamError
         if (action === 'retry') {
           // TODO: retry logic
           // retry is reserved for a future implementation — today the loop logs and aborts.
           logAiFailure(
             logger,
             'agentLoop onError returned retry; retry not implemented — aborting',
-            streamError,
+            diagnosticError,
             'agent.ai_sdk.stream',
             failure,
             {},
             'warn'
           )
         } else {
-          logAiFailure(logger, 'agentLoop error', streamError, 'agent.ai_sdk.stream', failure)
+          logAiFailure(logger, 'agentLoop error', diagnosticError, 'agent.ai_sdk.stream', failure)
         }
-        await settleWriter({ error: streamError })
+        await settleWriter({ error: diagnosticError })
       })
 
     return readable

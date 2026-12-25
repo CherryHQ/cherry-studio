@@ -23,4 +23,6 @@ export interface FileAttachmentRef {
   readonly fileEntryId: string
   readonly handle: string
   readonly displayName: string
+  /** A direct source is read at execution time, even if its size and timestamp are unchanged. */
+  readonly readCurrent?: true
 }

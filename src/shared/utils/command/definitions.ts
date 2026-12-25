@@ -606,6 +606,17 @@ export const COMMAND_DEFINITIONS = [
       defaultBinding: [],
       when: 'agent.workbench.active && !input.focused && !webview.focused'
     }
+  }),
+  // Keep the new default behind pre-existing rules when an upgraded profile already uses it.
+  defineCommand({
+    id: 'app.personal_assistant.open',
+    titleKey: 'settings.shortcuts.open_personal_assistant',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'Shift', 'P'],
+      when: '!webview.focused'
+    }
   })
 ] as const satisfies readonly CommandDefinition[]
 

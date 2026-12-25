@@ -19,7 +19,19 @@ import {
 } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { readSessionModelTx, resolveSessionModel } from '@data/services/coordinatorModel'
+import { requireManagedScheduleContextTx, reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
+import { assertOwnerScheduleWakeTx } from '@main/ai/agents/paScheduleAwareness'
+import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
+import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
+import { assertMaterialReader } from '@main/ai/agentSession/coordinatorMaterialAccess'
+import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
+import { assertCoordinatorReceipt, assertSessionAccess } from '@main/ai/agentSession/paAccess'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -64,7 +76,15 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
   }
 }
 
+export type ManagedScheduleReplay = { inputMessageId: string; assistantMessageId: string }
+
 export type ValidatedAgentDispatch = {
+  managedScheduleRunId?: string
+  managedScheduleWake?: boolean
+  managedScheduleInitialization?: boolean
+  managedScheduleReplay?: ManagedScheduleReplay
+  coordinatorInput?: CoordinatorAdmission
+  coordinatorReceipt?: true
   sessionId: string
   topicId: string
   agentId: string
@@ -103,6 +123,10 @@ export type PersistedAgentDispatch = {
 }
 
 export interface AgentSessionTurnAuthority {
+  managedScheduleRunId?: string
+  managedScheduleWake?: boolean
+  managedScheduleReplay?: ManagedScheduleReplay
+  coordinatorInput?: CoordinatorAdmission
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -128,11 +152,53 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const sessionId = extractAgentSessionId(req.topicId)
+    const { coordinatorInput, managedScheduleRunId, managedScheduleReplay, managedScheduleWake } = authority
+    let managedScheduleInitialization = false
+    let coordinatorReceipt = false
     let session
     try {
-      session = agentSessionService.getById(sessionId)
+      if (managedScheduleRunId) {
+        if (
+          coordinatorInput ||
+          req.trigger !== 'submit-message' ||
+          !req.headless ||
+          req.agentDeliveryMessage ||
+          req.resendUnsentMessageId
+        )
+          throw DataApiErrorFactory.notFound('Schedule run')
+        const assertReservation = managedScheduleWake ? assertOwnerScheduleWakeTx : assertScheduledReservationTx
+        const { run } = assertReservation(
+          application.get('DbService').getDb(),
+          sessionId,
+          managedScheduleRunId,
+          managedScheduleReplay
+        )
+        managedScheduleInitialization = !managedScheduleWake && run.operationKind === 'initialize'
+      } else if (coordinatorInput) {
+        if (req.trigger !== 'submit-message' || req.agentDeliveryMessage || req.headless || req.resendUnsentMessageId)
+          throw DataApiErrorFactory.notFound('Session', sessionId)
+        coordinatorService.assertInput(sessionId, coordinatorInput)
+      } else if (req.agentDeliveryMessage) {
+        const purpose = personalAssistantService.getPurpose(sessionId)
+        if (purpose === 'coordinator') {
+          assertCoordinatorReceipt(sessionId, req.agentDeliveryMessage.id)
+          coordinatorReceipt = true
+        } else if (req.agentDeliveryMessage.delivery?.coordinated) {
+          personalAssistantService.assertWorkDeliveryTx(
+            application.get('DbService').getDb(),
+            sessionId,
+            req.agentDeliveryMessage.id
+          )
+        } else if (purpose !== 'ordinary') {
+          assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
+        }
+      }
+      session = agentSessionService.getById(sessionId, {
+        ordinaryOnly: !req.agentDeliveryMessage && !coordinatorInput && !managedScheduleRunId,
+        includeTaskReuse: !!managedScheduleRunId
+      })
     } catch (error) {
-      if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
+      if (!managedScheduleRunId && isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Target Session is unavailable: ${sessionId}`)
       }
       throw error
@@ -150,7 +216,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Agent not found for Session ${sessionId}`)
     }
 
-    const isHeadless = req.headless === true
+    const coordinated = req.agentDeliveryMessage?.delivery?.coordinated === true
+    const isHeadless = coordinatorReceipt || coordinated || req.headless === true
     const deliveryMessage = req.agentDeliveryMessage
     if (
       deliveryMessage &&
@@ -171,22 +238,29 @@ export class AgentChatContextProvider implements ChatContextProvider {
       )
     }
     const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
-    const permissionModeOverride = isHeadless
-      ? (authority.permissionModeOverride ??
-        (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
-          ? deliveryModeOverride
-          : undefined))
-      : undefined
+    const permissionModeOverride =
+      isHeadless && !coordinatorReceipt && !coordinated
+        ? (authority.permissionModeOverride ??
+          (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
+            ? deliveryModeOverride
+            : undefined))
+        : undefined
 
     const autoApproveHeadlessTools =
       isHeadless &&
+      !coordinatorReceipt &&
+      !coordinated &&
       (authority.autoApproveHeadlessTools === true ||
         (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
     const readonlyEventTurn =
-      isHeadless && (authority.readonlyEventTurn === true || deliveryMessage?.delivery?.readonlyEventTurn === true)
-    const useAgentDefaultModel = isHeadless && !deliveryMessage
+      isHeadless &&
+      (managedScheduleInitialization ||
+        managedScheduleWake ||
+        authority.readonlyEventTurn === true ||
+        deliveryMessage?.delivery?.readonlyEventTurn === true)
+    const useAgentDefaultModel = isHeadless && !deliveryMessage && !managedScheduleRunId
     const candidate =
-      agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
+      agent.type === 'local' ? null : resolveSessionModel(sessionId, agent, useAgentDefaultModel ? null : session.model)
     let providerUniqueModelId: UniqueModelId | null = null
     if (candidate) {
       try {
@@ -262,9 +336,20 @@ export class AgentChatContextProvider implements ChatContextProvider {
       ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
       ...(readonlyEventTurn ? { readonlyEventTurn: true } : {}),
       ...(permissionModeOverride ? { permissionModeOverride } : {}),
-      ...(authority.trustedNotifyChannels !== undefined
-        ? { trustedNotifyChannels: authority.trustedNotifyChannels }
-        : {}),
+      ...(coordinatorInput ? { coordinatorInput } : {}),
+      ...(managedScheduleRunId && {
+        managedScheduleRunId,
+        managedScheduleReplay,
+        managedScheduleInitialization,
+        managedScheduleWake
+      }),
+      ...(coordinatorReceipt
+        ? { coordinatorReceipt: true, trustedNotifyChannels: [] }
+        : coordinated
+          ? { trustedNotifyChannels: [] }
+          : authority.trustedNotifyChannels !== undefined
+            ? { trustedNotifyChannels: authority.trustedNotifyChannels }
+            : {}),
       ...(authority.wakeupKind ? { wakeupKind: authority.wakeupKind } : {}),
       messageSnapshot: {
         id: agent.id,
@@ -282,11 +367,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? uuidv7(),
+      userMessageId: managedScheduleReplay?.inputMessageId ?? coordinatorInput?.ref ?? deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
-      shouldAutoNameInitialTurn
+      shouldAutoNameInitialTurn:
+        !managedScheduleRunId && !coordinatorInput && !coordinatorReceipt && !coordinated && shouldAutoNameInitialTurn
     }
   }
 
@@ -297,7 +383,36 @@ export class AgentChatContextProvider implements ChatContextProvider {
     intent: 'append' | 'edit' = 'append',
     contextId?: string
   ): PersistedAgentDispatch {
+    if (
+      validated.agentType === 'pi-durable' &&
+      (validated.coordinatorInput ||
+        validated.coordinatorReceipt ||
+        validated.deliveryMessage?.delivery?.coordinated ||
+        validated.managedScheduleRunId)
+    ) {
+      const session = readSessionModelTx(tx, validated.sessionId)
+      if (session.agentId !== validated.agentId || session.model !== validated.uniqueModelId)
+        throw DataApiErrorFactory.concurrentModification('Session', validated.sessionId)
+    }
+    if (validated.coordinatorInput)
+      coordinatorService.assertInputTx(tx, validated.sessionId, validated.coordinatorInput)
+    if (validated.coordinatorReceipt) assertCoordinatorReceipt(validated.sessionId, validated.userMessageId, tx)
+    else if (validated.deliveryMessage?.delivery?.coordinated) {
+      personalAssistantService.assertWorkDeliveryTx(tx, validated.sessionId, validated.userMessageId)
+      if (validated.userMessageParts.some((part) => part.type === 'file'))
+        assertMaterialReader(validated.sessionId, validated.agentId)
+    }
     if (intent === 'append') this.assertAppendable(validated, tx)
+    if (validated.coordinatorInput?.recover)
+      agentSessionMessageService.prepareCoordinatorReplayTx(tx, validated.sessionId, validated.userMessageId)
+    const managed = validated.managedScheduleRunId
+    const reservation = managed
+      ? reserveManagedScheduleContextTx(
+          tx,
+          validated.sessionId,
+          requireScheduledScopeTx(tx, validated.sessionId, managed)
+        )
+      : undefined
     const assistantMessageId = uuidv7()
     const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
@@ -305,6 +420,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
         ...(contextId ? { contextId } : {}),
+        ...(reservation && { ...reservation, managedScheduleRunId: managed }),
         messages: [
           {
             id: validated.userMessageId,
@@ -327,6 +443,22 @@ export class AgentChatContextProvider implements ChatContextProvider {
       },
       expectedAgent
     )
+    if (validated.coordinatorInput && !validated.coordinatorInput.recover)
+      publications.recordInputTx(
+        tx,
+        validated.sessionId,
+        validated.userMessageId,
+        validated.coordinatorInput.selection,
+        validated.coordinatorInput.workspaceId,
+        validated.coordinatorInput.workspaceFiles?.map(({ source }) => source)
+      )
+    if (validated.coordinatorInput?.recover)
+      agentSessionMessageService.claimCoordinatorInputTx(
+        tx,
+        validated.sessionId,
+        validated.userMessageId,
+        assistantMessageId
+      )
     if (validated.resendUnsent)
       agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
     return {
@@ -354,29 +486,39 @@ export class AgentChatContextProvider implements ChatContextProvider {
       topicNamingService.maybeRenameAgentSessionFromFirstUserMessage(validated.sessionId, userMessage.data)
     }
 
-    const turnTrace = startAiChildTurnSpan(
-      'ai.turn',
-      {
-        attributes: {
-          'cs.topic_id': validated.topicId,
-          'cs.trigger': 'submit-message',
-          'cs.model_id': validated.uniqueModelId,
-          'cs.role': 'assistant',
-          'cs.agent_id': validated.agentId,
-          'cs.session_id': validated.sessionId
-        }
-      },
-      { topicId: validated.topicId, modelName: validated.messageSnapshot.model?.name ?? validated.agentName },
-      traceId
-    )
+    let privateDiagnostics = !!validated.managedScheduleRunId
+    if (!privateDiagnostics && validated.agentType === 'pi-durable') {
+      const tx = application.get('DbService').getDb()
+      privateDiagnostics =
+        assistantWorkService.isScheduledDeliveryMessageTx(tx, userMessage) ||
+        assistantWorkService.hasScheduledDeliveryHistoryTx(tx, validated.sessionId, validated.parentMessageId)
+    }
+    const turnTrace = privateDiagnostics
+      ? undefined
+      : startAiChildTurnSpan(
+          'ai.turn',
+          {
+            attributes: {
+              'cs.topic_id': validated.topicId,
+              'cs.trigger': 'submit-message',
+              'cs.model_id': validated.uniqueModelId,
+              'cs.role': 'assistant',
+              'cs.agent_id': validated.agentId,
+              'cs.session_id': validated.sessionId
+            }
+          },
+          { topicId: validated.topicId, modelName: validated.messageSnapshot.model?.name ?? validated.agentName },
+          traceId
+        )
 
-    applyTurnInputAttributes(turnTrace.rootSpan, {
-      modelId: validated.uniqueModelId,
-      topicId: validated.topicId,
-      operation: 'invoke_agent',
-      messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
-      agentName: validated.agentName
-    })
+    if (turnTrace)
+      applyTurnInputAttributes(turnTrace.rootSpan, {
+        modelId: validated.uniqueModelId,
+        topicId: validated.topicId,
+        operation: 'invoke_agent',
+        messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
+        agentName: validated.agentName
+      })
 
     let runtime
     try {
@@ -391,6 +533,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
         fastMode: validated.fastMode,
         assistantMessageId,
         userMessage,
+        managedScheduleRunId: validated.managedScheduleRunId,
+        managedScheduleInitialization: validated.managedScheduleInitialization,
+        managedScheduleWake: validated.managedScheduleWake,
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
         ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
@@ -401,7 +546,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         shouldAutoName: validated.shouldAutoNameInitialTurn
       })
     } catch (error) {
-      turnTrace.end('error', error instanceof Error ? error : new Error(String(error)))
+      turnTrace?.end('error', error instanceof Error ? error : new Error(String(error)))
       throw error
     }
 
@@ -420,12 +565,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
               { id: assistantMessageId, role: 'assistant', parts: [] }
             ],
             messageId: assistantMessageId,
+            ...(privateDiagnostics && { requestOptions: { privateDiagnostics: true } }),
             reasoningEffort: validated.reasoningEffort,
             serviceTier: validated.serviceTier,
             fastMode: validated.fastMode,
             runtime: { kind: 'agent-session', sessionId: validated.sessionId, turnId: runtime.turnId }
           },
-          rootSpan: turnTrace.rootSpan,
+          rootSpan: turnTrace?.rootSpan,
           abortController: runtime.abortController
         }
       ],
@@ -449,7 +595,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     ctx?: DispatchContext,
     onPersist?: (tx: DbOrTx, messages: { assistantMessageId: string; userMessageId: string }) => void
   ): Promise<PreparedDispatch> {
-    const validated = await this.validateDispatch(req, authority)
+    let validated = await this.validateDispatch(req, authority)
     const runtime = application.get('AgentSessionRuntimeService')
     runtime.assertSessionWritable(validated.sessionId)
     if (req.trigger === 'edit-agent-message') {
@@ -505,52 +651,102 @@ export class AgentChatContextProvider implements ChatContextProvider {
       return this.activateDispatch(persisted, subscriber)
     }
 
+    const replay = validated.managedScheduleReplay
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    // Another window may change the shared selection while the branch opens. Revalidate once
+    // with the original admission before reserving either message, never retargeting a changed branch.
+    if (validated.coordinatorInput && !validated.coordinatorInput.recover) {
+      const current = readSessionModelTx(application.get('DbService').getDb(), validated.sessionId)
+      if (current.agentId === validated.agentId && current.model !== validated.uniqueModelId) {
+        const refreshed = await this.validateDispatch(req, authority)
+        if (
+          refreshed.parentMessageId !== validated.parentMessageId ||
+          refreshed.agentId !== validated.agentId ||
+          refreshed.agentUpdatedAt !== validated.agentUpdatedAt
+        )
+          throw DataApiErrorFactory.concurrentModification('Session', validated.sessionId)
+        validated = refreshed
+      }
+    }
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
-    // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
-    // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
-      if (ctx?.requireIdle) {
+    const input = validated.coordinatorInput
+    if (input) {
+      coordinatorService.assertInput(validated.sessionId, input)
+      if (application.get('AiStreamManager').isWriteQuiesced)
+        throw DataApiErrorFactory.resourceLocked('Session', validated.sessionId, 'paused writes')
+    }
+    // The runtime FIFO is empty after a restart. Leave later inputs on their original rows
+    // until the earlier one has an owner, even if recovery hasn't acquired the topic lock yet.
+    const waitingForRecovery =
+      input &&
+      !input.recover &&
+      !runtime.hasPendingCoordinatorInput(validated.sessionId) &&
+      !!agentSessionMessageService.getCoordinatorInputOwner(validated.sessionId)
+    if (waitingForRecovery || runtime.isSessionBusy(validated.sessionId)) {
+      if (ctx?.requireIdle || validated.managedScheduleRunId) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
-      const stageFollowup = validated.agentType === 'pi-durable' && followUp === true
+      const stageFollowup = validated.agentType === 'pi-durable' && (followUp === true || waitingForRecovery)
       const params = {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
         ...(stageFollowup && { stageFollowup: true }),
+        ...(input && {
+          coordinatorInput: {
+            followUp,
+            reasoningEffort: validated.reasoningEffort,
+            serviceTier: validated.serviceTier,
+            fastMode: validated.fastMode
+          }
+        }),
         message: {
           id: validated.userMessageId,
           role: 'user',
           status: 'success',
           data: { parts: validated.userMessageParts }
         }
-      } satisfies Parameters<typeof agentSessionMessageService.saveMessage>[0]
+      } satisfies Parameters<typeof saveMessageWithDeferredToolMedia>[0]
       const resendUnsent = validated.resendUnsent
-      const savedUserMessage = resendUnsent
-        ? application.get('DbService').withWriteTx((tx) => {
-            const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
-            agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
-            return saved
-          })
-        : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
-      if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
+      const savedUserMessage =
+        resendUnsent || input
+          ? application.get('DbService').withWriteTx((tx) => {
+              if (input) coordinatorService.assertInputTx(tx, validated.sessionId, input)
+              const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
+              if (input && !input.recover)
+                publications.recordInputTx(
+                  tx,
+                  validated.sessionId,
+                  saved.id,
+                  input.selection,
+                  input.workspaceId,
+                  input.workspaceFiles?.map(({ source }) => source)
+                )
+              if (resendUnsent)
+                agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
+              return saved
+            })
+          : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
+      if (resendUnsent || input) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
-      application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
-        headless: validated.headless,
-        ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
-        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
-        ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
-        trustedNotifyChannels: validated.trustedNotifyChannels,
-        messageSnapshot: validated.messageSnapshot,
-        reasoningEffort: validated.reasoningEffort,
-        serviceTier: validated.serviceTier,
-        fastMode: validated.fastMode,
-        followUp
-      })
+      if (input) publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: savedUserMessage.id })
+      if (!waitingForRecovery)
+        runtime.enqueueUserMessage(validated.sessionId, savedUserMessage, {
+          ...(input && { coordinatorInput: true }),
+          headless: validated.headless,
+          ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+          ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
+          ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
+          trustedNotifyChannels: validated.trustedNotifyChannels,
+          messageSnapshot: validated.messageSnapshot,
+          reasoningEffort: validated.reasoningEffort,
+          serviceTier: validated.serviceTier,
+          fastMode: validated.fastMode,
+          followUp
+        })
 
       return {
         topicId: validated.topicId,
@@ -560,6 +756,38 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
 
+    if (replay && validated.managedScheduleRunId) {
+      const runId = validated.managedScheduleRunId
+      const userMessage = agentSessionMessageService.getSessionMessage(validated.sessionId, replay.inputMessageId)
+      const assistant = agentSessionMessageService.getSessionMessage(validated.sessionId, replay.assistantMessageId)
+      const alreadyBound = agentSessionMessageService.inputBinding(validated.sessionId, replay.inputMessageId)
+      const persisted = application.get('DbService').withWriteTx((tx) => {
+        ctx?.beforePersist?.(tx)
+        requireManagedScheduleContextTx(
+          tx,
+          validated.sessionId,
+          requireScheduledScopeTx(tx, validated.sessionId, runId),
+          replay.inputMessageId,
+          replay.assistantMessageId
+        )
+        if (
+          alreadyBound ||
+          userMessage.role !== 'user' ||
+          assistant.role !== 'assistant' ||
+          assistant.status !== 'pending'
+        )
+          throw DataApiErrorFactory.resourceLocked('Schedule run', runId, 'a changed input')
+        return {
+          validated: { ...validated, userMessageParts: userMessage.data.parts ?? [] },
+          assistantMessageId: assistant.id,
+          traceId: agentSessionService.ensureTraceIdTx(tx, validated.sessionId),
+          userMessage,
+          savedMessages: []
+        }
+      })
+      return this.activateDispatch(persisted, subscriber)
+    }
+
     const persisted = application.get('DbService').withWriteTx((tx) => {
       ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
@@ -567,6 +795,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       return reserved
     })
     this.notifyReservedMessages(persisted)
+    if (input && !input.recover)
+      publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: validated.userMessageId })
     return this.activateDispatch(persisted, subscriber)
   }
 
@@ -574,6 +804,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     validated,
     savedMessages
   }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+    if (validated.managedScheduleRunId) return
+    if (validated.coordinatorInput) return publications.notify()
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',

@@ -6,9 +6,10 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
-import { agentSessionTable as sessionsTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable as sessionsTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
@@ -29,6 +30,10 @@ import {
   AgentWorkspaceTypeSchema,
   type UpdateAgentWorkspaceDto
 } from '@shared/data/api/schemas/agentWorkspaces'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+
+import { advanceProjectRevisionTx } from './assistantAssignments'
+import { findProjectTx } from './assistantProjects'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
 export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
@@ -64,6 +69,40 @@ function normalizeWorkspaceName(rawName: string): string {
 }
 
 export class AgentWorkspaceService {
+  private readonly deletingWorkspaceIds = new Set<string>()
+
+  assertWorkspaceCanEnableProject(id: string): void {
+    if (this.deletingWorkspaceIds.has(id)) {
+      throw DataApiErrorFactory.resourceLocked('Workspace', id, 'workspace deletion')
+    }
+  }
+
+  async withWorkspaceDeletion<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const db = application.get('DbService').getDb()
+    this.getRowByIdTx(db, id)
+    this.assertWorkspaceNotProjectTx(db, id)
+    this.assertWorkspaceCanEnableProject(id)
+    this.deletingWorkspaceIds.add(id)
+    try {
+      return await run()
+    } finally {
+      this.deletingWorkspaceIds.delete(id)
+    }
+  }
+
+  assertWorkspaceNotProjectTx(tx: DbOrTx, id: string): void {
+    if (this.hasAssistantProjectTx(tx, id)) {
+      throw DataApiErrorFactory.resourceLocked('Workspace', id, 'a Personal Assistant project')
+    }
+  }
+
+  private hasAssistantProjectTx(tx: DbOrTx, id: string): boolean {
+    return !!tx
+      .select({ id: assistantProjectTable.workspaceId })
+      .from(assistantProjectTable)
+      .where(eq(assistantProjectTable.workspaceId, id))
+      .get()
+  }
   relocateSystemWorkspaceTx(tx: DbOrTx, id: string, oldPath: string, newPath: string): void {
     const result = tx
       .update(agentWorkspaceTable)
@@ -200,12 +239,12 @@ export class AgentWorkspaceService {
     const [{ total: sessionTotal }] = db
       .select({ total: count() })
       .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
+      .where(and(eq(sessionsTable.workspaceId, id), ordinarySessionPurposeFilter))
       .all()
     const sessions = db
       .select({ id: sessionsTable.id, name: sessionsTable.name })
       .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
+      .where(and(eq(sessionsTable.workspaceId, id), ordinarySessionPurposeFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
       .limit(AGENT_WORKSPACE_REFERENCE_PREVIEW_LIMIT)
       .all()
@@ -253,6 +292,15 @@ export class AgentWorkspaceService {
       ...defaultHandlersFor('Workspace', workspacePath),
       unique: () => DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
     })
+    return rowToAgentWorkspace(result.row)
+  }
+
+  createManagedProjectWorkspaceTx(tx: DbOrTx, rawPath: string, options: { name: string }): AgentWorkspaceEntity {
+    const workspacePath = this.normalizeWorkspacePath(rawPath)
+    const result = this.findOrCreateRowByNormalizedPathTx(tx, workspacePath, options)
+    if (!result.created) {
+      throw DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
+    }
     return rowToAgentWorkspace(result.row)
   }
 
@@ -319,38 +367,50 @@ export class AgentWorkspaceService {
   }
 
   update(id: string, dto: UpdateAgentWorkspaceDto): AgentWorkspaceEntity {
+    const { workspace, effects } = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const result = this.updateTx(tx, id, dto)
+          const project = result.renamed ? findProjectTx(tx, id) : undefined
+          if (project) {
+            advanceProjectRevisionTx(tx, project)
+            result.effects.push(
+              { endpoint: '/pa/scopes', kind: 'projection', entityIds: [id] },
+              { endpoint: '/pa/schedules', kind: 'projection' }
+            )
+          }
+          return result
+        }),
+      defaultHandlersFor('Workspace', id)
+    )
+    notifyDataApiDataChange(effects)
+    return workspace
+  }
+
+  updateTx(tx: DbOrTx, id: string, dto: UpdateAgentWorkspaceDto) {
     const patch: { name?: string; icon?: string | null } = {}
     if (dto.name !== undefined) patch.name = normalizeWorkspaceName(dto.name)
     if (dto.icon !== undefined) patch.icon = dto.icon
     if (Object.keys(patch).length === 0) {
       throw DataApiErrorFactory.validation({ name: ['At least one workspace field must be provided'] })
     }
-    const { updated, affectedSessionIds } = withSqliteErrors(
-      () =>
-        application.get('DbService').withWriteTx((tx) => {
-          this.getRowByIdTx(tx, id)
-          const [row] = tx
-            .update(agentWorkspaceTable)
-            .set(patch)
-            .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
-            .returning()
-            .all()
-          const sessionIds = row
-            ? tx
-                .select({ id: sessionsTable.id })
-                .from(sessionsTable)
-                .where(eq(sessionsTable.workspaceId, row.id))
-                .all()
-                .map((session) => session.id)
-            : []
-          return { updated: row, affectedSessionIds: sessionIds }
-        }),
-      defaultHandlersFor('Workspace', id)
-    )
+    const previous = this.getRowByIdTx(tx, id)
+    const updated = tx
+      .update(agentWorkspaceTable)
+      .set(patch)
+      .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
+      .returning()
+      .get()
     if (!updated) throw DataApiErrorFactory.notFound('Workspace', id)
-    notifyDataApiDataChange([
-      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [updated.id] },
-      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [updated.id] },
+    const affectedSessionIds = tx
+      .select({ id: sessionsTable.id })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.workspaceId, id), ordinarySessionPurposeFilter))
+      .all()
+      .map((session) => session.id)
+    const effects: DataApiDataChangeEffect[] = [
+      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [id] },
+      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [id] },
       {
         endpoint: '/agent-sessions',
         kind: 'projection',
@@ -359,11 +419,12 @@ export class AgentWorkspaceService {
       ...(affectedSessionIds.length > 0
         ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: affectedSessionIds }]
         : [])
-    ])
-    return rowToAgentWorkspace(updated)
+    ]
+    return { workspace: rowToAgentWorkspace(updated), renamed: previous.name !== updated.name, effects }
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
+    this.assertWorkspaceNotProjectTx(tx, id)
     const [row] = tx
       .delete(agentWorkspaceTable)
       .where(eq(agentWorkspaceTable.id, id))
@@ -376,6 +437,7 @@ export class AgentWorkspaceService {
 
   reorder(id: string, anchor: OrderRequest): void {
     application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
+    notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'order', dimension: 'orderKey' }])
   }
 
   reorderTx(tx: DbOrTx, id: string, anchor: OrderRequest): void {
@@ -387,6 +449,7 @@ export class AgentWorkspaceService {
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
     application.get('DbService').withWriteTx((tx) => this.reorderBatchTx(tx, moves))
+    notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'order', dimension: 'orderKey' }])
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {

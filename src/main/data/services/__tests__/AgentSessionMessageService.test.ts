@@ -24,6 +24,7 @@ import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { appStateTable } from '@data/db/schemas/appState'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantAssignmentTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
@@ -35,6 +36,7 @@ import type { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessi
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import {
   getImportedHistoryState,
@@ -42,12 +44,13 @@ import {
   setImportedMetadataTx,
   setMessageProvenanceTx
 } from '@data/services/importedSessionHistory'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { AgentSessionForkError, type RuntimeForkInput } from '@main/ai/runtime/fork/checkpoint'
-import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
@@ -195,6 +198,41 @@ describe('AgentSessionMessageService', () => {
     expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual([])
     await seedSession({ id: 'other', name: 'Other', orderKey: 'a1' })
     expect(agentSessionMessageService.getSessionCost('other')).toBeNull()
+  })
+
+  it('keeps committed reminders out of user writes, exported message sizes and session copies', async () => {
+    const service = agentSessionMessageService
+    const context = prepareDurableBranch(SESSION_ID)
+    const parts = [{ type: 'text' as const, text: 'What happened?' }]
+    const message = { id: USER_MESSAGE_ID, role: 'user' as const, data: { parts, paReminder: 'forged' } }
+    service.saveMessage({ sessionId: SESSION_ID, message })
+    dbh.db.transaction((tx) => service.bindInputContextTx(tx, SESSION_ID, message.id, context.id))
+    const resolve = (value: string) =>
+      service.resolveInputReminders(SESSION_ID, context.id, [message.id], () => value).get(message.id)
+    const fact = '<system-reminder>\n  <request input_id="source" />\n</system-reminder>'
+    expect(resolve(fact)).toBe(fact)
+    // Generation can start before Main has persisted Pi's acknowledgement.
+    expect(dbh.db.transaction((tx) => service.releaseInputBindingTx(tx, SESSION_ID, message.id, context.id))).toBe(
+      false
+    )
+    service.saveMessage({ sessionId: SESSION_ID, message })
+    expect(resolve('newer')).toBe(fact)
+    const entity = service.getSessionMessage(SESSION_ID, message.id)
+    expect(entity.data).toEqual({ parts })
+    const metadata = service.listLiveCreatedInRangeMetadataPage({ fromMs: 0, toMs: Number.MAX_SAFE_INTEGER, limit: 10 })
+    expect(metadata.items[0].entityJsonBytes).toBe(Buffer.byteLength(JSON.stringify(entity)))
+
+    const stored = (id: string) =>
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()!
+    const source = stored(message.id)
+    expect(source.searchableText).not.toContain('system-reminder')
+    await seedSession({ id: 'fork', name: 'Fork', orderKey: 'a1' })
+    dbh.db.transaction((tx) =>
+      service.insertForkMessagesTx(tx, 'fork', [
+        { ...source, id: FILE_ENTRY_ID, contextId: null, data: { ...source.data, parts } }
+      ])
+    )
+    expect(stored(FILE_ENTRY_ID).data).not.toHaveProperty('paReminder')
   })
 
   it('protects Main-authored cost snapshots on message writes and isolates forked sessions', async () => {
@@ -2387,6 +2425,287 @@ describe('AgentSessionMessageService', () => {
     })
   })
 
+  describe('fixed coordinator notices', () => {
+    const messages = agentSessionMessageService
+    const directories: string[] = []
+    const commit = (input: Parameters<typeof messages.acceptCoordinatorNoticeTx>[1]) =>
+      application.get('DbService').withWriteTx((tx) => messages.acceptCoordinatorNoticeTx(tx, input))
+
+    async function setupProject(name: string) {
+      const directory = await mkdtemp(path.join(tmpdir(), 'project-notice-'))
+      directories.push(directory)
+      const workspace = application
+        .get('DbService')
+        .withWriteTx((tx) => agentWorkspaceService.createManagedProjectWorkspaceTx(tx, directory, { name }))
+      pa.enableProject({ workspaceId: workspace.id })
+      return pa.ensureProjectCoordinator(workspace.id)
+    }
+
+    afterEach(async () => {
+      await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
+    })
+
+    function addAssistant(sessionId: string, parentId?: string, status: 'success' | 'pending' = 'success') {
+      return messages.saveMessage({ sessionId, parentId, message: { role: 'assistant', status, data: { parts: [] } } })
+    }
+
+    it('consumes a start independently of the progress and unique final notices on its original branch', async () => {
+      const global = pa.ensureGlobal()
+      const project = await setupProject('Project')
+      const globalRoot = messages.captureHead(global.mainSessionId)
+      const source = addAssistant(global.mainSessionId, globalRoot)
+      const separate = addAssistant(global.mainSessionId, globalRoot)
+      messages.selectBranch(global.mainSessionId, separate.id)
+      notifyDataApiDataChangeMock.mockClear()
+
+      const start = commit({
+        senderAgentId: global.agentId,
+        senderSessionId: global.mainSessionId,
+        senderMessageId: source.id,
+        receiverSessionId: project.mainSessionId,
+        content: 'Prepare the report'
+      })
+      const turn = addAssistant(project.mainSessionId, start.id, 'pending')
+      const finalize = (outcome: 'success' | 'interrupted') =>
+        messages.finalizeSessionDelivery({
+          requestSessionId: project.mainSessionId,
+          requestMessageId: start.id,
+          assistantMessageId: turn.id,
+          outcome
+        })
+      application
+        .get('DbService')
+        .withWriteTx((tx) => messages.claimSessionDeliveryTx(tx, project.mainSessionId, start.id, turn.id))
+      notifyDataApiDataChangeMock.mockClear()
+
+      const reply = {
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: turn.id,
+        receiverSessionId: global.mainSessionId,
+        parentId: source.id
+      }
+      const progress = commit({
+        ...reply,
+        content: 'Draft ready',
+        projectEvent: { kind: 'progress', startId: start.id, sourceId: start.id, fingerprint: 'progress' }
+      })
+      const finalInput = {
+        ...reply,
+        parentId: progress.id,
+        content: 'Completed',
+        inReplyTo: start.id,
+        projectEvent: { kind: 'final' as const, startId: start.id, sourceId: start.id, fingerprint: 'final' }
+      }
+      const final = commit(finalInput)
+      expect(() => commit(finalInput)).toThrow()
+
+      expect(finalize('success')).toBeNull()
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+      expect(messages.getSessionMessage(project.mainSessionId, start.id).delivery).toMatchObject({
+        status: 'delivering',
+        turnRef: turn.id
+      })
+      messages.saveMessage({
+        sessionId: project.mainSessionId,
+        message: { id: turn.id, role: 'assistant', status: 'paused', data: { parts: [] } }
+      })
+      expect(finalize('interrupted')).toBeNull()
+      expect(messages.getSessionMessage(project.mainSessionId, start.id).delivery).toMatchObject({
+        status: 'consumed',
+        turnRef: null,
+        outcome: 'interrupted'
+      })
+      expect(messages.listAcceptedSessionDeliveries(global.mainSessionId).map(({ id }) => id)).toEqual([
+        progress.id,
+        final.id
+      ])
+      expect(progress.delivery).toMatchObject({ coordinated: true, replyPolicy: 'none', inReplyTo: null })
+      expect(messages.getSessionMessage(global.mainSessionId, final.id).delivery).toMatchObject({
+        status: 'accepted',
+        replyPolicy: 'none',
+        inReplyTo: start.id,
+        turnRef: null,
+        outcome: null,
+        projectEvent: finalInput.projectEvent
+      })
+      expect(messages.sharesBranch(global.mainSessionId, source.id, final.id)).toBe(true)
+      expect(messages.sharesBranch(global.mainSessionId, separate.id, final.id)).toBe(false)
+      expect(messages.captureHead(global.mainSessionId)).toBe(separate.id)
+      expect(
+        dbh.db
+          .select({ data: agentSessionMessageTable.data })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.id, final.id))
+          .get()?.data.deliveryReplyAnchor
+      ).toBe(turn.id)
+    })
+
+    it('retains the source, ancestor and materials while the consumed start still owes a result', async () => {
+      const global = pa.ensureGlobal()
+      const project = await setupProject('Protected')
+      const sessionId = global.mainSessionId
+      const rootId = messages.captureHead(sessionId)
+      const ancestor = addAssistant(sessionId, rootId)
+      const source = messages.saveMessage({
+        sessionId,
+        parentId: ancestor.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Original material' }] } }
+      })
+      const anchor = addAssistant(sessionId, source.id)
+      messages.linkReply(sessionId, [source.id], anchor.id)
+      const unrelated = addAssistant(sessionId, rootId)
+      const edit = messages.readEditSnapshotTx(dbh.db, sessionId, source.id)
+      const start = commit({
+        senderAgentId: global.agentId,
+        senderSessionId: sessionId,
+        senderMessageId: anchor.id,
+        receiverSessionId: project.mainSessionId,
+        content: 'Retain the selected evidence'
+      })
+      dbh.db
+        .insert(assistantWorkTable)
+        .values({
+          deliveryId: start.id,
+          workRef: 'retained-project-work',
+          revision: 1,
+          ownerSessionId: sessionId,
+          sourceId: source.id,
+          item: 1,
+          fingerprint: 'work',
+          title: 'Retain evidence',
+          sessionId: project.mainSessionId,
+          agentId: project.agentId,
+          workspaceId: agentSessionService.getById(project.mainSessionId).workspaceId
+        })
+        .run()
+      dbh.db
+        .insert(assistantAssignmentTable)
+        .values({
+          deliveryId: start.id,
+          acceptance: 'Retain evidence',
+          replyAnchor: anchor.id,
+          projectRevision: 1,
+          deadlineAt: Date.now() + 1000
+        })
+        .run()
+      messages.transitionSessionDelivery(project.mainSessionId, start.id, 'consumed', {
+        expected: ['accepted'],
+        outcome: 'success'
+      })
+      expect(messages.listRecoverableSessionDeliveries()).toEqual([])
+      notifyDataApiDataChangeMock.mockClear()
+      const locked = expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      expect(() => messages.deleteSessionMessage(sessionId, ancestor.id)).toThrow(locked)
+      expect(() => messages.deleteSessionMessage(sessionId, anchor.id)).toThrow(locked)
+      expect(() => messages.deleteSessionMessage(project.mainSessionId, start.id)).toThrow(locked)
+      expect(() => dbh.db.transaction((tx) => messages.replaceEditBranchTx(tx, sessionId, edit.plan))).toThrow(
+        expect.objectContaining({ reason: 'busy' })
+      )
+      expect(() =>
+        messages.updateSessionMessage(sessionId, source.id, { data: { parts: [{ type: 'text', text: 'Replaced' }] } })
+      ).toThrow(locked)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+      expect(messages.getSessionMessage(sessionId, source.id).data.parts).toEqual([
+        { type: 'text', text: 'Original material' }
+      ])
+      expect(messages.sharesBranch(sessionId, ancestor.id, anchor.id)).toBe(true)
+
+      messages.deleteSessionMessage(sessionId, unrelated.id)
+      const projectTurn = addAssistant(project.mainSessionId, start.id)
+      const final = commit({
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: projectTurn.id,
+        receiverSessionId: sessionId,
+        parentId: anchor.id,
+        inReplyTo: start.id,
+        projectEvent: { kind: 'final', startId: start.id, sourceId: start.id, fingerprint: 'result' },
+        content: 'Done'
+      })
+      dbh.db
+        .update(assistantAssignmentTable)
+        .set({ outcome: 'success', finalDeliveryId: final.id })
+        .where(eq(assistantAssignmentTable.deliveryId, start.id))
+        .run()
+      expect(() => messages.deleteSessionMessage(sessionId, ancestor.id)).not.toThrow()
+    })
+
+    it('rejects forged bindings and reply anchors while keeping the general delivery route closed', async () => {
+      const global = pa.ensureGlobal()
+      const project = await setupProject('First')
+      const other = await setupProject('Second')
+      const globalRoot = messages.captureHead(global.mainSessionId)
+      const source = addAssistant(global.mainSessionId, globalRoot)
+      const unrelated = addAssistant(global.mainSessionId, globalRoot)
+      const sender = {
+        senderAgentId: global.agentId,
+        senderSessionId: global.mainSessionId,
+        senderMessageId: source.id,
+        content: 'Prepare the report'
+      }
+
+      expect(() => commit({ ...sender, receiverSessionId: global.mainSessionId })).toThrow()
+      expect(() => commit({ ...sender, receiverSessionId: SESSION_ID })).toThrow()
+      expect(() =>
+        commit({ ...sender, senderAgentId: project.agentId, receiverSessionId: project.mainSessionId })
+      ).toThrow()
+      expect(() => messages.acceptSessionDelivery({ ...sender, receiverSessionId: project.mainSessionId })).toThrow()
+
+      const requestWithExtraFields = {
+        ...sender,
+        receiverSessionId: project.mainSessionId,
+        replyPolicy: 'completion' as const,
+        wakeupKind: 'mcp-task' as const,
+        autoApproveHeadlessTools: true,
+        readonlyEventTurn: true,
+        permissionModeOverride: 'auto' as const,
+        scheduledRun: { runId: 'run', taskId: 'task', firedAt: new Date().toISOString() },
+        delegation: true
+      }
+      const start = commit(requestWithExtraFields)
+      expect(start.delivery).toMatchObject({ replyPolicy: 'none', coordinated: true })
+      for (const key of [
+        'wakeupKind',
+        'autoApproveHeadlessTools',
+        'readonlyEventTurn',
+        'permissionModeOverride',
+        'scheduledRun',
+        'delegation'
+      ]) {
+        expect(start.delivery).not.toHaveProperty(key)
+      }
+
+      const projectTurn = addAssistant(project.mainSessionId)
+      const otherTurn = addAssistant(other.mainSessionId)
+      const reply = {
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: projectTurn.id,
+        receiverSessionId: global.mainSessionId,
+        parentId: source.id,
+        content: 'Completed',
+        inReplyTo: start.id,
+        projectEvent: { kind: 'final' as const, startId: start.id, sourceId: start.id, fingerprint: 'final' }
+      }
+      expect(() =>
+        commit({ ...reply, inReplyTo: undefined, projectEvent: undefined, receiverSessionId: other.mainSessionId })
+      ).toThrow()
+      expect(() => commit({ ...reply, parentId: unrelated.id })).toThrow()
+      expect(() => commit({ ...reply, parentId: undefined })).toThrow()
+      expect(() => commit({ ...reply, projectEvent: { ...reply.projectEvent, startId: unrelated.id } })).toThrow()
+      expect(() =>
+        commit({
+          ...reply,
+          senderAgentId: other.agentId,
+          senderSessionId: other.mainSessionId,
+          senderMessageId: otherTurn.id
+        })
+      ).toThrow()
+      expect(messages.listAcceptedSessionDeliveries().map(({ id }) => id)).toEqual([start.id])
+    })
+  })
+
   describe('cross-session delivery', () => {
     it.each(['accepted', 'delivering'] as const)(
       'rejects edits to a %s delivery before native binding',
@@ -4481,6 +4800,40 @@ describe('AgentSessionMessageService', () => {
     expect(result.items.map((item) => item.id)).toEqual([ASSISTANT_MESSAGE_ID])
     expect(result.nextCursor).toBe(`200:${ASSISTANT_MESSAGE_ID}`)
   })
+
+  it.each(['desktop', 'external'] as const)(
+    'keeps private handoffs out of %s history and cursor lookahead',
+    (visibility) => {
+      const chain = ['old-handoff', USER_MESSAGE_ID, 'new-handoff', ASSISTANT_MESSAGE_ID]
+      insertAgentSessionMessages(
+        dbh.db,
+        chain.map((id, index) => ({
+          id,
+          sessionId: SESSION_ID,
+          role: 'assistant' as const,
+          status: 'success' as const,
+          data: {
+            parts: [{ type: 'text' as const, text: id }],
+            ...(id.endsWith('handoff') && { coordinatedWork: true as const })
+          },
+          createdAt: 100 + index,
+          updatedAt: 100 + index
+        }))
+      )
+      linkSessionMessageChain(dbh.db, SESSION_ID, chain)
+
+      const first = agentSessionMessageService.listSessionMessages(SESSION_ID, { visibility, limit: 1 })
+      expect(first.items.map(({ id }) => id)).toEqual([ASSISTANT_MESSAGE_ID])
+      expect(first.nextCursor).toBeDefined()
+      const older = agentSessionMessageService.listSessionMessages(SESSION_ID, {
+        visibility,
+        limit: 1,
+        cursor: first.nextCursor
+      })
+      expect(older.items.map(({ id }) => id)).toEqual([USER_MESSAGE_ID])
+      expect(older.nextCursor).toBeUndefined()
+    }
+  )
 
   it('anchors list pagination at messageId and continues older pages with cursor', async () => {
     const older = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d301'

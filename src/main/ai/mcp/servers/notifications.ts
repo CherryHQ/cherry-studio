@@ -4,7 +4,9 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { loggerService } from '@logger'
+import { isActivePaInitialization } from '@main/ai/agents/paScheduleObservation'
 import { type ChannelAdapter, resolveWorkspaceFile, sanitizeChannelOutput } from '@main/ai/channels'
+import { PA_OBSERVATION_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { NOTIFY_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import type { AutonomyToolsContext } from './cherryAutonomyTools'
@@ -53,6 +55,7 @@ export function getNotifyChannelAccess(
 }
 
 async function sendNotification(ctx: AutonomyToolsContext, args: NotifyInput): Promise<CallToolResult> {
+  if (isActivePaInitialization(ctx.sessionId)) throw new Error(PA_OBSERVATION_BLOCK_REASON)
   const message = args.message?.trim()
   const filePath = args.file_path?.trim()
   if (!message && !filePath) {

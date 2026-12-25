@@ -184,7 +184,13 @@ export function buildAgentMcpServers(
   const serverGuidance = (serverId: string) =>
     resolvedGuidanceByServer?.[serverId] ??
     (serverId === CHERRY_MCP_SERVER.WORKSPACE && !resolvedGuidanceByServer ? resolvedGuidance : undefined)
-  const allowedToolsFor = (serverId: string) => builtin?.serverScopeByServer.get(serverId)
+  const allowedToolsFor = (serverId: string) => {
+    const tools = builtin?.serverScopeByServer.get(serverId)
+    if (!exposure.coordinator || serverId !== CHERRY_MCP_SERVER.WORKSPACE) return tools
+    return new Set(
+      [...(tools ?? ['memory', ...exposure.hostWorkspaceTools])].filter((name) => exposure.allowsTool(serverId, name))
+    )
+  }
 
   if (mountedServers.has(CHERRY_MCP_SERVER.AUTOMATION)) {
     servers[CHERRY_MCP_SERVER.AUTOMATION] = {
@@ -240,7 +246,7 @@ export function buildAgentMcpServers(
     }
   }
 
-  if (mountedServers.has(CHERRY_MCP_SERVER.SCHEDULES)) {
+  if (!exposure.coordinator && mountedServers.has(CHERRY_MCP_SERVER.SCHEDULES)) {
     servers[CHERRY_MCP_SERVER.SCHEDULES] = {
       name: CHERRY_MCP_SERVER.SCHEDULES,
       connect: serveAgentMcpServer(
@@ -284,6 +290,7 @@ export function buildAgentMcpServers(
             sessionId: session.id,
             workspacePath: workingDirectory,
             workspaceType: session.workspace.type,
+            coordinator: exposure.coordinator,
             hostFiles: exposure.hostFiles,
             allowedTools: allowedToolsFor(CHERRY_MCP_SERVER.FILES),
             resolvedGuidance: serverGuidance(CHERRY_MCP_SERVER.FILES)

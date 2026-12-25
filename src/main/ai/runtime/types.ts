@@ -118,7 +118,10 @@ export interface AgentRuntimeTraceContext {
   rootSpanId: string
 }
 
+export type ManagedScheduleTurn = { runId: string; inputMessageId: string; assistantMessageId: string }
+
 export interface AgentRuntimeConnectInput {
+  managedSchedule?: ManagedScheduleTurn
   sessionId: string
   agentId: string
   modelId: ExecutionId
@@ -135,6 +138,9 @@ export interface AgentRuntimeConnectInput {
   nativeSessionId?: string
   /** Whether this turn has no interactive responder. */
   headless?: boolean
+  /** Main-owned initial observation profile, reserved for a native admitted PA run. */
+  managedScheduleInitialization?: boolean
+  managedScheduleWake?: boolean
   /** Resolve model freshness against the Agent default instead of the Session override. */
   useAgentDefaultModel?: boolean
   localPermissionMode?: AgentPermissionMode
@@ -356,6 +362,7 @@ export interface FollowupEditOwner {
 }
 
 export interface AgentRuntimeConnection {
+  readonly managedSchedule?: ManagedScheduleTurn
   /** A shared backend may retain recovery holds for other roots when its last connection fails to close. */
   ownsRecoveryUsage?(id: string): boolean
   /** Bound product context for controls that precede the first native message. */
@@ -442,6 +449,7 @@ export interface AgentRuntimeConnection {
    * pinning the host uses for `connect`.
    */
   reconcile(input: {
+    managedSchedule?: ManagedScheduleTurn
     modelId: ExecutionId
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -450,6 +458,8 @@ export interface AgentRuntimeConnection {
     headless?: boolean
     useAgentDefaultModel?: boolean
     permissionModeOverride?: AgentPermissionMode
+    managedScheduleInitialization?: boolean
+    managedScheduleWake?: boolean
   }): Promise<AgentRuntimeReconcileResult>
   /**
    * Read passive, thread-scoped context usage from the harness. Unknown and unsupported
@@ -513,7 +523,7 @@ export interface AgentSessionRuntimeDriver {
   recoverSessions?(): Promise<void>
   /** Retry a failed recovery that never produced a session connection. */
   retryWorkspaceCleanup?(usageId: string): Promise<boolean>
-  recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
+  recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean, durableStoreId?: string): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
   isForkCheckpoint?(

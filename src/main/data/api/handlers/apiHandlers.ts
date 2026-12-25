@@ -37,6 +37,8 @@ import { modelHandlers } from './models'
 import { noteHandlers } from './notes'
 import { notificationHandlers } from './notifications'
 import { paintingHandlers } from './paintings'
+import { paScheduleHandlers } from './paSchedules'
+import { personalAssistantHandlers } from './personalAssistant'
 import { pinHandlers } from './pins'
 import { promptHandlers } from './prompts'
 import { providerHandlers } from './providers'
@@ -80,6 +82,8 @@ export const apiHandlers: ApiImplementation = {
   ...notificationHandlers,
   ...tagHandlers,
   ...groupHandlers,
+  ...personalAssistantHandlers,
+  ...paScheduleHandlers,
   ...pinHandlers,
   ...promptHandlers,
   ...agentWorkspaceHandlers,

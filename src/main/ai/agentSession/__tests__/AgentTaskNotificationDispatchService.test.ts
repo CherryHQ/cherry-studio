@@ -43,7 +43,7 @@ vi.mock('@logger', () => ({
 vi.mock('@data/services/AgentSessionMessageService', () => ({
   AgentSessionDeliveryRoutingError: class extends Error {},
   agentSessionMessageService: {
-    listAcceptedSessionDeliveries: () => [],
+    listAcceptedSessionDeliveriesTx: () => [],
     listRecoverableSessionDeliveries: () => [],
     findDeliveringSessionDeliveryByTurnRef: () => undefined,
     getSessionMessage: () => {
@@ -280,8 +280,10 @@ describe('AgentTaskNotificationDispatchService', () => {
     // Case 1: busy on admission releases claim without consuming budget.
     mocks.peekNextShellWakeupOwner.mockReturnValueOnce(owner)
     mocks.claimIdleShellWakeups.mockReturnValueOnce(claim)
-    mocks.admitShellTaskContinuation.mockResolvedValueOnce({ status: 'busy' })
-    mocks.runtimeBusy.mockReturnValueOnce(false).mockReturnValueOnce(true)
+    mocks.admitShellTaskContinuation.mockImplementationOnce(async () => {
+      mocks.runtimeBusy.mockReturnValue(true)
+      return { status: 'busy' }
+    })
 
     service.kick(sessionId)
     await service.drainSessionQueues([sessionId])

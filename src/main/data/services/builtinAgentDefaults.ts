@@ -1,3 +1,4 @@
+import { application } from '@application'
 import type { BuiltinAgentRole } from '@shared/ai/builtinAgent'
 import {
   type AgentConfiguration,
@@ -5,6 +6,7 @@ import {
   AgentTypeSchema,
   sanitizeAgentConfiguration
 } from '@shared/data/api/schemas/agents'
+import type { UniqueModelId } from '@shared/data/types/model'
 
 export interface BuiltinAgentDefaults {
   name: string
@@ -33,4 +35,18 @@ export function parseBuiltinAgentDefaults(
     configuration: { ...configuration, builtin_role: role },
     ...(definition.disabledTools ? { disabledTools: definition.disabledTools } : {})
   }
+}
+
+export interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
+  builtinRole: BuiltinAgentRole
+  preferredModelId: UniqueModelId | null
+}
+
+export function buildBuiltinAgentEnsureInput(
+  builtinRole: BuiltinAgentRole,
+  defaults: BuiltinAgentDefaults
+): EnsureBuiltinAgentInput {
+  const preferredModelId = (application.get('PreferenceService').get('chat.default_model_id') ??
+    null) as UniqueModelId | null
+  return { ...defaults, builtinRole, preferredModelId }
 }

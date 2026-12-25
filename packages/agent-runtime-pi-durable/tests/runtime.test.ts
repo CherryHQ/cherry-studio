@@ -34,6 +34,7 @@ import {
 
 import {
   createPiDurableRuntime,
+  readDurableReply,
   type DurableObservation,
   type PiDurableRuntime,
   type PiDurableRuntimeOptions,
@@ -588,6 +589,57 @@ describe('Pi Durable runtime contract', () => {
     })
   })
 
+  it('settles a terminating tool round at the last result and keeps the next input separate', async () => {
+    const storage = new MemoryStorage()
+    const { runtime, faux, registry } = await setup(async () => storage)
+    const executing = gate()
+    const finish = gate()
+    onTestFinished(() => finish.resolve())
+    registry.install(
+      defineExtension({
+        name: 'assign',
+        tools: [
+          defineTool({
+            name: 'assign',
+            description: 'Assign work and return control.',
+            parameters: obj({}),
+            async execute() {
+              executing.resolve()
+              await finish.promise
+              return { output: [{ type: 'text', text: 'work accepted' }], control: { terminate: true } }
+            }
+          })
+        ]
+      })
+    )
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall('assign', {}, { id: 'one' }), fauxToolCall('assign', {}, { id: 'two' })], {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage('next answer')
+    ])
+    const handle = confirmed(await runtime.create(sessionOptions))
+    const batches: DurableObservation[] = []
+    confirmed(
+      await handle.durable.observe((batch) => {
+        batches.push(batch)
+      })
+    )
+    const first = draft('first')
+    await handle.input.submit!(first)
+    await executing.promise
+    await handle.input.steer.submit(draft('next'))
+    finish.resolve()
+    const answers = () => batches.flatMap((b) => b.answers ?? [])
+    await expect.poll(() => answers().some((a) => a.inputId === 'next')).toBe(true)
+    const reply = await readDurableReply(storage, handle.thread, [{ inputId: first.inputId }])
+    expect(reply?.outcome.outcome).toBe('completed')
+    expect(answers().map((a) => a.inputId)).toEqual(['first', 'next'])
+    expect(reply?.answerEntryId).toBe(answers()[0].entryId)
+    expect(JSON.stringify(reply?.messages)).not.toContain('next answer')
+    expect(JSON.stringify(reply?.messages).match(/work accepted/g)).toHaveLength(2)
+  })
+
   it('shares a native final answer across the original input and steering after a tool', async () => {
     const { runtime, faux, registry } = await setup()
     const executing = gate()
@@ -954,15 +1006,8 @@ it('measures committed prompt sources and codemode-only tools without executing 
   expect(confirmed(await handle.contextUsage())).toEqual(before)
 })
 
-// Catches eagerly capturing a registry factory or dropping request metering when native models are refreshed.
-it('resolves a fresh model registry for each request with shared behavior enabled', async () => {
-  const first = fauxProvider()
-  first.setResponses([fauxAssistantMessage('first registry')])
-  const second = fauxProvider()
-  second.setResponses([fauxAssistantMessage('replacement registry')])
-  let models = createModels()
-  models.setProvider(first.provider)
-  const host = createScriptedHost({
+function behaviorHost() {
+  return createScriptedHost({
     settings: {
       goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
       autonomy: 'auto',
@@ -971,6 +1016,66 @@ it('resolves a fresh model registry for each request with shared behavior enable
       offloadThreshold: 4000
     }
   })
+}
+
+it('applies shared tool exclusions alongside the native filter only on the selected root', async () => {
+  const models = createModels()
+  const faux = fauxProvider()
+  const requests: string[][] = []
+  const capture: FauxResponseStep = (context) => {
+    requests.push(getCurrentTools(context.messages).map((tool) => tool.name))
+    return fauxAssistantMessage('ok')
+  }
+  faux.setResponses([capture, capture])
+  models.setProvider(faux.provider)
+  const registry = createRegistry()
+  const local = defineTool({
+    name: 'local',
+    description: 'Local desktop tool',
+    parameters: obj({}),
+    async execute() {
+      return {}
+    }
+  })
+  registry.install(defineExtension({ name: 'local.tools', tools: [local] }))
+  const runtime = confirmed(
+    await createPiDurableRuntime({
+      backendId: runtimeId('tool-scopes'),
+      openStorage: async () => new MemoryStorage(),
+      harness: { models, registry },
+      behavior: { host: behaviorHost(), configureChild: () => sessionOptions.agent }
+    })
+  )
+  onTestFinished(async () => {
+    await runtime.shutdown()
+  })
+  const scoped = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, tools: { remove: [local] }, disabledBehaviorTools: ['AskUserQuestion'] }
+    })
+  )
+  const ordinary = confirmed(await runtime.create(sessionOptions))
+  confirmed(await runtime.resume())
+  for (const handle of [scoped, ordinary]) {
+    await handle.input.submit!(draft('Ask'))
+    await runtime.settled()
+  }
+  expect(requests[0]).toContain('todo_write')
+  expect(requests[0]).not.toContain('local')
+  expect(requests[0]).not.toContain('AskUserQuestion')
+  expect(requests[1]).toEqual(expect.arrayContaining(['local', 'AskUserQuestion', 'todo_write']))
+})
+
+// Catches eagerly capturing a registry factory or dropping request metering when native models are refreshed.
+it('resolves a fresh model registry for each request with shared behavior enabled', async () => {
+  const first = fauxProvider()
+  first.setResponses([fauxAssistantMessage('first registry')])
+  const second = fauxProvider()
+  second.setResponses([fauxAssistantMessage('replacement registry')])
+  let models = createModels()
+  models.setProvider(first.provider)
+  const host = behaviorHost()
   const runtime = confirmed(
     await createPiDurableRuntime({
       backendId: runtimeId('dynamic-models'),

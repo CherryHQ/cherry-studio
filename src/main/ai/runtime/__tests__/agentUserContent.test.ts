@@ -2,9 +2,10 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
+import { createScheduledRunReportPart, withCherryMeta } from '@shared/data/types/uiParts'
 
 import { buildAgentUserContent, wrapAgentSessionDeliveryContent } from '../agentUserContent'
 
@@ -54,6 +55,54 @@ describe('buildAgentUserContent', () => {
     expect(content).toContain(`"scheduledRun":${JSON.stringify(scheduledRun)}`)
     expect(content).toContain('PR #12 needs your review.')
     expect(content).not.toContain('This turn was started by a cross-Session delivery')
+  })
+
+  it('gives a worker two usable file handles without passing the original storage locations or unrelated context', () => {
+    const user = message(
+      ['first-secret', 'second-secret'].map((id) =>
+        withCherryMeta(
+          { type: 'file' as const, url: 'file:///C:/storage/' + id, filename: 'report.csv', mediaType: 'text/csv' },
+          { fileEntryId: id }
+        )
+      )
+    )
+    const body = buildAgentUserContent(
+      { ...user, delivery: { ...delivery, coordinated: true } as AgentSessionMessageEntity['delivery'] },
+      [filePart('file:///C:/private/foreign.csv', 'foreign.csv')]
+    )
+    for (const id of ['first-secret', 'second-secret']) {
+      expect(body).toContain(createAssistantFileAttachmentHandle(id))
+      expect(body).not.toContain(id)
+    }
+    expect(body).not.toContain('foreign.csv')
+    expect(body).not.toContain('storage')
+    expect(body).toContain('to_markdown')
+  })
+
+  it.each(['progress', 'review'] as const)('identifies %s without disclosing private routing identifiers', (kind) => {
+    const content = buildAgentUserContent({
+      ...message([{ type: 'text', text: 'Check current work' }]),
+      delivery: {
+        ...delivery,
+        inReplyTo: null,
+        coordinated: true,
+        projectEvent: { kind, startId: 'private-start', sourceId: 'private-source', fingerprint: 'private-checksum' }
+      }
+    } as AgentSessionMessageEntity)
+    expect(content).toContain('"kind":"' + kind + '"')
+    expect(content).not.toContain('private-')
+    expect(content).not.toContain('<system-reminder>')
+  })
+
+  it('keeps project assignments and returned results free of worker instructions', () => {
+    for (const inReplyTo of [null, 'request-id']) {
+      const content = buildAgentUserContent({
+        ...message([{ type: 'text', text: 'Check current work' }]),
+        delivery: { ...delivery, coordinated: true, replyPolicy: 'none', inReplyTo }
+      } as AgentSessionMessageEntity)
+      expect(content).not.toContain('<system-reminder>')
+      expect(content).not.toContain('run-session')
+    }
   })
 
   it('frames an ordinary delivery without the report notice', () => {

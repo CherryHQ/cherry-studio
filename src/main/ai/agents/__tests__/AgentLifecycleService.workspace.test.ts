@@ -15,6 +15,8 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { assistantAssignmentTable, assistantProjectTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -22,6 +24,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { aiHandlers } from '@main/ipc/handlers/ai'
@@ -36,6 +39,7 @@ import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 let agentWorkspaceStorageService: AgentWorkspaceStorageService
 
 const mocks = vi.hoisted(() => ({
+  abortAndDrain: vi.fn(async () => {}),
   busyForArchive: vi.fn().mockReturnValue(false),
   closeSession: vi.fn().mockResolvedValue(undefined),
   closeSessionForArchive: vi.fn().mockResolvedValue(undefined),
@@ -53,7 +57,7 @@ vi.mock('@application', async () => {
       isWriteQuiesced: false,
       withDispatchLock: (_id: string, operation: () => Promise<unknown>) => operation(),
       hasUnsettledTopicWork: () => false,
-      abortAndDrain: async () => {},
+      abortAndDrain: mocks.abortAndDrain,
       pauseRuntimeTurn: () => {}
     },
     AgentSessionRuntimeService: {
@@ -139,6 +143,224 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         })
         .run()
     }
+  })
+
+  it('rejects deletion of managed sessions before cancelling or draining ordinary work', async () => {
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, 'system')).run()
+    const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+    cancelOwnedBy.mockClear()
+    mocks.abortAndDrain.mockClear()
+
+    await expect(lifecycle.archiveSessions(['user', 'system'])).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(lifecycle.deleteWorkspace('system')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(lifecycle.deleteActiveAgentPermanently('agent', true)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(cancelOwnedBy).not.toHaveBeenCalled()
+    expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+    expect(
+      dbh.db.select({ id: agentSessionTable.id, deletedAt: agentSessionTable.deletedAt }).from(agentSessionTable).all()
+    ).toEqual([
+      { id: 'system', deletedAt: null },
+      { id: 'user', deletedAt: null }
+    ])
+
+    await expect(lifecycle.archiveAgentSessions('agent')).resolves.toEqual({ deletedIds: ['user'] })
+    expect(agentSessionService.getById('system').id).toBe('system')
+  })
+
+  it('rejects archive and reassignment for an ordinary session still used by a project assignment before stopping work', async () => {
+    const messages = agentSessionMessageService
+    const pa = personalAssistantService
+    const global = pa.ensureGlobal()
+    pa.enableProject({ workspaceId: 'user' })
+    const project = pa.ensureProjectCoordinator('user')
+    const source = messages.saveMessage({
+      sessionId: global.mainSessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Keep the workspace result' }] } }
+    })
+    const reply = messages.saveMessage({
+      sessionId: global.mainSessionId,
+      message: { role: 'assistant', data: { parts: [] } }
+    })
+    const start = dbh.db.transaction((tx) =>
+      messages.acceptCoordinatorNoticeTx(tx, {
+        senderAgentId: global.agentId,
+        senderSessionId: global.mainSessionId,
+        senderMessageId: reply.id,
+        receiverSessionId: project.mainSessionId,
+        content: 'Keep the workspace result'
+      })
+    )
+    const projectReply = messages.saveMessage({
+      sessionId: project.mainSessionId,
+      message: { role: 'assistant', data: { parts: [] } }
+    })
+    const child = dbh.db.transaction((tx) =>
+      messages.acceptCoordinatorDeliveryTx(tx, {
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: projectReply.id,
+        receiverSessionId: 'user',
+        receiverPurpose: 'ordinary',
+        content: 'Retain the result'
+      })
+    )
+    dbh.db
+      .insert(assistantWorkTable)
+      .values([
+        {
+          deliveryId: start.id,
+          workRef: 'project',
+          revision: 1,
+          ownerSessionId: global.mainSessionId,
+          sourceId: source.id,
+          item: 1,
+          fingerprint: 'project',
+          title: 'Project',
+          sessionId: project.mainSessionId,
+          agentId: project.agentId,
+          workspaceId: 'user'
+        },
+        {
+          deliveryId: child.id,
+          workRef: 'child',
+          revision: 1,
+          ownerSessionId: project.mainSessionId,
+          sourceId: start.id,
+          item: 1,
+          fingerprint: 'child',
+          title: 'Child',
+          sessionId: 'user',
+          agentId: 'agent',
+          workspaceId: 'user',
+          parentDeliveryId: start.id
+        }
+      ])
+      .run()
+    dbh.db
+      .insert(assistantAssignmentTable)
+      .values({
+        deliveryId: start.id,
+        acceptance: 'Retain result',
+        replyAnchor: reply.id,
+        projectRevision: 1,
+        deadlineAt: Date.now() + 1000
+      })
+      .run()
+    messages.transitionSessionDelivery(project.mainSessionId, start.id, 'consumed', { expected: ['accepted'] })
+    messages.transitionSessionDelivery('user', child.id, 'consumed', { expected: ['accepted'] })
+    expect(messages.listRecoverableSessionDeliveries()).toEqual([])
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'replacement',
+        name: 'Replacement',
+        type: 'claude-code',
+        instructions: '',
+        orderKey: 'a1'
+      })
+      .run()
+    const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+    cancelOwnedBy.mockClear()
+    mocks.abortAndDrain.mockClear()
+    mocks.closeSessionForArchive.mockClear()
+    const locked = { code: 'RESOURCE_LOCKED' }
+    await expect(lifecycle.archiveSessions(['user'])).rejects.toMatchObject(locked)
+    await expect(lifecycle.deleteActiveSessionsPermanently(['user'])).rejects.toMatchObject(locked)
+    await expect(lifecycle.reassignSession('user', { agentId: 'replacement' })).rejects.toMatchObject(locked)
+    expect(() => agentSessionService.update('user', { agentId: 'replacement' })).toThrow(
+      expect.objectContaining(locked)
+    )
+    expect(cancelOwnedBy).not.toHaveBeenCalled()
+    expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+    expect(mocks.closeSessionForArchive).not.toHaveBeenCalled()
+    expect(agentSessionService.getById('user').agentId).toBe('agent')
+    await expect(readFile(path.join(root, '2026-10-12', 'user', 'output.txt'), 'utf8')).resolves.toBe('user output')
+    expect(agentSessionService.update('user', { name: 'Renamed' }).name).toBe('Renamed')
+    await expect(lifecycle.archiveSessions(['system'])).resolves.toEqual({ deletedIds: ['system'] })
+  })
+
+  it('exposes only the overlapping assignment target while an archive waits for cancellation', async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.mocked(application.get('AgentDelegationService').cancelOwnedBy).mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+    })
+    const archive = lifecycle.archiveSessions(['user'])
+    try {
+      await entered.promise
+      expect(lifecycle.isAssignmentTargetLocked('user')).toBe(true)
+      expect(lifecycle.isAssignmentTargetLocked('system')).toBe(false)
+    } finally {
+      release.resolve()
+    }
+    await expect(archive).resolves.toEqual({ deletedIds: ['user'] })
+    expect(lifecycle.isAssignmentTargetLocked('user')).toBe(false)
+  })
+
+  it.each(['active', 'paused', 'archived'] as const)(
+    'keeps a %s project, files and sessions before workspace deletion can cancel work',
+    async (state) => {
+      dbh.db.insert(assistantProjectTable).values({ workspaceId: 'user', state }).run()
+      const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+      cancelOwnedBy.mockClear()
+      mocks.abortAndDrain.mockClear()
+
+      await expect(lifecycle.deleteWorkspace('user')).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+      expect(() => agentSessionService.deleteWorkspaceCascade('user')).toThrow(
+        expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      )
+      expect(cancelOwnedBy).not.toHaveBeenCalled()
+      expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+      expect(agentSessionService.getById('user').workspace.id).toBe('user')
+
+      await expect(lifecycle.archiveSessions(['user'])).resolves.toEqual({ deletedIds: ['user'] })
+      await expect(lifecycle.purgeSessions(['user'])).resolves.toEqual({ deletedIds: ['user'] })
+      expect(() => dbh.db.transaction((tx) => agentWorkspaceService.deleteByIdTx(tx, 'user'))).toThrow(
+        expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      )
+      const workspace = agentWorkspaceService.getById('user')
+      await expect(readFile(path.join(workspace.path, 'output.txt'), 'utf8')).resolves.toBe('user output')
+    }
+  )
+
+  it('protects both sides of a project binding even if the session loses its agent', async () => {
+    dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, 'user')).run()
+    dbh.db
+      .insert(assistantProjectTable)
+      .values({ workspaceId: 'user', state: 'archived', agentId: 'agent', mainSessionId: 'user' })
+      .run()
+    const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+    cancelOwnedBy.mockClear()
+    mocks.abortAndDrain.mockClear()
+
+    await expect(lifecycle.archiveSessions(['user'])).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(lifecycle.deleteActiveAgentPermanently('agent', true)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(cancelOwnedBy).not.toHaveBeenCalled()
+    expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+    expect(agentSessionService.getById('user').workspace.id).toBe('user')
+  })
+
+  it('rejects project enable while an admitted workspace deletion is cancelling work', async () => {
+    const cancelStarted = Promise.withResolvers<void>()
+    const allowCancellation = Promise.withResolvers<void>()
+    vi.mocked(application.get('AgentDelegationService').cancelOwnedBy).mockImplementationOnce(async () => {
+      cancelStarted.resolve()
+      await allowCancellation.promise
+    })
+
+    const deletion = lifecycle.deleteWorkspace('user')
+    try {
+      await Promise.race([cancelStarted.promise, deletion])
+      expect(() => personalAssistantService.enableProject({ workspaceId: 'user' })).toThrow(
+        expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      )
+    } finally {
+      allowCancellation.resolve()
+      await deletion.catch(() => {})
+    }
+    await expect(deletion).resolves.toEqual({ deletedIds: ['user'] })
+    expect(dbh.db.select().from(assistantProjectTable).all()).toEqual([])
   })
 
   it('rejects a same-workspace request once the conversation has messages', async () => {

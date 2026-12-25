@@ -469,6 +469,76 @@
       "when": 1798105414017,
       "tag": "0066_agent_session_message_pos_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798191272932,
+      "tag": "0067_personal_assistant_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798191274895,
+      "tag": "0068_pa_work",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798191276740,
+      "tag": "0069_pa_publications",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1798191278127,
+      "tag": "0070_pa_projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1798191279454,
+      "tag": "0071_pa_project_bindings",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1798191280781,
+      "tag": "0072_pa_project_assignments",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1798191282079,
+      "tag": "0073_pa_managed_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1798191283411,
+      "tag": "0074_pa_retire_session_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1798191284682,
+      "tag": "0075_pa_retain_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1798191285977,
+      "tag": "0076_pa_use_session_history",
+      "breakpoints": true
     }
   ],
   "version": "7"

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { type ComponentProps, type ReactNode, use, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ScrollArea } from '@cherrystudio/ui'
+import { Button, ScrollArea, Textarea } from '@cherrystudio/ui'
 import { CommandFocusHostContext } from '@renderer/hooks/command'
 import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { cn } from '@renderer/utils/style'
@@ -21,6 +21,7 @@ type DecisionDockProps = {
   input?: ComponentProps<'textarea'>
   actions: ReactNode
   maxHeight?: number | null
+  embedded?: boolean
 }
 
 export function DecisionDock({
@@ -33,7 +34,8 @@ export function DecisionDock({
   children,
   input,
   actions,
-  maxHeight
+  maxHeight,
+  embedded
 }: DecisionDockProps) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
@@ -41,7 +43,7 @@ export function DecisionDock({
   const dockRef = useRef<HTMLDivElement>(null)
   const commandHost = use(CommandFocusHostContext)
   const active = useComposerLayerActive() && use(TabRouteActiveContext) && use(TabRouteReadyContext)
-  const permissionEnabled = active && !!onPermissionShortcut
+  const permissionEnabled = !embedded && active && !!onPermissionShortcut
 
   useEffect(() => {
     const dock = dockRef.current
@@ -54,7 +56,7 @@ export function DecisionDock({
 
   useEffect(() => {
     const dock = dockRef.current
-    if (!dock || !active || (!onPermissionShortcut && (!onOptionShortcut || collapsed))) return
+    if (embedded || !dock || !active || (!onPermissionShortcut && (!onOptionShortcut || collapsed))) return
 
     const handleKeyDown = (event: Event) => {
       if (!(event instanceof KeyboardEvent) || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -96,74 +98,144 @@ export function DecisionDock({
     const shortcutTarget = conversationShortcuts || onPermissionShortcut ? dock.ownerDocument : dock
     shortcutTarget.addEventListener('keydown', handleKeyDown)
     return () => shortcutTarget.removeEventListener('keydown', handleKeyDown)
-  }, [active, collapsed, commandHost, conversationShortcuts, onOptionShortcut, onPermissionShortcut])
+  }, [active, collapsed, commandHost, conversationShortcuts, embedded, onOptionShortcut, onPermissionShortcut])
 
   const Toggle = collapsed ? ChevronUp : ChevronDown
   return (
     <div
       ref={dockRef}
       tabIndex={permissionEnabled ? -1 : undefined}
-      data-composer-decision=""
+      data-composer-decision={embedded ? undefined : ''}
       className="flex min-h-0 min-w-0 flex-col"
-      style={{ maxHeight: maxHeight ?? '75vh' }}>
+      style={embedded ? undefined : { maxHeight: maxHeight ?? '75vh' }}>
       <div
         className={cn(
-          'flex min-h-0 flex-col border border-border bg-composer-surface p-1',
-          input
-            ? 'mx-5.5 rounded-t-2xl border-b-0 bg-linear-to-t from-black/5 to-transparent to-[10px] dark:from-black/18'
-            : 'rounded-2xl'
+          'flex min-h-0 flex-col',
+          embedded ? 'py-1' : 'border border-border bg-composer-surface p-1',
+          embedded
+            ? ''
+            : input
+              ? 'mx-5.5 rounded-t-2xl border-b-0 bg-linear-to-t from-black/5 to-transparent to-[10px] dark:from-black/18'
+              : 'rounded-2xl'
         )}>
         <div
           className={cn(
             'flex min-h-9 shrink-0 items-center gap-1 px-2 text-muted-foreground text-xs',
-            !input && 'rounded-xl bg-muted'
+            !embedded && !input && 'rounded-xl bg-muted'
           )}>
           <div className="flex min-w-0 flex-1 items-center gap-2 pl-1">{title}</div>
           {navigation}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-expanded={!collapsed}
-            aria-label={t(collapsed ? 'common.expand' : 'common.collapse')}
-            onClick={() => setCollapsed(!collapsed)}>
-            <Toggle className="size-4" />
-          </Button>
+          {!embedded && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-expanded={!collapsed}
+              aria-label={t(collapsed ? 'common.expand' : 'common.collapse')}
+              onClick={() => setCollapsed(!collapsed)}>
+              <Toggle className="size-4" />
+            </Button>
+          )}
           {close}
         </div>
-        <ScrollArea
-          hidden={collapsed}
-          viewportProps={{ className: 'overscroll-contain' }}
-          contentProps={{ className: 'px-3 py-2.5' }}>
-          {children}
-        </ScrollArea>
+        {embedded ? (
+          <div className="px-1 py-2">{children}</div>
+        ) : (
+          <ScrollArea
+            hidden={collapsed}
+            viewportProps={{ className: 'overscroll-contain' }}
+            contentProps={{ className: 'px-3 py-2.5' }}>
+            {children}
+          </ScrollArea>
+        )}
         {!input && (
           <div
-            data-ui="part:composer-actions"
-            data-composer-actions=""
+            data-ui={embedded ? undefined : 'part:composer-actions'}
+            data-composer-actions={embedded ? undefined : ''}
             className="flex min-w-0 shrink-0 justify-end px-3 pt-1 pb-2">
             {actions}
           </div>
         )}
       </div>
-      {input && (
-        <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2 dark:inset-shadow-[0_1px_0_rgb(255_255_255/4%)]">
-          <ComposerTextInput fontSize={14} className="max-h-32 overflow-y-auto" {...input} />
-          <div
-            data-ui="part:composer-actions"
-            data-composer-actions=""
-            data-composer-toolbar=""
-            className="flex min-h-10 min-w-0 flex-wrap items-center justify-end gap-2 px-2 py-1.25">
-            <div
-              ref={toolbarRef}
-              inert
-              aria-disabled="true"
-              className="pointer-events-none flex min-w-0 flex-1 items-center gap-2 opacity-60 grayscale empty:hidden"
+      {input &&
+        (embedded ? (
+          <div className="shrink-0 space-y-2 px-1">
+            <Textarea.Input
+              className="max-h-32"
+              rows={2}
+              {...input}
+              value={input.value === undefined ? undefined : String(input.value)}
+              defaultValue={input.defaultValue === undefined ? undefined : String(input.defaultValue)}
             />
-            {actions}
+            <div className="flex justify-end">{actions}</div>
           </div>
-        </ComposerSurfaceFrame>
-      )}
+        ) : (
+          <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2 dark:inset-shadow-[0_1px_0_rgb(255_255_255/4%)]">
+            <ComposerTextInput fontSize={14} className="max-h-32 overflow-y-auto" {...input} />
+            <div
+              data-ui="part:composer-actions"
+              data-composer-actions=""
+              data-composer-toolbar=""
+              className="flex min-h-10 min-w-0 flex-wrap items-center justify-end gap-2 px-2 py-1.25">
+              <div
+                ref={toolbarRef}
+                inert
+                aria-disabled="true"
+                className="pointer-events-none flex min-w-0 flex-1 items-center gap-2 opacity-60 grayscale empty:hidden"
+              />
+              {actions}
+            </div>
+          </ComposerSurfaceFrame>
+        ))}
+    </div>
+  )
+}
+
+type CollapsibleDecisionCardProps = {
+  title: string
+  icon: ReactNode
+  badge?: ReactNode
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
+  panelId: string
+  bodyClassName?: string
+  children: ReactNode
+}
+
+export function CollapsibleDecisionCard({
+  title,
+  icon,
+  badge,
+  expanded,
+  onExpandedChange,
+  panelId,
+  bodyClassName,
+  children
+}: CollapsibleDecisionCardProps) {
+  const { t } = useTranslation()
+  const Toggle = expanded ? ChevronDown : ChevronUp
+  return (
+    <div className="flex min-h-0 min-w-0 flex-col rounded-2xl border border-border bg-composer-surface p-1 text-sm">
+      <div className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl bg-muted px-2 text-xs text-muted-foreground">
+        <h3 className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-sm leading-5 font-semibold text-foreground">
+          <span className="inline-flex shrink-0 text-muted-foreground">{icon}</span>
+          <span className="min-w-0 truncate">{title}</span>
+        </h3>
+        {badge}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          aria-label={t(expanded ? 'common.collapse' : 'common.expand')}
+          onClick={() => onExpandedChange(!expanded)}>
+          <Toggle aria-hidden className="size-4" />
+        </Button>
+      </div>
+      <div id={panelId} hidden={!expanded} className={cn('px-3 py-2.5', bodyClassName)}>
+        {children}
+      </div>
     </div>
   )
 }

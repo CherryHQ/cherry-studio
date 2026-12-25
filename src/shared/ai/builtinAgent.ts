@@ -1,7 +1,8 @@
 export const BUILTIN_AGENT_ROLE = {
   ASSISTANT: 'assistant',
   SUPPORT: 'support',
-  DOCTOR: 'doctor'
+  DOCTOR: 'doctor',
+  PERSONAL_ASSISTANT: 'personal-assistant'
 } as const
 
 export const CHERRY_SUPPORT_AGENT_ID = 'cherry-support'

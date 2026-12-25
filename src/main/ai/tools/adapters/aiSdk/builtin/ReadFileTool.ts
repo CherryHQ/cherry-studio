@@ -107,7 +107,7 @@ export async function readFile(
     const text =
       fileType === FILE_TYPE.IMAGE
         ? await application.get('FileProcessingService').ocrImage({ kind: 'entry', entryId }, signal)
-        : await extractDocumentText(entryId, { signal })
+        : await extractDocumentText(entryId, { signal, ...(entry.readCurrent && { readCurrent: true }) })
 
     if (text === null) {
       return textResult(`Cannot read the attached file "${entry.handle}" as text (unsupported file type).`)

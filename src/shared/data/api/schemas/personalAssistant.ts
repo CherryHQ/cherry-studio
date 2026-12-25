@@ -1,0 +1,161 @@
+import * as z from 'zod'
+
+import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
+import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+
+import { AgentWorkspaceNameSchema } from './agentWorkspaces'
+import type { PaSettingsSchemas } from './paSettings'
+
+export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
+export type ProjectScope = {
+  workspaceId: string
+  name: string
+  instructions: string
+  state: z.infer<typeof ProjectStateSchema>
+  revision: number
+  binding: 'unbound' | 'bound' | 'needs_repair'
+  managed: boolean
+  schedulingEnabled?: true
+}
+
+export const EnableProjectSchema = z.strictObject({ workspaceId: z.string().min(1) })
+export const CreateManagedProjectSchema = z.strictObject({ name: AgentWorkspaceNameSchema, operationKey: z.uuid() })
+export type CreateManagedProject = z.infer<typeof CreateManagedProjectSchema>
+export type EnableProject = z.infer<typeof EnableProjectSchema>
+export const UpdateProjectSchema = z
+  .strictObject({
+    expectedRevision: z.int().positive(),
+    name: AgentWorkspaceNameSchema.optional(),
+    instructions: z.string().optional(),
+    state: ProjectStateSchema.optional()
+  })
+  .refine(({ name, instructions, state }) => name !== undefined || instructions !== undefined || state !== undefined)
+export type UpdateProject = z.infer<typeof UpdateProjectSchema>
+
+export const ProjectQuerySchema = EnableProjectSchema.partial()
+export type ProjectQuery = z.infer<typeof ProjectQuerySchema>
+
+export const CoordinatorQuerySchema = z.strictObject({ coordinatorWorkspaceId: z.string().min(1).optional() })
+export type CoordinatorQuery = z.infer<typeof CoordinatorQuerySchema>
+
+export type PersonalAssistantBinding = {
+  agentId: string
+  mainSessionId: string
+}
+
+export type CoordinatorBindingStatus =
+  | { status: 'unbound' }
+  | { status: 'bound'; binding: PersonalAssistantBinding }
+  | { status: 'needs_repair'; canRestore: boolean }
+
+export type WorkSelection = { workRef: string; expectedRevision: number }
+export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
+export type WorkCardData = {
+  workRef: string
+  workspaceId?: string
+  revision: number
+  title: string
+  owner: string
+  status: 'accepted' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked'
+  blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval' | 'awaiting_approval' | 'awaiting_answer'
+  artifacts: WorkArtifact[]
+  continuation?: CoordinatorQuery
+  createdAt: number
+}
+
+export interface AssistantEntry {
+  id: string
+  /** First public declaration of a contiguous answer. Only adjacent entries may share a display row. */
+  replyGroupId?: string
+  messageSnapshot?: MessageSnapshot
+  modelId?: string
+  kind: 'input' | 'answer' | 'progress' | 'notice'
+  text: string
+  createdAt: number
+  attachments: WorkArtifact[]
+  workspaceFiles?: string[]
+  workspaceId?: string
+  workRef?: string
+  revision?: number
+  genUi?: GenUiInput
+  navigation?: { path: string; query?: Record<string, string> }
+  state?: 'processing' | 'retry'
+  activity?: string
+}
+
+export type AssistantConversation = {
+  schedulingEnabled?: true
+  entries: AssistantEntry[]
+  work: WorkCardData[]
+}
+
+export type AssistantDestination =
+  | { kind: 'ordinary' }
+  | { kind: 'unavailable' }
+  | { kind: 'personal-assistant' }
+  | { kind: 'work-card'; workRef: string; workspaceId?: string }
+
+export const WorkModelQuerySchema = ProjectQuerySchema.extend({ expectedRevision: z.int().positive() })
+export const UpdateWorkModelSchema = WorkModelQuerySchema.extend({
+  expectedVersion: z.string().min(1),
+  model: UniqueModelIdSchema.nullable()
+})
+export type UpdateWorkModel = z.infer<typeof UpdateWorkModelSchema>
+export type WorkModel = {
+  source: 'worker' | 'ordinary' | 'external' | 'coordinator'
+  model: UniqueModelId | null
+  recordedModel?: UniqueModelId
+  version?: string
+  overridden?: boolean
+  canReset?: boolean
+}
+
+export const WorkProcessQuerySchema = WorkModelQuerySchema.extend({
+  workerRef: z.string().min(1).optional(),
+  childPath: z.array(z.string().min(1)).min(1).optional(),
+  before: z.string().min(1).optional()
+}).refine(({ childPath, workerRef, before }) => (childPath ? !!workerRef : !workerRef && !before))
+export type WorkProcessQuery = z.infer<typeof WorkProcessQuerySchema>
+export type WorkProcessRun = {
+  workRef: string
+  revision: number
+  title: string
+  status: WorkCardData['status']
+  topicId: string
+  messages: CherryUIMessage[]
+}
+export type WorkProcess = { delivered: boolean; runs: WorkProcessRun[]; olderCursor?: string }
+
+export type PersonalAssistantSchemas = PaSettingsSchemas & {
+  '/pa/works/:id/process': {
+    GET: { params: { id: string }; query: WorkProcessQuery; response: WorkProcess }
+  }
+  '/pa/works/:id/model': {
+    GET: { params: { id: string }; query: z.infer<typeof WorkModelQuerySchema>; response: WorkModel }
+    PUT: { params: { id: string }; body: UpdateWorkModel; response: void }
+  }
+  '/pa/scopes': { GET: { response: ProjectScope[] } }
+  '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
+  '/pa/projects/:workspaceId': {
+    PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
+  }
+  '/pa/scopes/binding-status': {
+    GET: { query?: ProjectQuery; response: CoordinatorBindingStatus }
+  }
+  '/pa/scopes/ensure': {
+    POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }
+  }
+  '/pa/conversation': {
+    GET: { query?: CoordinatorQuery; response: AssistantConversation }
+  }
+  '/pa/works': {
+    GET: { query?: ProjectQuery; response: WorkCardData[] }
+  }
+  '/pa/works/:id': {
+    GET: { params: { id: string }; query?: ProjectQuery; response: WorkCardData }
+  }
+  '/pa/entry/:sessionId': {
+    GET: { params: { sessionId: string }; response: AssistantDestination }
+  }
+}

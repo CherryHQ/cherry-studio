@@ -1,0 +1,323 @@
+import * as z from 'zod'
+
+import { application } from '@application'
+import type { JsonValue } from '@cherrystudio/agent-runtime'
+import type { CallRef } from '@cherrystudio/agent-runtime-pi-durable'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
+import { WindowType } from '@main/core/window/types'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
+import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
+import { PersonalAssistantQuestionPreviewSchema } from '@shared/ai/nativeInteraction'
+import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import type { CoordinatorWorkApproval } from '../runtime/piDurable/durableCoordinatorTools'
+import { durableToolPolicySnapshot } from '../runtime/piDurable/durableRootToolAuthority'
+import { PI_SHELL_TIMEOUT_SECONDS } from '../runtime/piDurable/piShellTimeout'
+import { unavailableMcpTool } from './mcpAccess'
+import type { PiApprovalContext, PiInteractionOptions } from './piToolGate'
+import { PA_OBSERVATION_READ_TOOL } from './readonlyEventPolicy'
+import { toolApprovalRegistry } from './ToolApprovalRegistry'
+import type { McpAccess } from './toolDecision'
+import type { ToolGuardInteractionState } from './toolGuards'
+
+/** A worker can route tool approvals and root questions to its PA while staying headless. */
+export function workerApprovalTurn(options: PiInteractionOptions) {
+  const { input, contextId, coordinatorRoot, approval } = options
+  if (!input || input.sessionId !== approval.sessionId || !contextId || coordinatorRoot || input.managedSchedule) return
+  const interaction = approval.getInteractionState()
+  if (interaction.currentTurn !== 'headless' || interaction.readonlyEventTurn || interaction.autoApproveHeadlessTools)
+    return
+  const turnRef = application.getExisting('AgentSessionRuntimeService')?.getLiveAssistantMessageId?.(input.sessionId)
+  if (!turnRef) return
+  return {
+    agentId: input.agentId,
+    sessionId: input.sessionId,
+    contextId,
+    nativeRoot: String(options.root()),
+    turnRef
+  }
+}
+
+function workerApprovalRoute(options: PiInteractionOptions) {
+  const turn = workerApprovalTurn(options)
+  const route = turn && resolveWorkerApprovalRoute(turn)
+  return route && { ...route, turnRef: turn.turnRef, contextId: turn.contextId }
+}
+
+/** Bind before native identity lookup. Both the lookup and a policy recheck can outlive the delivery. */
+export function bindWorkerApproval(options: PiInteractionOptions, signal: AbortSignal) {
+  const route = workerApprovalRoute(options)
+  if (!route) return
+  const root = options.root()
+  const isCurrent = () => {
+    if (signal.aborted || root !== options.root()) return false
+    const current = workerApprovalRoute(options)
+    return (
+      current?.deliveryId === route.deliveryId &&
+      current.turnRef === route.turnRef &&
+      current.ownerSessionId === route.ownerSessionId
+    )
+  }
+  return { ...route, isCurrent }
+}
+
+const shellApprovalInput = z.strictObject({
+  command: z
+    .string()
+    .refine((command) => !!command.trim() && /^[^\p{Cc}\p{Cf}]*$/u.test(command.replace(/[\n\t]/g, ''))),
+  timeout: z.number().positive().optional(),
+  dangerouslyDisableSandbox: z.boolean().optional(),
+  run_in_background: z.literal(false).optional()
+})
+
+const unreviewableCall = {
+  kind: 'unavailable',
+  reason:
+    'This action cannot be reviewed here and did not run. For an upload use read_file with its handle. Otherwise report the blocked action and request a separately reviewed step.'
+} as const
+
+function personalAssistantToolPreview(
+  name: string,
+  args: Record<string, z.core.util.JSONType>,
+  approval: PiApprovalContext,
+  source: 'worker' | 'coordinator'
+): PersonalAssistantApprovalPreview | undefined {
+  if (name === 'bash' || name === 'powershell') {
+    const shell = shellApprovalInput.safeParse(args).data
+    const cwd = AbsoluteFilePathSchema.safeParse(approval.workspacePath).data
+    if (shell && cwd) {
+      return {
+        kind: 'shell',
+        shell: name,
+        command: shell.command,
+        cwd,
+        scope: name === 'bash' && approval.sandboxed && !shell.dangerouslyDisableSandbox ? 'sandbox' : 'host',
+        timeoutSeconds:
+          shell.timeout ?? (name === 'bash' && approval.canManageShell?.() ? undefined : PI_SHELL_TIMEOUT_SECONDS),
+        risks: getPermissionRiskEffects('Bash', { command: shell.command })
+      }
+    }
+    return
+  }
+  const canonicalTool = projectPiCanonicalToolCall(name, args)
+  // Resolve built-ins from the mounted server, not a third party's advertised tool name.
+  if (source === 'coordinator' && (approval.isBuiltinMcpTool?.(name) || coordinatorBuiltin(approval, name))) {
+    return { kind: 'tool', toolName: name, input: args, canonicalTool }
+  }
+  const mcp = parseFunctionCallToolName(name)
+  if (mcp && getAgentConfigToolKind(mcp.serverPart, mcp.toolPart)) return
+  if (source === 'coordinator') {
+    if (name !== 'read' && name !== 'write' && name !== 'edit') return
+    if (typeof args.path !== 'string' || !args.path.trim() || /[\p{Cc}\p{Cf}]/u.test(args.path)) return
+    if (canonicalTool.kind === 'write' && canonicalTool.content === undefined) return
+    if (
+      canonicalTool.kind === 'edit' &&
+      (canonicalTool.oldString === undefined || canonicalTool.newString === undefined)
+    )
+      return
+    if (
+      canonicalTool.kind === 'multi_edit' &&
+      (!canonicalTool.edits.length || !Array.isArray(args.edits) || canonicalTool.edits.length !== args.edits.length)
+    )
+      return
+  }
+  return { kind: 'tool', toolName: name, input: args, canonicalTool }
+}
+
+export function invalidateCoordinatorApprovals(): void {
+  assistantPublicationService.notify()
+  const ipc = application.getExisting('IpcApiService')
+  ipc?.broadcastToType(WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined)
+  ipc?.broadcastToType(WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined)
+}
+
+export function preparePaApproval(
+  options: PiInteractionOptions,
+  route: ReturnType<typeof bindWorkerApproval>,
+  call: CallRef,
+  name: string,
+  args: Record<string, z.core.util.JSONType>,
+  signal: AbortSignal,
+  question: boolean
+) {
+  const { approval } = options
+  const presentation = approval.getInteractionState().userResponse
+  let coordinator: Parameters<typeof toolApprovalRegistry.register>[0]['coordinator']
+  if (route && question) {
+    const preview = PersonalAssistantQuestionPreviewSchema.safeParse({
+      kind: 'question',
+      questions: args.questions
+    }).data
+    if (!preview) return undefined
+    coordinator = {
+      contextId: route.contextId,
+      turnRef: route.turnRef,
+      preview,
+      worker: route,
+      canApprove: () => false
+    }
+  } else if (route) {
+    const preview = personalAssistantToolPreview(name, args, approval, 'worker')
+    if (!preview) return unreviewableCall
+    const policy = durableToolPolicySnapshot(approval, name)
+    coordinator = {
+      contextId: route.contextId,
+      turnRef: route.turnRef,
+      preview,
+      worker: route,
+      canApprove: () => route.isCurrent() && durableToolPolicySnapshot(approval, name) === policy
+    }
+  } else if (options.coordinatorRoot) {
+    const runtime = application.get('AgentSessionRuntimeService')
+    const turnRef = runtime.getLiveAssistantMessageId(approval.sessionId)
+    const contextId = options.contextId
+    if (
+      !turnRef ||
+      !contextId ||
+      presentation !== 'stream' ||
+      approval.getInteractionState().currentTurn !== 'interactive'
+    )
+      return undefined
+    const root = options.root()
+    const work = options.workApprovals?.get(call.key)
+    let preview: PersonalAssistantApprovalPreview
+    if (name === 'mcp__workspace__dispatch_work' || name === 'mcp__workspace__coordinate_project') {
+      if (call.thread !== root || work?.name !== name || !work.canApprove()) return undefined
+      // Creating a checkout changes the filesystem and still needs its own decision.
+      const view = work.view.preview
+      if (view.kind === 'internal-batch' || view.kind === 'work-receipt' || view.effect !== 'new-worktree')
+        return unreviewableCall
+      preview = view
+    } else {
+      const tool = call.thread === root && personalAssistantToolPreview(name, args, approval, 'coordinator')
+      if (!tool) return unreviewableCall
+      preview = tool
+    }
+    const policy = durableToolPolicySnapshot(approval, name)
+    coordinator = {
+      contextId,
+      turnRef,
+      preview,
+      canApprove: () =>
+        !signal.aborted &&
+        runtime.getLiveAssistantMessageId(approval.sessionId) === turnRef &&
+        root === options.root() &&
+        (!work || work.canApprove()) &&
+        durableToolPolicySnapshot(approval, name) === policy
+    }
+  }
+
+  return coordinator
+}
+
+export function watchWorkerApproval(
+  id: string,
+  sessionId: string,
+  route: NonNullable<ReturnType<typeof bindWorkerApproval>>
+) {
+  const access = personalAssistantService.onWorkAccessChanged(() => {
+    if (!route.isCurrent()) toolApprovalRegistry.withdraw(id, 'Worker access changed')
+  })
+  const terminal = application.get('AgentSessionRuntimeService').onTurnTerminal((event) => {
+    if (event.sessionId === sessionId && event.assistantMessageId === route.turnRef)
+      toolApprovalRegistry.withdraw(id, 'Worker turn ended')
+  })
+
+  return () => {
+    terminal.dispose()
+    access.dispose()
+  }
+}
+
+function disabledProjectTarget(input: Record<string, JsonValue>) {
+  return [
+    'agent',
+    'agent_id',
+    'session',
+    'session_id',
+    'environment',
+    'environment_id',
+    'new_worktree',
+    'transfer'
+  ].some((key) => input[key] !== undefined)
+}
+
+// The PA implementation replaces these handlers but still uses the corresponding Extensions settings.
+export function coordinatorBuiltin(ctx: PiApprovalContext, name: string) {
+  if (!ctx.coordinatorTools?.has(name)) return
+  switch (name) {
+    case 'mcp__workspace__session_read':
+    case 'mcp__workspace__session_search':
+    case 'mcp__schedules__cron':
+      return parseFunctionCallToolName(name)
+    default:
+      return undefined
+  }
+}
+
+// Only native PA extensions reach here. The Main gate still applies plan mode, tool guards and approval policy.
+export function coordinatorAccess(
+  ctx: PiApprovalContext,
+  call: { tool: string; nested: boolean },
+  input: Record<string, JsonValue>,
+  interaction: ToolGuardInteractionState,
+  child: boolean,
+  work?: CoordinatorWorkApproval
+): McpAccess | undefined {
+  const name = call.tool
+  const root = !child && !call.nested
+  if (name === PA_OBSERVATION_READ_TOOL) {
+    const enabled =
+      root &&
+      !ctx.managedScheduleWake &&
+      (ctx.managedScheduleInitialization === true ||
+        (!interaction.readonlyEventTurn &&
+          interaction.currentTurn === 'headless' &&
+          ctx.canUseScheduleObservation?.() === true))
+    return { enabled, approval: 'auto', readOnly: true }
+  }
+  if (name === 'schedule_request_delivery') {
+    const enabled =
+      root &&
+      !interaction.readonlyEventTurn &&
+      interaction.currentTurn === 'headless' &&
+      ctx.canStageScheduleNotice?.(name) === true
+    return { enabled, approval: 'auto' }
+  }
+  if (!ctx.coordinatorTools?.has(name)) return
+  if (!root || interaction.readonlyEventTurn) return unavailableMcpTool
+  const dispatch = name === 'mcp__workspace__dispatch_work' || name === 'mcp__workspace__coordinate_project'
+  if (!dispatch) {
+    const internal = [
+      'mcp__workspace__list_work',
+      'mcp__workspace__reply',
+      'mcp__workspace__send_to_user',
+      'mcp__workspace__cancel_work'
+    ]
+    return internal.includes(name) ? { enabled: true, approval: 'auto' } : unavailableMcpTool
+  }
+  const targets = [input]
+  if (Array.isArray(input.items)) {
+    for (const item of input.items) if (item && typeof item === 'object' && !Array.isArray(item)) targets.push(item)
+  }
+  const authorizedHandoff =
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    !targets.some(disabledProjectTarget) &&
+    (ctx.canDispatchProjectWork?.(name) ||
+      (targets.every(
+        (item) => item.work === undefined && item.work_id === undefined && item.expected_revision === undefined
+      ) &&
+        ctx.canDispatchScheduledWork?.(name)))
+  const receipt = work?.name === name && work.view.preview.kind === 'work-receipt' && work.canApprove()
+  return {
+    enabled: true,
+    approval: !receipt && targets.some((item) => item.new_worktree === true) ? 'prompt' : 'auto',
+    interactiveOnly: !authorizedHandoff
+  }
+}

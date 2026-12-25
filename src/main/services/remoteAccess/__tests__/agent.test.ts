@@ -423,6 +423,158 @@ describe('remote agent access', () => {
     await call('connection.authenticate', { deviceId: device.id })
   })
 
+  it('keeps managed session IDs out of remote discovery and exact reads', async () => {
+    const worker = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Internal work',
+      workspace: { type: 'system' }
+    })
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+
+    const message = agentSessionMessageService.saveMessage({
+      sessionId: worker.id,
+      message: {
+        id: randomUUID(),
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'private work request' }] }
+      }
+    })
+    const remoteNotFound = { data: { reason: 'NOT_FOUND' } }
+    await expect(call('agent.sessions.get', { sessionId: worker.id })).rejects.toMatchObject(remoteNotFound)
+    await expect(
+      call('agent.parts.list', {
+        sessionId: worker.id,
+        messageId: message.id,
+        messageRevision: String(Date.parse(message.updatedAt))
+      })
+    ).rejects.toMatchObject(remoteNotFound)
+    const commandId = randomUUID()
+    const starts = vi.mocked(startAgentSessionRun).mock.calls.length
+    await expect(
+      call('agent.messages.send', {
+        commandId,
+        sessionId: worker.id,
+        text: 'remote bypass',
+        expectedIdleRevision: String(Date.parse(worker.updatedAt))
+      })
+    ).rejects.toMatchObject(remoteNotFound)
+    await expect(call('agent.commands.get', { commandId })).rejects.toMatchObject(remoteNotFound)
+    expect(vi.mocked(startAgentSessionRun).mock.calls).toHaveLength(starts)
+    const page = await call('agent.sessions.list', {})
+    expect(page.items.map((item: { sessionId: string }) => item.sessionId)).toEqual([sessionId])
+    await expect(call('agent.sessions.get', { sessionId })).resolves.toMatchObject({ session: { sessionId } })
+  })
+
+  function addPrivateWorkToSiblingBranch() {
+    const root = agentSessionMessageService.captureHead(sessionId)
+    const ordinary = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: root,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Ordinary existing conversation' }] } }
+    })
+    const coordinator = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Private routing marker',
+      workspace: { type: 'system' }
+    })
+    dbh.db
+      .update(agentSessionTable)
+      .set({ purpose: 'coordinator' })
+      .where(eq(agentSessionTable.id, coordinator.id))
+      .run()
+    const origin = agentSessionMessageService.captureHead(coordinator.id)
+    const { handoff, reply } = application.get('DbService').withWriteTx((tx) => {
+      const handoff = agentSessionMessageService.acceptCoordinatorDeliveryTx(tx, {
+        senderAgentId: 'agent-1',
+        senderSessionId: coordinator.id,
+        senderMessageId: origin,
+        receiverSessionId: sessionId,
+        receiverPurpose: 'ordinary',
+        parentId: root,
+        content: 'Private handoff marker'
+      })
+      const [reply] = agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId,
+        parentId: handoff.id,
+        messages: [
+          {
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Private execution marker' }] }
+          }
+        ]
+      })
+      expect(agentSessionMessageService.claimSessionDeliveryTx(tx, sessionId, handoff.id, reply.id)).not.toBeNull()
+      return { handoff, reply }
+    })
+    agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: handoff.id,
+      assistantMessageId: reply.id,
+      outcome: 'success'
+    })
+    agentSessionMessageService.selectBranch(sessionId, handoff.id)
+    return { ordinary: ordinary.id, privateReply: reply.id }
+  }
+
+  async function remotePrompt(text = 'Replay any earlier tool results.') {
+    const { session } = await call('agent.sessions.get', { sessionId })
+    return { commandId: randomUUID(), sessionId, text, expectedIdleRevision: session.idleRevision }
+  }
+
+  it('rejects remote continuation of private work while allowing a clean sibling and retaining its rejection receipt', async () => {
+    const { ordinary } = addPrivateWorkToSiblingBranch()
+    const params = await remotePrompt()
+    const before = agentSessionMessageService.listSessionMessages(sessionId).items
+    const rejected = await call('agent.messages.send', params)
+    expect(rejected).toMatchObject({ status: 'rejected', error: { reason: 'TARGET_UNAVAILABLE' } })
+    expect(JSON.stringify(rejected)).not.toContain('Private')
+    expect(agentSessionMessageService.listSessionMessages(sessionId).items).toEqual(before)
+    expect(fake.streams.has(`agent-session:${sessionId}`)).toBe(false)
+
+    agentSessionMessageService.selectBranch(sessionId, ordinary)
+    expect(await call('agent.messages.send', params)).toEqual(rejected)
+    expect(await call('agent.commands.get', { commandId: params.commandId })).toEqual(rejected)
+    expect(await call('agent.messages.send', await remotePrompt('Continue the ordinary branch.'))).toMatchObject({
+      status: 'applied'
+    })
+    expect(agentSessionMessageService.listSessionMessages(sessionId).items[0].data.parts).toEqual([
+      { type: 'text', text: 'Continue the ordinary branch.' }
+    ])
+  })
+
+  it('accepts remote continuation after a context clear on the same branch', async () => {
+    const { privateReply } = addPrivateWorkToSiblingBranch()
+    agentSessionMessageService.persistContextBoundary(sessionId, privateReply, () => undefined)
+    expect(await call('agent.messages.send', await remotePrompt('Continue after the reset.'))).toMatchObject({
+      status: 'applied'
+    })
+  })
+
+  it('checks the reserved parent when desktop selection moves off a private branch during preparation', async () => {
+    const { ordinary, privateReply } = addPrivateWorkToSiblingBranch()
+    agentSessionMessageService.selectBranch(sessionId, ordinary)
+    vi.mocked(startAgentSessionRun).mockImplementationOnce(async (input) => {
+      application.get('DbService').withWriteTx((tx) => {
+        input.beforePersist?.(tx)
+        const [reserved] = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId,
+          parentId: privateReply,
+          messages: [{ role: 'user', data: { parts: input.userParts } }]
+        })
+        input.onPersist?.(tx, { assistantMessageId: randomUUID(), userMessageId: reserved.id })
+      })
+      return { mode: 'started' }
+    })
+    const params = await remotePrompt()
+    expect(await call('agent.messages.send', params)).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'TARGET_UNAVAILABLE' }
+    })
+    expect(agentSessionMessageService.search({ q: 'Replay any earlier tool results.', sessionId }).items).toEqual([])
+  })
+
   it('counts all persisted user turns on the selected path on the first messages page', async () => {
     const firstPage = async (partsMode?: 'paged'): Promise<AgentResult<'agent.messages.list'>> => {
       const { session } = await call('agent.sessions.get', { sessionId })

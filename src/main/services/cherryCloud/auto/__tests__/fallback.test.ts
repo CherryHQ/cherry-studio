@@ -2,6 +2,7 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
+import { privateModelRequestError } from '@main/ai/utils/privateModelRequestError'
 import type { CherryCloudAutoPolicy } from '@shared/ipc/schemas/cherryCloud'
 
 import { classifyAutoFailure, createAutoFirstContentGate, shouldAutoFallBack } from '../fallback'
@@ -55,6 +56,21 @@ describe('classifyAutoFailure', () => {
 })
 
 describe('shouldAutoFallBack', () => {
+  it('preserves Auto policy decisions across private errors without exposing provider details', () => {
+    const rules = policy(['quota_exhausted', 'upstream_unavailable', 'timeout'])
+    const redact = (error: Error) => privateModelRequestError(privateModelRequestError(error))
+    const quota = redact(apiError(429, 'QUOTA_EXHAUSTED', 'body'))
+
+    expect(shouldAutoFallBack(rules, quota)).toBe(true)
+    expect(shouldAutoFallBack(rules, redact(apiError(503)))).toBe(true)
+    expect(shouldAutoFallBack(rules, redact(apiError(503, 'UNKNOWN_PRIVATE_CODE')))).toBe(false)
+    expect(shouldAutoFallBack(rules, redact(apiError(403, 'UPSTREAM_UNAVAILABLE')))).toBe(false)
+    expect(shouldAutoFallBack(rules, redact(new DOMException('private', 'TimeoutError')))).toBe(true)
+    expect(quota.message).toBe('Model request failed.')
+    expect(quota.cause).toBeUndefined()
+    expect({ ...quota }).toEqual({ status: 429, statusCode: 429 })
+  })
+
   it('falls back only for error kinds the policy lists', () => {
     expect(shouldAutoFallBack(policy(['timeout']), apiError(504))).toBe(true)
     expect(shouldAutoFallBack(policy(['timeout']), apiError(503))).toBe(false)

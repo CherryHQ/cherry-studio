@@ -9,10 +9,13 @@ import { defaultServiceInstances } from '@test-mocks/main/application'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
-import type { SubmitResult } from '@cherrystudio/agent-runtime'
+import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import type * as ForkDataModule from '@data/services/AgentSessionForkService'
 import type * as SessionMessageModule from '@data/services/AgentSessionMessageService'
@@ -46,6 +49,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { CodeCli } from '@shared/types/codeCli'
+import { KeyedMutex } from '@shared/utils/async'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
 import type * as ForkResourcesModule from '../fork/resources'
@@ -59,6 +63,7 @@ const mocks = vi.hoisted(() => ({
   saveMessage: vi.fn(),
   replaceMessageParts: vi.fn(),
   getSessionMessage: vi.fn(),
+  claimCoordinatorInput: vi.fn(),
   getStoredMessagePart: vi.fn(),
   getStoredMessageParts: vi.fn(),
   findStoredToolOwners: vi.fn(),
@@ -79,6 +84,7 @@ const mocks = vi.hoisted(() => ({
   maybeRenameAgentSession: vi.fn(),
   applicationGet: vi.fn(),
   startRuntimeTurn: vi.fn(),
+  whenTerminalDispatchSettled: vi.fn<(_topicId: string) => Promise<void>>(),
   getInteractionWindow: vi.fn(),
   getWindow: vi.fn(),
   abortStream: vi.fn(),
@@ -140,6 +146,7 @@ vi.mock('../relocateSystemWorkspaces', () => ({
 vi.mock('@data/services/AgentSessionService', async (importOriginal) => {
   const actual = await importOriginal<typeof SessionModule>()
   return {
+    ...actual,
     agentSessionService: Object.assign(Object.create(actual.agentSessionService), {
       getById: (id: string) => ({ workspace: { path: '/workspace' }, ...mocks.getSessionById(id) }),
       ensureTraceId: mocks.ensureTraceId
@@ -161,6 +168,11 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       replaceMessageParts: mocks.replaceMessageParts,
       markAssistantMessageTerminalError: vi.fn(),
       getSessionMessage: mocks.getSessionMessage,
+      getPendingCoordinatorInput: (...args: Parameters<typeof agentSessionMessageService.getPendingCoordinatorInput>) =>
+        agentSessionMessageService.getPendingCoordinatorInput(...args),
+      claimCoordinatorInputTx: (...args: Parameters<typeof agentSessionMessageService.claimCoordinatorInputTx>) =>
+        mocks.claimCoordinatorInput(...args),
+      publishDispatchChanges: agentSessionMessageService.publishDispatchChanges.bind(agentSessionMessageService),
       getStoredMessagePart: mocks.getStoredMessagePart,
       getStoredMessageParts: mocks.getStoredMessageParts,
       findStoredToolOwners: mocks.findStoredToolOwners,
@@ -656,6 +668,8 @@ describe('AgentSessionRuntimeService', () => {
     mocks.captureHead.mockReset().mockReturnValue('branch-head')
     mocks.hasSessionMessage.mockReset().mockReturnValue(true)
     mocks.startRuntimeTurn.mockReset()
+    mocks.whenTerminalDispatchSettled.mockReset().mockResolvedValue(undefined)
+    const dispatchLock = new KeyedMutex()
     mocks.sharesBranch.mockReturnValue(true)
     mocks.saveMessage.mockImplementation(({ message }) => ({
       ...message,
@@ -698,6 +712,11 @@ describe('AgentSessionRuntimeService', () => {
       if (name === 'AiStreamManager') {
         return {
           startRuntimeTurn: mocks.startRuntimeTurn,
+          isWriteQuiesced: false,
+          hasLiveStream: () => false,
+          withDispatchLock: <T>(topicId: string, operation: () => Promise<T>) =>
+            dispatchLock.runExclusive(topicId, operation),
+          whenTerminalDispatchSettled: mocks.whenTerminalDispatchSettled,
           getInteractionWindow: mocks.getInteractionWindow,
           abort: mocks.abortStream,
           drainRuntimeReply: async () => {},
@@ -7818,6 +7837,275 @@ describe('AgentSessionRuntimeService', () => {
       void service.closeSession('session-1')
       await reader.cancel().catch(() => undefined)
       await reader2.cancel().catch(() => undefined)
+    })
+  })
+
+  describe('managed coordinator input', () => {
+    const coordinatorInput = { coordinatorInput: true } as const
+
+    function createCoordinatorContext(...inputs: ReturnType<typeof userMessage>[]) {
+      const contextId = saveSteerInputs()
+      dbh.db.insert(userProviderTable).values({ providerId: 'claude-code', name: 'Claude Code', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: baseTurnInput.modelId,
+          providerId: 'claude-code',
+          modelId: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a0'
+        })
+        .run()
+      mocks.claimCoordinatorInput
+        .mockReset()
+        .mockImplementation((...args) =>
+          realMessages.claimCoordinatorInputTx(...(args as Parameters<typeof realMessages.claimCoordinatorInputTx>))
+        )
+      const read = mocks.getSessionMessage.getMockImplementation()!
+      mocks.getSessionMessage.mockImplementation((sessionId, id, query) =>
+        inputs.some((input) => input.id === id)
+          ? realMessages.getSessionMessage(sessionId, id, query)
+          : read(sessionId, id, query)
+      )
+      const save = mocks.saveMessage.getMockImplementation()!
+      mocks.saveMessage.mockImplementation((params, opts) =>
+        opts?.db ? realMessages.saveMessage(params, opts) : save(params, opts)
+      )
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: 'agent-1',
+          type: 'pi-durable',
+          name: 'Personal Assistant',
+          instructions: '',
+          configuration: { builtin_role: 'personal-assistant' },
+          orderKey: 'a0'
+        })
+        .run()
+      dbh.db.update(agentSessionTable).set({ agentId: 'agent-1', purpose: 'coordinator' }).run()
+      dbh.db
+        .insert(personalAssistantTable)
+        .values({ scope: 'global', agentId: 'agent-1', mainSessionId: 'session-1' })
+        .run()
+      for (const { id, data } of inputs)
+        realMessages.saveMessage({
+          sessionId: 'session-1',
+          message: { id, data, role: 'user', status: 'success' },
+          coordinatorInput: {}
+        })
+      return contextId
+    }
+
+    async function openCoordinator(
+      contextId: string,
+      native: Pick<AgentRuntimeConnection, 'threadInput' | 'lookupInput'> = {}
+    ) {
+      const events = createAsyncQueue<AgentRuntimeEvent>()
+      const connection = {
+        events: events.iterable,
+        send: vi.fn(),
+        contextId,
+        close: vi.fn(async () => events.end()),
+        ...native
+      }
+      runtimeDriverRegistry.register({
+        type: 'test-runtime',
+        connect: vi.fn().mockResolvedValue(connection),
+        validateSession: vi.fn()
+      })
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('first') })
+      const reader = openChunkStream(service, {
+        sessionId: 'session-1',
+        turnId: handle.turnId,
+        signal: new AbortController().signal
+      }).getReader()
+      await reader.read()
+      await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce())
+      return { service, handle, reader }
+    }
+
+    it('holds the foreground FIFO through terminal dispatch and claims the same input once', async () => {
+      const next = userMessage(randomUUID())
+      const { service, handle, reader } = await openCoordinator(createCoordinatorContext(next))
+      const terminal = createDeferred<void>()
+      mocks.whenTerminalDispatchSettled.mockReturnValue(terminal.promise)
+      try {
+        service.enqueueUserMessage('session-1', next, { ...coordinatorInput, followUp: true })
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+
+        await vi.waitFor(() => expect(mocks.whenTerminalDispatchSettled).toHaveBeenCalledWith(baseTurnInput.topicId))
+        expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
+
+        const updated = [{ type: 'text', text: 'Updated while waiting' }] as const
+        realMessages.saveMessage({
+          sessionId: 'session-1',
+          message: { id: next.id, role: 'user', status: 'success', data: { parts: [...updated] } }
+        })
+        terminal.resolve()
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledOnce())
+        expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            taskIds: [next.id],
+            privateConversationTurn: true,
+            request: expect.objectContaining({
+              messages: expect.arrayContaining([expect.objectContaining({ id: next.id, parts: updated })])
+            })
+          })
+        )
+        expect(realMessages.getPendingCoordinatorInput('session-1', next.id)).toBeUndefined()
+        expect(realMessages.replyTo('session-1', next.id)?.id).toBe(
+          mocks.startRuntimeTurn.mock.calls[0][0].request.messageId
+        )
+      } finally {
+        terminal.resolve()
+        await service.closeSession('session-1')
+        await reader.cancel().catch(() => undefined)
+      }
+    })
+
+    it('rechecks a pause and withdraws a stale input before resuming the next foreground input', async () => {
+      const stale = userMessage(randomUUID())
+      const next = userMessage(randomUUID())
+      const { service, handle, reader } = await openCoordinator(createCoordinatorContext(stale, next))
+      const terminal = createDeferred<void>()
+      mocks.whenTerminalDispatchSettled.mockReturnValue(terminal.promise)
+      try {
+        service.enqueueUserMessage('session-1', stale, { ...coordinatorInput, followUp: true })
+        service.enqueueUserMessage('session-1', next, { ...coordinatorInput, followUp: true })
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+        await vi.waitFor(() => expect(mocks.whenTerminalDispatchSettled).toHaveBeenCalledOnce())
+
+        const duringTerminal = service.pause('test restore')
+        try {
+          terminal.resolve()
+          expect(await service.drainInFlight({ timeoutMs: 1000 })).toEqual({ stragglerIds: [] })
+          expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
+        } finally {
+          realMessages.markUserMessageUnsent('session-1', stale.id, null)
+          duringTerminal.dispose()
+        }
+
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledOnce())
+        expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ taskIds: [next.id] }))
+        expect(realMessages.replyTo('session-1', stale.id)).toBeUndefined()
+      } finally {
+        terminal.resolve()
+        await service.closeSession('session-1')
+        await reader.cancel().catch(() => undefined)
+      }
+    })
+
+    it('does not leave a reply or launch the input when the foreground claim rolls back', async () => {
+      const next = userMessage(randomUUID())
+      const { service, handle, reader } = await openCoordinator(createCoordinatorContext(next))
+      mocks.claimCoordinatorInput.mockImplementationOnce(() => {
+        throw new Error('Coordinator claim failed')
+      })
+      try {
+        service.enqueueUserMessage('session-1', next, { ...coordinatorInput, followUp: true })
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+
+        await vi.waitFor(() =>
+          expect(mocks.terminateHeldTopicStream).toHaveBeenCalledExactlyOnceWith(
+            baseTurnInput.topicId,
+            baseTurnInput.modelId,
+            expect.objectContaining({ message: 'Coordinator claim failed' })
+          )
+        )
+        expect(mocks.claimCoordinatorInput).toHaveBeenCalledOnce()
+        expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
+        expect(realMessages.replyTo('session-1', next.id)).toBeUndefined()
+        expect(realMessages.getSessionMessage('session-1', next.id).status).toBe('paused')
+      } finally {
+        await service.closeSession('session-1')
+        await reader.cancel().catch(() => undefined)
+      }
+    })
+
+    it('keeps an explicitly refused steer ahead of the later follow-up under the original IDs', async () => {
+      const steer = userMessage(randomUUID())
+      const followUp = userMessage(randomUUID())
+      const refusal = createDeferred<SubmitResult>()
+      const submitSteer = vi.fn<Steer>(() => refusal.promise)
+      const submitFollowUp = vi.fn<Steer>(async ({ inputId }) => ({
+        status: 'acknowledged',
+        inputId,
+        facts: ['accepted', 'queued']
+      }))
+      const contextId = createCoordinatorContext(steer, followUp)
+      const { service, handle, reader } = await openCoordinator(contextId, {
+        threadInput: {
+          ...steering(submitSteer),
+          followUp: { persistence: 'durable', submit: submitFollowUp }
+        }
+      })
+      try {
+        service.enqueueUserMessage('session-1', steer, coordinatorInput)
+        service.enqueueUserMessage('session-1', followUp, { ...coordinatorInput, followUp: true })
+        expect(submitSteer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputId: steer.id }))
+        expect(submitFollowUp).not.toHaveBeenCalled()
+
+        refusal.resolve(refuseSteer(runtimeId<'input'>(steer.id)))
+        await vi.waitFor(() => expect(realMessages.inputBinding('session-1', steer.id)).toBeUndefined())
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledOnce())
+        expect(mocks.startRuntimeTurn).toHaveBeenNthCalledWith(1, expect.objectContaining({ taskIds: [steer.id] }))
+
+        const turnId = mocks.startRuntimeTurn.mock.calls[0][0].request.runtime.turnId
+        service.markTurnTerminal('session-1', 'success', turnId)
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledTimes(2))
+        expect(mocks.startRuntimeTurn).toHaveBeenNthCalledWith(2, expect.objectContaining({ taskIds: [followUp.id] }))
+        expect(submitSteer).toHaveBeenCalledOnce()
+      } finally {
+        refusal.resolve(refuseSteer(runtimeId<'input'>(steer.id)))
+        await service.closeSession('session-1')
+        await reader.cancel().catch(() => undefined)
+      }
+    })
+
+    it('looks up an unknown steer by its original native ID before draining another input', async () => {
+      const steer = userMessage(randomUUID())
+      const next = userMessage(randomUUID())
+      const contextId = createCoordinatorContext(steer, next)
+      const submitSteer = vi.fn<Steer>(async ({ inputId }) => ({
+        status: 'unknown',
+        inputId,
+        error: { operation: 'steer', code: 'missing-receipt', message: 'Lost receipt' }
+      }))
+      const lookup = createDeferred<Awaited<ReturnType<NonNullable<AgentRuntimeConnection['lookupInput']>>>>()
+      const lookupInput = vi.fn(() => lookup.promise)
+      const { service, handle, reader } = await openCoordinator(contextId, {
+        threadInput: steering(submitSteer),
+        lookupInput
+      })
+      const confirmedOutcome = {
+        status: 'confirmed',
+        value: {
+          found: true,
+          input: { inputId: runtimeId<'input'>(steer.id), facts: ['accepted', 'placed'], outcome: 'completed' }
+        }
+      } as const
+      try {
+        service.enqueueUserMessage('session-1', steer, coordinatorInput)
+        service.enqueueUserMessage('session-1', next, { ...coordinatorInput, followUp: true })
+        service.markTurnTerminal('session-1', 'success', handle.turnId)
+        await vi.waitFor(() => expect(lookupInput).toHaveBeenCalledExactlyOnceWith(contextId, steer.id))
+        expect(mocks.startRuntimeTurn).not.toHaveBeenCalled()
+
+        lookup.resolve(confirmedOutcome)
+        await vi.waitFor(() => expect(mocks.startRuntimeTurn).toHaveBeenCalledOnce())
+        expect(mocks.startRuntimeTurn).toHaveBeenCalledWith(expect.objectContaining({ taskIds: [next.id] }))
+        expect(submitSteer).toHaveBeenCalledOnce()
+        expect(realMessages.inputBinding('session-1', steer.id)?.contextId).toBe(contextId)
+      } finally {
+        lookup.resolve(confirmedOutcome)
+        await service.closeSession('session-1')
+        await reader.cancel().catch(() => undefined)
+      }
     })
   })
 

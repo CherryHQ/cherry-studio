@@ -10,6 +10,7 @@ import type {
 } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { loggerService } from '@logger'
 import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -43,7 +44,8 @@ export interface AgentSweepReport {
  * Three passes, because the layouts differ:
  *  - `{agents.data}/{agent.id}` — per-agent identity/memory dirs. They sit next
  *    to the app-owned runtime roots (`.claude`, `.pi`, `system`), so
- *    only uuid-named children are ever candidates.
+ *    only uuid-named children are ever candidates. A registered workspace can
+ *    retain one of these directories independently of the agent.
  *  - `{agents.system_workspaces}/{date}/{sessionId}` — app-owned session
  *    workspaces, claimed by `agent_workspace.path`. Workspace rows survive
  *    Delete and are removed at session purge.
@@ -68,7 +70,8 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   const options: OrphanSessionReclaimOptions = { freshnessGateMs: FRESHNESS_GATE_MS, now: Date.now() }
   const agentsRoot = application.getPath('feature.agents.data')
   const workspacesRoot = application.getPath('feature.agents.system_workspaces')
-  const reclaimWorkspace = application.get('AgentWorkspaceStorageService').createOrphanSweep(options)
+  const storageService = application.get('AgentWorkspaceStorageService')
+  const reclaimWorkspace = storageService.createOrphanSweep(options)
 
   const agentIds = new Set(
     db
@@ -94,7 +97,18 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     // enough that a cancel arriving mid-walk must not wait for the whole tree.
     signal?.throwIfAborted()
     if (!entry.isDirectory() || !AGENT_DIR_NAME.test(entry.name) || agentIds.has(entry.name)) continue
-    if (await reclaim(path.resolve(agentsRoot, entry.name), removed, options)) agentDirs++
+    const directory = path.resolve(agentsRoot, entry.name)
+    try {
+      const release = storageService.reserveEnvironmentPath(directory)
+      try {
+        if (agentWorkspaceEnvironmentService.isClaimedByWorkspace(directory)) continue
+        if (await reclaim(directory, removed, options)) agentDirs++
+      } finally {
+        release()
+      }
+    } catch (error) {
+      logger.warn('Agent directory orphan cleanup retained for retry', { directory, error })
+    }
   }
 
   for (const dateEntry of await listEntries(workspacesRoot)) {
