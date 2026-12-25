@@ -23,17 +23,18 @@ const logger = loggerService.withContext('DurableCoordinatorMcp')
 const UNAVAILABLE = 'This delivery is unavailable to the current tool call.'
 const MEMO = 'cherry.coordinator.mcp-delivery'
 
-type ApprovedDelivery = { deliveryId: string; turnRef: string; policy: string }
+type ApprovedDelivery = { deliveryId: string; turnRef: string; policy: string; writeTarget?: string }
 
 export interface DurableCoordinatorMcpHost {
   root: DurableToolRoot
   policy: DurableToolPolicy
   coordinatorRoot?: boolean
+  resolveWriteTarget?(path: unknown, context: Context): Promise<string>
 }
 
 export function createDurableCoordinatorMcpAuthority(
   native: typeof PiDurableNative,
-  { root, policy, coordinatorRoot }: DurableCoordinatorMcpHost
+  { root, policy, coordinatorRoot, resolveWriteTarget }: DurableCoordinatorMcpHost
 ) {
   const { sessionId } = root
 
@@ -114,11 +115,21 @@ export function createDurableCoordinatorMcpAuthority(
               ? 'Choose a current input_id from list_work. Only a live coordinator root can declare a response.'
               : UNAVAILABLE
           }
-        const current = { deliveryId: turn.sourceRef, turnRef: turn.turnRef, policy: snapshot }
+        const writeTarget =
+          resolveWriteTarget && (call.name === 'write' || call.name === 'edit')
+            ? await resolveWriteTarget(call.arguments.path, context)
+            : undefined
+        const current = {
+          deliveryId: turn.sourceRef,
+          turnRef: turn.turnRef,
+          policy: snapshot,
+          ...(writeTarget && { writeTarget })
+        }
         const approved = await api.memo<ApprovedDelivery>(MEMO, current, context)
         return approved.deliveryId === turn.sourceRef &&
           approved.turnRef === turn.turnRef &&
-          approved.policy === snapshot
+          approved.policy === snapshot &&
+          approved.writeTarget === writeTarget
           ? undefined
           : { block: UNAVAILABLE }
       } catch (error) {
@@ -176,7 +187,7 @@ export function createDurableCoordinatorMcpAuthority(
           activeDelivery() === deliveryId &&
           Boolean(createTrustedTurn(turn))
         if (!isCurrent()) throw new Error(UNAVAILABLE)
-        return { sessionId, deliveryId, isCurrent }
+        return { sessionId, deliveryId, isCurrent, writeTarget: approved.writeTarget }
       } catch (error) {
         context.abortSignal?.throwIfAborted()
         if (!(error instanceof Error && error.message === UNAVAILABLE))

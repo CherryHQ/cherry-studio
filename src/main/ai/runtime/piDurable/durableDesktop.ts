@@ -47,7 +47,7 @@ import { buildDurablePrompt, isCoordinatorSession } from './durablePrompt'
 import type { DurableToolPolicy } from './durableRootToolAuthority'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
-import { guardWorkspaceFileTools, isWorkspaceFileTool } from './durableWorkspaceWrites'
+import { guardWorkspaceFileTools, isWorkspaceFileTool, resolveWorkspaceWriteTarget } from './durableWorkspaceWrites'
 import {
   createPaObservationTools,
   currentPaScheduleObservationAllowed,
@@ -347,14 +347,13 @@ export async function prepareDurableDesktop(
       const workspaceAuthority =
         durableRoot &&
         !getCoordinatorRootThreadId &&
-        createDurableCoordinatorMcpAuthority(native, { root: durableRoot, policy: toolPolicy })
+        createDurableCoordinatorMcpAuthority(native, {
+          root: durableRoot,
+          policy: toolPolicy,
+          resolveWriteTarget: (path, context) => resolveWorkspaceWriteTarget(path, environment, context)
+        })
       const guardWorkspaceTool = workspaceAuthority
-        ? guardWorkspaceFileTools(
-            cwd,
-            application.getPath('app.temp'),
-            workspaceAuthority.scope,
-            assertOutsideManagedStorageMutation
-          )
+        ? guardWorkspaceFileTools(workspaceAuthority.scope, assertOutsideManagedStorageMutation)
         : undefined
       const loginPath = getPathFromEnvironment(env)
       // The prefix appends the login PATH inside the command, past the sandbox's own PATH.

@@ -864,16 +864,19 @@ link redirects that path, Main refuses both preview and dispatch. Main
 verifies the selected directory identity at admission, at claim and again
 on the active worker's native tool calls.
 
-In a managed Pi worker, native `read` records the physical file and its
-content hash for the current delivery. Native `edit` and `write` require
-that observation before replacing an existing file. A changed target
-produces a conflict. Read again to work from the latest version or supply
-a new filename to save a separate copy. A reconnect or a new delivery
-requires a fresh read. New files use exclusive publication. Files with
-multiple hard links and files larger than 50 MiB cannot be replaced through
-this path. The same-file queue and final path lock coordinate participating
-in-process writers. Shell commands, external tools and other processes can
-still race a filesystem operation.
+Managed Pi workers use the session's native `read`, `edit` and `write`
+tools with Cherry's usual approval policy. A user can approve an eligible
+write outside the working directory. A worker can revise a draft without a
+separate read. Pi matches the requested text for `edit`. A full `write`
+can overwrite an existing file, including changes made since the last read.
+
+Before approval, Main binds the resolved destination to the delegated
+tool call. Pi queues writes to the same path within the process. Before
+handing the write to Pi's filesystem implementation, Main checks the live
+delegation, workspace identity and resolved destination again. Managed
+storage stays protected. A worker cannot write through a file with multiple
+hard links. Revocation cannot interrupt a filesystem write already in
+progress. Other writers can still modify the file concurrently.
 
 ### Selected work materials
 

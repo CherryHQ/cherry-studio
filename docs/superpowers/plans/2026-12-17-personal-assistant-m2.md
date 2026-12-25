@@ -186,19 +186,20 @@ expect(replayed.publicMessageId).toBe(committed.publicMessageId)
 **Interfaces**
 
 - `useProjectScopes(): { projects: ProjectScope[], refresh: () => Promise<void> }`。`ProjectSettings({ workspaceId, onSaved }: { workspaceId?: string, onSaved: (scope: ProjectScope) => void })` 只使用任务 1 的命令。M4 复用该组件。
-- 扩展 `dispatchWork` 的受信目标解析。工作区身份、环境与工作修订同时绑定。未明确迁移时沿用原工作地点。同一原件的写入按真实目标串行，核对写前状态，外部变更时给出冲突和另存选择。
+- 扩展 `dispatchWork` 的受信目标解析。工作区身份、环境与工作修订同时绑定。未明确迁移时沿用原工作地点。沿用[普通 Pi 文件语义](2026-12-16-personal-assistant-technical-design.md#pa-native-file-operations)，写入前复核委派和既有权限。
 
-- [ ] **6.1** 测并发配置冲突、直派后项目可见性、启动时指定已释放环境、选择 A 工作树而目标最近在 B、同一文件两个写入者。
+- [ ] **6.1** 测并发配置冲突、直派后项目可见性、启动时指定已释放环境、选择 A 工作树而目标最近在 B、创建后直接编辑，以及拒绝、撤销或环境失效后禁止写入。
 
 ```ts
 expect(projectModelCallsAfterSettings).toBe(0)
 expect(effectiveCwd).toBe(worktreeA.path)
 expect(authorizedRoots).not.toContain(workspaceB.path)
 expect(releasedEnvironment.dispatchCount).toBe(0)
-expect(await readFile(externallyChangedPath, 'utf8')).toBe('external')
+expect(await readFile(editedReportPath, 'utf8')).toBe(revisedReport)
+expect(existsSync(cancelledWritePath)).toBe(false)
 ```
 
-- [ ] **6.2** 运行 `pnpm test:renderer src/renderer/pages/personalAssistant/__tests__/ProjectSettings.test.tsx` 和 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorEnvironment.test.ts`。红灯须反映错误绑定、丢失配置冲突或错误覆盖。
+- [ ] **6.2** 运行 `pnpm test:renderer src/renderer/pages/personalAssistant/__tests__/ProjectSettings.test.tsx` 和 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorEnvironment.test.ts`。红灯须反映错误绑定、丢失配置冲突或委派失效后仍能写入。
 - [ ] **6.3** 提供创建、选择、改名、项目指令、暂停、归档和恢复操作。归档保留已完成成果与普通会话。选定项目只限制范围，不能自动认领历史或强制总管推理。用 i18next 接入所有文案，执行 `pnpm i18n:sync`、补译后 `pnpm i18n:check`。
 - [ ] **6.4** 穿透验证会话、运行时、MCP 和文件工具的实际工作位置。只在适用的 Git 目标上按需创建独立工作树。投递失败只回收本次新建且无用户修改的资源。无 Git 的普通目录保持可用，缺少显式环境不得退到主仓库。
 - [ ] **6.5** 复跑 6.2 及 `pnpm test:main src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.workspace.test.ts src/main/services/file/__tests__/FileEditService.test.ts`。两个布局复查旧普通工作不受影响。

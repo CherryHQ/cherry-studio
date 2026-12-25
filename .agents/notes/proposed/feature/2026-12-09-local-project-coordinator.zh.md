@@ -73,7 +73,7 @@ flowchart TD
 
 每个工作区可选启用一个项目，沿用 `workspaceId`。重复启用返回同一配置，每个项目只对应一个工作区。PA 提供创建、管理指令、暂停、恢复、归档与还原入口，名称沿用工作区名称。项目可以先于项目总管存在。第一次需要这一层决策时才唯一创建独立智能体及固定主会话。首次介入时按范围查阅获准的既有工作，包括全局直派的工作，按需取详情。项目不复制全局对话。
 
-未选择目录时为项目分配由工作区持有的稳定托管目录。无关的一次性工作仍按会话分配临时目录。执行时优先使用核验过的环境路径，否则使用工作区路径。已有绑定保持稳定，明确指定的位置失效时阻塞。多目录作为工作区通用能力另行建设。同一实际目标的冲突写入要串行并核对外部变更。适合独立修改时可用已有 Git 工作树，不自动合并或删除未提交的工作。
+未选择目录时为项目分配由工作区持有的稳定托管目录。无关的一次性工作仍按会话分配临时目录。执行时优先使用核验过的环境路径，否则使用工作区路径。已有绑定保持稳定，明确指定的位置失效时阻塞。多目录作为工作区通用能力另行建设。执行会话沿用普通 Pi 文件工具和 Cherry 权限策略。智能体决定是否先读、局部编辑、整份替换或另存。整份写入可能覆盖期间发生的修改。PA 在写入前核验当前委派仍有效。适合独立修改时可用已有 Git 工作树，不自动合并或删除未提交的工作。
 
 归档项目暂停自动化，保留文件、会话与历史。还原时复用原绑定。在删除工作区引发取消或级联删除之前检查受保护的绑定。跨范围关联只共享已获准的材料。迁移时如不能安全沿用原历史，新建承接会话并保留来源。
 
@@ -234,7 +234,7 @@ Never claim success from acceptance alone.
 - 区分可开始时间与就绪排序。只有 P1 和 P2 借鉴到期排序。浏览器帧预算和时间常量不能决定模型延迟。 [React Scheduler v19.2.0 的实现](https://github.com/facebook/react/blob/v19.2.0/packages/scheduler/src/forks/Scheduler.js)
 - 长期责任要有负责人和停止条件。一次报告修订不能悄悄变成项目规则。 [LangChain《Building Persistent Agents》](https://www.langchain.com/blog/building-persistent-agents)
 - 事件、计时器与持久交付凭据支持无需轮询的等待。窗口焦点可能抑制通知，用户仍可从历史打开已提交的结果。 [Anthropic《Building always-on agents》](https://claude.com/resources/articles/building-always-on-agents) · [Cherry 通知投递](../../../../src/main/services/NotificationService.ts) · [通知去重记录](../../../../src/main/data/services/NotificationRecordService.ts)
-- 重新领取前先核对现行授权和证据。工作树可以隔离代码变更，共享目录仍需检查写入冲突。 [OpenAI《Symphony》](https://openai.com/index/open-source-codex-orchestration-symphony/) · [调度与恢复规范](https://github.com/openai/symphony/blob/main/SPEC.md#74-idempotency-and-recovery-rules)
+- 重新领取前先核对现行授权和证据。工作树可以隔离代码变更，共享目录中的每个文件优先安排一个写入者。 [OpenAI《Symphony》](https://openai.com/index/open-source-codex-orchestration-symphony/) · [调度与恢复规范](https://github.com/openai/symphony/blob/main/SPEC.md#74-idempotency-and-recovery-rules)
 - 若错误总数与错误率导致发布建议相反，列出两种标准、来源及其对应结论。未指定且会改变决策的标准交由用户选择。 [Anthropic《How AI agents shape experts’ judgment calls》](https://www.anthropic.com/research/agents-judgment-calls)
 - 验证只停止供应商 B 的指令和保留正在进行的工作的追加请求。 [LangChain，2026-11-05](https://www.langchain.com/blog/agents-are-going-async)
 - 到达期限时分别保留部分证据、可选问题和未决审批。 [OpenAI，2026-11-20](https://developers.openai.com/blog/time-awareness-and-async-input-for-personal-agents)
@@ -318,7 +318,7 @@ B.standard,10,880,80,3
 - AC23 — 用同名文件、已修改的工作区文件、托管上传件和无关正文中的私密标记测试。验证执行会话收到总管编写的指令及仅选中的文件，各隔离接收方读取正确字节，重启后可打开成果。撤权阻止后续访问。 (verification: real files, SQLite and Electron — file owner)
 - AC24 — 单份报告的语言覆盖不改变后续工作。沿用现有智能体记忆规则。验证同一智能体在另一工作区的新会话仍可读取该智能体的记忆。按任务隔离既有记忆或会话历史不在首版范围内。撤权后凭旧授权读取或再次交接材料均失败，已读内容和摘要沿用原生规则。 (verification: prompt and permission fixtures — memory owner)
 - AC25 — 两项未结项目委派、用户插话与两个竞争终局都保持正确去向。进度不占用终局位置，只有一个终局决定生效。搜索、重启、远程客户端和通知不暴露内部内容。 (verification: delivery and public projection — messaging owner)
-- AC26 — 目标最近使用 B，显式派工到 A 的工作树。核验实际目录，环境释放后阻塞，检测并发修改。归档项目或删除最后一个执行会话后，托管目录、文件和普通会话仍在。拒绝删除时不先取消工作。 (verification: VCS, filesystem and SQLite — workspace owner)
+- AC26 — 目标最近使用 B，显式派工到 A 的工作树。核验实际目录，环境释放后阻塞。执行会话按普通会话的文件策略新建和编辑周报。拒绝操作、委派失效或审批及排队期间路径改指其他目标时，禁止本次写入。归档项目或删除最后一个执行会话后，托管目录、文件和普通会话仍在。拒绝删除时不先取消工作。 (verification: VCS, filesystem and SQLite — workspace owner)
 
 ## Risks
 

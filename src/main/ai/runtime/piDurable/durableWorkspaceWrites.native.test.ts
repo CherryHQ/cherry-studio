@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,26 +8,23 @@ import { createRegistry, defineExtension, Harness } from '@earendil-works/pi-dur
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createCodingTools } from '@earendil-works/pi-durable/tools'
+import { gate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { guardWorkspaceFileTools } from './durableWorkspaceWrites'
+import { guardWorkspaceFileTools, resolveWorkspaceWriteTarget } from './durableWorkspaceWrites'
 
-describe('PA workspace conflicts through Pi Durable native tools', () => {
+describe('PA workspace writes through Pi Durable native tools', () => {
   let root: string
   let cwd: string
   let original: string
   let cleanups: (() => Promise<void>)[]
-  const seconds = 1_700_000_000
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-pa-native-writes-')))
     cwd = path.join(root, 'workspace')
-    const real = path.join(cwd, 'real')
-    await mkdir(real, { recursive: true })
-    await symlink(real, path.join(cwd, 'alias'), 'junction')
-    original = path.join(real, 'report.md')
+    await mkdir(cwd)
+    original = path.join(cwd, 'report.md')
     await writeFile(original, 'baseline')
-    await utimes(original, seconds, seconds)
     cleanups = []
   })
   afterEach(async () => {
@@ -42,16 +39,12 @@ describe('PA workspace conflicts through Pi Durable native tools', () => {
     const env = new NodeExecutionEnv({ cwd })
     const coding = createCodingTools()
     let active = deliveryId
+    let writeTarget: string | undefined
     const registry = createRegistry()
-    const guard = guardWorkspaceFileTools(
-      cwd,
-      path.join(root, 'staging'),
-      async () => {
-        const id = active
-        return id ? { deliveryId: id, isCurrent: () => active === id } : undefined
-      },
-      checkPath
-    )
+    const guard = guardWorkspaceFileTools(async () => {
+      const id = active
+      return id ? { writeTarget, isCurrent: () => active === id } : undefined
+    }, checkPath)
     registry.install(defineExtension({ ...coding, tools: coding.tools?.map(guard) }))
     const fake = fauxProvider({ tokensPerSecond: 100_000 })
     const models = createModels()
@@ -68,6 +61,8 @@ describe('PA workspace conflicts through Pi Durable native tools', () => {
         active = delivery
       },
       async run(name: string, args: JsonObject) {
+        writeTarget =
+          active && name !== 'read' ? await resolveWorkspaceWriteTarget(args.path, env, BACKGROUND_CONTEXT) : undefined
         const id = String(++seq)
         fake.setResponses([
           fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' }),
@@ -89,84 +84,74 @@ describe('PA workspace conflicts through Pi Durable native tools', () => {
     }
   }
 
-  it('serializes different PA roots that use two paths to the same file', async () => {
-    const [first, second] = await Promise.all([start('one'), start('two')])
-    await Promise.all([first.run('read', { path: 'real/report.md' }), second.run('read', { path: 'alias/report.md' })])
-    const writes = await Promise.all([
-      first.run('edit', { path: 'real/report.md', edits: [{ oldText: 'baseline', newText: 'first' }] }),
-      second.run('write', { path: 'alias/report.md', content: 'second' })
-    ])
-    const winner = writes.findIndex((result) => result.isError === false)
-    expect(winner).toBeGreaterThanOrEqual(0)
-    expect(writes.filter((result) => result.isError)).toHaveLength(1)
-    expect(JSON.stringify(writes[1 - winner])).toMatch(/changed since it was read/i)
-    await expect(readFile(original, 'utf8')).resolves.toBe(['first', 'second'][winner])
-    expect((await lstat(path.join(cwd, 'alias'))).isSymbolicLink()).toBe(true)
-  })
-
-  it('retains an external same-size edit with restored mtime and uses an explicit new path', async () => {
+  it('matches edit against the current file even if the worker read an older version', async () => {
     const worker = await start('worker')
-    expect((await worker.run('read', { path: 'alias/report.md' })).isError).toBe(false)
+    expect((await worker.run('read', { path: 'report.md' })).isError).toBe(false)
     await writeFile(original, 'external')
-    await utimes(original, seconds, seconds)
-    const conflict = await worker.run('write', { path: 'real/report.md', content: 'candidate' })
-    expect({ conflict: conflict.isError, contents: await readFile(original, 'utf8') }).toEqual({
-      conflict: true,
-      contents: 'external'
-    })
-    expect(JSON.stringify(conflict)).toMatch(/changed since it was read/i)
-    await expect(readFile(path.join(cwd, 'separate', 'candidate.md'))).rejects.toMatchObject({ code: 'ENOENT' })
-
-    expect((await worker.run('write', { path: 'separate/candidate.md', content: 'candidate' })).isError).toBe(false)
-    expect((await worker.run('write', { path: 'separate/candidate.md', content: 'would overwrite' })).isError).toBe(
-      true
-    )
-    await expect(readFile(path.join(cwd, 'separate', 'candidate.md'), 'utf8')).resolves.toBe('candidate')
+    const edit = (oldText: string) =>
+      worker.run('edit', { path: 'report.md', edits: [{ oldText, newText: 'updated' }] })
+    expect((await edit('baseline')).isError).toBe(true)
     await expect(readFile(original, 'utf8')).resolves.toBe('external')
+    expect((await edit('external')).isError).toBe(false)
+    await expect(readFile(original, 'utf8')).resolves.toBe('updated')
   })
 
-  it('rejects a replaced symlink target and a second delivery without an authorized read', async () => {
-    const worker = await start('old')
-    expect((await worker.run('read', { path: 'alias/report.md' })).isError).toBe(false)
-    const other = path.join(cwd, 'other')
-    await mkdir(other)
-    await writeFile(path.join(other, 'report.md'), 'baseline')
-    await rm(path.join(cwd, 'alias'))
-    await symlink(other, path.join(cwd, 'alias'), 'junction')
-    expect((await worker.run('write', { path: 'alias/report.md', content: 'different' })).isError).toBe(true)
-    worker.select('new')
-    expect((await worker.run('write', { path: 'real/report.md', content: 'different' })).isError).toBe(true)
-    await expect(readFile(original, 'utf8')).resolves.toBe('baseline')
-    await expect(readFile(path.join(other, 'report.md'), 'utf8')).resolves.toBe('baseline')
-  })
-
-  it('checks the live delivery again immediately before committing bytes', async () => {
-    let checks = 0
-    const worker = await start('revocable', async () => {
-      if (++checks === 2) revoke()
-    })
-    const revoke = () => worker.select(undefined)
-    await worker.run('read', { path: 'real/report.md' })
-    expect((await worker.run('write', { path: 'real/report.md', content: 'late' })).isError).toBe(true)
-    await expect(readFile(original, 'utf8')).resolves.toBe('baseline')
-  })
-
-  it('publishes a requested new path once when two workers try to create it', async () => {
+  it('lets a second worker overwrite a newly created file without an intervening read', async () => {
     const [first, second] = await Promise.all([start('one'), start('two')])
-    const target = 'new/only-one.md'
-    const contents = ['first', 'second']
-    const writes = await Promise.all([
-      first.run('write', { path: target, content: contents[0] }),
-      second.run('write', { path: target, content: contents[1] })
-    ])
-    expect(writes.filter((result) => result.isError)).toHaveLength(1)
-    const winner = writes.findIndex((result) => result.isError === false)
-    await expect(readFile(path.join(cwd, target), 'utf8')).resolves.toBe(contents[winner])
+    const target = 'new/report.md'
+    expect((await first.run('write', { path: '@' + target, content: 'first' })).isError).toBe(false)
+    expect((await second.run('write', { path: target, content: 'second' })).isError).toBe(false)
+    await expect(readFile(path.join(cwd, target), 'utf8')).resolves.toBe('second')
+  })
+
+  it.each(['delivery revoked', 'workspace replaced'] as const)(
+    'rejects a queued write with its %s during the path check',
+    async (change) => {
+      const check = gate()
+      const worker = await start('revocable', () => check.wait(undefined))
+      const target = 'result.md'
+      const previous = path.join(root, 'previous')
+      const writing = worker.run('write', { path: target, content: 'late' })
+      try {
+        await expect(Promise.race([check.reached, writing])).resolves.toBeUndefined()
+        if (change === 'delivery revoked') worker.select(undefined)
+        else {
+          await rename(cwd, previous)
+          await mkdir(cwd)
+        }
+      } finally {
+        check.open()
+      }
+      expect((await writing).isError).toBe(true)
+      await expect(readFile(path.join(cwd, target))).rejects.toMatchObject({ code: 'ENOENT' })
+      if (change === 'workspace replaced')
+        await expect(readFile(path.join(previous, target))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  )
+
+  it('rejects a redirected directory alias during the path check without changing either target', async () => {
+    const alias = path.join(cwd, 'alias')
+    const first = path.join(cwd, 'first')
+    const second = path.join(cwd, 'second')
+    await mkdir(first)
+    await mkdir(second)
+    await writeFile(path.join(first, 'report.md'), 'first')
+    await writeFile(path.join(second, 'report.md'), 'second')
+    await symlink(first, alias, 'junction')
+    const worker = await start('worker', async () => {
+      await rm(alias)
+      await symlink(second, alias, 'junction')
+    })
+    const result = await worker.run('write', { path: 'alias/report.md', content: 'late' })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toMatch(/(?:path|target) changed/i)
+    await expect(readFile(path.join(first, 'report.md'), 'utf8')).resolves.toBe('first')
+    await expect(readFile(path.join(second, 'report.md'), 'utf8')).resolves.toBe('second')
   })
 
   it('preserves an ordinary Pi overwrite without a preceding read', async () => {
     const ordinary = await start(undefined)
-    expect((await ordinary.run('write', { path: 'real/report.md', content: 'ordinary' })).isError).toBe(false)
+    expect((await ordinary.run('write', { path: 'report.md', content: 'ordinary' })).isError).toBe(false)
     await expect(readFile(original, 'utf8')).resolves.toBe('ordinary')
   })
 })

@@ -420,7 +420,7 @@ export interface PreparedAtomicWrite {
   readonly size: number
   readonly contentHash: ContentHash
   readonly state: PreparedAtomicWriteState
-  commit(beforePublish?: () => void | Promise<void>): Promise<PathVersion>
+  commit(): Promise<PathVersion>
   abort(): Promise<void>
 }
 
@@ -440,7 +440,7 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
     return this.currentState
   }
 
-  async commit(beforePublish?: () => void | Promise<void>): Promise<PathVersion> {
+  async commit(): Promise<PathVersion> {
     if (this.currentState === 'committed') {
       return this.committedVersion!
     }
@@ -453,7 +453,7 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
       throw new Error(`Prepared atomic write for ${this.target} was already aborted`)
     }
 
-    this.settlement = this.commitOnce(beforePublish)
+    this.settlement = this.commitOnce()
     return (await this.settlement)!
   }
 
@@ -467,12 +467,11 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
     await this.settlement
   }
 
-  private async commitOnce(beforePublish?: () => void | Promise<void>): Promise<PathVersion> {
+  private async commitOnce(): Promise<PathVersion> {
     let version: PathVersion
     try {
       const s = await fsStat(this.tmp)
       version = { mtime: Math.floor(s.mtimeMs), size: s.size }
-      if (beforePublish) await beforePublish()
       await rename(this.tmp, this.target)
     } catch (err) {
       await bestEffortUnlinkTmp(this.tmp)

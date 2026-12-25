@@ -747,7 +747,7 @@ for (const delivery of ['separate answers', 'one two-file answer'] as const) {
   })
 }
 
-test('opens a worktree with consent and preserves an intervening edit at its original path', async ({ desktop }) => {
+test('opens a worktree with consent and revises its report without a separate read', async ({ desktop }) => {
   const { first, model, record } = desktop
   const page = first.page
   const plugin = await page.evaluate(() =>
@@ -789,8 +789,7 @@ test('opens a worktree with consent and preserves an intervening edit at its ori
   await writeFile(join(base, 'report.md'), 'the original report')
   git('add', 'report.md')
   git('commit', '-m', 'seed worktree fixture')
-  const prompt =
-    'Prepare the weekly report in an isolated Git worktree. Use weekly.md for a separate copy if the original changes.'
+  const prompt = 'Replace report.md in an isolated Git worktree with the weekly draft, then correct the result to 41.'
   await send(page, prompt)
   const turn = await model.user('worktree prompt', prompt)
   const list = await currentProjectWork(model, turn)
@@ -820,31 +819,36 @@ test('opens a worktree with consent and preserves an intervening edit at its ori
     .filter((line) => line.startsWith('worktree '))
     .map((line) => realpath(line.slice('worktree '.length)))
   expect(await Promise.all(locations)).toEqual([base, physical])
-  const read = await callTool(model, worker, 'read current report', 'read', { path: 'report.md' })
-  expect(toolText(read.request, read.call)).toContain('the original report')
-  await writeFile(join(checkout, 'report.md'), 'an external version')
-  const conflict = await callTool(model, read.request, 'try replacing a changed file', paTools.write, {
-    path: 'report.md',
-    content: 'overwritten'
+  const weeklyReport = { ...report, name: 'report.md' }
+  const draft = '核对后的结果是 40。'
+  const written = await callTool(model, worker, 'replace the checked-out report', paTools.write, {
+    path: weeklyReport.name,
+    content: draft
   })
-  expect(toolText(conflict.request, conflict.call)).toMatch(/file changed|conflict/i)
-  expect(await readFile(join(checkout, 'report.md'), 'utf8')).toBe('an external version')
-  expect(await readFile(join(base, 'report.md'), 'utf8')).toBe('the original report')
-  record(
-    'Native read captured the checked-out version. A different process changed it before write. The conflicting write failed.'
-  )
-  await writeResult(model, conflict.request, report)
-  const answer = 'The original changed. I saved a separate copy.'
-  const published = await publish(page, model, await receiptResult(model, report.name, answer))
-  await checkResult(page, work.workRef, 1, published, answer, report)
+  expect(await readFile(join(checkout, weeklyReport.name), 'utf8')).toBe(draft)
+  const edited = await callTool(model, written.request, 'correct the weekly result', 'edit', {
+    path: weeklyReport.name,
+    edits: [{ oldText: draft, newText: weeklyReport.visible }]
+  })
+  expect(await readFile(join(checkout, weeklyReport.name), 'utf8')).toBe(weeklyReport.visible)
+  expect(await readFile(join(base, weeklyReport.name), 'utf8')).toBe('the original report')
+  record('The worker replaced and edited the report in the approved worktree without a separate read.')
+  const registered = await reportFiles(model, edited.request, 'register the corrected report', {
+    artifacts: [{ path: weeklyReport.name }]
+  })
+  expect(toolText(registered.request, registered.call)).toBe('Recorded 1 artifact(s).')
+  model.answer(registered.request, 'finish worker', 'Weekly report corrected.')
+  const answer = 'The corrected weekly report is ready.'
+  const published = await publish(page, model, await receiptResult(model, weeklyReport.name, answer))
+  await checkResult(page, work.workRef, 1, published, answer, weeklyReport)
   const restored = await desktop.restart()
-  await checkResult(restored, work.workRef, 1, published, answer, report)
+  await checkResult(restored, work.workRef, 1, published, answer, weeklyReport)
   expect(await assistantBinding(restored)).toEqual(binding)
-  expect(await readFile(join(checkout, 'report.md'), 'utf8')).toBe('an external version')
-  expect(await readFile(join(checkout, report.name), 'utf8')).toContain(report.visible)
+  expect(await readFile(join(checkout, weeklyReport.name), 'utf8')).toBe(weeklyReport.visible)
+  expect(await readFile(join(base, weeklyReport.name), 'utf8')).toBe('the original report')
   expect(git('status', '--porcelain')).toBe('')
   expect(model.unexpectedRequests()).toBe(0)
-  record('Separate output survived restart in one worktree without touching the main checkout.')
+  record('The corrected report survived restart in the worktree and the main checkout stayed clean.')
 })
 
 test('shares coordinator settings with an existing project and preserves them across restart', async ({

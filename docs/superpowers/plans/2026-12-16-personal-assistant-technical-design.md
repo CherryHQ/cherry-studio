@@ -28,6 +28,16 @@
 - **交付。** 在自身回执上回复单项无需重列 ID。跨回执汇总文本时用 `covered_delivery_ids` 标明同一请求实际覆盖的成功结果。文件按明确选择的派工和已登记文件核验。未覆盖项仍可独立汇报。仅关联工作、报告进度或引用总管自己的文件不会把其他工作标为已交付。
 - **执行。** 工程核验来源、权限、修订和已提交的成果，阻止重复投递。项目总管可以汇报进度。仍有已受理的子任务在执行或其回执未被处理时，继续保留父委派及其回执路径。
 
+<a id="pa-native-file-operations"></a>
+
+### 文件写入与委派有效性（AC26）
+
+执行会话与普通会话共用 Pi 的原生 `read`、`write`、`edit` 和 Cherry 的审批决策。PA 负责选定工作区或工作树、核验委派和策略仍有效、把需要用户决定的操作送回原入口。在审批前将本次写入的实际目标路径记入现有工具调用记录。排队结束后、调用文件系统写入前，复核当前委派、工作目录身份和目标路径。若等待期间链接改指其他位置，本次写入失败。保留受管存储保护，拒绝向有多个硬链接的文件写入。获得批准不会恢复已取消或过期的委派，撤销也无法收回已经开始的文件系统写入。
+
+- 未指定保存位置时，优先在执行者当前目录生成文件，经 `report_artifacts` 交付。文件引用不授权访问整个目录。目录外的原生写入按现有策略处理，用户有权批准的操作不再被 PA 另设的单目录规则拒绝。
+- Agent 决定何时读取、局部修改、整份覆盖、另存或确认。多会话共享同一文件时优先安排一个写入者。取消 PA 专属的强制先读、读取版本记录、全文件哈希复核和同名新建保护。Pi 的同路径排队仍然有效。原生 `write` 可能覆盖同名文件或用户在等待期间的修改，局部 `edit` 仍需匹配当前文本。
+- AC26 验收真实执行位置、原生工具行为与失效委派禁止写入，不再承诺拦截所有并发改写。通用冲突检测另行评估。多目录范围仍在讨论，本轮不改变项目授权或向 Worker 传播额外目录。
+
 ## 如何评审这个分支
 
 先看[工程原则复核和 AgentComposer 调研](2026-12-25-personal-assistant-engineering-review.md)，其中标明已验证的实现、复现的问题与尚未实施的建议。
@@ -497,7 +507,7 @@ flowchart TD
 | 已有工作续改 | 复用负责 Session、历史分支和捕获的有效环境。已有会话保留原目录与环境。若文件夹移动或 Worktree 释放，显示重新关联，不擅自转到主仓库 |
 | 新工作 | 优先使用目标工作区内明确指定的获准环境，否则使用该工作区主目录。只有未指定项目和工作区时才为新会话分配托管目录。目标不可用时阻塞 |
 | 并行修改代码 | 读取可并行。写同一目标由一个执行者负责。需要独立 Git 变更时，对有提交的仓库使用现有 VCS 工作树，记录基线及环境，不隐式合并或删除 |
-| 普通文档与外部目录 | 获准的同一文件引用可供多个目标读取。原件写入核验实际路径与基线，按真实目标串行。其他程序已修改时给出冲突及另存选项 |
+| 普通文档与外部目录 | 获准的同一文件引用可供多个目标读取。原件按[普通文件工具策略](#pa-native-file-operations)处理，智能体根据最新内容选择修改或另存 |
 | 加入项目、改目录、归档 | 同一工作区仅纳入选中的工作，不自动认领其他会话。跨工作区可引用获准的成果。需要在新位置继续时新建承接会话，保留来源。归档暂停项目计划，保留工作区、文件、会话及历史。恢复时复用原绑定 |
 
 [当前建会话规则](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/mcp/servers/cherryAutonomyTools.ts#L576-L668)中，同 Agent 的 `session_create` 可继承调用者有效环境，跨 Agent 默认参考接收者最近工作区。`agent_delegate` 只接受已启用的 local 目标，带工作区但当前不传 `environmentId`。PA 统一由 Main 在确定工作后显式解析两者，再选择执行者。扩展受管调用参数，在[创建会话事务](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/data/services/AgentSessionMessageService.ts#L3777-L3819)中绑定，或先由[环境服务](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/agents/WorkspaceEnvironmentService.ts#L380-L422)准备空会话再发送。未受管的原有默认行为不变。
@@ -545,7 +555,7 @@ flowchart LR
     O --> P["原入口预览或另存"]
 ```
 
-1. [现有附件构造](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/renderer/components/composer/variants/agent/agentFileParts.ts#L84-L120)区分可直接访问的路径和内部化文件。托管附件直接复用，工作区引用按执行时的实际文件读取。只有用户要求固定原件时才保存受管副本并确认完整性。修改原件时保留路径与写入冲突检查，不把副本当原件回写。
+1. [现有附件构造](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/renderer/components/composer/variants/agent/agentFileParts.ts#L84-L120)区分可直接访问的路径和内部化文件。托管附件直接复用，工作区引用按执行时的实际文件读取。只有用户要求固定原件时才保存受管副本并确认完整性。修改原件时沿用原生路径和权限检查，不把副本当原件回写。
 2. 主进程按本次输入列出可交接的材料。总管为每个接收方显式选择附件，省略 `attachments` 时本次投递不新增附件。同一私有 Worker 续改时仍可按原有规则读取此前获准的托管上传件。缺件只阻塞相关工作，同名文件按来源和引用区分。
 3. **逐跳校验。** 按实际执行分支、当前委派、用途、当前工作修订和目标核对。项目总管只能传递自己已获准的子集。引用、文件名和模型输出均不构成授权。长期共享使用现有工作目录，只有具有该目录读取权限的会话能从此路径获取。新会话仍沿用执行智能体的既有记忆。
 4. **文件先准备，关系后提交。** 需要新增副本时，在事务外准备内容并临时保留。事务内复查版本，原子写目标消息的干净 file part、文件引用、关联及受理状态。失败释放临时资源，启动补扫无引用暂存。当前[文本投递](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/data/services/AgentSessionMessageService.ts#L3923-L3941)要补 file part，复用[现有关系写入](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/data/services/AgentSessionMessageService.ts#L433-L492)，必需引用缺失时整个该项回滚。不得复制源端 UI 标记、私有元数据和工作区绝对路径到目标。
@@ -1105,7 +1115,7 @@ stateDiagram-v2
 | AC23 | 上传模板、同名附件与可修改的项目文件并存时，工作只收到选中的引用。上传件沿用已存内容，项目文件读取执行时内容，要求固定时才另存副本。核对原入口能打开成果、重试通知不重新读源、撤权后不回退到旧文件。项目总管可见同条请求中的其他分工。无关历史和未选附件不随请求传递。核对 Worker 指令与结果未夹带其他任务的资料 | 文件、权限、数据库 |
 | AC24 | 撤权约束后续读取与交接，已读内容沿用原生上下文和记忆规则。在项目 A、B 复用同一执行 Agent 时承认其既有记忆可见。显式偏好可交接，项目约定与任务修订不写成全局偏好。首版不支持按任务强制隔离智能体记忆。自动共享接入后追加验证固定会话能读到更新与撤销 | 记忆模块、Pi 连接 |
 | AC25 | 全局回执处理中追加一条用户输入，旧回执去向不变。另测项目总管有两项未结委派、两份子回执先后到达，当前调用无法消歧时不发送。进度不占唯一回执，final、取消和超时竞争只胜出一个。先汇报再中断不改写结论，清理回执不重新派工。用户出口、搜索、归档、恢复、远程和通知均无内部正文。[临时进度文案](#pa-loading)限对应入口展示，终态清除，不满足交付条件 | 工具、投影、恢复 |
-| AC26 | 指定 A 的 Worktree，目标 Agent 最近在 B，确认任务执行路径仍是 A 的指定环境。环境释放或目录不可用时阻塞。原件并发改写触发冲突。只填名称创建项目，删除最后一个工作会话和归档项目都不移除托管目录、文件或其他普通会话。拒绝工作区删除时不提前取消活动委派 | VCS、文件、Agent Runtime |
+| AC26 | 指定 A 的 Worktree，目标 Agent 最近在 B，确认任务执行路径仍是 A 的指定环境。环境释放或目录不可用时阻塞。原生新建与编辑遵循普通会话策略，拒绝操作、委派失效或审批及排队期间路径改指其他目标时，禁止本次写入。只填名称创建项目，删除最后一个工作会话和归档项目都不移除托管目录、文件或其他普通会话。拒绝工作区删除时不提前取消活动委派 | VCS、文件、Agent Runtime |
 
 **测试入口。** 从[委派集成](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts#L136-L208)、[后台投递](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts#L348-L441)、[Runtime 接纳](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts#L7086-L7112)、[原生连接](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts)、[计划触发](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/core/job/__tests__/JobManager.schedule.test.ts#L143-L193)与[桌面回合测试](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/tests/e2e/smoke/piDurableTurnAuthority.test.ts#L313-L357)扩展。使用项目统一 mocks 和带真实迁移的 `setupTestDatabase()`。至少一条真实 Electron 路径贯穿消息、授权、文件读取、回传、重启和修订。记录实际响应 P50/P95、工具与模型调用、每份完成成果成本、缓存读数及纠错率。模型路由质量用多语言、同名成果、含糊指代和提示注入样本复测，分开报告错误率与确定性约束违规。
 

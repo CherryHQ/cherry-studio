@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
@@ -803,7 +813,7 @@ describe('desktop Pi Durable connection', () => {
 
     async function setupManagedWorker(
       useCheckout = false,
-      mode: 'default' | 'bypassPermissions' = 'bypassPermissions'
+      mode: 'default' | 'auto' | 'bypassPermissions' = 'bypassPermissions'
     ) {
       const workerInput = input
       configureOrdinaryWorkerModel()
@@ -972,14 +982,16 @@ describe('desktop Pi Durable connection', () => {
       expect(JSON.stringify(script.calls)).not.toContain(execution)
     })
 
-    it.each(['approve', 'deny', 'stop', 'pause-resume'] as const)(
+    it.each(['approve', 'deny', 'stop', 'pause-resume', 'approve-external', 'deny-external'] as const)(
       'routes a delegated ordinary worker write to the idle Personal Assistant and accepts only a current decision (%s)',
       async (decision) => {
         const { delivery, workspace, coordinatorId, workspaceId } = await setupManagedWorker(false, 'default')
         if (decision === 'pause-resume') personalAssistantService.enableProject({ workspaceId })
         const desktop = await approvalDesktop()
-        const args = { path: 'worker-output.md', content: 'Selected total: 41' }
-        const file = join(workspace, args.path)
+        const approved = decision === 'approve' || decision === 'approve-external'
+        const external = decision.endsWith('-external')
+        const file = join(external ? directory : workspace, 'worker-output.md')
+        const args = { path: external ? file : 'worker-output.md', content: 'Selected total: 41' }
         setScript([
           assistantReply([toolCallPart('worker-write', 'write', args)], 'toolUse'),
           assistantReply('Worker finished')
@@ -1014,17 +1026,46 @@ describe('desktop Pi Durable connection', () => {
             personalAssistantService.updateProject(workspaceId, { expectedRevision: paused.revision, state: 'active' })
             await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
           } else {
-            await expect(desktop.respond(approvalId, decision === 'approve')).resolves.toEqual({ ok: true })
+            await expect(desktop.respond(approvalId, approved)).resolves.toEqual({ ok: true })
           }
           expect((await settled).threw).toBeUndefined()
-          expect(findToolOutput('worker-write')).toMatchObject({ isError: decision !== 'approve' })
+          expect(findToolOutput('worker-write')).toMatchObject({ isError: !approved })
         }
         await expect(desktop.list()).resolves.toEqual([])
         await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
-        if (decision === 'approve') expect(readFileSync(file, 'utf8')).toBe(args.content)
+        if (approved) expect(readFileSync(file, 'utf8')).toBe(args.content)
         else expect(existsSync(file)).toBe(false)
       }
     )
+
+    it('rejects a worker write whose destination is redirected while user approval is pending', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'default')
+      const desktop = await approvalDesktop()
+      const first = join(workspace, 'first')
+      const second = join(workspace, 'second')
+      const alias = join(workspace, 'selected')
+      mkdirSync(first)
+      mkdirSync(second)
+      writeFileSync(join(first, 'report.md'), 'first')
+      writeFileSync(join(second, 'report.md'), 'second')
+      symlinkSync(first, alias, 'junction')
+      const args = { path: 'selected/report.md', content: 'updated' }
+      setScript([
+        assistantReply([toolCallPart('pending-write', 'write', args)], 'toolUse'),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'default', true)
+      const { approvalId } = await desktop.pending('pending-write')
+      unlinkSync(alias)
+      symlinkSync(second, alias, 'junction')
+      await desktop.respond(approvalId, true)
+      expect((await settled).threw).toBeUndefined()
+      expect({
+        result: findToolOutput('pending-write'),
+        first: readFileSync(join(first, 'report.md'), 'utf8'),
+        second: readFileSync(join(second, 'report.md'), 'utf8')
+      }).toMatchObject({ result: { isError: true }, first: 'first', second: 'second' })
+    })
 
     const workerQuestions = [
       {
@@ -1166,8 +1207,26 @@ describe('desktop Pi Durable connection', () => {
       )
     })
 
-    it('protects an ordinary-session PA delivery original after a real native read and saves only to a new path', async () => {
-      const { delivery, workspace } = await setupManagedWorker()
+    it('lets an auto worker create and edit a file without a preceding read', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'auto')
+      const path = 'reports/result.md'
+      setScript([
+        assistantReply([toolCallPart('create-report', 'write', { path, content: 'Total: 40' })], 'toolUse'),
+        assistantReply(
+          [toolCallPart('revise-report', 'edit', { path, edits: [{ oldText: '40', newText: '41' }] })],
+          'toolUse'
+        ),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'auto', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('create-report')).toMatchObject({ isError: false })
+      expect(findToolOutput('revise-report')).toMatchObject({ isError: false })
+      expect(readFileSync(join(workspace, path), 'utf8')).toBe('Total: 41')
+    })
+
+    it('allows a worker to overwrite an externally changed file after a native read', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'auto')
       const original = join(workspace, 'report.md')
       writeFileSync(original, 'baseline')
       script = respondingModel((_request, index) => {
@@ -1176,29 +1235,73 @@ describe('desktop Pi Durable connection', () => {
         if (index === 2) {
           writeFileSync(original, 'external')
           return assistantReply(
-            [toolCallPart('attempt-overwrite', 'write', { path: 'report.md', content: 'candidate' })],
+            [toolCallPart('overwrite', 'write', { path: 'report.md', content: 'candidate' })],
             'toolUse'
           )
         }
-        if (index === 3)
-          return assistantReply(
-            [toolCallPart('explicit-new-path', 'write', { path: 'candidate.md', content: 'candidate' })],
-            'toolUse'
-          )
         return assistantReply('Worker finished')
       })
-      const { settled } = await mainTurn(delivery, 'bypassPermissions', true)
-      const result = await settled
-      if (result.threw) throw result.threw.error
+      const { settled } = await mainTurn(delivery, 'auto', true)
+      expect((await settled).threw).toBeUndefined()
       const observed = findToolOutput('observe-original')
       expect(observed).toMatchObject({ isError: false })
       expect(messageText(observed!)).toContain('baseline')
-      const conflict = findToolOutput('attempt-overwrite')
-      expect(conflict).toMatchObject({ isError: true })
-      expect(messageText(conflict!)).toContain('changed since it was read')
-      expect(findToolOutput('explicit-new-path')).toMatchObject({ isError: false })
-      expect(readFileSync(original, 'utf8')).toBe('external')
-      expect(readFileSync(join(workspace, 'candidate.md'), 'utf8')).toBe('candidate')
+      expect(findToolOutput('overwrite')).toMatchObject({ isError: false })
+      expect(readFileSync(original, 'utf8')).toBe('candidate')
+    })
+
+    it('blocks a worker write when another directory replaces its selected checkout', async () => {
+      const { delivery, workspace } = await setupManagedWorker(true)
+      const previous = join(directory, 'previous')
+      script = respondingModel((_request, index) => {
+        if (index === 1) {
+          renameSync(workspace, previous)
+          mkdirSync(workspace)
+          return assistantReply(
+            [toolCallPart('checkout-write', 'write', { path: 'result.md', content: 'late' })],
+            'toolUse'
+          )
+        }
+        return assistantReply('Worker finished')
+      })
+      const { settled } = await mainTurn(delivery, 'bypassPermissions', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('checkout-write')).toMatchObject({ isError: true })
+      expect(existsSync(join(workspace, 'result.md'))).toBe(false)
+      expect(existsSync(join(previous, 'result.md'))).toBe(false)
+    })
+
+    it.each(['symlink', 'hardlink'] as const)(
+      'keeps a worker from writing into managed storage through a %s even in bypass mode',
+      async (alias) => {
+        const { delivery, files, selected, workspace } = await setupManagedWorker()
+        const original = files.getPhysicalPath(selected.id)
+        const path = alias === 'symlink' ? join('alias', basename(original)) : 'alias.csv'
+        if (alias === 'symlink') symlinkSync(dirname(original), join(workspace, 'alias'), 'junction')
+        else linkSync(original, join(workspace, path))
+        setScript([
+          assistantReply([toolCallPart('managed-write', 'write', { path, content: 'late' })], 'toolUse'),
+          assistantReply('Worker finished')
+        ])
+        const { settled } = await mainTurn(delivery, 'bypassPermissions', true)
+        expect((await settled).threw).toBeUndefined()
+        expect(findToolOutput('managed-write')).toMatchObject({ isError: true })
+        const expected = 'metric,value\nselected-material,41\n'
+        expect(readFileSync(original, 'utf8')).toBe(expected)
+        expect(readFileSync(join(workspace, path), 'utf8')).toBe(expected)
+      }
+    )
+
+    it('keeps a delegated worker in plan mode read-only', async () => {
+      const { delivery, workspace } = await setupManagedWorker()
+      setScript([
+        assistantReply([toolCallPart('plan-write', 'write', { path: 'result.md', content: 'late' })], 'toolUse'),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'plan', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('plan-write')).toMatchObject({ isError: true })
+      expect(existsSync(join(workspace, 'result.md'))).toBe(false)
     })
 
     it('registers a selected checkout artifact through the live PA root without exposing ordinary Agent outputs', async () => {
