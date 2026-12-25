@@ -622,6 +622,64 @@ export const qwen = [
       },
       {
         format: 'gguf',
+        quant: 'UD-IQ4_XS',
+        files: [
+          {
+            relPath: 'UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf',
+            sha256: '9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832',
+            sizeBytes: 20516282464,
+            sources: sources(
+              'unsloth/Qwen4-35B-A3B-GGUF',
+              '3260a77d6f04ad2a5b227b1915b6a1d148140fad',
+              '4ce9a4d3da7e56c3ebb577d707db47f9830db3f8',
+              'modelscope'
+            )
+          },
+          {
+            relPath: 'UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf',
+            sha256: '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4',
+            sizeBytes: 11520258240,
+            sources: sources(
+              'unsloth/Qwen4-35B-A3B-GGUF',
+              '3260a77d6f04ad2a5b227b1915b6a1d148140fad',
+              '0cf55b45d14d0748b18b60b317acef3f8acf6091',
+              'modelscope'
+            )
+          },
+          {
+            key: 'projector',
+            relPath: 'mmproj-F16.gguf',
+            sha256: '3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6',
+            sizeBytes: 899283200,
+            sources: sources(
+              'unsloth/Qwen4-35B-A3B-GGUF',
+              '3260a77d6f04ad2a5b227b1915b6a1d148140fad',
+              '0cf55b45d14d0748b18b60b317acef3f8acf6091',
+              'modelscope'
+            )
+          }
+        ],
+        bindings: [
+          {
+            engine: 'llama-server',
+            contextSize: 32768,
+            group: 'Qwen',
+            id: 'qwen4-35b-a3b-ud-iq4_xs',
+            name: {
+              'en-US': 'Qwen4 35B A3B',
+              'zh-CN': 'Qwen4 35B A3B'
+            },
+            repoLinks: ['unsloth/Qwen4-35B-A3B-GGUF'],
+            summary: {
+              'en-US': 'Compact 4-bit dynamic MoE flagship model sized for 48 GB unified-memory systems.',
+              'zh-CN': '紧凑 4-bit 动态量化 MoE 旗舰模型，适合 48GB 统一内存设备运行。'
+            },
+            thinkingToggle: true
+          }
+        ]
+      },
+      {
+        format: 'gguf',
         quant: 'UD-IQ2_XS',
         files: [
           {
