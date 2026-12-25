@@ -150,9 +150,14 @@ describe('model bundles', () => {
         continue
       }
       const multimodal = bundle.files.some((file) => file.key === 'projector')
-      expect(requiredArtifacts(bundle.runtime)).toEqual(
-        multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]
-      )
+      if ('runtime' in bundle.release) {
+        expect(requiredArtifacts(bundle.runtime)).toEqual([])
+        expect(bundleFile(bundle, 'runtime').sha256).toBe(bundle.release.runtime.sha256)
+      } else {
+        expect(requiredArtifacts(bundle.runtime)).toEqual(
+          multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]
+        )
+      }
       const defaultContextSize = bundle.runtime.config.maxContextSize
       expect(defaultContextSize).toBeGreaterThan(0)
       const model = chatCandidates().get(bundle.id)?.llmModel
