@@ -150,9 +150,15 @@ describe('model bundles', () => {
         continue
       }
       const multimodal = bundle.files.some((file) => file.key === 'projector')
-      expect(requiredArtifacts(bundle.runtime)).toEqual(
-        multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]
-      )
+      // Ryzen Hybrid Bridge ships its runtime archive inside the bundle itself,
+      // so it needs no shared artifact; every other engine's artifact id is its
+      // engine id (llama-server additionally needs ffmpeg for multimodal video).
+      const expectedArtifacts = multimodal
+        ? ['llama-server', 'ffmpeg']
+        : bundle.release.engine === 'ryzen-hybrid-bridge'
+          ? []
+          : [bundle.release.engine]
+      expect(requiredArtifacts(bundle.runtime)).toEqual(expectedArtifacts)
       const defaultContextSize = bundle.runtime.config.maxContextSize
       expect(defaultContextSize).toBeGreaterThan(0)
       const model = chatCandidates().get(bundle.id)?.llmModel

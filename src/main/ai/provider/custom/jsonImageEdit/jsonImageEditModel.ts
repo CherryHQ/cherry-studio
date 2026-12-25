@@ -69,13 +69,26 @@ function hasDefaultResponseFormat(modelId: string): boolean {
  * Match against the extracted provider message only: a raw body echoing the
  * request would contain `response_format` regardless of the real cause. The
  * message here is `getSafeProviderErrorMessage` output (see `postJson`).
+ *
+ * Edits are stricter than generations: the message must say the parameter
+ * itself is unknown/unsupported (not merely mention it, e.g. an invalid-value
+ * safety refusal naming `response_format`), and a message echoing an
+ * `image_url` data URL never qualifies. A vendor that rejects the parameter
+ * as unknown/unsupported refused the request at validation, before any edit
+ * ran, so resubmitting without our own injected default cannot double-charge.
  */
-function isResponseFormatRejection(error: unknown): boolean {
+function isResponseFormatRejection(error: unknown, isEdit: boolean): boolean {
   if (!error || typeof error !== 'object' || !('statusCode' in error)) return false
   const { statusCode } = error as { statusCode?: unknown }
   if (statusCode !== 400 && statusCode !== 422) return false
   const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
-  return /response[_\s-]?format/i.test(message)
+  if (!/response[_\s-]?format/i.test(message)) return false
+  if (!isEdit) return true
+  if (/data:image[^,\s]*;base64,/i.test(message)) return false
+  return (
+    /\b(?:unknown|unsupported|unrecognized|unexpected)\b/i.test(message) ||
+    /\bnot\s+(?:supported|allowed)\b/i.test(message)
+  )
 }
 
 function imageUsageMetadata(raw: unknown): Record<string, unknown> {
@@ -249,7 +262,7 @@ export class JsonImageEditModel implements ImageModelV3 {
       // retry away. Any other 400/422 surfaces immediately instead of
       // submitting a second paid request.
       const responseFormatWasDefaulted = explicitResponseFormat === undefined && !hasDefaultResponseFormat(this.modelId)
-      if (!responseFormatWasDefaulted || defaultResponseFormat == null || !isResponseFormatRejection(error)) {
+      if (!responseFormatWasDefaulted || defaultResponseFormat == null || !isResponseFormatRejection(error, isEdit)) {
         throw error
       }
       try {

@@ -181,12 +181,38 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     await expect(image.doGenerate(opts({ files: [file(1)] }))).rejects.toBeInstanceOf(APICallError)
   })
 
+  it('retries a generation that merely names response_format, unlike edits', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
+      provider: 'custom',
+      url: ({ path }) => `https://token.sensenova.cn/v1${path}`,
+      headers: () => ({}),
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return bodies.length === 1
+          ? fail(422, 'Unprocessable Entity: response_format')
+          : ok({ data: [{ b64_json: 'QUJD' }] })
+      }
+    })
+
+    const result = await capturing.doGenerate(opts())
+    expect(result.images).toEqual(['QUJD'])
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]).not.toHaveProperty('response_format')
+  })
+
   it.each([
     // A bare 400/422 with no `response_format` in the provider message must not
     // resubmit the same paid edit in a second shape.
     [400, 'invalid size'],
     [422, 'image too large'],
-    [400, 'invalid arguments']
+    [400, 'invalid arguments'],
+    // Merely mentioning `response_format` is not an unknown-parameter
+    // rejection: an invalid-value refusal may really be a safety block, and
+    // an echoed `image_url` proves nothing about the cause.
+    [400, "Invalid value for 'response_format': 'blocked by safety policy'"],
+    [422, 'Unprocessable Entity: response_format'],
+    [400, "Unknown parameter: 'response_format' data:image/png;base64,QUJD"]
   ])('does not retry a paid edit on a generic %s rejection', async (status, message) => {
     const bodies: Array<Record<string, unknown>> = []
     const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {

@@ -15,7 +15,7 @@ Status: implemented
 在 `OPENAI_IMAGE_EDIT` 端点增加显式 `imageEditDialect`（`openai-multipart` 默认，`json-images` 可选）：
 
 - `src/shared/data/types/provider.ts` 与 `packages/provider-registry/src/schemas/provider.ts` 的 `EndpointDialectSchema` 新增可选枚举；`resolveEndpointDialect` 默认 `openai-multipart`，`resolveImageEditDialect(provider)` 读取编辑端点。
-- 新增 `JsonImageEditModel`（`src/main/ai/provider/custom/jsonImageEdit/jsonImageEditModel.ts`），向 `/images/edits` 发送 JSON `images: [{ image_url }]`（经 `fileToDataUrl`），`n`/`size`/`response_format` 沿用 OpenAI 补丁的 `b64_json` 默认；仅当 400/422 的厂商消息本身点名 `response_format` 且该字段是我们注入的默认时才去掉它重试一次（用户/提供商显式设置的 `response_format` 永不被重试丢弃），普通拒绝不重试，避免同一笔付费编辑被盲目重复提交，支持 `url` 回退，输入图最多 5 张且编辑的 `n=1`，`mask` 在提交前拒绝（该方言无 mask 字段）。规范厂商键经目录 `wireName` 映射到线名（`addWatermark` → `watermark`、`promptExtend` → `prompt_extend`、驼峰转蛇形；显式线名键优先于其别名），错误消息经 `getSafeProviderErrorMessage` 提取，厂商回显被拒绝的 `image_url` 时不会把参考图字节写入 `message`/堆栈日志。无参考图时仍走 `/images/generations` JSON，`n` 与默认模型一致转发。
+- 新增 `JsonImageEditModel`（`src/main/ai/provider/custom/jsonImageEdit/jsonImageEditModel.ts`），向 `/images/edits` 发送 JSON `images: [{ image_url }]`（经 `fileToDataUrl`），`n`/`size`/`response_format` 沿用 OpenAI 补丁的 `b64_json` 默认；仅当 400/422 的厂商消息本身以未知/不支持形式点名 `response_format`（编辑时仅提及不够，如值无效的安全拒绝或回显的 `image_url`）且该字段是我们注入的默认时才去掉它重试一次（用户/提供商显式设置的 `response_format` 永不被重试丢弃），普通拒绝不重试，避免同一笔付费编辑被盲目重复提交，支持 `url` 回退，输入图最多 5 张且编辑的 `n=1`，`mask` 在提交前拒绝（该方言无 mask 字段）。规范厂商键经目录 `wireName` 映射到线名（`addWatermark` → `watermark`、`promptExtend` → `prompt_extend`、驼峰转蛇形；显式线名键优先于其别名），错误消息经 `getSafeProviderErrorMessage` 提取，厂商回显被拒绝的 `image_url` 时不会把参考图字节写入 `message`/堆栈日志。无参考图时仍走 `/images/generations` JSON，`n` 与默认模型一致转发。
 - `AiService.generateImage` 仅当方言为 `json-images`、存在输入图且 SDK 路径为 `openai-compatible` 时选用 JSON 模型；并在调用 AI Core 前校验请求张数与蒙版：否则 SDK 会按 `maxImagesPerCall = 1` 把 `n` 拆成多次付费调用，每次都能通过模型自身的 `n=1` 守卫。不做 400 自动重试：同一笔付费编辑在两种载荷下结果不明确。
 - Multipart 编辑遇到 400 时，仅在能生效设置的 `openai-compatible` 路径追加本地化提示，建议尝试 JSON 方言。`getSafeProviderErrorMessage` 保留附加在厂商提取消息后的提示，使其能通过序列化，同时 `responseBody` 的错误码仍驱动错误分类；`responseBody`/`requestBodyValues` 保持脱敏。
 - 渲染进程 `ProviderImageEndpointFields` 增加方言下拉框，当提供商图像适配器不是 `openai-compatible`、或该预设根本不走该 SDK 路径（常驻任务传输，以及图像模型解析为自有扩展提供商的硅基流动/豆包）时禁用 JSON 选项并给出说明（`supportsJsonImageEditDialect`；不禁用整个下拉，已持久化的 `json-images` 仍可切回 multipart）；选中 JSON 方言时隐藏蒙版编辑入口。`read/mergeProviderImageEndpointDraft` 将其作为端点方言增量持久化（切回 multipart 即删除覆盖）。语言文件新增 `settings.provider.image_endpoints.image_edit_dialect.*`（全语言已翻译）及主进程的 `paintings.json_image_edit.*` 消息。
@@ -32,7 +32,7 @@ Status: implemented
 
 ## 验证
 
-- Regression — `jsonImageEditModel.test.ts`：JSON `/images/edits` 形态、文生图路径、厂商扩展字段、仅当拒绝点名 `response_format` 时重试（普通 400/422 编辑只提交一次）并保留原始错误、`>5`/`n!=1` 拒绝、`b64_json`→`url` 回退——11 项通过。
+- Regression — `jsonImageEditModel.test.ts`：JSON `/images/edits` 形态、文生图路径、厂商扩展字段、仅当拒绝以未知/不支持形式点名 `response_format` 时编辑才重试（普通 400/422 编辑、仅提及与回显图片的消息只提交一次）并保留原始错误、`>5`/`n!=1` 拒绝、`b64_json`→`url` 回退——16 项通过。
 - Regression — `sensenova.boundary.test.ts`：同端点下 multipart 与 JSON 分流、方言默认与选择、输入限制、脱敏（消息保留 `invalid arguments`，序列化后 `responseBody/requestBodyValues` 为 null，不含 base64/密钥）、文生图路径不变——5 项通过。
 - Regression — 存量 `providerImageEndpoints.test.ts`（含 2 个方言新用例）、`openaiCompatibleImagePatch.test.ts`、`doubao.boundary.test.ts`、完整 `AiService.test.ts`（201）、`ProviderService.readMerge`、`customProviderCreation`、`ProviderEditorDrawer`、`registry-utils`（共 105）、`provider-registry`（696）——全部通过。
 - Regression — `tsc --noEmit` 通过；触及文件 `oxlint --deny-warnings` 通过；`pnpm docs:check` 通过。

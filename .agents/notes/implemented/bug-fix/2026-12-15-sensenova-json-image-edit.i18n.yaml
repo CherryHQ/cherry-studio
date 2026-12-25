@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-sensenova-json-image-edit.md
-2026-12-15-sensenova-json-image-edit.md: d1a6269466cf6b044cbbd09a76cf4bae7fb0bc3b
-2026-12-15-sensenova-json-image-edit.zh.md: ace0eae400b80a968290638dd9218db5d8690b51
+2026-12-15-sensenova-json-image-edit.md: 971e3555ce35901ead6191f0ec2f29f11e065574
+2026-12-15-sensenova-json-image-edit.zh.md: 2bbc14754615cb75e13446332f2a360cd46e73b0
