@@ -7404,6 +7404,7 @@
   "settings.skills.editor.unsupported.size": "超過 2 MiB 的檔案僅支援預覽",
   "settings.skills.enableToTry.confirm": "啟用並試用",
   "settings.skills.enableToTry.description": "必須先全域啟用 {{name}}，Cherry Assistant 才能使用它。",
+  "settings.skills.enableToTry.pluginDescription": "試用 {{name}} 將全域啟用此技能，並同時啟用所屬的外掛程式「{{plugin}}」。",
   "settings.skills.enableToTry.title": "啟用此技能？",
   "settings.skills.enabledOnly": "僅顯示已啟用技能",
   "settings.skills.externalAgents": "供外部智能體使用",
