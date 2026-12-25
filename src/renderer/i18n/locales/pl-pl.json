@@ -5338,6 +5338,8 @@
   "settings.browser.names.opera": "Opera",
   "settings.browser.names.vivaldi": "Vivaldi",
   "settings.browser.noResults": "Brak pasujących stron. Spróbuj innego wyszukiwania.",
+  "settings.browser.openChatLinks": "Otwieraj linki z czatu w prawym panelu",
+  "settings.browser.openChatLinksHelp": "Otwieraj linki z wiadomości czatu w panelu przeglądarki wątku. Wyłącz, aby przywrócić standardowe otwieranie linków.",
   "settings.browser.openLinks": "Otwieraj linki do stron we wbudowanej przeglądarce",
   "settings.browser.openLinksHelp": "Otwieraj linki do stron w kartach przeglądarki, które współdzielą dane witryn.",
   "settings.browser.profile": "Profil",
