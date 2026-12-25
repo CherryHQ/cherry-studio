@@ -50,6 +50,7 @@ import {
   type AgentSessionBusyScope
 } from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -230,6 +231,7 @@ vi.mock('@application', async () => {
 const realFs = await vi.importActual<typeof FsPromises>('node:fs/promises')
 const { AgentSessionForkOperations } = await import('../fork')
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
+const { ComposerFollowupQueueService } = await import('../../ComposerFollowupQueueService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')
 const { toolApprovalRegistry } = await import('../../toolApproval/ToolApprovalRegistry')
 const busyScopes = AGENT_SESSION_BUSY_SCOPES
@@ -724,6 +726,7 @@ describe('AgentSessionRuntimeService', () => {
           setShared: mocks.cacheSetShared,
           getShared: mocks.cacheGetShared,
           deleteShared: mocks.cacheDeleteShared,
+          subscribeSharedChange: vi.fn(() => () => {}),
           getPersist: vi.fn((key: string) => mocks.cachePersist.get(key) ?? {}),
           setPersist: vi.fn((key: string, value: unknown) => {
             mocks.cachePersist.set(key, value)
@@ -1229,36 +1232,83 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('broadcasts readiness snapshots for background work, workspace change, approvals, and queued follow-ups', async () => {
+    it('broadcasts readiness snapshots for fresh turns, background work, workspace change, approvals, and queued follow-ups', async () => {
+      const queueService = new ComposerFollowupQueueService()
+      const previousGet = mocks.applicationGet.getMockImplementation()
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'ComposerFollowupQueueService' ? queueService : previousGet?.(name)
+      )
       const service = new AgentSessionRuntimeService()
       await (service as any).onInit()
-      service.beginTurn(baseTurnInput)
-      const entry = getEntry(service)
-      entry.connection = { close: vi.fn(), events: [] }
-      service.markTurnTerminal('session-1', 'success')
-      mocks.cacheSetShared.mockClear()
       const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY('session-1')
       try {
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        service.beginTurn(baseTurnInput)
+        expect(mocks.cacheSetShared).toHaveBeenCalledWith(readinessKey, { busy: true, reason: 'foreground_busy' })
+
+        const entry = getEntry(service)
+        entry.connection = { close: vi.fn(), events: [] }
+        service.markTurnTerminal('session-1', 'success')
+        expect(mocks.cacheDeleteShared).toHaveBeenCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
         ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
         expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'background_work' })
         ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
-        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
 
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
         registerPendingApproval()
         expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'pending_approval' })
         toolApprovalRegistry.clear('readiness-test')
-        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
 
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
         await service.changeWorkspace('session-1', async () => {
           expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, {
             busy: true,
             reason: 'workspace_change'
           })
         })
-        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: false })
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        const topicId = buildAgentSessionTopicId('session-1')
+        const queued = queueService.enqueue({
+          topicId,
+          draft: { text: 'follow up', tokens: [] },
+          payload: { text: 'follow up', userMessageParts: [{ type: 'text', text: 'follow up' }] }
+        })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'queued_followups' })
+        expect(queueService.remove(topicId, queued.id)).toBe(true)
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
       } finally {
         await service.closeSession('session-1')
+        mocks.applicationGet.mockImplementation(previousGet!)
       }
+    })
+
+    it('does not re-broadcast readiness for retired sessions on pause and resume', async () => {
+      const service = new AgentSessionRuntimeService()
+      const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY('session-1')
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      await service.closeSession('session-1')
+
+      mocks.cacheSetShared.mockClear()
+      mocks.cacheDeleteShared.mockClear()
+      const hold = service.pause('test-quiesce')
+      hold.dispose()
+
+      expect(mocks.cacheSetShared).not.toHaveBeenCalledWith(readinessKey, expect.anything())
+      expect(mocks.cacheDeleteShared).not.toHaveBeenCalledWith(readinessKey)
     })
 
     it('closes idle primary and secondary entries only after checking archive busy state', async () => {
@@ -5938,7 +5988,7 @@ describe('AgentSessionRuntimeService', () => {
     closed.resolve()
     await closing
 
-    expect(mocks.cacheSetShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
+    expect(mocks.cacheDeleteShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'))
     expect(() => service.assertSessionEditable('session-1')).not.toThrow()
   })
 
@@ -6544,6 +6594,7 @@ describe('AgentSessionRuntimeService', () => {
     it('discards a late reading after the connection was replaced mid-read', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
+      mocks.cacheSetShared.mockClear()
       const entry = getEntry(service)
       const lateReading = reading(11, 'old-model')
       const late = createDeferred<typeof lateReading>()
@@ -6560,6 +6611,7 @@ describe('AgentSessionRuntimeService', () => {
     it('drops the reading once the session entry is gone', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
+      mocks.cacheSetShared.mockClear()
       const entry = getEntry(service)
       const late = createDeferred<ReturnType<typeof reading>>()
       entry.connection = { getContextUsage: vi.fn().mockReturnValue(late.promise) } as any

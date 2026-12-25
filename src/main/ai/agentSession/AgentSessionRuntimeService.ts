@@ -597,7 +597,9 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
-    this.assertSessionEditable(sessionId)
+    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+      throw new AgentSessionEditError('busy')
+    }
     this.workspaceChanges.add(sessionId)
     this.publishSessionReadiness(sessionId)
     try {
@@ -1481,6 +1483,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     this.entries.set(input.sessionId, entry)
     this.setBranchStream(input.sessionId, entry.topicId)
+    this.publishSessionReadiness(input.sessionId)
     this.syncRuntimeActivity()
 
     return {
@@ -2397,6 +2400,8 @@ export class AgentSessionRuntimeService extends BaseService {
     const cache = application.get('CacheService')
     cache.deleteShared(AGENT_SESSION_GOAL_CACHE_KEY(sessionId))
     cache.deleteShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
+    cache.deleteShared(AGENT_SESSION_READINESS_CACHE_KEY(sessionId))
+    this.lastPublishedReadiness.delete(sessionId)
   }
 
   private trackSessionClosing(
@@ -2444,10 +2449,15 @@ export class AgentSessionRuntimeService extends BaseService {
   private publishSessionReadiness(sessionId: string): void {
     try {
       const state = this.evaluateSessionBusyState(sessionId, { scope: 'idle' })
-      const signature = state.busy ? state.reason : 'idle'
-      if (this.lastPublishedReadiness.get(sessionId) === signature) return
+      if (!state.busy) {
+        if (!this.lastPublishedReadiness.has(sessionId)) return
+        application.get('CacheService').deleteShared(AGENT_SESSION_READINESS_CACHE_KEY(sessionId))
+        this.lastPublishedReadiness.delete(sessionId)
+        return
+      }
+      if (this.lastPublishedReadiness.get(sessionId) === state.reason) return
       application.get('CacheService').setShared(AGENT_SESSION_READINESS_CACHE_KEY(sessionId), state)
-      this.lastPublishedReadiness.set(sessionId, signature)
+      this.lastPublishedReadiness.set(sessionId, state.reason)
     } catch (error) {
       // Readiness projection failures must not interrupt session lifecycle transitions.
       logger.warn('Failed to publish agent session readiness state', error as Error, { sessionId })

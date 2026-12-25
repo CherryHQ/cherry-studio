@@ -58,7 +58,10 @@ import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuot
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
 import { agentSessionEditFailureReasons, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
-import type { AgentSessionReadinessSnapshot } from '@shared/ai/agentSessionReadiness'
+import {
+  isAgentSessionReadinessBlockingScope,
+  type AgentSessionReadinessSnapshot
+} from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -276,6 +279,7 @@ export interface AgentChatRuntimeState {
   editing?: AgentSessionEditDraft
   readiness: AgentSessionReadinessSnapshot
   editBusy: boolean
+  turnBusy: boolean
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
@@ -627,6 +631,17 @@ export function useAgentChatRuntimeState({
 
   const readiness = useAgentSessionReadiness(sessionId)
   const editBusy = isPending || readiness.busy || editPending || toolApprovalComposerOverrides.length > 0
+  const turnBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'foreground') ||
+    (readiness.busy && readiness.reason === 'pending_approval')
+  const trimBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'runtime')
   const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
@@ -708,7 +723,7 @@ export function useAgentChatRuntimeState({
   const errorToasts = useConversationErrorToasts(streamTopicId, {
     trimContext: canCompact
       ? async () => {
-          if (isPending || editBusy) return false
+          if (trimBusy) return false
           const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
           return result.accepted
         }
@@ -738,6 +753,7 @@ export function useAgentChatRuntimeState({
     editing,
     readiness,
     editBusy,
+    turnBusy,
     startEditing,
     cancelEditing,
     resendEditedMessage,

@@ -41,3 +41,27 @@ export function isAgentSessionReadinessSnapshot(value: unknown): value is AgentS
   }
   return false
 }
+
+const FOREGROUND_BUSY_REASONS: ReadonlySet<AgentSessionBusyReason> = new Set([
+  'edit_in_progress',
+  'workspace_change',
+  'closing',
+  'slash_command_pending',
+  'foreground_busy'
+])
+
+const RUNTIME_BUSY_REASONS: ReadonlySet<AgentSessionBusyReason> = new Set([
+  ...FOREGROUND_BUSY_REASONS,
+  'background_work'
+])
+
+/** Narrow a main-owned `scope: 'idle'` readiness snapshot to a looser consumer scope. */
+export function isAgentSessionReadinessBlockingScope(
+  snapshot: AgentSessionReadinessSnapshot,
+  scope: 'foreground' | 'runtime' | 'idle'
+): boolean {
+  if (!snapshot.busy) return false
+  if (scope === 'idle') return true
+  if (scope === 'runtime') return RUNTIME_BUSY_REASONS.has(snapshot.reason)
+  return FOREGROUND_BUSY_REASONS.has(snapshot.reason)
+}
