@@ -60,26 +60,7 @@ function isValidIpv4(value: string, fullText: string, start: number): boolean {
   return true
 }
 
-function scanRegex(
-  text: string,
-  regex: RegExp,
-  onMatch: (value: string, start: number, fullMatch: RegExpExecArray) => void
-): void {
-  regex.lastIndex = 0
-  let match: RegExpExecArray | null
-  let safetyCounter = 0
-  while ((match = regex.exec(text)) !== null) {
-    if (++safetyCounter > 5000) break
-    const value = match[1] ?? match[0]
-    if (!value) {
-      if (match[0].length === 0) regex.lastIndex++
-      continue
-    }
-    const offset = match[1] ? match[0].indexOf(match[1]) : 0
-    onMatch(value, match.index + Math.max(0, offset), match)
-    if (match[0].length === 0) regex.lastIndex++
-  }
-}
+const MATCH_LIMIT = 5000
 
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -88,30 +69,42 @@ function escapeRegExp(literal: string): string {
 export function detectRules(text: string, context: DetectionContext): DetectedSpan[] {
   if (!text) return []
   const spans: DetectedSpan[] = []
+  function scanRegex(regex: RegExp, onMatch: (value: string, start: number) => void): void {
+    let count = 0
+    for (const match of text.matchAll(regex)) {
+      if (++count > MATCH_LIMIT) {
+        const reason = 'Privacy redaction rule match limit exceeded'
+        if (!context.onIncomplete) throw new Error(reason)
+        context.onIncomplete(reason)
+        break
+      }
+      if (match[0]) onMatch(match[0], match.index)
+    }
+  }
 
-  scanRegex(text, EMAIL_RE, (value, start) => {
+  scanRegex(EMAIL_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'email', confidence: 0.96 })
   })
 
-  scanRegex(text, CN_PHONE_RE, (value, start) => {
+  scanRegex(CN_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.92 })
   })
 
-  scanRegex(text, INTL_PHONE_RE, (value, start) => {
+  scanRegex(INTL_PHONE_RE, (value, start) => {
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'phone', confidence: 0.9 })
   })
 
-  scanRegex(text, CN_ID_CARD_RE, (value, start) => {
+  scanRegex(CN_ID_CARD_RE, (value, start) => {
     if (!isValidChinaIdCard(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'id_card', confidence: 0.97 })
   })
 
-  scanRegex(text, BANK_CARD_RE, (value, start) => {
+  scanRegex(BANK_CARD_RE, (value, start) => {
     if (!passesLuhnCheck(value)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'bank_card', confidence: 0.9 })
   })
 
-  scanRegex(text, IPV4_RE, (value, start) => {
+  scanRegex(IPV4_RE, (value, start) => {
     if (!isValidIpv4(value, text, start)) return
     spans.push({ start, end: start + value.length, value, layer: 'rule', category: 'ip_address', confidence: 0.85 })
   })
@@ -120,23 +113,18 @@ export function detectRules(text: string, context: DetectionContext): DetectedSp
   for (const rule of context.settings.customRules) {
     if (!rule.enabled) continue
     if (validateCustomRulePattern(rule.pattern, rule.isRegex) !== null) continue
-    try {
-      const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
-      const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
-      scanRegex(text, regex, (value, start) => {
-        spans.push({
-          start,
-          end: start + value.length,
-          value,
-          layer: 'rule',
-          category: rule.category,
-          confidence: 0.95
-        })
+    const source = rule.isRegex ? rule.pattern : escapeRegExp(rule.pattern)
+    const regex = new RegExp(source, rule.isRegex ? 'gu' : 'giu')
+    scanRegex(regex, (value, start) => {
+      spans.push({
+        start,
+        end: start + value.length,
+        value,
+        layer: 'rule',
+        category: rule.category,
+        confidence: 0.95
       })
-    } catch {
-      // Invalid or failing custom rule must never disrupt redaction or the chat path.
-      continue
-    }
+    })
   }
 
   return spans

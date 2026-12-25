@@ -4,6 +4,7 @@ import { loggerService } from '@logger'
 import { mapNerLabelToRedactionCategory, type RedactionNerEntity } from '@main/ai/localModel'
 import {
   DEFAULT_REDACTION_SETTINGS,
+  REDACTION_PLACEHOLDER_RE,
   type RedactionLiveEvent,
   type RedactionRetentionDays,
   type RedactionSettings
@@ -187,13 +188,16 @@ export class RedactionService {
       timeoutMs: options.timeoutMs,
       detector: options.localModelDetector
     })
+    // A literal in a later message must not collide with a token allocated for an earlier one.
+    const reserved = new Set(texts.flatMap((text) => text.match(REDACTION_PLACEHOLDER_RE) ?? []))
     const results = texts.map((text, index) => {
       const l3Spans = l3.spansByText[index] ?? []
       const extraDetectors =
         l3Spans.length > 0 ? [...(options.extraDetectors ?? []), () => l3Spans] : options.extraDetectors
       const res = this.redactTextSafe(text, sessionId, settings, {
         timeoutMs: options.timeoutMs,
-        extraDetectors
+        extraDetectors,
+        reserved
       })
       return {
         ...res,
@@ -208,35 +212,32 @@ export class RedactionService {
 
   /**
    * Runs session redaction under a time budget.
-   * In `fail-open` mode (default), exceptions or slow executions return original
-   * text and mark `degraded = true`. In `fail-closed` mode, throws RedactionBlockedError.
+   * Keep partial matches on budget exhaustion in fail-open mode. Fail-closed blocks the request.
    */
   redactTextSafe(
     text: string,
     sessionId: string,
     settings: RedactionSettings,
-    options: { timeoutMs?: number; extraDetectors?: readonly RedactionDetector[] } = {}
+    options: { timeoutMs?: number; extraDetectors?: readonly RedactionDetector[]; reserved?: ReadonlySet<string> } = {}
   ): { redactedText: string; hits: RedactionHitSummary[]; degraded: boolean; degradedReason: string | null } {
     const budgetMs = options.timeoutMs ?? 150
     const mapper = this.sessions.getOrCreate(sessionId)
     const startMs = performance.now()
 
     try {
-      const result = redactTextWithSession(text, settings, mapper, options.extraDetectors)
+      let degradedReason: string | null = null
+      const result = redactTextWithSession(text, settings, mapper, {
+        ...options,
+        onIncomplete: (reason) => {
+          degradedReason = reason
+        }
+      })
       const elapsedMs = performance.now() - startMs
       if (elapsedMs > budgetMs) {
-        logger.warn('Privacy redaction exceeded latency budget', {
-          sessionId,
-          elapsedMs: Math.round(elapsedMs),
-          budgetMs
-        })
+        degradedReason ??= 'Privacy redaction exceeded latency budget'
       }
-      return {
-        redactedText: result.redactedText,
-        hits: result.hits,
-        degraded: false,
-        degradedReason: null
-      }
+      if (degradedReason && settings.failureMode === 'fail-closed') throw new Error(degradedReason)
+      return { ...result, degraded: degradedReason !== null, degradedReason }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       logger.warn('Privacy redaction failed', {

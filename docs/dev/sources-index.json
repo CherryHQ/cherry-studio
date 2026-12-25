@@ -111,7 +111,7 @@
     },
     {
       "path": "docs/dev/references/ai/privacy-redaction.md",
-      "sources": ["src/main/ai/localModel/capabilities/redaction","src/main/ai/mcp/servers/redactionServer.ts","src/main/ai/mcp/servers/registerRedactionTools.ts","src/main/ai/redaction","src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts","src/main/data/services/RedactionAuditService.ts","src/renderer/pages/settings/ToolSettings/RedactionSettings"]
+      "sources": ["src/main/ai/localModel/capabilities/redaction","src/main/ai/mcp/servers/redactionServer.ts","src/main/ai/mcp/servers/registerRedactionTools.ts","src/main/ai/redaction","src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts","src/main/data/services/RedactionAuditService.ts","src/main/utils/redactionPreview.ts","src/renderer/pages/settings/ToolSettings/RedactionSettings"]
     },
     {
       "path": "docs/dev/references/ai/provider-resolution.md",

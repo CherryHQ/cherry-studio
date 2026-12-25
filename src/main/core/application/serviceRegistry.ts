@@ -29,6 +29,7 @@ import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
+import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import {
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
@@ -209,6 +210,7 @@ export const services = {
   DoctorService,
   DoctorAgentService,
   LogRetentionService,
+  RedactionRetentionService,
   PythonService,
   SandboxService,
   TrayService,

@@ -9,7 +9,8 @@ Local, fail-safe detection and restoration pipeline protecting sensitive values 
 - `detectors/ruleDetector.ts` — L2 validated PII patterns (email, phone, China 18-digit ID card, Luhn-checked bank card, IPv4 excluding semver) and guarded custom literal/regex rules.
 - `filters/falsePositiveFilter.ts` — whitelist suppression and code-context false-positive checks (line ranges, non-secret hex hashes, existing `[CS_*]` placeholders).
 - `filters/localModelPostFilter.ts` — L3 confidence thresholds and code/path/public-URL suppression for local NER predictions.
-- `engine.ts` — deterministic overlap merging, safe display previews, and SHA-256 value hashing.
+- `engine.ts` — deterministic overlap merging and SHA-256 value hashing. The engine and audit store share `src/main/utils/redactionPreview.ts` for safe display previews.
+- `RedactionRetentionService.ts` — audit cleanup on startup, on retention changes and hourly.
 - `sessionMapper.ts` — bounded LRU session-scoped bidirectional placeholder mapping.
 - `streamRestorer.ts` — prefix-buffered streaming and JSON tool-call restoration with forced flush on termination.
 - `valueCrypto.ts` — re-export of main-process `safeStorage`-backed value encryption utilities.
