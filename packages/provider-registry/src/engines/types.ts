@@ -6,5 +6,10 @@ export interface EngineDefinition {
   id: string
   version: string
   archiveUrl: (version: string, target: string) => string
-  platforms: { target: string; sizeBytes: number; sha256: string }[]
+  platforms: {
+    preparer?: { url: string; sizeBytes: number; sha256: string }
+    target: string
+    sizeBytes: number
+    sha256: string
+  }[]
 }

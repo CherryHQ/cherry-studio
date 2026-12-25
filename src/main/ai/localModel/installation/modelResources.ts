@@ -1,7 +1,8 @@
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
-import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
+import { currentPlatformKey, supportsMacOS } from '../acquisition/runtimeArtifacts'
+import { engineDefinitions } from '../engines/registry'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
@@ -9,7 +10,10 @@ import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifa
 
 export function isBundleSupported(bundle: ModelBundle) {
   if (bundle.task === 'llm' && 'runtime' in bundle.release)
-    return bundle.release.runtime.target === currentPlatformKey()
+    return (
+      bundle.release.runtime.target === currentPlatformKey() &&
+      supportsMacOS(engineDefinitions[bundle.release.engine].minimumMacOS)
+    )
   return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
 }
 

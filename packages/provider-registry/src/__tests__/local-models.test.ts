@@ -45,8 +45,18 @@ describe('local releases', () => {
     const legacy = { ...radeon, label: '旧标签' }
     expect(LocalModelListSchema.parse({ ...data, officialProfiles: [legacy] }).officialProfiles[0].label).toBe('旧标签')
   })
+  it('resolves the Metal bundle only with both shards, tokenizer and matching runtime', () => {
+    const release = LocalModelListSchema.parse(data).engineModels!.find((m) => m.engine === 'strata')!
+    expect(release.runtime.target).toBe('darwin-arm64')
+    expect(release.files.map((f) => f.key)).toEqual(['weights', 'ple', 'tokenizer', 'tokenizer_config'])
+    expect(LocalModelReleaseSchema.safeParse({ ...release, files: release.files.slice(1) }).success).toBe(false)
+    expect(
+      LocalModelReleaseSchema.safeParse({ ...release, runtime: { ...release.runtime, version: '0.1.95' } }).success
+    ).toBe(false)
+  })
+
   it('requires explicit template and tool support even for known Ryzen models', () => {
-    const [release] = LocalModelListSchema.parse(data).engineModels!
+    const release = LocalModelListSchema.parse(data).engineModels!.find((m) => m.engine === 'ryzen-hybrid-bridge')!
     expect(LocalModelReleaseSchema.safeParse({ ...release, template: undefined }).success).toBe(false)
     expect(LocalModelReleaseSchema.safeParse({ ...release, functionCall: undefined }).success).toBe(false)
     expect(LocalModelReleaseSchema.safeParse({ ...release, template: 'unknown' }).success).toBe(false)
@@ -87,9 +97,10 @@ describe('local releases', () => {
   })
 
   it('builds only compatible platform releases and rejects an unresolved engine binding at publication', () => {
-    const [linux, windows] = engineRuntimes
-    const archives = [linux, { ...windows, version: '0.10.0' }]
+    const [linux, windows, mac] = engineRuntimes
+    const archives = [linux, { ...windows, version: '0.10.0' }, mac]
     expect(expandLocalModels(qwen, archives).engineModels.map((m) => m.id)).toEqual([
+      'strata-qwen3.8-flash-next-q2_0-darwin-arm64',
       'ryzen-qwen3.5-4b-ud-iq2_xxs-linux-x64'
     ])
     expect(() => expandLocalModels(qwen, archives.slice(1))).toThrow('No compatible runtime')

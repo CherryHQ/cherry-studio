@@ -1,7 +1,7 @@
 import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
 import { expect, it } from 'vitest'
 
-import { qwenOutput, qwenPrompt } from '../../../engines/ryzenHybridBridge/templates/qwen35'
+import { qwenOutput, qwenPrompt } from '../../../engines/templates/qwen'
 
 const tools: LanguageModelV3FunctionTool[] = [
   {

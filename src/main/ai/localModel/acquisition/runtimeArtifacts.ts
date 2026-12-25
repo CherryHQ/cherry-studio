@@ -85,9 +85,13 @@ export function runtimeArchives(release: RuntimeRelease): readonly RuntimeArchiv
 
 export function isArtifactSupported(artifact: SharedArtifact): boolean {
   if (!getRuntimeRelease(artifact)) return false
-  if (process.platform !== 'darwin' || !artifact.minimumMacOS) return true
+  return supportsMacOS(artifact.minimumMacOS)
+}
+
+export function supportsMacOS(minimumMacOS?: string) {
+  if (process.platform !== 'darwin' || !minimumMacOS) return true
   const actual = process.getSystemVersion?.().split('.').map(Number)
-  const required = artifact.minimumMacOS.split('.').map(Number)
+  const required = minimumMacOS.split('.').map(Number)
   if (!actual || actual.some((part) => !Number.isFinite(part))) return false
   for (let index = 0; index < required.length; index += 1) {
     const difference = (actual[index] ?? 0) - required[index]

@@ -111,7 +111,8 @@ function assessChat(record: ChatModelRecord, host: HostContext['host'], cloudCon
       : ''
   const weightBytes = bundle.release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
   const backend = target.backend === 'auto' ? host.detectedBackend : target.backend
-  const assessment = assessChatMemory(
+  const assess = engineDefinitions[bundle.runtime.engine].assessMemory ?? assessChatMemory
+  const assessment = assess(
     bundle.runtime.config,
     { ...host, backend, engineVersion },
     weightBytes,

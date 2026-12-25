@@ -13,6 +13,105 @@ export const qwen = [
     variants: [
       {
         format: 'gguf',
+        quant: 'Q2_0',
+        files: [
+          {
+            relPath: 'model-00001-of-00002.gguf',
+            sha256: '69820c02ec7d0b45ef2ebb19d6620299db749fe2aded7f39f93c6b88b199b720',
+            sizeBytes: 37623740192,
+            sources: [
+              {
+                source: 'huggingface',
+                repo: 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF',
+                revision: 'c3e6af47c7b11706ce9e81bf93044468c696c2aa',
+                remoteFile: 'Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf'
+              },
+              {
+                source: 'hf-mirror',
+                repo: 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF',
+                revision: 'c3e6af47c7b11706ce9e81bf93044468c696c2aa',
+                remoteFile: 'Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf'
+              }
+            ]
+          },
+          {
+            relPath: 'model-00002-of-00002.gguf',
+            sha256: '316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113',
+            sizeBytes: 28800138432,
+            sources: [
+              {
+                source: 'huggingface',
+                repo: 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF',
+                revision: 'c3e6af47c7b11706ce9e81bf93044468c696c2aa',
+                remoteFile: 'Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf'
+              },
+              {
+                source: 'hf-mirror',
+                repo: 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF',
+                revision: 'c3e6af47c7b11706ce9e81bf93044468c696c2aa',
+                remoteFile: 'Q2_0/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf'
+              }
+            ]
+          },
+          {
+            relPath: 'tokenizer.json',
+            sha256: '0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3',
+            sizeBytes: 12809320,
+            sources: [
+              {
+                source: 'huggingface',
+                repo: 'Qwen/Qwen3.8-Flash-Next',
+                revision: '812d96e10a0dd82b69d749e68693698cf6c36daa',
+                remoteFile: 'tokenizer.json'
+              },
+              {
+                source: 'hf-mirror',
+                repo: 'Qwen/Qwen3.8-Flash-Next',
+                revision: '812d96e10a0dd82b69d749e68693698cf6c36daa',
+                remoteFile: 'tokenizer.json'
+              }
+            ]
+          },
+          {
+            relPath: 'tokenizer_config.json',
+            sha256: '207c03c41a06a9c3b0cc527d8a56115159c1eac6b59a4ffae85b646e773d074e',
+            sizeBytes: 9984,
+            sources: [
+              {
+                source: 'huggingface',
+                repo: 'Qwen/Qwen3.8-Flash-Next',
+                revision: '812d96e10a0dd82b69d749e68693698cf6c36daa',
+                remoteFile: 'tokenizer_config.json'
+              },
+              {
+                source: 'hf-mirror',
+                repo: 'Qwen/Qwen3.8-Flash-Next',
+                revision: '812d96e10a0dd82b69d749e68693698cf6c36daa',
+                remoteFile: 'tokenizer_config.json'
+              }
+            ]
+          }
+        ],
+        bindings: [
+          {
+            id: 'strata-qwen3.8-flash-next-q2_0',
+            engine: 'strata',
+            compatible: '0.1',
+            name: 'Qwen3.8-Flash-Next',
+            group: 'Strata',
+            tunedFor: 'apple',
+            inputModalities: ['text'],
+            contextWindow: 32768,
+            contextSize: 8192,
+            thinkingToggle: true,
+            functionCall: true,
+            repoLinks: ['ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF']
+          }
+        ]
+      },
+
+      {
+        format: 'gguf',
         quant: 'IQ4_NL',
         files: [
           {

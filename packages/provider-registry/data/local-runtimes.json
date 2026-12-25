@@ -15,6 +15,19 @@
       "target": "win32-x64",
       "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-win32-x64.tgz",
       "version": "0.1.2"
+    },
+    {
+      "engine": "strata",
+      "preparer": {
+        "sha256": "5e089f24d0837f1a57cd85d9133a9c7f7b6dd66e377a5807a078fc79b95656f9",
+        "sizeBytes": 44356400,
+        "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.42/strata-control-0.1.94-macos-arm64.tar.gz"
+      },
+      "sha256": "4d7a1996d00acff2ab291745c88b321507abc458a76889088cba686dc6d4524b",
+      "sizeBytes": 3736908,
+      "target": "darwin-arm64",
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.42/strata-engine-0.1.94-macos-arm64-metal.tar.gz",
+      "version": "0.1.94"
     }
   ],
   "runtimes": {
@@ -557,5 +570,5 @@
       "version": "2.0.3"
     }
   },
-  "version": "37a6386ba5daea4f"
+  "version": "5d822d5fdd697934"
 }

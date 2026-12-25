@@ -15,8 +15,8 @@ import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { LLM_CONTEXT_OVERFLOW, type LlmWorkerGenerateEvent } from '../../capabilities/llm/protocol'
 import { unpackRuntime } from '../../runtime/utilityEntries/runtimeArchive'
 import { generationOutput, samplingOverrides } from '../sdk'
+import { qwenTemplate } from '../templates/qwen'
 import type { RyzenGenerationRequest } from './adapter'
-import { qwenTemplate } from './templates/qwen35'
 
 const eventSchema = z.union([
   z.strictObject({ ready: z.literal(true) }),
