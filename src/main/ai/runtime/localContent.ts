@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { AttachmentImageTooLargeError, materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
 import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
@@ -144,7 +144,21 @@ const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
 
 export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   for (let attempt = 0; ; attempt++) {
-    const materialized = await materializeNativeFilePart(part)
+    let materialized: Awaited<ReturnType<typeof materializeNativeFilePart>>
+    try {
+      materialized = await materializeNativeFilePart(part)
+    } catch (error) {
+      // An unshrinkable image still reaches the agent through its local path
+      // below; do not retry the inline or abort the turn here.
+      if (error instanceof AttachmentImageTooLargeError) {
+        logger.warn('Image exceeds per-image byte limit; falling back to local path', {
+          filename: part.filename,
+          originalBytes: error.originalBytes
+        })
+        return null
+      }
+      throw error
+    }
     const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
     if (parsed?.isBase64 && parsed.data) {
       return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }

@@ -35,7 +35,7 @@ import { contextRuntimeBackendKey } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
-import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { AttachmentImageTooLargeError, materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import {
   appendAgentAttachmentPaths,
   extractAgentMessageText,
@@ -1232,7 +1232,17 @@ async function materializeUserContent(
     let parsed = fileEntryId && preparedDataUrl?.isBase64 ? preparedDataUrl : null
     if (!parsed) {
       const inlineType = toClaudeImageMediaType(preparedDataUrl?.mediaType)
-      const materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      let materialized: Awaited<ReturnType<typeof materializeNativeFilePart>>
+      try {
+        materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      } catch (error) {
+        // An unshrinkable image still reaches the agent through its local path.
+        if (error instanceof AttachmentImageTooLargeError) {
+          routeWithoutImage(originalPart)
+          continue
+        }
+        throw error
+      }
       if (!materialized) {
         // Conversion found nothing sendable — the file itself may still be readable at its path.
         routeWithoutImage(originalPart)

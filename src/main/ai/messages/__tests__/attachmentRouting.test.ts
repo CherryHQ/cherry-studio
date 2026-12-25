@@ -28,8 +28,13 @@ vi.mock('@application', () => ({
   }
 }))
 
+import type * as FileProcessorModule from '../fileProcessor'
+
 const { resolveMock } = vi.hoisted(() => ({ resolveMock: vi.fn() }))
-vi.mock('../fileProcessor', () => ({ materializeNativeFilePart: resolveMock }))
+vi.mock('../fileProcessor', async (importOriginal) => {
+  const actual = await importOriginal<typeof FileProcessorModule>()
+  return { ...actual, materializeNativeFilePart: resolveMock }
+})
 
 const { extractMock } = vi.hoisted(() => ({ extractMock: vi.fn<() => Promise<string | null>>() }))
 vi.mock('../attachmentTextExtraction', () => ({
@@ -38,6 +43,7 @@ vi.mock('../attachmentTextExtraction', () => ({
 }))
 
 import { collectFileAttachments, prepareChatMessages } from '../attachmentRouting'
+import { AttachmentImageTooLargeError } from '../fileProcessor'
 
 const NONE: NativeFileSupport = { image: false, pdf: false, audio: false, video: false }
 const ALL: NativeFileSupport = { image: true, pdf: true, audio: true, video: true }
@@ -293,6 +299,58 @@ describe('prepareChatMessages — routing', () => {
     resolveMock.mockResolvedValueOnce(null)
     const [out] = await run([fileWithEntry('e1', 'a.png', 'image/png')], ALL)
     expect(out.parts.filter((p) => p.type === 'file')).toHaveLength(0)
+  })
+
+  it('degrades an unshrinkable native image to a note naming the file and the limit', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    resolveMock.mockRejectedValueOnce(new AttachmentImageTooLargeError('big-photo.png', 19_948_980))
+    const [out] = await run([fileWithEntry('e1', 'big-photo.png', 'image/png')], ALL)
+
+    expect(out.parts.filter((p) => p.type === 'file')).toHaveLength(0)
+    const text = textOf(out.parts).join(' ')
+    expect(text).toContain('big-photo.png')
+    expect(text).toContain('per-image limit')
+    expect(text).toContain('omitted')
+  })
+
+  it('degrades an unshrinkable legacy image to a note naming the file and the limit', async () => {
+    resolveMock.mockRejectedValueOnce(new AttachmentImageTooLargeError('legacy.png', 19_948_980))
+    const legacy = {
+      type: 'file',
+      url: 'file:///x/legacy.png',
+      mediaType: 'image/png',
+      filename: 'legacy.png'
+    } as CherryMessagePart
+    const [out] = await prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(out.parts.filter((p) => p.type === 'file')).toHaveLength(0)
+    const text = textOf(out.parts).join(' ')
+    expect(text).toContain('legacy.png')
+    expect(text).toContain('per-image limit')
+  })
+
+  it('keeps the managed file reference alongside the note for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'gif' })
+    const part = fileWithEntry('e1', 'big.gif', 'image/gif')
+    resolveMock.mockRejectedValueOnce(new AttachmentImageTooLargeError('big.gif', 19_948_980))
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'e1', handle: 'big.gif', displayName: 'big.gif' }],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    // The agent runtime routes the kept file part by local path downstream;
+    // the note alone would leave it with nothing readable.
+    expect(out.parts.filter((p) => p.type === 'file')).toEqual([part])
+    const text = textOf(out.parts).join(' ')
+    expect(text).toContain('big.gif')
+    expect(text).toContain('per-image limit')
   })
 
   it('caps long text with a read_file pointer for tool models', async () => {

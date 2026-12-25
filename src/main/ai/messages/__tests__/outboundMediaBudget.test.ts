@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -166,7 +168,99 @@ describe('compactOutboundMedia', () => {
     const second = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
     expect((second.messages[0].parts[0] as { url: string }).url).toBe(histPart.url)
   })
+
+  it('rescues a near-cap animated PNG as a first-frame still instead of dispatching it over the encoded ceiling', async () => {
+    const apngUrl = await noisyApngDataUrl(1700)
+    // Fixture guard: raw bytes fit the 10 MiB materialization cap, but the
+    // base64 wire length exceeds the 10 MiB encoded ceiling.
+    const rawBytes = Buffer.from(apngUrl.split(',')[1], 'base64').length
+    expect(rawBytes).toBeLessThanOrEqual(10 * MiB)
+    expect(apngUrl.length).toBeGreaterThan(10 * MiB)
+
+    const messages: CherryUIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url: apngUrl, filename: 'old.png' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Noted' }] },
+      {
+        id: 'u2',
+        role: 'user',
+        parts: [{ type: 'file', mediaType: 'image/png', url: apngUrl, filename: 'curr.png' }]
+      }
+    ]
+
+    const result = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
+    expect(result.reencodedCount).toBe(2)
+
+    const histPart = result.messages[0].parts[0] as { mediaType: string; url: string }
+    const currPart = result.messages[2].parts[0] as { mediaType: string; url: string }
+    expect(histPart.mediaType).toBe('image/jpeg')
+    expect(currPart.mediaType).toBe('image/jpeg')
+    expect(histPart.url.length).toBeLessThan(apngUrl.length)
+    expect(currPart.url.length).toBeLessThan(apngUrl.length)
+
+    const histMeta = await sharp(Buffer.from(histPart.url.split(',')[1], 'base64')).metadata()
+    expect(Math.max(histMeta.width ?? 0, histMeta.height ?? 0)).toBeLessThanOrEqual(1568)
+    const currMeta = await sharp(Buffer.from(currPart.url.split(',')[1], 'base64')).metadata()
+    expect([currMeta.width, currMeta.height]).toEqual([1700, 1700])
+  })
+
+  it('passes an animated PNG under the encoded ceiling through intact even above the compaction threshold', async () => {
+    const apngUrl = await noisyApngDataUrl(1200)
+    // Fixture guard: above the current-turn compaction threshold, below the
+    // encoded ceiling — frames must survive untouched.
+    expect(apngUrl.length).toBeGreaterThan(1.5 * MiB)
+    expect(apngUrl.length).toBeLessThanOrEqual(10 * MiB)
+
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [{ type: 'file', mediaType: 'image/png', url: apngUrl, filename: 'anim.png' }]
+      }
+    ]
+
+    const result = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
+    expect(result.reencodedCount).toBe(0)
+    expect((result.messages[0].parts[0] as { url: string }).url).toBe(apngUrl)
+  })
 })
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    table[n] = c
+  }
+  return table
+})()
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+/** Mark a static PNG as animated by inserting an `acTL` chunk after `IHDR`. */
+function withAnimationHeader(base: Buffer, numFrames: number): Buffer {
+  const ihdrLength = base.readUInt32BE(8)
+  const insertAt = 8 + 12 + ihdrLength
+  const chunk = Buffer.alloc(8 + 8 + 4)
+  chunk.writeUInt32BE(8, 0)
+  chunk.write('acTL', 4, 'latin1')
+  chunk.writeUInt32BE(numFrames, 8)
+  chunk.writeUInt32BE(0, 12)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 16)), 16)
+  return Buffer.concat([base.subarray(0, insertAt), chunk, base.subarray(insertAt)])
+}
+
+/** Incompressible APNG data URL so the wire length tracks the raw byte length. */
+async function noisyApngDataUrl(edge: number): Promise<string> {
+  const raw = randomBytes(edge * edge * 3)
+  const png = await sharp(raw, { raw: { width: edge, height: edge, channels: 3 } })
+    .png()
+    .toBuffer()
+  return `data:image/png;base64,${withAnimationHeader(png, 2).toString('base64')}`
+}
 
 describe('pruneOutboundMedia', () => {
   it('measures inline PDF, video, and audio payloads alongside images', () => {
