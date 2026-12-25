@@ -1043,21 +1043,166 @@ const openAIFetcher: ModelFetcher = {
   }
 }
 
-function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
-  function normalize(value: unknown): string[] | undefined {
-    if (!Array.isArray(value)) return undefined
-    const modalities = value
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean)
-    return modalities.length ? modalities : undefined
-  }
+function readStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const items = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  return items.length ? items : undefined
+}
 
+function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
   const { architecture } = model
   if (architecture && typeof architecture === 'object' && 'output_modalities' in architecture) {
-    return normalize(architecture.output_modalities) ?? normalize(model.output)
+    return (
+      readStringArray(architecture.output_modalities) ??
+      readStringArray(model.output_modalities) ??
+      readStringArray(model.output)
+    )
   }
-  return normalize(model.output)
+  return readStringArray(model.output_modalities) ?? readStringArray(model.output)
+}
+
+const OPENAI_COMPAT_CHAT_ROUTE_ALIASES = new Set([
+  '/v1/chat/completions',
+  '/chat/completions',
+  'chat/completions',
+  '/v1/responses',
+  '/responses',
+  'responses',
+  '/v1/messages',
+  '/messages',
+  'messages'
+])
+
+const OPENAI_COMPAT_VIDEO_ROUTE_ALIASES = new Set([
+  '/v1/videos',
+  '/videos',
+  'videos',
+  '/v1/video/generations',
+  '/video/generations',
+  'video-generation',
+  'openai-video',
+  'openai-video-generation'
+])
+
+const OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES = new Set([
+  '/v1/images/edits',
+  '/images/edits',
+  'images/edits',
+  'image-edit',
+  'openai-image-edit'
+])
+
+const OPENAI_COMPAT_IMAGE_GENERATION_ROUTE_ALIASES = new Set([
+  '/v1/images/generations',
+  '/images/generations',
+  'images/generations',
+  'image-generation',
+  'openai-image-generation'
+])
+
+const OPENAI_COMPAT_VIDEO_TYPES = new Set([
+  'video',
+  'video-generation',
+  'video_generation',
+  'text-to-video',
+  'image-to-video',
+  't2v',
+  'i2v'
+])
+
+const OPENAI_COMPAT_IMAGE_EDIT_TYPES = new Set(['image-edit', 'image_edit', 'image-editing', 'image_editing'])
+
+const OPENAI_COMPAT_IMAGE_GENERATION_TYPES = new Set([
+  'image',
+  'image-generation',
+  'image_generation',
+  'text-to-image',
+  't2i'
+])
+
+const VIDEO_GENERATION_MODEL_METADATA: Partial<Model> = {
+  endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+  capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+  outputModalities: [MODALITY.VIDEO]
+}
+
+const IMAGE_GENERATION_MODEL_METADATA: Partial<Model> = {
+  endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+  capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+  outputModalities: [MODALITY.IMAGE]
+}
+
+const IMAGE_EDIT_MODEL_METADATA: Partial<Model> = {
+  endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+  capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+  inputModalities: [MODALITY.IMAGE],
+  outputModalities: [MODALITY.IMAGE]
+}
+
+/** Map explicit non-chat generation declarations from generic OpenAI-compatible `/v1/models` responses. */
+function resolveOpenAICompatibleModelMetadata(model: OpenAIModelResponseItem): Partial<Model> {
+  const declaredEndpoints = [
+    ...(readStringArray(model.supported_endpoints) ?? []),
+    ...(readStringArray(model.supported_endpoint_types) ?? [])
+  ]
+  if (declaredEndpoints.length > 0) {
+    let hasChat = false
+    let hasVideo = false
+    let hasImageGen = false
+    let hasImageEdit = false
+    for (const raw of declaredEndpoints) {
+      const normalized = raw.replace(/\/+$/, '')
+      if (OPENAI_COMPAT_CHAT_ROUTE_ALIASES.has(normalized)) {
+        hasChat = true
+      } else if (OPENAI_COMPAT_VIDEO_ROUTE_ALIASES.has(normalized)) {
+        hasVideo = true
+      } else if (OPENAI_COMPAT_IMAGE_EDIT_ROUTE_ALIASES.has(normalized)) {
+        hasImageEdit = true
+      } else if (OPENAI_COMPAT_IMAGE_GENERATION_ROUTE_ALIASES.has(normalized)) {
+        hasImageGen = true
+      } else {
+        const mapped = normalizeEndpointTypes([normalized])?.[0]
+        if (mapped) {
+          if (endpointImpliedCapability(mapped) === undefined) hasChat = true
+          else if (mapped === ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION) hasVideo = true
+          else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT) hasImageEdit = true
+          else if (mapped === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION) hasImageGen = true
+        }
+      }
+    }
+    if (hasChat) return {}
+    if (hasVideo) return VIDEO_GENERATION_MODEL_METADATA
+    if (hasImageGen || hasImageEdit) {
+      const endpointTypes: EndpointType[] = []
+      if (hasImageGen) endpointTypes.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+      if (hasImageEdit) endpointTypes.push(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+      return {
+        endpointTypes,
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        ...(hasImageEdit ? { inputModalities: [MODALITY.IMAGE] } : {}),
+        outputModalities: [MODALITY.IMAGE]
+      }
+    }
+  }
+
+  const modalities = readDeclaredOutputModalities(model)
+  if (modalities?.length) {
+    if (modalities.includes('text')) return {}
+    if (modalities.every((m) => m === 'video')) return VIDEO_GENERATION_MODEL_METADATA
+    if (modalities.every((m) => m === 'image')) return IMAGE_GENERATION_MODEL_METADATA
+  }
+
+  const declaredType = pickPreferredString([model.type, model.task])?.toLowerCase()
+  if (declaredType) {
+    if (OPENAI_COMPAT_VIDEO_TYPES.has(declaredType)) return VIDEO_GENERATION_MODEL_METADATA
+    if (OPENAI_COMPAT_IMAGE_EDIT_TYPES.has(declaredType)) return IMAGE_EDIT_MODEL_METADATA
+    if (OPENAI_COMPAT_IMAGE_GENERATION_TYPES.has(declaredType)) return IMAGE_GENERATION_MODEL_METADATA
+  }
+
+  return {}
 }
 
 function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
@@ -1098,7 +1243,8 @@ async function listOpenAICompatibleModels(
     supported.map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
-        ownedBy: m.owned_by
+        ownedBy: m.owned_by,
+        ...resolveOpenAICompatibleModelMetadata(m)
       })
     ),
     excluded

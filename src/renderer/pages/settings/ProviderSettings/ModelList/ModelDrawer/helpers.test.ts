@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import {
@@ -9,6 +9,7 @@ import {
   buildModelInputModalities,
   getInitialAddModelFormState,
   getInitialModelClassification,
+  MODEL_ENDPOINT_OPTIONS,
   splitModelIds
 } from './helpers'
 
@@ -122,6 +123,31 @@ describe('model drawer classification helpers', () => {
 
     expect(capabilities).toEqual([MODEL_CAPABILITY.IMAGE_GENERATION])
     expect(getInitialModelClassification(makeModel({ capabilities })).primaryType).toBe('image')
+  })
+
+  it('round-trips video-generation as an editable primary type and exposes its endpoint option', () => {
+    const model = makeModel({ capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION, MODEL_CAPABILITY.REASONING] })
+    const classification = getInitialModelClassification(model)
+
+    expect(classification.primaryType).toBe('video')
+    expect(MODEL_ENDPOINT_OPTIONS.some((option) => option.id === ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)).toBe(true)
+
+    classification.primaryType = 'image'
+    expect(buildModelCapabilities(model.capabilities, classification)).toEqual([
+      MODEL_CAPABILITY.IMAGE_GENERATION,
+      MODEL_CAPABILITY.REASONING
+    ])
+
+    classification.primaryType = 'video'
+    expect(buildModelCapabilities([MODEL_CAPABILITY.IMAGE_GENERATION], classification)).toEqual([
+      MODEL_CAPABILITY.VIDEO_GENERATION,
+      MODEL_CAPABILITY.REASONING
+    ])
+
+    classification.primaryType = 'text'
+    expect(buildModelCapabilities([MODEL_CAPABILITY.VIDEO_GENERATION], classification)).toEqual([
+      MODEL_CAPABILITY.REASONING
+    ])
   })
 })
 

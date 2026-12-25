@@ -27,6 +27,7 @@ interface ClassificationOption<T extends string> {
 const MODEL_TYPE_OPTIONS: readonly ClassificationOption<ModelPrimaryType>[] = [
   { value: 'text', label: 'models.type.text', icon: Type },
   { value: 'image', label: 'models.type.image', icon: Image },
+  { value: 'video', label: 'models.type.video_generation', icon: Video },
   { value: 'embedding', label: 'models.type.embedding', icon: Boxes },
   { value: 'rerank', label: 'models.type.rerank', icon: ArrowUpDown }
 ]

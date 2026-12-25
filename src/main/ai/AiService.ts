@@ -716,6 +716,13 @@ function offersMcpServers(assistant: Assistant): boolean {
  * caller routes through AiService first.
  */
 
+function supportsChatExecution(model: Model): boolean {
+  if (model.supportsChat === false) return false
+  const primaryEndpoint = model.endpointTypes?.[0]
+  const chatPrimary = primaryEndpoint != null && endpointImpliedCapability(primaryEndpoint) === undefined
+  return chatPrimary || !isNonChatModel(model)
+}
+
 @Injectable('AiService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
@@ -2073,8 +2080,6 @@ export class AiService extends BaseService {
     const resolvedModel = structuredClone(this.getProviderAndModel({ uniqueModelId }))
     const { provider, model } = resolvedModel
     const endpoint = resolveEffectiveEndpoint(provider, model)
-    const primaryEndpoint = model.endpointTypes?.[0]
-    const chatPrimary = primaryEndpoint != null && endpointImpliedCapability(primaryEndpoint) === undefined
     return {
       uniqueModelId: model.id,
       modelName: model.name,
@@ -2091,7 +2096,7 @@ export class AiService extends BaseService {
       // Cherry Cloud has no model-list API; availability is the account's entitlement set.
       supportsModelListing: provider.modelListSource !== 'registry' && !isManagedCherryCloudModel(provider.id),
       isExternalCli: isExternalCliProvider(provider),
-      supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
+      supportsChat: supportsChatExecution(model),
       listModels: async (signal: AbortSignal) => {
         const { models } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
@@ -2324,7 +2329,7 @@ export class AiService extends BaseService {
     getRepairUsagePlugins?: () => AiPlugin[]
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    if (model.supportsChat === false) {
+    if (!supportsChatExecution(model)) {
       throw new NoSuchModelError({ modelId: getRawModelId(model), modelType: 'languageModel' })
     }
     const built = await buildAgentParams({

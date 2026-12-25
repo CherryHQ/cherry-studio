@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { useAgentModelFilter } from '../useAgentModelFilter'
@@ -90,4 +90,39 @@ describe('useAgentModelFilter', () => {
       )
     })
   })
+
+  it.each([undefined, 'claude-code', 'pi-durable'] as const)(
+    'filters custom OpenAI-compatible video and image generation models while keeping chat models for %s',
+    (agentType) => {
+      const customProvider = {
+        id: 'agnes-custom',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        authType: 'api-key'
+      } as Provider
+      const { result } = renderHook(() => useAgentModelFilter(agentType))
+
+      const chatModel: Model = {
+        ...model([]),
+        id: 'agnes-custom::agnes-chat-2.5',
+        providerId: 'agnes-custom',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+      const videoModel: Model = {
+        ...model([MODEL_CAPABILITY.VIDEO_GENERATION]),
+        id: 'agnes-custom::agnes-video-2.5-flash',
+        providerId: 'agnes-custom',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]
+      }
+      const imageModel: Model = {
+        ...model([MODEL_CAPABILITY.IMAGE_GENERATION]),
+        id: 'agnes-custom::agnes-image-2.5-flash',
+        providerId: 'agnes-custom',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+      }
+
+      expect(result.current(chatModel, customProvider)).toBe(true)
+      expect(result.current(videoModel, customProvider)).toBe(false)
+      expect(result.current(imageModel, customProvider)).toBe(false)
+    }
+  )
 })

@@ -15,7 +15,8 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
-  type ModelPurposeFields
+  type ModelPurposeFields,
+  suggestModelPurposeFromId
 } from '../modelPurpose'
 
 describe('getModelDrawerMode', () => {
@@ -95,13 +96,57 @@ describe('model purpose mapping', () => {
 
   it.each([
     [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'image-generation'],
-    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'image-edit']
+    [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, 'image-edit'],
+    [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION, 'video-generation']
   ] as const)('infers %s as %s', (endpointType, purpose) => {
     expect(inferModelPurpose({ endpointTypes: [endpointType] })).toBe(purpose)
   })
 
-  it('infers image generation from capability when no endpoint is available', () => {
+  it('infers image or video generation from capability when no endpoint is available', () => {
     expect(inferModelPurpose({ capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })).toBe('image-generation')
+    expect(inferModelPurpose({ capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION] })).toBe('video-generation')
+  })
+
+  it('atomically maps video generation and removes video-owned fields when switching away', () => {
+    const videoResult = applyModelPurpose(
+      {
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        inputModalities: [MODALITY.TEXT],
+        outputModalities: [MODALITY.TEXT]
+      },
+      'video-generation'
+    )
+
+    expect(videoResult).toEqual({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.VIDEO_GENERATION],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT, MODALITY.VIDEO]
+    })
+
+    expect(
+      applyModelPurpose(videoResult, 'chat', {
+        chatEndpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        previousPurpose: 'video-generation'
+      })
+    ).toEqual({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT]
+    })
+
+    expect(
+      applyModelPurpose(videoResult, 'image-generation', {
+        previousPurpose: 'video-generation'
+      })
+    ).toEqual({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.IMAGE_GENERATION],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT, MODALITY.IMAGE]
+    })
   })
 
   it('atomically maps image generation while preserving unrelated fields', () => {
@@ -252,5 +297,24 @@ describe('model purpose mapping', () => {
       inputModalities: [MODALITY.TEXT],
       outputModalities: [MODALITY.TEXT]
     })
+  })
+})
+
+describe('suggestModelPurposeFromId', () => {
+  it.each([
+    ['agnes-video-2.5-flash', 'video-generation'],
+    ['vendor/agnes-video-2.5-flash', 'video-generation'],
+    ['wan2.6-t2v', 'video-generation'],
+    ['agnes-image-2.5-flash', 'image-generation'],
+    ['agnes-image-edit', 'image-edit'],
+    ['agnes-chat-2.5', null],
+    ['my-video-chat', null],
+    ['qwen-image-vl', null],
+    ['gemini-omni-video', null],
+    ['video-understand', null],
+    ['agnes-video-2.5-flash, agnes-chat-2.5', null],
+    ['', null]
+  ] as const)('suggests %j -> %j', (modelId, expected) => {
+    expect(suggestModelPurposeFromId(modelId)).toBe(expected)
   })
 })

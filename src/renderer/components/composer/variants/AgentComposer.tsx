@@ -114,7 +114,7 @@ import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@share
 import type { LocalSkill } from '@shared/types/skill'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
-import { isVisionModel } from '@shared/utils/model'
+import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -777,6 +777,10 @@ const AgentComposerInner = ({
       : isModelUnavailable
         ? t('code.model_required')
         : undefined
+  const isNonChatSelectedModel = Boolean(
+    agent && agent.type !== 'local' && !modelPending && model && isNonChatModel(model)
+  )
+  const nonChatModelMessage = isNonChatSelectedModel ? t('chat.input.non_chat_model') : undefined
   // Only hide tools from the "+" menu when their shortcuts are actually visible.
   const showPinnedTools = !minimalMode
   const pinnedLauncherIds = useMemo(
@@ -947,6 +951,7 @@ const AgentComposerInner = ({
   })
 
   const showNonVisionImageNotice =
+    !isNonChatSelectedModel &&
     agent?.type === 'pi-durable' &&
     model != null &&
     !isVisionModel(model) &&
@@ -1827,6 +1832,10 @@ const AgentComposerInner = ({
   const sendQueuedPayload = useCallback(
     async (payload: ComposerQueuedMessagePayload, followUp = false, resendUnsentMessageId?: string) => {
       if (sendDisabled) return false
+      if (isNonChatSelectedModel) {
+        toast.error(t('chat.input.non_chat_model'))
+        return false
+      }
       try {
         const attachments = payload.attachments ?? []
         const originals = launchOptions?.initialParts?.filter((part): part is FileUIPart => part.type === 'file') ?? []
@@ -1874,6 +1883,7 @@ const AgentComposerInner = ({
     [
       accessiblePaths,
       agentId,
+      isNonChatSelectedModel,
       sendDisabled,
       chatSendMessage,
       initialDraft.files,
@@ -1881,7 +1891,8 @@ const AgentComposerInner = ({
       saveHistory,
       sessionId,
       sessionTopicId,
-      supportsKnowledgeBases
+      supportsKnowledgeBases,
+      t
     ]
   )
 
@@ -2165,6 +2176,10 @@ const AgentComposerInner = ({
         toast.error(t('code.model_required'))
         return
       }
+      if (isNonChatSelectedModel) {
+        toast.error(t('chat.input.non_chat_model'))
+        return
+      }
       if (workspaceWarning) {
         toast.error(workspaceWarning)
         return
@@ -2293,6 +2308,7 @@ const AgentComposerInner = ({
       enqueueFollowup,
       getActiveFollowupEditLease,
       isStreaming,
+      isNonChatSelectedModel,
       model,
       hasDurableFollowUp,
       launchOptions?.editing,
@@ -2572,11 +2588,14 @@ const AgentComposerInner = ({
             hasPendingReference ||
             modelPending ||
             !!missingModelMessage ||
+            !!nonChatModelMessage ||
             quotaBlocksSend ||
             !hasDraftContent
           }
           sendBlockedReason={
-            sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
+            sendDisabled || isDirectSending || hasPendingReference
+              ? t('common.loading')
+              : (missingModelMessage ?? nonChatModelMessage)
           }
           isLoading={isStreaming}
           onSendDraft={handleSendDraft}
@@ -2588,6 +2607,9 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
+              {nonChatModelMessage ? (
+                <Alert type="warning" showIcon className="mb-2" message={nonChatModelMessage} />
+              ) : null}
               {showNonVisionImageNotice ? (
                 <AgentNonVisionImageNotice
                   canChangeModel={canChangeModel}

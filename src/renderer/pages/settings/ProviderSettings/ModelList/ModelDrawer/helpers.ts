@@ -34,6 +34,7 @@ export const MODEL_ENDPOINT_OPTIONS = [
   { id: ENDPOINT_TYPE.OPENAI_EMBEDDINGS, label: 'endpoint_type.openai-embeddings' },
   { id: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, label: 'endpoint_type.image-generation' },
   { id: ENDPOINT_TYPE.OPENAI_IMAGE_EDIT, label: 'endpoint_type.image-edit' },
+  { id: ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION, label: 'endpoint_type.video-generation' },
   { id: ENDPOINT_TYPE.JINA_RERANK, label: 'endpoint_type.jina-rerank' }
 ] as const
 
@@ -98,13 +99,13 @@ export function capsToToggleSet(capabilities: string[]): Set<ModelCapabilityTogg
 
 const MODEL_PRIMARY_TYPE_CAPABILITIES = [
   MODEL_CAPABILITY.IMAGE_GENERATION,
+  MODEL_CAPABILITY.VIDEO_GENERATION,
   MODEL_CAPABILITY.EMBEDDING,
   MODEL_CAPABILITY.RERANK
 ] as const satisfies readonly ModelCapability[]
 
 const UNEDITABLE_MODEL_TYPE_CAPABILITIES = new Set<ModelCapability>([
   MODEL_CAPABILITY.AUDIO_GENERATION,
-  MODEL_CAPABILITY.VIDEO_GENERATION,
   MODEL_CAPABILITY.AUDIO_TRANSCRIPT
 ])
 
@@ -116,6 +117,7 @@ const LEGACY_INPUT_MODALITY_CAPABILITIES = [
 
 const PRIMARY_TYPE_TO_CAPABILITY = {
   image: MODEL_CAPABILITY.IMAGE_GENERATION,
+  video: MODEL_CAPABILITY.VIDEO_GENERATION,
   embedding: MODEL_CAPABILITY.EMBEDDING,
   rerank: MODEL_CAPABILITY.RERANK
 } as const
@@ -136,6 +138,8 @@ export function getInitialModelClassification(model?: Model | null): ModelClassi
     primaryType = 'embedding'
   } else if (capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION)) {
     primaryType = 'image'
+  } else if (capabilities.includes(MODEL_CAPABILITY.VIDEO_GENERATION)) {
+    primaryType = 'video'
   } else if (capabilities.some((capability) => UNEDITABLE_MODEL_TYPE_CAPABILITIES.has(capability))) {
     // These catalog types are intentionally not editable until they have a
     // complete custom-model execution path. Keep the source capability intact.

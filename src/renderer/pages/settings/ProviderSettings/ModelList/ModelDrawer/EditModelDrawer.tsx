@@ -34,6 +34,7 @@ import {
   getModelDrawerMode,
   getProviderChatEndpointTypes,
   inferModelPurpose,
+  type ModelPurpose,
   type ModelPurposeFields
 } from './modelPurpose'
 import { ModelPurposeFields as ModelPurposeFieldsControl } from './ModelPurposeFields'
@@ -54,6 +55,26 @@ const EFFORT_LABEL_KEYS = {
   max: 'assistants.settings.reasoning_effort.max',
   ultra: 'assistants.settings.reasoning_effort.ultra'
 } as const
+
+function syncPrimaryTypeForPurpose(current: ModelPrimaryType | null, purpose: ModelPurpose): ModelPrimaryType | null {
+  if (purpose === 'video-generation') {
+    return 'video'
+  }
+  if (purpose === 'image-generation' || purpose === 'image-edit') {
+    return 'image'
+  }
+  return current === 'image' || current === 'video' ? 'text' : current
+}
+
+function purposeForPrimaryType(primaryType: ModelPrimaryType, currentPurpose: ModelPurpose): ModelPurpose {
+  if (primaryType === 'video') {
+    return 'video-generation'
+  }
+  if (primaryType === 'image') {
+    return currentPurpose === 'image-edit' ? 'image-edit' : 'image-generation'
+  }
+  return 'chat'
+}
 
 interface EditModelDrawerProps {
   providerId: string
@@ -327,9 +348,24 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const handlePrimaryTypeChange = useCallback(
     (primaryType: ModelPrimaryType) => {
       inputModalitiesEditedRef.current = true
-      commitClassification({ ...classification, primaryType })
+      const nextClassification = { ...classification, primaryType }
+      if (mode === 'purpose') {
+        const nextPurpose = purposeForPrimaryType(primaryType, modelPurpose)
+        if (nextPurpose !== modelPurpose) {
+          const nextPurposeFields = applyModelPurpose(purposeFields, nextPurpose, {
+            previousPurpose: modelPurpose,
+            chatEndpointType
+          })
+          setPurposeFields(nextPurposeFields)
+          setEndpointTypes(nextPurposeFields.endpointTypes)
+          setClassification(nextClassification)
+          autoSave({ purposeFields: nextPurposeFields, classification: nextClassification })
+          return
+        }
+      }
+      commitClassification(nextClassification)
     },
-    [classification, commitClassification]
+    [autoSave, chatEndpointType, classification, commitClassification, mode, modelPurpose, purposeFields]
   )
 
   const handleToggleCapability = useCallback(
@@ -367,8 +403,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       inputModalities: new Set(savedClassification.inputModalities)
     }
     setClassification(nextClassification)
+    if (mode === 'purpose' && model) {
+      const restoredPurposeFields: ModelPurposeFields = {
+        endpointTypes: model.endpointTypes,
+        capabilities: model.capabilities,
+        inputModalities: model.inputModalities,
+        outputModalities: model.outputModalities
+      }
+      if (inferModelPurpose(restoredPurposeFields) !== modelPurpose) {
+        setPurposeFields(restoredPurposeFields)
+        setEndpointTypes(model.endpointTypes?.length ? [...model.endpointTypes] : [])
+        autoSave({ purposeFields: restoredPurposeFields, classification: nextClassification })
+        return
+      }
+    }
     autoSave({ classification: nextClassification })
-  }, [autoSave, savedClassification])
+  }, [autoSave, mode, model, modelPurpose, savedClassification])
 
   if (!provider || !model) {
     return <ProviderSettingsDrawer open={open} onClose={onClose} title={t('models.edit')} />
@@ -427,12 +477,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                   })
                   const nextClassification = {
                     ...classification,
-                    primaryType:
-                      nextPurpose === 'chat'
-                        ? classification.primaryType === 'image'
-                          ? ('text' as const)
-                          : classification.primaryType
-                        : ('image' as const)
+                    primaryType: syncPrimaryTypeForPurpose(classification.primaryType, nextPurpose)
                   }
                   setPurposeFields(nextPurposeFields)
                   setEndpointTypes(nextPurposeFields.endpointTypes)

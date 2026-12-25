@@ -282,6 +282,141 @@ describe('Model drawers', () => {
     )
   })
 
+  it('preselects video and image generation purposes from custom model IDs while allowing override back to chat', async () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'agnes-custom',
+        name: 'Agnes AI',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+        }
+      }
+    })
+
+    const { unmount } = render(<AddModelDrawer providerId="agnes-custom" open prefill={null} onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'agnes-video-2.5-flash' }
+    })
+    expect(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.video_generation\.label/ })).toBeChecked()
+
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+    expect(createModelMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        providerId: 'agnes-custom',
+        modelId: 'agnes-video-2.5-flash',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        outputModalities: [MODALITY.VIDEO]
+      })
+    )
+    unmount()
+
+    render(<AddModelDrawer providerId="agnes-custom" open prefill={null} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'agnes-image-2.5-flash' }
+    })
+    expect(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.image_generation\.label/ })).toBeChecked()
+
+    // User can explicitly override back to Chat and further typing preserves the override.
+    fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ }))
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'agnes-image-2.5-flash-custom' }
+    })
+    expect(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ })).toBeChecked()
+
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+    expect(createModelMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        providerId: 'agnes-custom',
+        modelId: 'agnes-image-2.5-flash-custom',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: []
+      })
+    )
+  })
+
+  it('auto-saves switching a custom model between chat and video-generation from purpose and more settings', async () => {
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'agnes-custom',
+        name: 'Agnes AI',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.agnes-ai.cn/v1' }
+        }
+      }
+    })
+
+    const { rerender } = render(
+      <EditModelDrawer
+        providerId="agnes-custom"
+        open
+        onClose={vi.fn()}
+        model={
+          {
+            id: 'agnes-custom::agnes-video-2.5-flash',
+            providerId: 'agnes-custom',
+            name: 'agnes-video-2.5-flash',
+            capabilities: [],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+            supportsStreaming: true
+          } as any
+        }
+      />
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'models.type.video_generation' }))
+    })
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'agnes-custom',
+      'agnes-video-2.5-flash',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        outputModalities: [MODALITY.VIDEO]
+      })
+    )
+
+    rerender(
+      <EditModelDrawer
+        providerId="agnes-custom"
+        open
+        onClose={vi.fn()}
+        model={
+          {
+            id: 'agnes-custom::agnes-video-2.5-flash',
+            providerId: 'agnes-custom',
+            name: 'agnes-video-2.5-flash',
+            capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+            outputModalities: [MODALITY.VIDEO],
+            supportsStreaming: true
+          } as any
+        }
+      />
+    )
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.chat\.label/ }))
+    })
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'agnes-custom',
+      'agnes-video-2.5-flash',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [],
+        outputModalities: []
+      })
+    )
+  })
+
   it('adds a custom chat model without purpose choices in the simplified flow', async () => {
     const user = userEvent.setup()
     useProviderMock.mockReturnValue({

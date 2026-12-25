@@ -45,7 +45,7 @@ import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferen
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
-import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
@@ -8110,5 +8110,87 @@ describe('AgentComposer', () => {
     })
 
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      label: 'video-generation',
+      selectedModel: {
+        ...model,
+        id: 'agnes-custom::agnes-video-2.5-flash',
+        providerId: 'agnes-custom',
+        apiModelId: 'agnes-video-2.5-flash',
+        name: 'agnes-video-2.5-flash',
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]
+      } satisfies Model
+    },
+    {
+      label: 'image-generation',
+      selectedModel: {
+        ...model,
+        id: 'agnes-custom::agnes-image-2.5-flash',
+        providerId: 'agnes-custom',
+        apiModelId: 'agnes-image-2.5-flash',
+        name: 'agnes-image-2.5-flash',
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
+      } satisfies Model
+    }
+  ])('blocks sending in Work Chat when bound to a custom $label model', async ({ selectedModel }) => {
+    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    try {
+      const { rerender } = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          resolvedModel={selectedModel}
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      act(() => mocks.surfaceProps?.onTextChange('hello'))
+
+      expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+      expect(mocks.surfaceProps?.sendBlockedReason).toBe('chat.input.non_chat_model')
+      const { unmount: unmountNotice } = render(<>{mocks.surfaceProps?.queueContent}</>)
+      expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
+      unmountNotice()
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'hello', tokens: [] })
+      })
+
+      expect(toastErrorSpy).toHaveBeenCalledWith('chat.input.non_chat_model')
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+
+      rerender(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          resolvedModel={{
+            ...model,
+            id: 'agnes-custom::agnes-chat-2.5',
+            providerId: 'agnes-custom',
+            apiModelId: 'agnes-chat-2.5',
+            name: 'agnes-chat-2.5',
+            capabilities: [],
+            endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+          }}
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+      const { unmount: unmountAfter } = render(<>{mocks.surfaceProps?.queueContent}</>)
+      expect(screen.queryByText('chat.input.non_chat_model')).not.toBeInTheDocument()
+      unmountAfter()
+    } finally {
+      toastErrorSpy.mockRestore()
+    }
   })
 })
