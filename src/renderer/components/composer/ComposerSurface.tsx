@@ -19,7 +19,7 @@ import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { toast } from '@renderer/services/toast'
-import { voiceTargetManager } from '@renderer/services/voice'
+import { type VoiceReplaceRange, voiceTargetManager } from '@renderer/services/voice'
 import {
   getComposerShortcutLabel,
   matchesComposerShortcut,
@@ -66,6 +66,35 @@ function loadRuntime() {
   return runtimePromise
 }
 
+function rebaseFallbackDraftTokens(
+  previousText: string,
+  nextText: string,
+  tokens: readonly ComposerSerializedToken[] | undefined,
+  range?: VoiceReplaceRange
+): ComposerSerializedToken[] | undefined {
+  if (!tokens) return undefined
+  if (!tokens.length || (previousText === nextText && range?.from === range?.to)) return [...tokens]
+
+  const lengthDelta = nextText.length - previousText.length
+  // A repeated prefix can make a text diff place an insertion inside the adjacent token.
+  let start = range?.from ?? 0
+  let end = range?.to ?? previousText.length
+  if (!range) {
+    while (start < Math.min(previousText.length, nextText.length) && previousText[start] === nextText[start]) start++
+    while (end > start && end + lengthDelta > start && previousText[end - 1] === nextText[end + lengthDelta - 1]) end--
+  }
+
+  const rebased: ComposerSerializedToken[] = []
+  for (const token of tokens) {
+    let textOffset = token.textOffset
+    if (textOffset >= end) textOffset += lengthDelta
+    else if (token.kind === 'file' && !token.promptText && textOffset > start) textOffset = start
+    else if (textOffset + (token.promptText?.length ?? 0) > start) continue
+    rebased.push({ ...token, index: rebased.length, textOffset })
+  }
+  return rebased
+}
+
 /** Clipboard/drag payloads are only readable during their own event, so keep an owned copy. */
 function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
   if (!source) return undefined
@@ -82,6 +111,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const minimalHome = useIsMinimalHome()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
+  const editSelectionRef = useRef<VoiceReplaceRange | undefined>(undefined)
   const intentRef = useRef<ComposerDeferredIntent>({})
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
   const sendMessageShortcut = props.sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
@@ -98,12 +128,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     []
   )
   const sendBlockedReasonRef = useRef(props.sendBlockedReason)
-  const editableRef = useRef(props.editable)
-  editableRef.current = props.editable
-  const textRef = useRef(props.text)
-  const onTextChangeRef = useRef(props.onTextChange)
-  textRef.current = props.text
-  onTextChangeRef.current = props.onTextChange
+  const propsRef = useRef(props)
+  propsRef.current = props
 
   const fallbackVoiceAdapterRef = useRef<
     Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange'> | undefined
@@ -117,7 +143,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           : { from: selectionRef.current.start, to: selectionRef.current.end }
       },
       replaceRange: (range, insertedText) => {
-        const current = textRef.current.replace(/\r\n?/g, '\n')
+        const { text, draftTokens, onTextChange } = propsRef.current
+        const current = text.replace(/\r\n?/g, '\n')
         if (
           !Number.isInteger(range.from) ||
           !Number.isInteger(range.to) ||
@@ -133,7 +160,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         const nextPosition = range.from + normalizedText.length
         selectionRef.current = { start: nextPosition, end: nextPosition }
         intentRef.current.preservePlainText = true
-        onTextChangeRef.current(nextText)
+        if (draftTokens?.length)
+          onTextChange(nextText, rebaseFallbackDraftTokens(current, nextText, draftTokens, range))
+        else onTextChange(nextText)
         return true
       }
     }
@@ -156,7 +185,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       owner: window,
       captureReplaceRange: () => voiceInputAdapterRef.current.captureReplaceRange?.() ?? null,
       replaceRange: (range, text) =>
-        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
+        propsRef.current.editable !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])
 
@@ -188,8 +217,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     [props.draftTokens, props.text, props.tokens]
   )
 
-  // The fallback cannot rebase token offsets, render the editing header, grow beyond its fixed
-  // two-line box, or represent structural variants, so hand those states to the runtime instead.
+  // Structured drafts need the rich editor to render their tokens and editing controls.
   const needsRuntime =
     Boolean(props.editingState) ||
     Boolean(props.draftTokens?.length) ||
@@ -298,10 +326,34 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     if (input) selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
   }
 
+  const captureEditSelection = () => {
+    const input = textareaRef.current
+    if (input) editSelectionRef.current = { from: input.selectionStart, to: input.selectionEnd }
+  }
+
+  const rebaseNativeInput = (input: HTMLTextAreaElement) => {
+    const selection = editSelectionRef.current
+    editSelectionRef.current = undefined
+    let range: VoiceReplaceRange | undefined
+    if (selection) {
+      const lengthDelta = input.value.length - props.text.length
+      const from = lengthDelta < 0 ? Math.min(selection.from, input.selectionStart) : selection.from
+      const to = lengthDelta < 0 ? Math.max(selection.to, from - lengthDelta) : selection.to
+      if (
+        props.text.slice(0, from) === input.value.slice(0, from) &&
+        props.text.slice(to) === input.value.slice(to + input.value.length - props.text.length)
+      ) {
+        range = { from, to }
+      }
+    }
+    return rebaseFallbackDraftTokens(props.text, input.value, props.draftTokens, range)
+  }
+
   const insertFallbackNewline = (input: HTMLTextAreaElement) => {
+    const range = { from: input.selectionStart, to: input.selectionEnd }
     input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end')
     selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-    props.onTextChange(input.value)
+    props.onTextChange(input.value, rebaseFallbackDraftTokens(props.text, input.value, props.draftTokens, range))
   }
 
   const captureTransfer = (kind: 'paste' | 'drop', data: DataTransfer | null) => {
@@ -386,9 +438,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
             readOnly={props.editable === false}
             spellCheck={props.enableSpellCheck}
+            onBeforeInput={captureEditSelection}
             onChange={(event) => {
               updateSelection()
-              props.onTextChange(event.currentTarget.value)
+              const { value } = event.currentTarget
+              props.onTextChange(value, rebaseNativeInput(event.currentTarget))
               requestRuntime()
             }}
             onFocus={() => {
@@ -407,6 +461,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
+              captureEditSelection()
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -414,10 +469,12 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               // about to unmount, so read the final value here rather than waiting for `change`.
               const input = event.currentTarget
               selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
-              if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
+              if (props.editable !== false && input.value !== props.text)
+                props.onTextChange(input.value, rebaseNativeInput(input))
               setIsComposing(false)
             }}
             onKeyDown={(event) => {
+              captureEditSelection()
               if (props.editable === false) return
               requestRuntime()
               if (props.promptSuggestion && !props.text && !event.nativeEvent.isComposing && !isComposing) {

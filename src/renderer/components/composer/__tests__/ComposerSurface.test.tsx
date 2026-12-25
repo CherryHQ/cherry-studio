@@ -33,6 +33,7 @@ import ComposerSurface, { type ComposerSurfaceActions, type ComposerSurfaceProps
 import type * as PasteHandling from '../paste/pasteHandling'
 import type * as PasteHandler from '../paste/usePasteHandler'
 import { COMPOSER_SUPPRESS_SUGGESTION_META } from '../quickPanel/suggestionExtension'
+import type { ComposerSerializedDraft } from '../tokens'
 
 const mocks = vi.hoisted(() => ({
   handleMarkdownCodeKey: vi.fn(() => false),
@@ -610,6 +611,128 @@ describe('ComposerSurface', () => {
       tokens: []
     })
     view.unmount()
+  })
+
+  it('restores a quote after typing before it while the native composer is visible', async () => {
+    const promptText = '<blockquote>\n\nA quoted sentence\n</blockquote>'
+    const token = { id: 'quote', kind: 'quote' as const, label: 'Quote', promptText, index: 0, textOffset: 7 }
+
+    function DeferredHarness() {
+      const [draft, setDraft] = useState<ComposerSerializedDraft>({
+        text: `Before ${promptText} After`,
+        tokens: [token]
+      })
+      return (
+        <DeferredComposerSurface
+          {...baseProps}
+          text={draft.text}
+          draftTokens={draft.tokens}
+          onTextChange={(text, tokens) => setDraft({ text, tokens: tokens ?? [] })}
+        />
+      )
+    }
+
+    render(<DeferredHarness />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: `Typed Before ${promptText} After` }
+    })
+
+    await screen.findByTestId('composer-editor')
+    const draft = serializeComposerDocument(mocks.editorOptions.content)
+    expect(draft.tokens).toEqual([expect.objectContaining({ id: 'quote', textOffset: 13 })])
+    expect(draft.text).toContain('Typed Before')
+    expect(draft.text).toContain('After')
+  })
+
+  it('keeps the knowledge chip when inserting and removing its first character before editor handoff', async () => {
+    const promptText = 'The user attached knowledge base "Notes" (id: kb-1).'
+    const quoteText = '<blockquote>quoted</blockquote>'
+    function Harness() {
+      const [draft, setDraft] = useState<ComposerSerializedDraft>({
+        text: `${promptText} ${quoteText}`,
+        tokens: [
+          { id: 'knowledge:kb-1', kind: 'knowledge', label: 'Notes', promptText, index: 0, textOffset: 0 },
+          {
+            id: 'quote',
+            kind: 'quote',
+            label: 'Quote',
+            promptText: quoteText,
+            index: 1,
+            textOffset: promptText.length + 1
+          }
+        ]
+      })
+      return (
+        <DeferredComposerSurface
+          {...baseProps}
+          text={draft.text}
+          draftTokens={draft.tokens}
+          onTextChange={(text, tokens) => setDraft({ text, tokens: tokens ?? [] })}
+        />
+      )
+    }
+    render(<Harness />)
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.compositionStart(input)
+    input.setSelectionRange(0, 0)
+    fireEvent.keyDown(input, { key: 'T' })
+    fireEvent.change(input, { target: { value: `T${promptText} ${quoteText}`, selectionStart: 1, selectionEnd: 1 } })
+    fireEvent.keyDown(input, { key: 'Backspace' })
+    fireEvent.change(input, { target: { value: `${promptText} ${quoteText}`, selectionStart: 0, selectionEnd: 0 } })
+    fireEvent.compositionEnd(input)
+    await screen.findByTestId('composer-editor')
+    expect(serializeComposerDocument(mocks.editorOptions.content).tokens).toEqual([
+      expect.objectContaining({ id: 'knowledge:kb-1', textOffset: 0 }),
+      expect.objectContaining({ id: 'quote', textOffset: promptText.length + 1 })
+    ])
+  })
+
+  it('retains an interior file anchor when dictation replaces text before a quote', async () => {
+    const quoteText = '<blockquote>quoted</blockquote>'
+    const onSendDraft = vi.fn()
+    function Harness() {
+      const [draft, setDraft] = useState<ComposerSerializedDraft>({
+        text: `A B${quoteText}`,
+        tokens: [
+          {
+            id: 'file:test',
+            kind: 'file',
+            label: 'test.txt',
+            promptText: '',
+            payload: { name: 'test.txt', path: '/test.txt', type: 'text', size: 3 },
+            index: 0,
+            textOffset: 1
+          },
+          { id: 'quote', kind: 'quote', label: 'Quote', promptText: quoteText, index: 1, textOffset: 3 }
+        ]
+      })
+      return (
+        <DeferredComposerSurface
+          {...baseProps}
+          text={draft.text}
+          draftTokens={draft.tokens}
+          onTextChange={(text, tokens) => setDraft({ text, tokens: tokens ?? [] })}
+          onSendDraft={onSendDraft}
+          voiceTarget={{ targetId: 'mixed-draft', sourceEntityId: 'topic' }}
+        />
+      )
+    }
+    render(<Harness />)
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.compositionStart(input)
+    input.setSelectionRange(0, 3)
+    voiceTargetManager.markCurrent('mixed-draft')
+    act(() => expect(voiceTargetManager.insertIntoCurrent('XYZ', 'user_recovery')).toBe('inserted'))
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+    expect(onSendDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: `XYZ${quoteText}`,
+        tokens: [
+          expect.objectContaining({ id: 'file:test', textOffset: 0 }),
+          expect.objectContaining({ id: 'quote', textOffset: 3 })
+        ]
+      })
+    )
   })
 
   it('makes the keyboard-focused rich composer toolbar the current voice target', async () => {
@@ -3303,7 +3426,7 @@ describe('ComposerSurface', () => {
       })
     })
 
-    expect(onTextChange).toHaveBeenCalledWith('hello')
+    expect(onTextChange).toHaveBeenCalledWith('hello', [])
     expect(onTokensChange).not.toHaveBeenCalled()
   })
 
@@ -4972,7 +5095,9 @@ describe('ComposerSurface', () => {
       })
     })
 
-    expect(onTextChange).toHaveBeenCalledWith(serializedText)
+    expect(onTextChange).toHaveBeenCalledWith(serializedText, [
+      expect.objectContaining({ id: skillToken.id, textOffset: 0 })
+    ])
     mocks.setContent.mockClear()
 
     rerender(
