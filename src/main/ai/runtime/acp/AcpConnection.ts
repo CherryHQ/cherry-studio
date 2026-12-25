@@ -714,8 +714,22 @@ export class AcpConnection extends LocalConnection {
         signal: this.abort.signal,
         permissionMode: () => this.hostPermissionMode
       })
-    if (canShare) this.browserLease = await acquireBrowser()
-    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
+    const acquireSubagent = () =>
+      acquireLocalAgentSubagentLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        headless: this.headless,
+        signal: this.abort.signal,
+        isReadOnly: () => this.hostPermissionMode === 'plan'
+      })
+    const supportsSessionMcp = preset?.sessionMcp !== 'unsupported'
+    if (canShare) {
+      this.browserLease = await acquireBrowser()
+      // without-mcp sharing must know about every injected MCP server before choosing a process.
+      if (supportsSessionMcp && sharing === 'without-mcp') this.subagentLease = await acquireSubagent()
+    }
+    const hasHostMcp = Boolean(this.browserLease || this.subagentLease)
+    const shared = canShare && !resumeNeedsFreshProcess && !(sharing === 'without-mcp' && hasHostMcp)
     let client: ReturnType<typeof connectAcpStdio>
     if (shared) {
       const { agentId, config, harness } = this
@@ -819,7 +833,7 @@ export class AcpConnection extends LocalConnection {
     this.promptCapabilities = response.agentCapabilities?.promptCapabilities ?? {}
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
-    if (preset?.sessionMcp !== 'unsupported') {
+    if (supportsSessionMcp) {
       await Promise.all([
         ...(canShare
           ? []
@@ -828,15 +842,13 @@ export class AcpConnection extends LocalConnection {
                 this.browserLease = lease
               })
             ]),
-        acquireLocalAgentSubagentLease({
-          sessionId: this.sessionId,
-          agentId: this.agentId,
-          headless: this.headless,
-          signal: this.abort.signal,
-          isReadOnly: () => this.hostPermissionMode === 'plan'
-        }).then((lease) => {
-          this.subagentLease = lease
-        })
+        ...(this.subagentLease
+          ? []
+          : [
+              acquireSubagent().then((lease) => {
+                this.subagentLease = lease
+              })
+            ])
       ])
     }
     const mcpServers = this.buildHostMcpServers(
@@ -1502,12 +1514,10 @@ export class AcpConnection extends LocalConnection {
 
   private buildHostMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
     // AGY aliases duplicate names and Vibe can lose access to the first server.
-    const browserName = uniqueName
-      ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
-      : LOCAL_AGENT_AUTOMATION_SERVER_NAME
+    const suffix = uniqueName ? `_${randomUUID().replaceAll('-', '')}` : ''
     const leases: Array<{ name: string; lease: LocalAgentMcpLease | undefined }> = [
-      { name: browserName, lease: this.browserLease },
-      { name: LOCAL_AGENT_SUBAGENT_SERVER_NAME, lease: this.subagentLease }
+      { name: `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}${suffix}`, lease: this.browserLease },
+      { name: `${LOCAL_AGENT_SUBAGENT_SERVER_NAME}${suffix}`, lease: this.subagentLease }
     ]
     const servers: AcpMcpServer[] = []
     for (const { name, lease } of leases) {

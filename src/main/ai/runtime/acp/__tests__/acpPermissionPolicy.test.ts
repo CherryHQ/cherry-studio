@@ -522,6 +522,12 @@ describe('acpPermissionPolicy', () => {
       isAutoApprovedAcpSubagentTool({ kind: 'other', name: 'mcp__cherry-subagents__delegation_respond_approval' })
     ).toBe(true)
     expect(
+      isAutoApprovedAcpSubagentTool({
+        kind: 'other',
+        name: 'mcp__cherry-subagents_0123456789abcdef0123456789abcdef__agent_list'
+      })
+    ).toBe(true)
+    expect(
       isAutoApprovedAcpSubagentTool(
         {
           kind: 'other',

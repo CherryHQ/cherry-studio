@@ -414,6 +414,94 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('isolates concurrent OpenCode sessions when a subagent MCP lease is present', async () => {
+    const { open, starts } = await sharedFixture('acp', 'opencode')
+    const dispose = vi.fn(async () => {})
+    const leaseSpy = vi
+      .spyOn(subagentBridge, 'acquireLocalAgentSubagentLease')
+      .mockImplementation(async ({ sessionId }) => ({
+        url: `http://127.0.0.1:48888/mcp/${sessionId}`,
+        token: `token-${sessionId}`,
+        headers: { Authorization: `Bearer token-${sessionId}` },
+        dispose
+      }))
+    try {
+      const a = open('a', 'same', 'disabled')
+      const b = open('b', 'same', 'disabled')
+      await Promise.all([a.connection.start(cwd), b.connection.start(cwd)])
+      expect(await starts()).toBe(2)
+      const servers = (await readWire())
+        .filter((frame) => frame.method === 'session/new')
+        .map((frame) => frame.params.mcpServers)
+      expect(servers).toContainEqual([
+        {
+          type: 'http',
+          name: 'cherry-subagents',
+          url: 'http://127.0.0.1:48888/mcp/a',
+          headers: [{ name: 'Authorization', value: 'Bearer token-a' }]
+        }
+      ])
+      expect(servers).toContainEqual([
+        {
+          type: 'http',
+          name: 'cherry-subagents',
+          url: 'http://127.0.0.1:48888/mcp/b',
+          headers: [{ name: 'Authorization', value: 'Bearer token-b' }]
+        }
+      ])
+      await Promise.all([a.connection.close(), b.connection.close()])
+      expect(dispose).toHaveBeenCalledTimes(2)
+    } finally {
+      leaseSpy.mockRestore()
+    }
+  })
+
+  it.each(uniqueMcpPresets)('gives concurrent %s sessions unique subagent MCP server names', async (presetId) => {
+    const { open, starts } = await sharedFixture('acp', presetId)
+    const leaseSpy = vi
+      .spyOn(subagentBridge, 'acquireLocalAgentSubagentLease')
+      .mockImplementation(async ({ sessionId }) => ({
+        url: `http://127.0.0.1:48889/mcp/${sessionId}`,
+        token: `token-${sessionId}`,
+        headers: { Authorization: `Bearer token-${sessionId}` },
+        dispose: async () => {}
+      }))
+    try {
+      const x = open('x', 'same', 'disabled')
+      const y = open('y', 'same', 'disabled')
+      await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
+      expect(await starts()).toBe(1)
+      const servers = (await readWire())
+        .filter((frame) => frame.method === 'session/new')
+        .map(
+          (frame) =>
+            frame.params.mcpServers as Array<{
+              name: string
+              url?: string
+              env?: Array<{ name: string; value: string }>
+            }>
+        )
+      expect(servers).toHaveLength(2)
+      const names = servers.map((entries) => {
+        expect(entries).toHaveLength(1)
+        return entries[0].name
+      })
+      expect(new Set(names).size).toBe(2)
+      for (const name of names) expect(name).toMatch(/^cherry-subagents_[0-9a-f]{32}$/)
+      for (const id of ['x', 'y']) {
+        expect(
+          servers.some(([server]) =>
+            server.url
+              ? server.url.endsWith(`/mcp/${id}`)
+              : server.env?.some(({ name, value }) => name === 'CHERRY_MCP_URL' && value.endsWith(`/mcp/${id}`))
+          )
+        ).toBe(true)
+      }
+    } finally {
+      leaseSpy.mockRestore()
+    }
+  })
+
   it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
     const launch = await import('../acp/acpLaunch')
     const { acpPreset } = await import('../acp/acpPresets')
@@ -4343,7 +4431,8 @@ describe('local protocol processes', () => {
       'automation_js',
       'automation: js',
       'automation/reset',
-      'mcp_automation.js'
+      'mcp_automation.js',
+      'mcp__automation_0123456789abcdef0123456789abcdef__js'
     ]) {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(true)
     }

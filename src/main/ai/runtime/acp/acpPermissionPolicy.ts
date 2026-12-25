@@ -296,8 +296,10 @@ export function evaluateAcpClientTerminal({
   return 'ask'
 }
 
-const INJECTED_ACP_AUTOMATION_TOOL_PATTERN =
-  /^(?:mcp__automation__(?:js|reset)|mcp_automation\.(?:js|reset)|automation(?:__|\s*:\s*|\/|-|_)(?:js|reset))$/i
+const INJECTED_ACP_AUTOMATION_TOOL_PATTERN = new RegExp(
+  `^(?:mcp__automation(?:_[0-9a-f]{32})?__(?:js|reset)|mcp_automation(?:_[0-9a-f]{32})?\\.(?:js|reset)|automation(?:_[0-9a-f]{32})?(?:__|\\s*:\\s*|\\/|-|_)(?:js|reset))$`,
+  'i'
+)
 
 export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetId: string | undefined): boolean {
   if (classifyAcpToolKind(tool) !== 'other') return false
