@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-mcp-parent-plugin-activation.md
+2026-12-25-mcp-parent-plugin-activation.md: ad72a985aa93fa4260efd5ea298083800e8752bd
+2026-12-25-mcp-parent-plugin-activation.zh.md: d4a1f883d7f9883c1992e00df54a2060f044062f
