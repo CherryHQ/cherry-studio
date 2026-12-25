@@ -11,7 +11,7 @@ import {
   DialogTitle,
   ScrollArea
 } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import type { RedactionAuditStatus } from '@shared/data/types/redaction'
 
 import { RequestRoute } from './RedactionIndicators'
@@ -33,11 +33,15 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
   const { t } = useTranslation()
   const opener = useRef<Element | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
-  const { data, isLoading, refetch } = useQuery('/redaction/requests/:id', {
+  const { data, isLoading, error, refetch } = useQuery('/redaction/requests/:id', {
     params: { id: requestId ?? '' },
-    enabled: Boolean(requestId)
+    enabled: Boolean(requestId),
+    swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
   })
-  const request = data?.request
+  useDataChange('/redaction/requests', () => {
+    if (requestId) void refetch()
+  })
+  const request = error ? undefined : data?.request
 
   return (
     <Dialog open={requestId !== null} onOpenChange={onOpenChange}>

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Switch, Tooltip } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import type { AppRouter } from '@renderer/types/router'
@@ -35,7 +35,11 @@ export function RedactionSettings() {
     refetch
   } = useQuery('/redaction/overview', {
     query: { days },
-    enabled: !configOpen
+    enabled: !configOpen,
+    swrOptions: { keepPreviousData: false, dedupingInterval: 0 }
+  })
+  useDataChange('/redaction/overview', () => {
+    if (!configOpen) void refetch()
   })
 
   return (
