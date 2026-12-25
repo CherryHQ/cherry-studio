@@ -1,11 +1,15 @@
 import * as z from 'zod'
 
+import { engineRuntimes, hasEngine, engineDistribution, engineArchive, matchesRuntime } from '../engines'
+import { ggufFile } from './local-file'
+
 const id = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/)
   .refine((value) => !value.includes('..'))
 const text = z.union([z.string().min(1), z.record(z.string(), z.string())])
 const fit = z.enum(['recommended', 'runnable', 'not_recommended', 'unverified'])
+const backend = z.enum(['metal', 'cuda', 'vulkan', 'cpu'])
 const recommendation = z.object({
   id,
   fit: fit.nullish(),
@@ -25,49 +29,46 @@ const mlxFiles = new Set([
   'tokenizer.json',
   'tokenizer_config.json'
 ])
-const ggufFile = z.object({
-  key: z.string().optional(),
-  relPath: z
-    .string()
-    .refine(
-      (value) =>
-        value.toLowerCase().endsWith('.gguf') &&
-        !/[\\:]/.test(value) &&
-        value.split('/').every((part) => part && part !== '.' && part !== '..')
-    ),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  sizeBytes: z.int().positive(),
-  sources: z
-    .array(
-      z.object({
-        source: z.enum(['huggingface', 'hf-mirror', 'modelscope']),
-        repo: z.string().trim().min(1),
-        revision: z.string().min(1).default('main'),
-        remoteFile: z.string().min(1).optional()
-      })
-    )
-    .min(1)
-})
-
 const mlxFile = ggufFile.extend({ relPath: z.string().refine((name) => mlxFiles.has(name)) })
-const distribution = z.discriminatedUnion('format', [
+const distribution = z.union([
+  engineDistribution,
   z.object({
     format: z.literal('safetensors'),
     engine: z.literal('mlx'),
     architecture: z.literal('qwen3_5'),
+    functionCall: z.boolean().optional(),
     files: z.array(mlxFile).length(mlxFiles.size)
   }),
   z.object({
     format: z.literal('gguf'),
     engine: z.enum(['llama-server', 'node-llama-cpp']).optional(),
     architecture: z.never().optional(),
+    functionCall: z.boolean().optional(),
     files: z.array(ggufFile).min(1)
   })
 ])
 
+export const localModelMetadata = z.object({
+  contextWindow: z.int32().positive(),
+  inputModalities: z.array(z.enum(['text', 'image', 'video', 'audio'])).min(1)
+})
 export const LocalModelReleaseSchema = recommendation
   .extend({
     preset: z.boolean().optional(),
+    memoryBytes: z
+      .object({ backend, minContext: z.int().positive(), maxContext: z.int().positive() })
+      .refine(({ minContext, maxContext }) => minContext <= maxContext)
+      .optional(),
+    agentTrial: z
+      .object({
+        cpu: z.string().min(1),
+        memoryBytes: z.int().positive(),
+        engineVersion: z.string().min(1),
+        backend,
+        medianFirstTokenMs: z.number().nonnegative().optional(),
+        medianTokensPerSecond: z.number().nonnegative().optional()
+      })
+      .optional(),
     modelId: z.string().min(1),
     name: text,
     summary: text.optional(),
@@ -75,9 +76,7 @@ export const LocalModelReleaseSchema = recommendation
     quant: z.string().optional(),
     repoLinks: z.array(z.string()).optional(),
     group: z.string().min(1),
-    contextWindow: z.int32().positive(),
-    inputModalities: z.array(z.enum(['text', 'image', 'video', 'audio'])).min(1),
-    functionCall: z.boolean().optional(),
+    ...localModelMetadata.shape,
     thinkingToggle: z.boolean().optional(),
     tunedFor: z.enum(['amd', 'nvidia', 'intel', 'apple']).nullish(),
     sampling: z
@@ -105,6 +104,14 @@ export const LocalModelReleaseSchema = recommendation
     const repoLinks = model.repoLinks?.length
       ? model.repoLinks
       : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
+    if ('runtime' in model) {
+      return {
+        ...model,
+        contextSize,
+        repoLinks,
+        files: model.files.map((file, i) => ({ ...file, sources: files[i].sources }))
+      }
+    }
     if (model.format === 'safetensors') {
       if (model.inputModalities.some((m) => m !== 'text' && m !== 'image')) {
         ctx.addIssue({
@@ -157,7 +164,7 @@ const pattern = z
   })
 const profile = z.object({
   profileId: z.string().min(1),
-  label: z.string().optional(),
+  label: text.optional(),
   match: z.object({
     platform: z.string().optional(),
     arch: z.string().optional(),
@@ -168,23 +175,64 @@ const profile = z.object({
     minVramGB: z.number().nonnegative().optional(),
     maxVramGB: z.number().nonnegative().optional()
   }),
-  models: z.array(recommendation)
+  models: z.array(recommendation.extend({ modelId: z.string().min(1).optional() }))
 })
 
-export const LocalModelListSchema = z
+const runtimeReference = z.object({ target: z.string(), compatible: z.string().regex(/^\d+\.\d+$/) })
+export const LocalRuntimeListSchema = z
   .object({
     version: z.string().min(1),
-    models: z.array(LocalModelReleaseSchema),
-    officialProfiles: z.array(profile)
+    engineRuntimes: z
+      .array(z.looseObject({ engine: z.string() }))
+      .transform((items) => items.filter((item) => hasEngine(item.engine)))
+      .pipe(z.array(engineArchive))
+      .default([])
   })
-  .refine(({ models, officialProfiles }) => {
-    const ids = new Set(models.map((m) => m.id))
-    return (
-      ids.size === models.length &&
-      new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length &&
-      officialProfiles.every((p) => p.models.every((m) => ids.has(m.id)))
-    )
-  }, 'Duplicate release/profile or unknown recommended release')
+  .refine(
+    ({ engineRuntimes }) =>
+      new Set(engineRuntimes.map((r) => r.engine + '/' + r.target)).size === engineRuntimes.length,
+    'Duplicate engine runtime'
+  )
+export type LocalRuntimeCatalog = z.infer<typeof LocalRuntimeListSchema>
 
+export function localModelListSchema(archives = engineRuntimes) {
+  return z
+    .object({
+      version: z.string().min(1),
+      models: z.array(LocalModelReleaseSchema.refine((m): boolean => !('runtime' in m))),
+      engineModels: z
+        .array(z.looseObject({ engine: z.string(), runtime: z.unknown().optional() }))
+        .transform((entries, ctx) => {
+          const resolved: Extract<LocalModelRelease, { runtime: unknown }>[] = []
+          for (const entry of entries) {
+            if (!hasEngine(entry.engine)) continue
+            const ref = runtimeReference.safeParse(entry.runtime)
+            const archive = ref.success
+              ? archives.find(
+                  (item) => item.target === ref.data.target && matchesRuntime(item, entry.engine, ref.data.compatible)
+                )
+              : undefined
+            if (ref.success && !archive) continue
+            const result = LocalModelReleaseSchema.safeParse(archive ? { ...entry, runtime: archive } : entry)
+            if (!result.success || !('runtime' in result.data)) {
+              ctx.addIssue({ code: 'custom', message: 'Invalid engine release' })
+              return z.NEVER
+            }
+            resolved.push(result.data)
+          }
+          return resolved
+        })
+        .optional(),
+      officialProfiles: z.array(profile)
+    })
+    .refine(({ models, engineModels = [], officialProfiles }) => {
+      const ids = new Set(models.map((m) => m.id))
+      return (
+        new Set([...ids, ...engineModels.map((m) => m.id)]).size === models.length + engineModels.length &&
+        new Set(officialProfiles.map((p) => p.profileId)).size === officialProfiles.length
+      )
+    }, 'Duplicate release/profile')
+}
+export const LocalModelListSchema = localModelListSchema()
 export type LocalModelRelease = z.infer<typeof LocalModelReleaseSchema>
 export type LocalModelCatalog = z.infer<typeof LocalModelListSchema>

@@ -64,7 +64,7 @@ type ShippedRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 | [Agent Session 分叉](./agent-session-fork.md) | 原生分叉行为、检查点、工作区处理与恢复 |
 | [智能体生命周期](./agent-lifecycle.md) | 归档、恢复、彻底清除、工作区变更、定时任务与备份静默 |
 | [新增智能体运行时](./adding-a-runtime.md) | 新增能力描述符与驱动包的实施检查清单 |
-| [本地模型](./local-models.md) | 本地 embedding/OCR/ASR/LLM 目录、磁盘注册表与校验获取 |
+| [本地模型](./local-models.md) | 本地对话、embedding、OCR、ASR 与 TTS 目录、磁盘注册表与校验获取 |
 | [智能体线程边界指南](../../guidelines/agent-thread-boundaries.md) | 品牌 ID、`HandoffState` 与 `LiveRuntimeKind` 的编译期 `ts bad` 反例 |
 
 ### 子系统、远程访问与渲染进程传输

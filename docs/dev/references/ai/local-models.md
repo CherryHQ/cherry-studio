@@ -3,6 +3,9 @@ description: Local model subsystem — the bundle catalog, on-disk installation 
 sources:
   - src/main/ai/localModel
   - src/renderer/hooks/useLocalModel.ts
+  - src/renderer/hooks/useLocalModelCatalog.ts
+  - src/renderer/hooks/useLocalModelResidency.ts
+  - src/renderer/pages/settings/DependenciesSettings
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/presets/localModel.ts
   - src/shared/data/presets/localLlm.ts
@@ -14,11 +17,48 @@ sources:
 
 Cherry Studio can run five model tasks on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and local chat through llama.cpp (GGUF) or MLX (Apple Silicon, macOS 26.2+). Their model
+and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid Bridge (Windows and Linux x64). Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
 
-One module owns the whole path: what can be installed, how bytes get onto disk safely,
-how they come off again, and how inference runs over them once they are there.
+## Where local inference fits
+
+The [AI pipeline](./core-architecture.md) owns conversation state, streaming and persistence. The [Agent session driver](./agent-session-runtime.md) can own its own model connection. When it calls Cherry's gateway, the driver retains tool execution and continuation. The diagram follows requests that select the local provider.
+
+```mermaid
+flowchart TD
+  Chat[Chat via AiStreamManager] --> SDK[AI SDK model call]
+  Agent[Agent driver] -->|when routed through Cherry| Gateway
+  Gateway --> SDK
+  SDK --> Provider[LocalLlmProvider]
+  Provider -->|LanguageModelV3CallOptions| LLM[LlmInferenceService]
+  LLM -->|SDK options and engine load plan| Worker[inference.llm utility process]
+  Worker --> Native[Native binding, llama-server or Ryzen stdio]
+  Native --> Worker
+  Worker -->|SDK stream parts or generate result and lifecycle events| LLM
+  LLM -->|SDK stream parts or generate result| Provider
+  Provider -->|doStream or doGenerate| SDK
+```
+
+The provider extension in `src/main/ai/provider/extensions.ts` registers `provider/custom/localLlm`. The provider preserves AI SDK V3 prompt parts, tool call IDs, separate tool results and function schemas. It validates inline media, selects supported options and sends cancellation through the utility process transport. Headers and the caller's AbortSignal stay in the main process. The service adds the load plan and consumes session and context events locally.
+
+Each executor translates the SDK prompt to its native format. Streaming uses `LanguageModelV3StreamPart` with stable part IDs. Non-streaming calls collect ordered content in a `LanguageModelV3GenerateResult` without sending token events. Executors preserve native tool IDs when available and generate IDs for calls from runtimes that supply none. A local engine can use stdio without exposing an HTTP endpoint to the Agent.
+
+Settings use a separate management path through IpcApi and `LocalModelService`. The service combines Provider Registry candidates with installed and pending records, coordinates `BundleInstaller` and `RuntimeArtifactManager`, and synchronizes model registration. Both management and inference consult the installed files and runtime dependencies. Embedding, OCR, ASR and TTS use their own task contracts and workers.
+
+## From a chat model ID to a running model
+
+A catalog entry, an installation and a loaded model answer different questions.
+
+| Question | Current source of truth |
+| --- | --- |
+| What can I install? | Provider Registry joins a model release to a compatible runtime for the target platform. A catalog refresh can change the offer. |
+| What have I installed? | The local manifest pins the release. Storage checks its files and dependencies before use. |
+| What does a local provider selection run? | The local AI SDK provider resolves the selected model ID. The installed bundle determines the engine. |
+| What occupies memory? | The chat worker holds the resident model. The inference service checks its bundle ID and runtime profile before reuse. |
+
+For example, the Ryzen Qwen3.5 4B definition lists one GGUF and one engine binding. Generation expands it into separate Linux and Windows x64 release IDs. Both reference the same weight digest. Compatible installations on the same machine can share a verified standalone GGUF across engine bindings. Each binding keeps its own manifest, load options and worker state.
+
+Updating the runtime can reuse verified weights. Loading creates or reuses resident state. Offloading releases that state and keeps the installation available for the next request. Removing the bundle deletes its installation. See [Local chat](#local-chat) for worker behavior and the [execution architecture proposal](../../../../.agents/notes/proposed/architecture/2026-12-25-local-inference-execution.md#deployment-and-instance-boundaries) for the proposed separation of model selection, execution and shared storage.
 
 ## Layout
 
@@ -34,14 +74,21 @@ src/main/ai/localModel/
 │   ├── derivations.ts             ← transforms applied to a fetched file before it lands
 │   ├── runtimeStorage.ts          ← installed files, staging and removal
 │   └── tarballArtifact.ts         ← npm-published native runtimes
+├── engines/
+│   ├── types.ts, registry.ts      ← main-process engine contracts and adapter selection
+│   ├── executors.ts, session.ts   ← lazy executor loading and session lifecycle
+│   ├── sdk.ts                     ← shared SDK output and native formatting helpers
+│   └── <engine>/                 ← adapter.ts, executor.ts and engine-specific templates
 ├── installation/
 │   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection
 │   ├── modelResolution.ts        ← Registry candidates and local release views
 │   ├── LocalModelStorageService.ts ← model files, manifests and runtime references
 │   ├── RuntimeArtifactManager.ts  ← shared downloads, reservations and cleanup coordination
+│   ├── sharedFiles.ts            ← serialize acquisition and cleanup by content digest
 │   ├── modelResources.ts          ← combined file and runtime checks
 │   └── BundleInstaller.ts          ← installation attempts, progress and cancellation
 ├── runtime/
+│   ├── executionPlan.ts          ← resolve a committed release and settings before dispatch
 │   ├── modelRuntime.ts            ← task and engine bindings, required native artifacts
 │   ├── InferenceServiceBase.ts    ← typed utility-process host and per-task queue
 │   ├── inferenceProcess.ts        ← process definitions, typed contracts, init data
@@ -59,9 +106,15 @@ src/main/ai/localModel/
 
 ## Model definitions and desktop installation
 
-Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
+A logical model owns its identity, native context limit and default capabilities. Each variant owns one format, quantization and set of files. Its engine bindings declare release IDs, execution defaults and capability overrides. Several engines can reference the same weights. The generator expands platform-specific bindings against compatible runtime archives and emits the two v5 release lists.
 
-Storage keeps each set of chat model files under `feature.llm.models/<bundle-id>/<file-set-digest>`. The digest covers the ordered relative paths and SHA-256 values. The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
+Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware profiles rank candidates without hiding other variants. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
+
+Under `feature.llm.models`, new standalone GGUF installations use `.weights/<sha256>/model.gguf`. The installer serializes downloads for each destination and verifies the digest before reuse. Existing bundle-local files and partial downloads keep their paths. Multi-file models retain their relative paths under `<bundle-id>/<file-set-digest>` so loaders can find adjacent files. The file-set digest covers the ordered relative paths and SHA-256 values.
+
+Removal and startup cleanup retain shared weights while a committed or pending manifest references them. A download in progress also excludes the file from cleanup. Only the disk file is shared. Each model load resolves its own release and context size, and changing sampling settings alone can reuse the loaded instance.
+
+The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
 
 The manifest records the release, required runtime versions and verified file identities. Loading checks the installed version, file sizes and identities, and runtime availability. A changed file needs repair even when its size matches. Listing models does not hash the weights again.
 
@@ -130,6 +183,26 @@ Storage restores each manifest independently. Both manifests must already contai
 
 Runtime IDs must match the release. Each verification record must reference a declared file and match its expected size. A committed manifest must cover every file. A pending manifest can cover a subset. Releases with identical weights can reuse those files while keeping their inference settings separate until commit.
 
+Put each engine in a directory named after its camel-cased ID, for example `nodeLlamaCpp/` for `node-llama-cpp`. The main process discovers `*/adapter.ts` eagerly for synchronous artifact, capability and release queries. Each adapter extends `RequestByEngine` with its request type. The worker discovers `*/executor.ts` separately and loads the selected module on first use. Its default export opens a session. Keep hardware probes and application services out of the worker import graph.
+
+Explicit loading and generation share a queue and release the previous engine before switching. The worker executor owns the native protocol and session. It returns session information on load and sends `session_info` during generation. The inference service clears the previous observation on replacement, unload or worker exit. Settings shows an active backend only when the resident session reports it. Hardware detection and installed archives describe availability.
+
+Executors report what they can observe. The node binding reports allocated GPU layers, effective context and any CPU fallback reason. MLX reports Metal and its effective window. The server reports context from its properties and leaves the backend unknown. Ryzen reports the selected Vulkan or hybrid mode, without inferring a layer count.
+
+Removal invalidates queued requests and replacements for the affected model. The queue checks the model generation again after stopping the previous worker and before publishing a replacement. Cancellation can skip a queued replacement. Once the manifest commit starts, subsequent requests wait for it to finish.
+
+### Ryzen Hybrid Bridge
+
+Each Ryzen engine binding must declare a supported `template` and a boolean `functionCall`. An explicit `false` disables tool calls. The client ignores installation manifests that lack either field.
+
+The optional `engineModels` list in `local-models.json` keeps native releases separate from the older GGUF and MLX catalog. Linux and Windows x64 clients download assets from [Ryzen Hybrid Bridge releases](https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases). For catalog version `0.1.0`, attach `ryzen-hybrid-bridge-linux-x64.tgz` and `ryzen-hybrid-bridge-win32-x64.tgz` to tag `v0.1.0`. Each tarball contains a top-level `package/` directory. No `package.json` is required. The catalog supplies the runtime URL, archive size and SHA-256. The client restricts Ryzen downloads to the upstream GitHub release path. Compatible runtime updates reuse the installed weights. The model installer commits the archive and a single GGUF together with any matching NPU files. New installations share a verified runtime by SHA-256. Older per-model archives remain readable. Startup removes unreferenced shared archives. A failed activation of a resident model restores its previous manifest and attempts to reload it. A cold start verifies a private copy and unpacks it under the app temp directory. Allow space for the copy and extracted files.
+
+The package must provide executable `package/bridge` implementing the [stdio protocol](https://github.com/lianshuang-photo/ryzen-hybrid-bridge/pull/11), `flm`, `flm-worker.so`, `vulkan-worker`, `cpu.so`, `vulkan.so` and their relocatable dependencies as regular files. The client starts the bridge directly. The local AI SDK provider uses the existing inference worker to send text turns and receive deltas, token counts and context errors. For Qwen3.5 4B and 9B, the client renders tool definitions and prior results in ChatML. It forwards complete calls to the AI SDK only after checking the requested names and argument schemas. Truncated calls cannot trigger tools. Existing installations gain this capability from the client. Cancellation terminates the process group. The next request reloads the model.
+
+Windows uses `bridge.exe`, `flm.exe` with the embedded worker, `vulkan-worker.exe`, `cpu.dll` and `vulkan.dll`. Both platforms accept a Python entry point at `package/bridge.py` with the same arguments when Python and its dependencies are installed. Rebuild the Vulkan worker with the matching streaming protocol before testing.
+
+Publish through the existing catalog generator. Update the engine bindings in `packages/provider-registry/src/local-models/qwen.ts` when the package and weights are available, then run `pnpm --filter @cherrystudio/provider-registry generate:local`. For Vulkan-only inference, use a runtime supporting `--stdio --mode gpu` and omit both `xclbin` and all `npu/` files. Version 0.1.0 requires hybrid inference. The Qwen3.5 4B Vulkan releases expose `thinkingToggle`. With thinking enabled, the adapter streams reasoning until the first closing `</think>` tag and sends subsequent content as text. Each hybrid text-only release uses a distinct bundle ID, `format: 'gguf'`, `engine: 'ryzen-hybrid-bridge'`, a `runtime` reference with a target and compatible major.minor line, a `template` ID, a top-level `xclbin` kernel folder, and model files at `model.gguf` and `npu/...`. Set each source's `remoteFile` to its original repository path. Use NPU weights converted from that exact GGUF. The context window is at most 32,768 tokens.
+
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding and OCR use
@@ -138,7 +211,7 @@ A **shared artifact** is a pinned native runtime. Embedding and OCR use
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
 `bundledLocalRuntimes` from the package and maps each runtime ID to an application path.
-Only an application update can change the binary pins. The remote catalog manifest excludes them.
+Only an application update changes JS binding pins. The same file contains a separate `engineRuntimes` list from `src/engines/`. The remote updater validates this list with the model snapshot. The loader resolves a compatible archive by engine and platform. Installed manifests pin the resolved version, URL, size and digest.
 
 The runtime registry resolves a platform entry into one base archive and optional
 accelerator groups. Each group requires all its archives. For example, the CUDA
@@ -433,7 +506,8 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Available and local models, with each bundle's `task` (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (platform, architecture, CPU, dedicated VRAM when reported, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
+| `list` | Available and installed models, memory assessments, hardware capacity and available backends. Main refreshes the shared status map in one write. |
+| `get_loaded_models` | Resident model, lifecycle state and observed session details, including any CPU fallback. |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
 | `get_available_memory` | Available RAM in bytes. While visible, the machine popover samples this value every two seconds without repeating hardware probes or model recommendations. |
 | `get_runtime_info` | Supported inference runtimes and their installation status, plus the ONNX provider available with acceleration enabled |
@@ -451,21 +525,27 @@ disk, which the card offers to resume. `installBundle` reports progress.
 `LocalModelService` publishes the final status after cleanup and registration,
 merging one bundle without replacing the others.
 
-The renderer observes the map with the read-only `useSharedCacheValue` hook. On mount,
-`useLocalModel` calls `get_status` only to make Main scan the disk and publish a fresh
-snapshot; it ignores the response body. Disk remains the durable fact, Shared Cache is the
-cross-window projection, and an old RPC completion has no renderer state to overwrite.
+Settings reads the catalog through SWR using the Registry revision as part of the key.
+Main scans the listed bundles, including hidden ones, and preserves snapshots for active
+operations. A standalone `useLocalModel` consumer requests `get_status` on mount and
+when the bundle ID changes. Both paths read results through Shared Cache. Each row
+selects its own snapshot with `useLocalModelSnapshot`. The list selects only the status
+of each bundle, so progress updates leave unrelated rows and sort order alone.
+
+The visible page polls residency every 1.5 seconds, including offline. Loading or releasing
+a model refreshes residency alone. Successful installation changes also refresh the catalog
+and runtime information. Opening advanced hardware details requests runtime information.
+A failed catalog refresh keeps the previous list visible and offers a retry.
+
+A runtime-only update checks the runtime catalog for the installed engine and platform, even if the model listing has changed or disappeared. It accepts a newer patch on the same major and minor version line and preserves the installed weights and options. The update requires verified weights.
 
 Chat rows expose independent `versions.installed`, `versions.pending` and `versions.available` summaries with release ID, engine, default context size and weight bytes. Different IDs indicate different releases without implying chronological order. The row shows the installed release first, then pending, then available. Registry labels and recommendations apply only when the candidate matches the displayed release.
 
-The settings cards render from `list`, one card per bundle. Chat models come first; the other
-tasks follow as supporting models, each card labelled with its task's i18n key. A
-task filter, a hardware-vendor filter, a download-state filter and a search box narrow the
-grid. The vendor filter applies to chat models only: Recommended lists those without `tunedFor`,
-and each vendor lists the bundles a team measurement tuned for it. The host's GPU vendor is marked
-as this machine. Chat models rated
-Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
-them, searches for them, or filters by download state. The header button shows the host and available resources. Advanced details include detected
+Settings renders one row per listed bundle. Chat names, quantization, sources and summaries
+come from the catalog. Search uses the same localized text as the row. The task tabs group
+speech recognition and synthesis under audio. Installed bundles sort first. Search includes
+incompatible and vendor-specific chat models that the default view hides. Users can also
+reveal incompatible models in the current category. The header button shows the host and available resources. Advanced details include detected
 hardware, chat backends and the embedding/OCR acceleration switch. Expanding them reads
 runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
@@ -473,7 +553,11 @@ described below.
 
 ## Adding a model
 
-For chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
+Hardware profiles select a preferred variant by `modelId`, format and quantization. Specify the engine when multiple bindings match. Generation filters runtime targets by platform and architecture, requires one matching release and emits its ID for v5 readers. At startup, on registry updates and when listing models, the desktop evaluates supported releases against local memory. A profile can lower a local rating. It cannot promote an unverified, oversized or unsupported release.
+
+Within the same `modelId`, prefer recommended over runnable releases, then the specified variant, then the smallest download. A substitute inherits only the priority. Its rating, context and engine remain its own. A retired ID without a model reference is ignored. Ranking never changes an installation or the selected chat model.
+
+For chat models, edit the family under `packages/provider-registry/src/local-models/` and register new families in `src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
 
 For other tasks, follow the desktop bundle checklist.
 
@@ -499,12 +583,15 @@ rather than on a user's machine.
 The `inference.llm` utility process owns the local chat runtime. LlmInferenceService reads the engine
 from the installed release and sends a typed request. The worker dispatches on `engine` only.
 MLX requires a binding path. The llama.cpp server requires an executable and accepts an optional
-projector and video decoder directory. The in-process node-llama-cpp engine uses the worker's
-initialization data. Rebuild the utility process with `pnpm build:utility-process` and restart
+projector and video decoder directory. Only the node-llama-cpp adapter probes for its acceleration
+backend. The same selection drives worker reuse and the backend sent with the native binary directory.
+The Ryzen adapter requests Vulkan for a standalone GGUF and split execution for a release with
+verified NPU files and a kernel selection. Missing NPU weights block that hybrid release.
+Rebuild the utility process with `pnpm build:utility-process` and restart
 Electron after changing this protocol.
 
-GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4
-use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
+GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4 that include a multimodal projector
+use the pinned llama.cpp server. The text-only [Ryzen release](#ryzen-hybrid-bridge) uses its own stdio worker. The llama.cpp server executor starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
 both the runtime archive and the projector. Retries reuse verified files within the same file set. A replacement uses its own directory while the previous installation remains available. The same installation downloads pinned `ffmpeg` and `ffprobe` binaries into the application toolchain.
@@ -525,10 +612,13 @@ packaged verification before its models can earn a hardware recommendation.
 The process differs from the other tasks because a chat model is large and conversations
 are long:
 
-- Cancelling an active request stops generation and leaves resident weights available to the next request.
+- Cancellation can preserve resident weights when the adapter can reuse the session. Ryzen discards its session on abort.
+- Manual load and generation both apply the selected model's `idleUnloadMinutes` to the chat worker.
   Enter the idle timeout for each chat model in whole minutes, up to 35,791. The default is 10, and 0 disables
   idle unloading. Changing the timeout while the model is idle starts a new countdown.
-  New requests cancel the countdown and start a fresh one when inference finishes.
+  The host checks pending calls and open streams. Work sent to the worker cancels the countdown.
+  It restarts after the last call or stream closes. Time spent waiting for a tool or approval outside
+  the worker counts as idle. The next model call can reload the weights.
   Unloading frees the inference process and leaves the downloaded files available for the next request.
   Quitting Cherry Studio unloads all resident local models even when the idle timeout is disabled.
   Closing the window to the tray keeps the configured idle timeout in effect.
@@ -548,7 +638,9 @@ are long:
 
 The main process rates models using total system RAM and dedicated GPU capacity. Live free memory is shown separately and does not change the rating or block downloads. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 
-Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the model file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the physical memory pools is **Incompatible**. When the dedicated GPU capacity is unknown, free VRAM alone cannot establish a rating. Insufficient information or uncertain headroom leaves the rating **Unverified**.
+The list and the load path resolve the same engine target and context settings. A saved context overrides the profile default for that release. The installed release stays authoritative for inference. A smaller window allocated by the worker is reported separately.
+
+For backend-specific memory measurements, the estimate interpolates between the 8,192-token and default windows. Otherwise it starts with weight bytes plus the larger of 2 GiB or half the weight size at 32,768 tokens. Half that allowance scales with context. An estimate alone can qualify as **Usable**. **Recommended** requires matching trial evidence. Dedicated GPUs reserve 2 GiB of host RAM. GPU-only placement uses the device budget, and shared memory counts once. Hybrid placement remains **Unverified** without a reliable memory breakdown. Weights that exceed physical capacity are **Incompatible**.
 
 The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 

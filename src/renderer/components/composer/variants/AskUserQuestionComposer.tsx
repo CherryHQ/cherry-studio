@@ -41,6 +41,7 @@ export function createAskUserQuestionComposerOverride({
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
+    composerWidth: true,
     render: ({ className }) => (
       <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} conversationShortcuts />
     )

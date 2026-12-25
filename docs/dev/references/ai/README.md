@@ -64,7 +64,7 @@ type ShippedRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 | [Agent Session Fork](./agent-session-fork.md) | Native fork behavior, checkpoints, workspace handling, and recovery |
 | [Agent Lifecycle](./agent-lifecycle.md) | Archive, restore, purge, workspace changes, schedules, and backup quiescing |
 | [Adding an Agent Runtime](./adding-a-runtime.md) | Checklist for adding a new capability descriptor and driver package |
-| [Local Models](./local-models.md) | Local embedding/OCR/ASR/LLM catalog, on-disk registry, and verified acquisition |
+| [Local Models](./local-models.md) | Local chat, embedding, OCR, ASR, and TTS catalog, on-disk registry, and verified acquisition |
 | [Agent Thread Guidelines](../../guidelines/agent-thread-boundaries.md) | Compile-time `ts bad` anti-patterns for branded IDs, `HandoffState`, and `LiveRuntimeKind` |
 
 ### Subsystems, remote access & renderer transport

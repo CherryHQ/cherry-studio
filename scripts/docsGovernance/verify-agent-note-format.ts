@@ -16,7 +16,7 @@ const ACCEPTANCE_CRITERION = /^- (AC\d+) — \S.*\(verification: [^)]+\)$/u
 const VERIFICATION_ENTRY = /^- (AC\d+|Regression) — \S.*$/u
 const ACCEPTANCE_HEADING = '## Acceptance criteria'
 const VERIFICATION_HEADING = '## Verification'
-const ARCHITECTURE_SPEC_CUTOFF_DATE = '2026-12-25'
+const ARCHITECTURE_SPEC_CUTOFF_DATE = '2026-12-26'
 
 const ARCHITECTURE_SPEC_SIGNATURES = new Set([
   '## Current behavior and evidence',

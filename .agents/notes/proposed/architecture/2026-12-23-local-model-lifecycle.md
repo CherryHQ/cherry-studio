@@ -1,6 +1,6 @@
 # Agent Note: Local model installation, execution and recovery
 
-Status: implemented
+Status: proposed
 
 English | [中文](2026-12-23-local-model-lifecycle.zh.md)
 
@@ -23,9 +23,9 @@ Static review of [#28156](https://github.com/CherryHQ/cherry-studio/pull/28156) 
 | P1 | In the [seven profiles](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/catalog/cloudCatalog.json#L2570-L2765), 14 of 18 recommendations (11 of 13 distinct models) include a projector. Full installs use [`llama-server`](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/runtime/utilityEntries/multimodalServer.ts#L37-L112) even for text, bypassing the [explicit CPU retry](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/runtime/utilityEntries/inferenceLlmHandlers.ts#L151-L171). The server's own recovery remains unverified. | AC7 |
 | P2 | [GPU identity and memory](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/acquisition/llamaAcceleration.ts#L36-L118) use different adapter selection rules. An Intel Arc B60 can match a 24 GiB profile while the local budget omits VRAM. [Engine status](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/LocalModelService.ts#L48-L63) reflects detection even after CPU fallback. | AC6, AC7 |
 
-## Decision
+## Proposal
 
-Implement on [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761). Provider Registry publishes `local-models.json` independently of provider overrides, sharing the GGUF release definitions, bundled snapshot and compatibility checks. Desktop owns paths, installation state and runtime selection. The original PR order below documents dependencies.
+Installed manifests, separation of catalog candidates from local installations and shared runtime installation coordination landed in [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) at `e9506bde77f6`. This record retains the original proposal and AC1–AC9. Hardware and fault-injection evidence remains incomplete. See [local inference execution corrections](2026-12-25-local-inference-execution.md) for the follow-up scope and its own acceptance criteria. The PR order below records the original dependencies.
 
 ### Order dependencies before fixing each original PR
 
@@ -124,19 +124,19 @@ Treat GPU packages as optional when CPU execution is supported. A failed transfe
 - Making installers write model rows directly misses other dependents of a repaired runtime. Central coordination keeps storage and SQL independently recoverable.
 - Running both [#25984](https://github.com/CherryHQ/cherry-studio/pull/25984) and [#26978](https://github.com/CherryHQ/cherry-studio/pull/26978) probes duplicates traffic. Keep one scheduler and evaluate GGUF header checks within it.
 
-## Verification
+## Acceptance criteria
 
-- AC1 — `src/main/ai/localModel/installation/LocalModelStorageService.ts` pins normalized installed manifests with verified digests and relative paths; offline restart, withdrawal, interrupted same-ID upgrades, and equal-length file substitution rejection are covered by `src/main/ai/localModel/installation/__tests__/LocalModelStorageService.test.ts` and `src/main/ai/localModel/__tests__/LocalModelService.test.ts`.
-- AC2 — `src/main/ai/localModel/LocalModelService.ts` and `src/main/ai/localModel/installation/BundleInstaller.ts` reconcile shared runtime dependents, registration retries, and model notifications; covered by `src/main/ai/localModel/__tests__/LocalModelService.test.ts` and `src/main/ai/localModel/installation/__tests__/BundleInstaller.test.ts`.
-- AC3 — `packages/provider-registry/src/schemas/local-model.ts` and `src/main/ai/localModel/installation/LocalModelStorageService.ts` validate modalities and projector dependencies before install and update advertised capabilities on revision switch; covered by `packages/provider-registry/src/__tests__/local-models.test.ts` and `src/main/ai/localModel/installation/__tests__/LocalModelStorageService.test.ts`.
-- AC4 — `src/main/ai/localModel/installation/BundleInstaller.ts` and `src/main/ai/localModel/acquisition/tarballArtifact.ts` preserve resumable ranges across cancellation, GC, and restart while keeping withdrawn partials removable; covered by `src/main/ai/localModel/__tests__/LocalModelService.test.ts`, `src/main/ai/localModel/acquisition/__tests__/tarballArtifact.test.ts`, and `src/main/ai/localModel/installation/__tests__/RuntimeArtifactManager.test.ts`.
-- AC5 — `src/main/ai/localModel/acquisition/llamaAcceleration.ts` treats GPU acceleration packages as optional so a failed accelerator acquisition leaves CPU installs usable; covered by `src/main/ai/localModel/acquisition/__tests__/llamaAcceleration.test.ts` and `src/main/ai/localModel/runtime/__tests__/inferenceAcceleration.test.ts`.
-- AC6 — `src/main/ai/localModel/capabilities/llm/memoryFit.ts` and `src/main/ai/localModel/capabilities/llm/recommendations.ts` enforce per-adapter VRAM accounting, context-size recalculation, and physical memory bounds; covered by `src/main/ai/localModel/capabilities/llm/__tests__/memoryFit.test.ts` and `src/main/ai/localModel/capabilities/llm/__tests__/recommendations.test.ts`.
-- AC7 — `src/main/ai/localModel/runtime/utilityEntries/inferenceLlmHandlers.ts` and `src/main/ai/localModel/capabilities/llm/LlmInferenceService.ts` perform bounded single CPU fallback on VRAM exhaustion without retrying cancellations; covered by `src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceLlmHandlers.test.ts` and `src/main/ai/localModel/capabilities/llm/__tests__/LlmInferenceService.test.ts`.
-- AC8 — `src/main/ai/localModel/acquisition/downloadEngine.ts` and `src/main/ai/localModel/acquisition/bundleDownload.ts` implement mirror fallback, source diagnostics, and immediate stop on cancellation or insufficient disk space; covered by `src/main/ai/localModel/acquisition/__tests__/downloadEngine.test.ts`, `src/main/ai/localModel/acquisition/__tests__/bundleDownload.test.ts`, and `src/main/ai/localModel/installation/__tests__/chatDownloadSpace.test.ts`.
-- AC9 — `packages/provider-registry/src/localModels.ts`, `packages/provider-registry/src/bundled-catalog.ts`, and `packages/provider-registry/src/registry-loader.ts` resolve bundled offline releases and reject malformed payloads; covered by `packages/provider-registry/src/__tests__/local-models.test.ts` and `packages/provider-registry/src/__tests__/registry-loader.test.ts`.
+- AC1 — Offline restart, cache loss, withdrawal and an interrupted same-ID upgrade preserve the verified revision. A changed digest with identical length never reuses old bytes as the new revision. (verification: integration, Storage)
+- AC2 — Repairing B restores dependent A. Injected registration and deletion failures recover without another download. An open selector and model detail converge while user edits survive. (verification: SQLite and Electron, LocalModelService)
+- AC3 — An image declaration without a compatible projector fails before installation. Upgrading a model updates its advertised modalities and context limit together. (verification: unit, Catalog)
+- AC4 — Cancel the first FFmpeg download through the service and retry after GC and restart. Completed ranges survive, concurrent users finish, and withdrawn partials remain removable. (verification: integration, BundleInstaller)
+- AC5 — Failed CUDA acquisition leaves a complete CPU installation usable after restart and allows later acceleration retries. (verification: packaged artifact, runtime distribution)
+- AC6 — The 880M case above loses its recommendation. Changing context from 4096 to 32768 recomputes the budget. Multi-adapter and B60 fixtures never borrow capacity from a different device. (verification: unit, hardware fit)
+- AC7 — Exercise both engines with GPU exhaustion, cancellation and reload. Record actual placement or unknown, at most one CPU retry and no retry on cancellation. Verify text requests with a projector too. (verification: packaged artifact, inference)
+- AC8 — Stalled mirrors fall through, source failures remain visible, and cancellation or disk exhaustion stops attempts. (verification: integration, download engine)
+- AC9 — Offline startup resolves bundled releases, older snapshots still load, and malformed releases cannot replace a valid snapshot. (verification: unit, Provider Registry)
 
-## Consequences
+## Risks
 
 Preserve [source diagnostics](https://github.com/CherryHQ/cherry-studio/pull/29053) and [stall recovery](https://github.com/CherryHQ/cherry-studio/pull/29279) when integrating upstream changes.
 

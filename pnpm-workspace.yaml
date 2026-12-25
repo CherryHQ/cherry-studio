@@ -34,8 +34,10 @@ overrides:
   protobufjs: "^7.6.5"
   "minimatch@<3.1.3": "3.1.5"
   "minimatch@>=5.0.0 <5.1.8": "5.1.8"
-  "minimatch@>=9.0.0 <9.0.7": "9.0.7"
-  "minimatch@>=10.0.0 <10.2.3": "10.2.3"
+  # #710 #675 #709 #725 are only patched in 11.x, and 11.x changed the internal set representation
+  # that glob <=13 reads, so glob 13 has to move with it.
+  "minimatch@>=7.0.0 <11.0.24": "11.0.23"
+  "glob@>=13.0.0 <16.0.0": "15.0.12"
   "brace-expansion@<1.1.18": "1.1.18"
   "brace-expansion@>=2.0.0 <2.1.4": "2.1.4"
   "brace-expansion@>=5.0.0 <5.0.9": "5.0.9"
@@ -169,6 +171,7 @@ patchedDependencies:
   # Carry native input correlation until an upstream release provides the same placement events.
   "@earendil-works/pi-coding-agent@1.7.0": patches/@earendil-works__pi-coding-agent@1.7.0.patch
 
+  # Add schema-aware durable store retention/rebuild SQL; remove when upstream exposes a prune API.
   "@earendil-works/pi-durable@1.7.0": patches/@earendil-works__pi-durable@1.7.0.patch
   pi-acp@0.0.34: patches/pi-acp@0.0.34.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
@@ -288,3 +291,6 @@ minimumReleaseAgeExclude:
   - "@modelcontextprotocol/core@2.6.0"
   - "@modelcontextprotocol/server@2.6.0"
   - "@cherrystudio/analytics-client@2.0.0"
+  - "@isaacs/nonrecursive-glob-match@1.1.11"
+  - glob@15.0.12
+  - minimatch@11.0.23

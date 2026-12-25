@@ -416,8 +416,8 @@ describe('checkAgentNote Architecture Spec schema', () => {
       .replace('A user observes the promised result.', 'A user observes the promised result. (verification: renderer)')
       .replace('The failure case is rejected.', 'The failure case is rejected. (verification: unit)')
 
-    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-24-legacy.md', legacyProposed)).toEqual([])
-    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-new.md', legacyProposed)).toEqual(
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-25-legacy.md', legacyProposed)).toEqual([])
+    expect(checkAgentNote('.agents/notes/proposed/architecture/2026-12-26-new.md', legacyProposed)).toEqual(
       expect.arrayContaining([
         'missing required section ## Current behavior and evidence',
         'missing required section ## Bounded context and domain model',

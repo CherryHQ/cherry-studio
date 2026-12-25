@@ -1,6 +1,6 @@
 # Agent Note: 本地模型的安装、执行与恢复
 
-Status: implemented
+Status: proposed
 
 [English](2026-12-23-local-model-lifecycle.md) | 中文
 
@@ -23,9 +23,9 @@ Status: implemented
 | P1 | [七组硬件配置](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/catalog/cloudCatalog.json#L2570-L2765)的 18 个推荐项中，14 个带投影文件，去重后为 13 个模型中的 11 个。完整安装后，纯文本请求也走 [`llama-server`](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/runtime/utilityEntries/multimodalServer.ts#L37-L112)，不会执行[显式 CPU 重试](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/runtime/utilityEntries/inferenceLlmHandlers.ts#L151-L171)。服务端自身的恢复能力仍待验证。 | AC7 |
 | P2 | [显卡身份和显存](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/acquisition/llamaAcceleration.ts#L36-L118)使用不同的选卡规则。Intel Arc B60 可命中 24 GiB 配置，本地预算却遗漏显存。[引擎状态](https://github.com/CherryHQ/cherry-studio/blob/1843463bd86/src/main/ai/localModel/LocalModelService.ts#L48-L63)在回退 CPU 后仍可能展示探测结果。 | AC6, AC7 |
 
-## Decision
+## Proposal
 
-在 [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) 上实施。由 provider-registry 独立发布 `local-models.json`，共用 GGUF 发行定义、内置快照与兼容性检查。桌面端保留路径、安装状态和运行时选择。下方原始 PR 顺序作为依赖参考。
+安装清单、候选版本与本地安装的分离、共享运行时安装协调已随 [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) 合入（`e9506bde77f6`）。本记录保留原始方案及 AC1–AC9，部分真机与故障注入验收仍缺少完整证据。后续执行层的纠错与验收见[本地推理执行层纠错](2026-12-25-local-inference-execution.md)。下文的 PR 顺序记录当时的依赖关系。
 
 ### 先整理依赖，再在原 PR 内修正
 
@@ -124,19 +124,19 @@ stateDiagram-v2
 - 让安装器直接写模型表会漏掉运行时修复后受益的其他模型。集中协调可让文件和数据库分别恢复。
 - 并用 [#25984](https://github.com/CherryHQ/cherry-studio/pull/25984) 和 [#26978](https://github.com/CherryHQ/cherry-studio/pull/26978) 的探测会重复请求。保留一套调度逻辑，在其中评估 GGUF 文件头检查。
 
-## Verification
+## Acceptance criteria
 
-- AC1 — `src/main/ai/localModel/installation/LocalModelStorageService.ts` 固定归一化安装清单、校验摘要与相对路径；离线重启、下架、同 ID 换版中断及等长篡改文件拒绝由 `src/main/ai/localModel/installation/__tests__/LocalModelStorageService.test.ts` 与 `src/main/ai/localModel/__tests__/LocalModelService.test.ts` 覆盖。
-- AC2 — `src/main/ai/localModel/LocalModelService.ts` 与 `src/main/ai/localModel/installation/BundleInstaller.ts` 校准共享运行时依赖模型、注册重试与模型通知；由 `src/main/ai/localModel/__tests__/LocalModelService.test.ts` 与 `src/main/ai/localModel/installation/__tests__/BundleInstaller.test.ts` 覆盖。
-- AC3 — `packages/provider-registry/src/schemas/local-model.ts` 与 `src/main/ai/localModel/installation/LocalModelStorageService.ts` 在安装前校验模态与投影文件并在换版时同步更新声明能力；由 `packages/provider-registry/src/__tests__/local-models.test.ts` 与 `src/main/ai/localModel/installation/__tests__/LocalModelStorageService.test.ts` 覆盖。
-- AC4 — `src/main/ai/localModel/installation/BundleInstaller.ts` 与 `src/main/ai/localModel/acquisition/tarballArtifact.ts` 在取消、回收与重启后保留可续传分片并允许清理下架分片；由 `src/main/ai/localModel/__tests__/LocalModelService.test.ts`、`src/main/ai/localModel/acquisition/__tests__/tarballArtifact.test.ts` 与 `src/main/ai/localModel/installation/__tests__/RuntimeArtifactManager.test.ts` 覆盖。
-- AC5 — `src/main/ai/localModel/acquisition/llamaAcceleration.ts` 将 GPU 加速包视为可选组件，加速包失败不影响 CPU 安装与重启后可用；由 `src/main/ai/localModel/acquisition/__tests__/llamaAcceleration.test.ts` 与 `src/main/ai/localModel/runtime/__tests__/inferenceAcceleration.test.ts` 覆盖。
-- AC6 — `src/main/ai/localModel/capabilities/llm/memoryFit.ts` 与 `src/main/ai/localModel/capabilities/llm/recommendations.ts` 落实单卡显存核算、上下文重算与物理内存硬边界；由 `src/main/ai/localModel/capabilities/llm/__tests__/memoryFit.test.ts` 与 `src/main/ai/localModel/capabilities/llm/__tests__/recommendations.test.ts` 覆盖。
-- AC7 — `src/main/ai/localModel/runtime/utilityEntries/inferenceLlmHandlers.ts` 与 `src/main/ai/localModel/capabilities/llm/LlmInferenceService.ts` 在显存耗尽时执行最多一次 CPU 回退且不对取消操作重试；由 `src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceLlmHandlers.test.ts` 与 `src/main/ai/localModel/capabilities/llm/__tests__/LlmInferenceService.test.ts` 覆盖。
-- AC8 — `src/main/ai/localModel/acquisition/downloadEngine.ts` 与 `src/main/ai/localModel/acquisition/bundleDownload.ts` 实现镜像切换、来源诊断并在取消或磁盘空间不足时立即停止重试；由 `src/main/ai/localModel/acquisition/__tests__/downloadEngine.test.ts`、`src/main/ai/localModel/acquisition/__tests__/bundleDownload.test.ts` 与 `src/main/ai/localModel/installation/__tests__/chatDownloadSpace.test.ts` 覆盖。
-- AC9 — `packages/provider-registry/src/localModels.ts`、`packages/provider-registry/src/bundled-catalog.ts` 与 `packages/provider-registry/src/registry-loader.ts` 支持离线内置发行解析并拒绝畸形快照；由 `packages/provider-registry/src/__tests__/local-models.test.ts` 与 `packages/provider-registry/src/__tests__/registry-loader.test.ts` 覆盖。
+- AC1 — 离线重启、缓存丢失、下架和同 ID 换版中断后仍能使用原验证版本。摘要改变但长度相同的文件不得当作新版复用。(verification: 集成测试，Storage)
+- AC2 — 修复 B 后，共享依赖的 A 恢复可用。注入注册和删除失败后，无需重下即可恢复。已打开的选择器与模型详情最终一致，用户编辑得以保留。(verification: SQLite 与 Electron，LocalModelService)
+- AC3 — 声明支持图片却缺少兼容投影文件时，安装前即拒绝。换版后模型模态和上下文上限同步更新。(verification: 单元测试，Catalog)
+- AC4 — 通过服务取消首次 FFmpeg 下载，在回收和重启后重试。已完成分片保留，并发用户可完成下载，下架后的分片仍能删除。(verification: 集成测试，BundleInstaller)
+- AC5 — CUDA 获取失败后，完整的 CPU 安装重启后仍可用，并允许以后重试加速包。(verification: 安装包，运行时分发)
+- AC6 — 上述 880M 场景不再标为推荐。上下文从 4096 改为 32768 后重新计算预算。多显卡和 B60 用例不会借用其他设备的显存。(verification: 单元测试，硬件适配)
+- AC7 — 两套引擎均覆盖显存耗尽、取消和重载，记录实际执行设备或未知，CPU 最多重试一次，取消时不重试。覆盖带投影文件的纯文本请求。(verification: 安装包，推理)
+- AC8 — 镜像停滞时切换来源，保留各来源失败详情，取消或空间不足时停止尝试。(verification: 集成测试，下载引擎)
+- AC9 — 离线首启能解析内置发行版本，旧快照仍能加载，错误的发行文件不得替换有效快照。(verification: 单元测试，Provider Registry)
 
-## Consequences
+## Risks
 
 合入上游变更时保留[来源诊断](https://github.com/CherryHQ/cherry-studio/pull/29053)与[停滞恢复](https://github.com/CherryHQ/cherry-studio/pull/29279)。
 

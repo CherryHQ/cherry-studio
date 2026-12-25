@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-23-local-model-lifecycle.md
-2026-12-23-local-model-lifecycle.md: f913c6208251d48ac44e072eefc6fe32618691f4
-2026-12-23-local-model-lifecycle.zh.md: 09aa4175b1144a2186d7c1ec4e80de8bacf4b866
