@@ -3,6 +3,7 @@ import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
 import { applyMessageProjectionUpdate, type TopicProjectionState } from '@shared/ai/messageProjection'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -11,6 +12,7 @@ import {
   DEFER_TOOL_OUTPUT_BYTES,
   projectAgentNonTextPart,
   projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
   projectStreamChunkForRenderer
 } from '../messageOutputProjection'
 
@@ -267,6 +269,21 @@ describe('message tool-output projection', () => {
     ) as unknown as { output: { skeleton?: unknown } }
 
     expect(projected.output.skeleton).toBeUndefined()
+  })
+
+  it('keeps a well-formed citation snippet when the boundary splits a surrogate pair', () => {
+    const content = `${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}😀${'x'.repeat(DEFER_TOOL_OUTPUT_BYTES)}`
+    const output = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], content }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { skeleton?: { content: Array<{ content: string }> } }
+    }
+
+    const snippet = projected.output.skeleton?.content[0]?.content
+    expect(snippet).toBe(`${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}…`)
+    expect(snippet?.isWellFormed()).toBe(true)
   })
 
   it('trims derived citation entities from the tail to fit the transport budget', () => {
@@ -572,5 +589,132 @@ describe('deferred plan outcomes', () => {
       ],
       structuredContent: structuredSentinel
     })
+  })
+
+  it.each(['image/png', 'image/jpeg'] as const)(
+    'projects oversized inline %s Read outputs to compact resource links across stored, agent, and live paths',
+    (mimeType) => {
+      const largeBase64 = 'A'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+      const output = {
+        content: [
+          { type: 'image', data: largeBase64, mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      }
+      const part: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+        type: 'dynamic-tool',
+        state: 'output-available',
+        toolName: 'read',
+        toolCallId: TOOL_CALL_ID,
+        input: { path: '/workspace/sample.img' },
+        output
+      }
+      const expectedUri = `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`
+      const expectedOutput = {
+        content: [
+          { type: 'resource_link', uri: expectedUri, name: 'image', mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      }
+
+      const fromPart = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as { output: unknown }
+      const fromAgent = projectAgentNonTextPart(TOPIC_ID, {
+        type: 'part-put',
+        archiveMessageId: MESSAGE_ID,
+        partId: 'part-1',
+        part
+      }).patch.part as { output: unknown }
+      const fromChunk = projectStreamChunkForRenderer(chunkWith(output), TOPIC_ID, MESSAGE_ID) as { output: unknown }
+
+      expect(fromPart.output).toEqual(expectedOutput)
+      expect(fromChunk.output).toEqual(expectedOutput)
+      expect(fromAgent.output).toEqual({
+        content: [
+          { type: 'resource_link', uri: `${expectedUri}?part=part-1`, name: 'image', mimeType },
+          { type: 'text', text: `[info] Read image file [${mimeType}].` }
+        ],
+        isError: false
+      })
+      for (const projected of [fromPart.output, fromAgent.output, fromChunk.output]) {
+        const serialized = JSON.stringify(projected)
+        expect(serialized).not.toContain(largeBase64)
+        expect(Buffer.byteLength(serialized)).toBeLessThan(DEFER_TOOL_OUTPUT_BYTES)
+      }
+    }
+  )
+
+  it('projects oversized Anthropic source.base64 image outputs to resource links for renderer', () => {
+    const largeBase64 = 'B'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+    const part = partWith([
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: largeBase64 } },
+      { type: 'text', text: 'image caption' }
+    ])
+    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as { output: unknown }
+    expect(projected.output).toEqual([
+      {
+        type: 'resource_link',
+        uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+        name: 'image',
+        mimeType: 'image/jpeg'
+      },
+      { type: 'text', text: 'image caption' }
+    ])
+  })
+
+  it('keeps oversized inline images deferred with hasToolMedia when projecting for storage offload', () => {
+    const largeBase64 = 'C'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+    const output = {
+      content: [{ type: 'image', data: largeBase64, mimeType: 'image/png' }],
+      isError: false
+    }
+    const projected = projectMessagePartForStorageOffload(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      },
+      hasToolMedia: true
+    })
+  })
+
+  it('defers oversized output with both inline image and oversized text using hasToolMedia', () => {
+    const output = {
+      content: [
+        { type: 'image', data: 'QUJD', mimeType: 'image/png' },
+        { type: 'text', text: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1) }
+      ]
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      },
+      hasToolMedia: true
+    })
+  })
+
+  it('does not stamp hasToolMedia on plain oversized text output', () => {
+    const projected = projectMessagePartForRenderer(partWith(large), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+    }
+    expect(projected.output).toEqual({
+      $deferredToolResult: {
+        topicId: TOPIC_ID,
+        messageId: MESSAGE_ID,
+        toolCallId: TOOL_CALL_ID
+      }
+    })
+    expect(projected.output).not.toHaveProperty('hasToolMedia')
   })
 })
