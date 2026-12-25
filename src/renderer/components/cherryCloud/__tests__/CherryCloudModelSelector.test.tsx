@@ -448,6 +448,44 @@ describe('Built-in CherryAI models', () => {
     expect(screen.queryByTestId('model-selector-item-cherryai::qwen')).not.toBeInTheDocument()
   })
 
+  // A caller-supplied visibilityFilter composes with the CherryAI rule: models it
+  // rejects stay hidden even when the Cloud policy would otherwise show them.
+  it('hides an otherwise eligible model rejected by a caller visibilityFilter', () => {
+    plans.phase = 'signed-in'
+    availability.hidesEveryModel = false
+    const gpt4 = {
+      id: 'openai::gpt-4',
+      providerId: 'openai',
+      name: 'GPT-4',
+      capabilities: [],
+      isEnabled: true,
+      isHidden: false
+    }
+    const providers = [
+      { id: 'cherryai', name: 'CherryAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true },
+      { id: 'openai', name: 'OpenAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true }
+    ]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? [qwen, gpt4] : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    request.mockImplementation(async () => ({ ok: true, data: undefined }))
+    render(
+      <CherryCloudModelSelector
+        multiple={false}
+        open
+        visibilityFilter={(model) => model.providerId !== 'openai'}
+        onSelect={vi.fn()}
+        trigger={<button type="button">Models</button>}
+      />
+    )
+    expect(screen.queryByTestId('model-selector-item-openai::gpt-4')).not.toBeInTheDocument()
+    expect(screen.getByTestId('model-selector-item-cherryai::qwen')).toBeInTheDocument()
+  })
+
   // A hidden CherryAI selection must survive adding a visible model: hiding is
   // display-only, so the object-valued emission still resolves the hidden target.
   it('keeps a hidden CherryAI selection when adding a visible model from a multi-model picker', async () => {

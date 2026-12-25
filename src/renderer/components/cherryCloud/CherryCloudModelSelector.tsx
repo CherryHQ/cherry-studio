@@ -65,7 +65,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     forUtilityTask = false,
     ...selectorProps
   } = props
-  const { filter, includeAgentOnlyModels } = props
+  const { filter, includeAgentOnlyModels, visibilityFilter: callerVisibilityFilter } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const open = props.open ?? internalOpen
   const [activated, setActivated] = useState(open)
@@ -88,6 +88,7 @@ export function CherryCloudModelSelector(props: CherryCloudModelSelectorProps) {
     enabled,
     includeAgentOnlyModels: includeAgentOnlyModels,
     filter: filter,
+    visibilityFilter: callerVisibilityFilter,
     prioritizedProviderIds: props.prioritizedProviderIds
   })
   const { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut } =
