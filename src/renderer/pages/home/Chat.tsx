@@ -10,14 +10,18 @@ import {
   useRightPanelActions
 } from '@renderer/components/chat/panes/Shell'
 import ConversationCenterState from '@renderer/components/chat/shell/ConversationCenterState'
+import { ConversationIdentityCapsule } from '@renderer/components/chat/shell/ConversationIdentityCapsule'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type { ChatPanePosition } from '@renderer/components/chat/shell/paneLayout'
+import { useMessageHeadersHidden } from '@renderer/components/chat/shell/useMessageHeadersHidden'
 import {
+  ChatAssistantControl,
   ChatConversationControls,
   type ChatConversationControlsProps
 } from '@renderer/components/composer/variants/chat/ChatConversationControls'
 import type { ChatConversationControlsSnapshot } from '@renderer/components/composer/variants/ChatComposer'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import PromptPopup from '@renderer/components/popups/PromptPopup'
 import { useClearTopicMessages } from '@renderer/hooks/chat/useClearTopicMessages'
 import { useCommandHandler } from '@renderer/hooks/command'
@@ -59,9 +63,9 @@ function ChatTopBarControls({ topicTitle, ...props }: ChatTopBarControlsProps) {
     <>
       <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
       {topicTitle && (
-        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={topicTitle}>
-          {topicTitle}
-        </span>
+        <OverflowTitle title={topicTitle}>
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">{topicTitle}</span>
+        </OverflowTitle>
       )}
     </>
   )
@@ -77,7 +81,6 @@ interface Props {
   panePosition?: ChatPanePosition
   onNewTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>
   onCreateEmptyTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>
-  showResourceListControls?: boolean
   sidebarOpen?: boolean
   onSidebarToggle?: () => void
   locateMessageId?: string
@@ -113,6 +116,7 @@ const Chat: FC<Props> = (props) => {
   const isActiveTab = useIsActiveTab()
   const showConversationChrome = !centerSurface
   const assistantTriggerAction = topicDisplayMode !== 'assistant' ? 'select' : props.sidebarOpen ? 'hidden' : 'edit'
+  const showIdentityCapsule = useMessageHeadersHidden() && showConversationChrome
   const activeTopicId = activeTopic?.id
   const citationPanelCitations =
     citationPanelState && citationPanelState.topicId === activeTopicId ? citationPanelState.citations : null
@@ -273,6 +277,10 @@ const Chat: FC<Props> = (props) => {
       // the empty center rather than spinning forever. Same split as AgentChat.
       <ConversationCenterState state={props.topicPending ? 'loading' : 'empty'} />
     ))
+  const topicName = topicDisplayMode === 'assistant' ? activeTopic?.name.trim() : undefined
+  const assistantName =
+    assistantContext.assistant?.name ??
+    (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
   // Keep width-derived layout state outside ChatContent so topic switches reuse it in-place.
   const center = <ChatLayoutModeProvider>{centerContent}</ChatLayoutModeProvider>
 
@@ -291,16 +299,11 @@ const Chat: FC<Props> = (props) => {
         showConversationChrome ? (
           <ChatNavbar
             conversationControls={
-              activeTopic ? (
+              activeTopic && !showIdentityCapsule ? (
                 <ChatTopBarControls
-                  topicTitle={
-                    topicDisplayMode === 'assistant' ? activeTopic.name.trim() || t('chat.conversation.new') : undefined
-                  }
+                  topicTitle={topicDisplayMode === 'assistant' ? topicName || t('chat.conversation.new') : undefined}
                   assistantId={assistantContext.assistant?.id ?? null}
-                  assistantName={
-                    assistantContext.assistant?.name ??
-                    (assistantContext.isLoading ? t('common.loading') : t('button.select_assistant'))
-                  }
+                  assistantName={assistantName}
                   assistantEmoji={assistantContext.assistant?.emoji}
                   assistantAvatarSrc={assistantContext.assistant?.avatarSrc}
                   model={assistantContext.model}
@@ -338,10 +341,30 @@ const Chat: FC<Props> = (props) => {
                 />
               ) : undefined
             }
-            showSidebarControls={props.showResourceListControls}
             sidebarOpen={props.sidebarOpen}
             onSidebarToggle={props.onSidebarToggle}
           />
+        ) : undefined
+      }
+      topBarCenter={
+        activeTopic && showIdentityCapsule ? (
+          <ConversationIdentityCapsule name={assistantName} title={topicName || undefined}>
+            {({ iconOnly, nameRef }) => (
+              <ChatAssistantControl
+                assistantId={assistantContext.assistant?.id ?? null}
+                assistantName={assistantName}
+                assistantEmoji={assistantContext.assistant?.emoji}
+                assistantAvatarSrc={assistantContext.assistant?.avatarSrc}
+                shouldAutoSelectCreatedAssistant={false}
+                assistantTriggerAction={assistantTriggerAction === 'hidden' ? 'edit' : assistantTriggerAction}
+                side="bottom"
+                iconOnly={iconOnly}
+                nameRef={nameRef}
+                onDialogCloseAutoFocus={handleRestoreComposerFocus}
+                onAssistantChange={handleAssistantChange}
+              />
+            )}
+          </ConversationIdentityCapsule>
         ) : undefined
       }
       topRightTool={

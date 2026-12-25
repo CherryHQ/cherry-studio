@@ -69,8 +69,9 @@ Provider-scoped options merge after capability defaults, so explicit Gemini safe
 cached context reach the same provider for HTTP and object callers.
 
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
-and removes `propertyNames` for recognizable Gemini raw model IDs, including
-custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
+and `const` values (turning compatible string `const` into a single-value `enum` and
+moving other `const` values into `description`) and removes `propertyNames` for
+recognizable Gemini raw model IDs, including custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
 unrecognized. Normalization can relax the constraints sent to the provider. MCP
 tools still validate against the original schema, and gateway callers validate
 their own tools. On the CherryIN Chat Completions route, the middleware omits
@@ -337,6 +338,15 @@ middleware before serialization. The middleware supplies a default only when
 the current step has tools and supplies no explicit choice. This also applies
 when a retry switches to an Anthropic Messages model. Object values continue
 through request-body passthrough.
+
+For a resolved `anthropic-messages` endpoint, this wrapper rejects the merged
+body before transport when its top-level `thinking` object has
+`type: 'adaptive'` and an own `budget_tokens` property, regardless of value.
+It throws `InvalidAdaptiveThinkingBudgetError` with the main catalog's
+`error.adaptive_thinking_budget` message. SDK thinking that replaces the raw
+object is checked as a whole; nested data and other endpoint protocols keep
+their existing passthrough behavior. Native Claude direct requests bypass this
+wrapper. Configured cross-model fallback may still send a later attempt.
 
 ## Where to read more
 

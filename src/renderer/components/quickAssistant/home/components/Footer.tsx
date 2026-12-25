@@ -3,8 +3,6 @@ import type { ButtonHTMLAttributes, FC, RefObject } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
-
 interface FooterProps {
   route: string
   canUseBackspace?: boolean
@@ -91,14 +89,12 @@ const Footer: FC<FooterProps> = ({
         className="nodrag mr-1 flex items-center text-foreground transition-colors"
         aria-pressed={isPinned}
         aria-label={t('quickAssistant.tooltip.pin')}>
-        <Tooltip placement="left" content={t('quickAssistant.tooltip.pin')} delay={800}>
-          <Pin
-            size={14}
-            className={
-              isPinned ? 'rotate-[40deg] text-primary transition-transform' : 'text-foreground transition-transform'
-            }
-          />
-        </Tooltip>
+        <Pin
+          size={14}
+          className={
+            isPinned ? 'rotate-[40deg] text-primary transition-transform' : 'text-foreground transition-transform'
+          }
+        />
       </button>
     </div>
   )

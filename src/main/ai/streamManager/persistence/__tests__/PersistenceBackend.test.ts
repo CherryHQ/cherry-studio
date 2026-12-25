@@ -307,6 +307,29 @@ describe('dropEmptyContentParts', () => {
 
     expect(result).toEqual([reasoning])
   })
+
+  it('keeps empty or whitespace reasoning parts carrying Responses itemId or rawReasoningContent', () => {
+    const itemBacked = {
+      type: 'reasoning',
+      text: '',
+      state: 'done',
+      providerMetadata: { openai: { itemId: 'rs_1' } }
+    } as unknown as CherryMessagePart
+    const rawWhitespace = {
+      type: 'reasoning',
+      text: ' ',
+      state: 'done',
+      providerMetadata: { openai: { rawReasoningContent: true } }
+    } as unknown as CherryMessagePart
+    const rawEmpty = {
+      type: 'reasoning',
+      text: '',
+      state: 'done',
+      providerMetadata: { openai: { rawReasoningContent: true } }
+    } as unknown as CherryMessagePart
+
+    expect(dropEmptyContentParts([itemBacked, rawWhitespace, rawEmpty])).toEqual([itemBacked, rawWhitespace])
+  })
 })
 
 describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314)', () => {

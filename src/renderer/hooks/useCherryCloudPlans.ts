@@ -12,17 +12,25 @@ export function useCherryCloudPlans(enabled = true) {
   const scopeId = session.status?.phase === 'signed-in' ? session.status.scopeId : null
   const initial = useSWR(
     enabled && scopeId ? ['cherry-cloud/account-initial', scopeId] : null,
-    () => refresh('initial'),
-    { shouldRetryOnError: false, revalidateOnFocus: false, revalidateOnReconnect: false }
+    async () => {
+      const result = await refresh('initial')
+      // An interrupted refresh publishes nothing, so without an error the page would keep loading.
+      if (result.outcome === 'aborted' || result.outcome === 'failed') {
+        throw new Error(`Cherry Cloud account refresh ${result.outcome}`)
+      }
+      return result
+    },
+    { errorRetryCount: 1, revalidateOnFocus: false, revalidateOnReconnect: false }
   )
   const fact = receipt?.status.scopeId === scopeId ? receipt.plans : undefined
   const plansFreshness = fact?.freshness ?? 'unknown'
   const isPlansReady = plansFreshness === 'fresh'
   const data = fact && fact.freshness !== 'unknown' ? fact.value : undefined
-  const error = useMemo(
-    () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : initial.error),
-    [fact, initial.error]
-  )
+  const error = useMemo(() => {
+    if (fact && fact.freshness !== 'fresh' && fact.error) return new Error(fact.error)
+    // Once a later refresh publishes plans, a failed initial load no longer describes them.
+    return fact && fact.freshness !== 'unknown' ? undefined : initial.error
+  }, [fact, initial.error])
   const mutate = useCallback(() => refresh('focus_refresh'), [refresh])
   const activePaid = useMemo(
     () => data?.entitlements.find((item) => item.state === 'active' && !item.plan.is_free),

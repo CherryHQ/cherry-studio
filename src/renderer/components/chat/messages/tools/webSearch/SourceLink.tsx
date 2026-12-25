@@ -6,7 +6,7 @@ import { useOptionalMessageListActions } from '../../MessageListProvider'
 
 /** Results use the normal external URL action without Markdown previews or favicon requests. */
 export function SourceLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
-  const open = useOptionalMessageListActions()?.openExternalUrl
+  const open = useOptionalMessageListActions('tool')?.openExternalUrl
   if (!open || !isSafeExternalUrl(href)) return <span className={className}>{children}</span>
   return (
     <a

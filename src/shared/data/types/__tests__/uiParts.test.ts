@@ -195,6 +195,8 @@ describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314, #25868)', () =
     expect(hasRenderableAnswer(undefined)).toBe(false)
     expect(hasRenderableAnswer([part('step-start')])).toBe(false)
     expect(hasRenderableAnswer([part('source-url'), part('source-document')])).toBe(false)
+    // Static-hidden timeline markers (owner: `isStaticHiddenPart`) never count.
+    expect(hasRenderableAnswer([part('reasoning', { text: 'thought' }), part('data-scheduled-run-report')])).toBe(false)
     expect(
       hasRenderableAnswer([part('reasoning', { text: 'thought' }), part('step-start'), part('text', { text: '  ' })])
     ).toBe(false)

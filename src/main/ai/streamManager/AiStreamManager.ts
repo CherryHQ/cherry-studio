@@ -98,6 +98,7 @@ import type {
   StreamChunkPayload,
   StreamDoneResult,
   StreamErrorResult,
+  CompactionAnchor,
   StreamExecution,
   StreamListener,
   StreamPausedResult,
@@ -116,6 +117,13 @@ function withResolvedApprovals(message: CherryUIMessage, exec: StreamExecution):
   if (!exec.resolvedToolApprovals?.size) return message
   return {
     ...message,
+    ...(exec.approvalTiming &&
+      message.metadata?.stats?.runtimeTiming?.completedAt === undefined && {
+        metadata: {
+          ...message.metadata,
+          stats: { ...message.metadata?.stats, runtimeTiming: exec.approvalTiming }
+        }
+      }),
     parts: message.parts.map((part) => {
       if (!isToolUIPart(part) || !part.approval) return part
       const approved = exec.resolvedToolApprovals?.get(part.approval.id)
@@ -188,6 +196,7 @@ function endRootSpan(exec: StreamExecution, outcome: 'ok' | 'aborted' | 'error',
 
 /** A single model's request inside a `send()` call. */
 export interface SendModelSpec {
+  compactionAnchors?: readonly CompactionAnchor[]
   modelId: ExecutionId
   request: ManagedAiStreamRequest
   runtimeTimingSeed?: MessageRuntimeTiming
@@ -334,7 +343,7 @@ function hasHttpMetadata(error: SerializedError): boolean {
 }
 
 /**
- * Append this turn's compaction anchors to an accumulated snapshot.
+ * Merge this turn's compaction anchors at their original positions.
  *
  * The accumulator only sees provider chunks, and anchors are injected into the
  * broadcast branch of the tee — so without this they render live and then
@@ -366,23 +375,30 @@ function withCompactionAnchors(message: CherryUIMessage, exec: StreamExecution):
     const part: CherryMessagePart = { type: 'data-compaction-anchor', id: anchor.id, data: anchor.data }
     if (at >= 0) parts[at] = part
     else {
-      parts.push(part)
-      partIds?.push('')
+      // Positions count provider parts only. Earlier anchors at the same boundary stay first.
+      let remaining = anchor.insertIndex
+      const next = parts.findIndex((p) => p.type !== 'data-compaction-anchor' && remaining-- === 0)
+      const index = next < 0 ? parts.length : next
+      parts.splice(index, 0, part)
+      partIds?.splice(index, 0, '')
     }
   }
   return { ...message, parts, partIds }
 }
 
 function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
-  if (exec.finalMessage) return withCompactionAnchors(exec.finalMessage, exec)
-
-  const finalMessage = {
+  const finalMessage: CherryUIMessage = exec.finalMessage ?? {
     id: exec.anchorMessageId ?? randomUUID(),
     role: 'assistant',
     parts: []
-  } as CherryUIMessage
-  exec.finalMessage = finalMessage
-  return finalMessage
+  }
+  exec.finalMessage = withCompactionAnchors(finalMessage, exec)
+  return exec.finalMessage
+}
+
+function projectInitialAnchors(projection: TopicMessageProjection, exec: StreamExecution) {
+  if (exec.compactionAnchors?.length)
+    projection.accumulate(exec.modelId, exec.attemptId, ensureTerminalFinalMessage(exec))
 }
 
 function toolNameFromApprovalChunk(chunk: UIMessageChunk): string | undefined {
@@ -963,7 +979,8 @@ export class AiStreamManager extends BaseService {
         model.runtimeTimingSeed,
         model.seedFromEmpty,
         model.rootSpan,
-        model.abortController
+        model.abortController,
+        model.compactionAnchors
       )
       // Replacing an existing key preserves its insertion position; appending a new key places the
       // new model last. Both cases keep the visual multi-model order stable.
@@ -972,7 +989,11 @@ export class AiStreamManager extends BaseService {
       if (previous && failures?.delete(previous.attemptId) && failures.size === 0) {
         this.failedCompletionAttempts.delete(input.topicId)
       }
-      this.projections.get(input.topicId)?.begin([toActiveExecution(nextExecution)], false)
+      const projection = this.projections.get(input.topicId)
+      if (projection) {
+        projection.begin([toActiveExecution(nextExecution)], false)
+        projectInitialAnchors(projection, nextExecution)
+      }
       existing.isMultiModel = existing.executions.size > 1
       existing.status = hasLiveSibling ? 'streaming' : 'pending'
       existing.lifecycle.onActiveExecutionsChanged(existing)
@@ -1028,7 +1049,15 @@ export class AiStreamManager extends BaseService {
     const isMultiModel = input.models.length > 1
     const executions = new Map<ExecutionId, StreamExecution>()
 
-    for (const { modelId, request, runtimeTimingSeed, seedFromEmpty, rootSpan, abortController } of input.models) {
+    for (const {
+      modelId,
+      request,
+      runtimeTimingSeed,
+      seedFromEmpty,
+      rootSpan,
+      abortController,
+      compactionAnchors
+    } of input.models) {
       const exec = this.createAndLaunchExecution(
         input.topicId,
         modelId,
@@ -1038,6 +1067,7 @@ export class AiStreamManager extends BaseService {
         seedFromEmpty,
         rootSpan,
         abortController,
+        compactionAnchors,
         input.resumeApproval
       )
       executions.set(modelId, exec)
@@ -1061,6 +1091,7 @@ export class AiStreamManager extends BaseService {
     if (stream.lifecycle !== promptStreamLifecycle) {
       const projection = this.topicProjection(input.topicId)
       projection.begin([...executions.values()].map(toActiveExecution), true)
+      for (const exec of executions.values()) projectInitialAnchors(projection, exec)
       stream.listeners.set(projection.id, projection)
     }
     // Chat broadcasts to SharedCache so `useChatWithHistory.resumeActiveStream` can attach; prompt is silent.
@@ -1099,6 +1130,7 @@ export class AiStreamManager extends BaseService {
     contextOwner?: ContextOwner
     replayProviderState?: boolean
     repairRejectedRequest?: boolean
+    allowCallerFallbacks?: boolean
     /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -1135,6 +1167,7 @@ export class AiStreamManager extends BaseService {
       contextOwner: input.contextOwner,
       replayProviderState: input.replayProviderState,
       repairRejectedRequest: input.repairRejectedRequest,
+      ...(input.allowCallerFallbacks ? { allowCallerFallbacks: true } : {}),
       reasoningEffort: input.reasoningEffort,
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,
@@ -1417,6 +1450,8 @@ export class AiStreamManager extends BaseService {
       const pendingApprovals = exec.pendingApprovalToolCallIds
       if (!pendingApprovals?.delete(toolCallId)) continue
       exec.runtimeTiming.finishApproval({ toolCallId })
+      // Publish closed waits before completion so the live timer excludes approval time too.
+      exec.approvalTiming = exec.runtimeTiming.snapshot()
       ;(exec.resolvedToolApprovals ??= new Map()).set(approvalId, approved)
       changed = true
       if (approved) {
@@ -1555,6 +1590,33 @@ export class AiStreamManager extends BaseService {
         await runtimeClosing
         await drainReplacementLoops()
       }
+    })
+  }
+
+  /**
+   * Abort any live executions and drop queued steers for a chat topic, wait for all
+   * in-flight execution loops (including terminal persistence) to settle while holding
+   * the per-topic dispatch lock, run `clearMessages`, and evict any grace-period stream
+   * state so cleared messages cannot be replayed on re-attach.
+   */
+  async abortAndClearTopic<T>(topicId: string, clearMessages: () => T | Promise<T>): Promise<T> {
+    return this.withDispatchLock(topicId, async () => {
+      this.dropPendingSteers(topicId, 'aborted')
+      this.suppressedChatContinuationTopicIds.delete(topicId)
+
+      const stream = this.activeStreams.get(topicId)
+      const loopPromises = stream ? [...stream.executions.values()].map((execution) => execution.loopPromise) : []
+
+      this.abort(topicId, 'topic-cleared')
+      await Promise.allSettled(loopPromises)
+
+      // Drop any steer queued while the aborted stream was settling.
+      this.dropPendingSteers(topicId, 'aborted')
+      this.suppressedChatContinuationTopicIds.delete(topicId)
+
+      const result = await clearMessages()
+      this.evictStream(topicId)
+      return result
     })
   }
 
@@ -2303,6 +2365,7 @@ export class AiStreamManager extends BaseService {
     seedFromEmpty?: boolean,
     rootSpan?: Span,
     abortController?: AbortController,
+    compactionAnchors?: readonly CompactionAnchor[],
     resumeApproval = false
   ): StreamExecution {
     // `loopPromise` is overwritten right after launch; initialise to a resolved sentinel
@@ -2317,6 +2380,7 @@ export class AiStreamManager extends BaseService {
           : undefined,
       attemptId: ++this.nextExecutionAttemptSequence,
       anchorMessageId: request.messageId,
+      compactionAnchors: compactionAnchors?.map((anchor) => ({ ...anchor, insertIndex: 0 })),
       nativeTurnId: request.runtime?.kind === 'agent-session' ? request.runtime.turnId : undefined,
       seedFromEmpty,
       abortController: abortController ?? new AbortController(),
@@ -2416,11 +2480,14 @@ export class AiStreamManager extends BaseService {
           // branch (pipeStreamLoop tees the stream), so nothing here would
           // otherwise reach the persisted message.
           const anchors = (exec.compactionAnchors ??= [])
-          const at = anchors.findIndex((a) => a.id === anchorId)
-          if (at >= 0) anchors[at] = { id: anchorId, data }
-          else anchors.push({ id: anchorId, data })
-          exec.finalMessage = withCompactionAnchors(exec.finalMessage ?? ensureTerminalFinalMessage(exec), exec)
-          this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, exec.finalMessage)
+          const existing = anchors.find((a) => a.id === anchorId)
+          if (existing) existing.data = data
+          else {
+            const insertIndex = exec.finalMessage?.parts.filter((p) => p.type !== 'data-compaction-anchor').length ?? 0
+            anchors.push({ id: anchorId, data, insertIndex })
+          }
+          const current = ensureTerminalFinalMessage(exec)
+          this.projections.get(topicId)?.accumulate(modelId, exec.attemptId, current)
         }
       })
     } catch (err) {
@@ -2657,7 +2724,7 @@ export class AiStreamManager extends BaseService {
     const status =
       failure || result.status === 'error'
         ? 'failed'
-        : reason === 'user-requested' || reason === 'remote-cancel'
+        : reason === 'user-requested' || reason === 'remote-cancel' || reason === 'topic-cleared'
           ? 'cancelled'
           : 'interrupted'
     const timing = exec.runtimeTiming.snapshot()

@@ -10,7 +10,7 @@ import { findCitationInChildren } from '@renderer/utils/markdownLight'
 import { cn } from '@renderer/utils/style'
 import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
-import { useOptionalMessageListActions } from '../MessageListProvider'
+import { useOptionalMarkdownActions } from '../MessageListProvider'
 import CitationTooltip from './CitationTooltip'
 
 interface LinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
@@ -31,7 +31,7 @@ function hasSameUrl(href: string | undefined, citationUrl: string): boolean {
 }
 
 const Link: React.FC<LinkProps> = (props) => {
-  const openExternalUrl = useOptionalMessageListActions()?.openExternalUrl
+  const openExternalUrl = useOptionalMarkdownActions()?.openExternalUrl
   const citationData = useMemo(() => {
     const number = Number(findCitationInChildren(props.children))
     return Number.isSafeInteger(number) && number > 0 ? (props.citationRegistry?.get(number) ?? null) : null

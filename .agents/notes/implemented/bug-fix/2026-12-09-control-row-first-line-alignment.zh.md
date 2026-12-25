@@ -36,5 +36,5 @@ TipTap Markdown 任务列表在 `src/renderer/assets/styles/richtext.css` 中也
 
 - 回归 — `pnpm test:pkg:ui packages/ui/src/components/primitives/__tests__/control-row.test.tsx packages/ui/src/components/composites/gen-ui/__tests__/gen-ui-renderer.test.tsx`：2 个测试文件共 23 个用例通过，验证了 `ControlRow` 默认 `<label>` 与 `as="div"` 语义、`h-[1lh]` 槽位标记、自定义槽位辅助器及 `gen-ui` `CheckboxGroup`/`RadioGroup` 渲染。
 - 回归 — `pnpm test:scripts scripts/lint/__tests__/repository-rules.test.ts`：1 个测试文件共 4 个用例通过，验证了 `@shadcn/no-restyle` 会拦截 `Checkbox`、`RadioGroupItem`、`ControlRow` 与 `ControlSlot` 上禁止的纵向对齐补偿类，同时放行 `gap-3` 等合法间距类。
-- 回归 — `pnpm test:renderer`（覆盖 `DeviceConnectionsSettings.test.tsx`、`DiagnosticBundlePanel.test.tsx`、`ClearCachePopup.test.tsx`、`SelectionAssistantSettings.test.tsx`）及 `pnpm lint` 与类型检查（`type:check`、`theme:check`、`typecheck:web`）：4 个渲染测试文件共 71 个用例通过，10,779 个文件 lint 0 警告 0 错误。
+- 回归 — `pnpm test:renderer`（覆盖 `DeviceConnectionsPanel.test.tsx`、`DiagnosticBundlePanel.test.tsx`、`ClearCachePopup.test.tsx`、`SelectionAssistantSettings.test.tsx`）及 `pnpm lint` 与类型检查（`type:check`、`theme:check`、`typecheck:web`）：4 个渲染测试文件共 71 个用例通过，10,779 个文件 lint 0 警告 0 错误。
 - macOS — 在 `960x720` 浅色模式下通过 CDP 驱动 Electron 调试构建对比基线 `origin/main`（`a6cc5f33db77`）与本 PR 的代码状态：诊断包导出 2 行隐私确认复选框中心与首行中心的偏差从 `10.25px` 降至 `0.25px`，TipTap 3 行任务列表项复选框偏差从 `25.89px` 降至 `0.3px`（单行项保持 `0.3px`）。

@@ -36,6 +36,7 @@ import {
 import { AgentSessionScheduledRunSchema } from '@shared/ai/agentSessionDelivery'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import type { MessagePhase } from '@shared/ai/messagePhase'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -196,6 +197,8 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Normalized assistant text phase when explicitly classified by a runtime. */
+  phase?: MessagePhase
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -649,6 +652,10 @@ export function hasRenderableAnswer(parts: readonly CherryMessagePart[] | undefi
     if (part.type === 'data-agent-plan') {
       return !part.data.removed && Boolean(part.data.markdown?.content.trim())
     }
+    // Defer to the static hidden classification so hidden markers added
+    // there (e.g. `data-scheduled-run-report`) can never masquerade as an
+    // answer here; `data-retry` below is the one transient exception.
+    if (isStaticHiddenPart(part)) return false
     if (isNonRenderablePartType(part.type)) return false
     return true
   })

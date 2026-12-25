@@ -49,6 +49,8 @@ let advancingAdmission: (() => Promise<void>) | undefined
 let binding: Promise<void> | undefined
 let withholdFrames = false
 let loseStart = false
+let sealSignals: (AbortSignal | undefined)[]
+let sealFault: 'unavailable' | 'stale' | 'foreign' | 'partial' | 'unconfirmed' | 'timeout' | undefined
 let stopRequests: number
 let releasedCount: number
 let faults: Map<string, () => void>
@@ -72,6 +74,8 @@ beforeEach(async () => {
   binding = undefined
   withholdFrames = false
   loseStart = false
+  sealFault = undefined
+  sealSignals = []
   stopRequests = 0
   releasedCount = 0
   faults = new Map()
@@ -95,7 +99,7 @@ beforeEach(async () => {
         return host
       })
       return {
-        async request(method: string, input: never) {
+        async request(method: string, input: never, requestOptions?: { signal?: AbortSignal }) {
           const host = await initialized
           switch (method) {
             case 'view':
@@ -147,7 +151,22 @@ beforeEach(async () => {
             }
             case 'seal': {
               const value = input as TerminalHostContract['methods']['seal']['input']
-              return host.seal(value.host, value.admissionRevision)
+              sealSignals.push(requestOptions?.signal)
+              if (sealFault === 'unavailable') throw new Error('Host unavailable')
+              if (sealFault === 'timeout') {
+                const signal = requestOptions?.signal
+                if (!signal) throw new Error('Missing seal deadline')
+                return new Promise((_, reject) =>
+                  signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+                )
+              }
+              const states = await host.seal(value.host, value.admissionRevision)
+              if (sealFault === 'stale') return states.map((s) => ({ ...s, host: { ...s.host, generation: 'other' } }))
+              if (sealFault === 'foreign')
+                return states.map((s) => ({ ...s, host: { ...s.host, conversationId: 'other' } }))
+              if (sealFault === 'partial') return states.slice(0, 1)
+              if (sealFault === 'unconfirmed') return states.map((s) => ({ ...s, cleanup: 'unconfirmed' }))
+              return states
             }
             default:
               throw new Error(`Unexpected method ${method}`)
@@ -214,6 +233,82 @@ afterEach(async () => {
   await service._doStop()
   await storage._doStop()
   await rm(home, { force: true, recursive: true })
+})
+
+describe('TerminalService start dispatch', () => {
+  it.each(['barrier', 'disconnect'])('releases only the unused reservation after a %s failure', async (failure) => {
+    const lease = await service.attachRuntime({ conversationId: 'pending', contextId: 'agent', bindingId: 'binding' })
+    const acquire = storage.acquireUsage.bind(storage)
+    const acquireSpy = vi.spyOn(storage, 'acquireUsage')
+    const release = vi.spyOn(storage, 'releaseUsage')
+    const ids: string[] = []
+    const mutations = vi.spyOn(TerminalHost.prototype, 'mutate')
+    try {
+      for (let i = 0; i < 5; i++) {
+        const entered = Promise.withResolvers<void>()
+        const proceed = Promise.withResolvers<void>()
+        acquireSpy.mockImplementationOnce(async (input) => {
+          const id = await acquire(input)
+          ids.push(id)
+          entered.resolve()
+          await proceed.promise
+          return id
+        })
+        const input = { lease, replayKey: String(i), turnId: 'turn', launch: launch('exit 0') }
+        const receipt = service.start(input)
+        try {
+          await entered.promise
+          if (failure === 'barrier') {
+            rejectNextAdmissionBarrier = true
+            await expect(service.changeWorkspace(lease.conversationId, () => {})).rejects.toThrow('transport failure')
+            rejectNextAdmissionBarrier = true
+          } else {
+            faults.get(lease.conversationId)!()
+            await expect.poll(() => stopRequests).toBe(i + 1)
+          }
+        } finally {
+          proceed.resolve()
+        }
+        const rejected = { kind: 'rejected', reason: 'admission_unavailable' }
+        expect(await receipt).toEqual(rejected)
+        expect(await service.start(input)).toEqual(rejected)
+        expect(service.list(lease.conversationId)).toEqual([])
+        expect(storage.cleanupStatus().count).toBe(0)
+      }
+      expect(release.mock.calls.map(([id]) => id)).toEqual(ids)
+      expect(mutations.mock.calls.some(([request]) => request.command.kind === 'start')).toBe(false)
+    } finally {
+      mutations.mockRestore()
+      acquireSpy.mockRestore()
+      release.mockRestore()
+    }
+  })
+
+  it('keeps the lease and does not replay when the start mutation may have reached the Host', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'sent', contextId: 'agent', bindingId: 'binding' })
+    const input = { lease, replayKey: 'sent', turnId: 'turn', launch: launch('exit 0') }
+    const mutate = TerminalHost.prototype.mutate
+    const release = vi.spyOn(storage, 'releaseUsage')
+    let starts = 0
+    const mutations = vi
+      .spyOn(TerminalHost.prototype, 'mutate')
+      .mockImplementation(function (this: TerminalHost, request) {
+        if (request.command.kind !== 'start') return mutate.call(this, request)
+        starts++
+        return Promise.reject(new Error('Start transport failed'))
+      })
+    try {
+      const result = await service.start(input)
+      expect(result).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
+      expect(await service.start(input)).toEqual(result)
+      expect(starts).toBe(1)
+      expect(release).not.toHaveBeenCalled()
+      expect(service.hasActiveResources(lease.conversationId)).toBe(true)
+    } finally {
+      release.mockRestore()
+      mutations.mockRestore()
+    }
+  })
 })
 
 describe.skipIf(process.platform === 'win32')('TerminalService native Host', { tags: ['native/macos'] }, () => {
@@ -625,6 +720,97 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     await service.closeView(view, 'window')
   })
 
+  it('evicts old completed captures while keeping replay receipts and resource state', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'bounded', contextId: 'agent', bindingId: 'binding' })
+    const receipts: Array<{ receipt: Awaited<ReturnType<typeof service.start>>; ref: { host: any; id: any } }> = []
+    for (let i = 0; i < 3; i++) {
+      const receipt = await service.start({
+        lease,
+        replayKey: `key-${i}`,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf OUT${i}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      receipts.push({ receipt, ref })
+    }
+    expect(service.readText(receipts[0].ref)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(receipts[1].ref).output).toBe('OUT1')
+    expect(service.readText(receipts[2].ref).output).toBe('OUT2')
+    expect(service.list(lease.conversationId).find((item) => item.id === receipts[0].ref.id)?.cleanup).toBe('confirmed')
+    expect(
+      await service.start({
+        lease,
+        replayKey: 'key-0',
+        turnId: 'turn',
+        background: true,
+        launch: launch('printf OUT0')
+      })
+    ).toEqual(receipts[0].receipt)
+  }, 30000)
+
+  it('evicts completed captures by the global budget across conversations', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 10 })
+    await service._doInit()
+    const run = async (conversationId: string, replayKey: string, output: string) => {
+      const lease = await service.attachRuntime({ conversationId, contextId: 'agent', bindingId: 'binding' })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const a1 = await run('a', 'one', 'A1')
+    const b1 = await run('b', 'one', 'B1')
+    const a2 = await run('a', 'two', 'A2')
+    expect(service.readText(a1)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(b1).output).toBe('B1')
+    expect(service.readText(a2).output).toBe('A2')
+  }, 30000)
+
+  it('keeps captures protected by an open view while evicting other completed outputs', async () => {
+    await service._doStop()
+    BaseService.resetInstances()
+    service = new TerminalService({ maxRetainedCompletedOutputs: 2, maxRetainedCompletedOutputsPerConversation: 2 })
+    await service._doInit()
+    const lease = await service.attachRuntime({ conversationId: 'viewed', contextId: 'agent', bindingId: 'binding' })
+    const run = async (replayKey: string, output: string) => {
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        turnId: 'turn',
+        background: true,
+        launch: launch(`printf ${output}`)
+      })
+      if (receipt.kind !== 'resource') throw new Error('execution rejected')
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      await service.wait(ref, {})
+      return ref
+    }
+    const first = await run('one', 'ONE')
+    const viewId = service.openView(first, 'window')
+    const second = await run('two', 'TWO')
+    const third = await run('three', 'THREE')
+    expect(service.readText(first).output).toBe('ONE')
+    expect(service.readText(second)).toMatchObject({ output: '', truncated: true })
+    expect(service.readText(third).output).toBe('THREE')
+    await service.closeView(viewId, 'window')
+  }, 30000)
+
   it('finds retained output by task and by tab after 33 executions', async () => {
     const lease = await service.attachRuntime({ conversationId: 'history', contextId: 'agent', bindingId: 'binding' })
     for (let i = 0; i < 33; i++) {
@@ -693,6 +879,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
 
   it('retains an uncertain launch when the observer retires before lookup fails', async () => {
     loseStart = true
+    sealFault = 'unavailable'
     const lease = await service.attachRuntime({ conversationId: 'lost', contextId: 'runtime', bindingId: 'connection' })
     const receipt = await service.start({ lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') })
     expect(receipt).toEqual({ kind: 'rejected', reason: 'outcome_unknown' })
@@ -845,21 +1032,25 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(created).toHaveLength(2)
   })
 
-  it('returns a known refusal at Host capacity and replays it', async () => {
+  it('does not cap live Hosts across conversations', async () => {
+    const kinds: string[] = []
     for (let i = 0; i < 9; i++) {
       const lease = await service.attachRuntime({
         conversationId: 'capacity-' + i,
         contextId: 'runtime',
         bindingId: 'connection'
       })
-      const request = { lease, replayKey: 'one', turnId: 'turn', launch: launch('sleep 30') }
-      const receipt = await service.start(request)
-      if (i < 8) expect(receipt.kind).toBe('resource')
-      else {
-        expect(receipt).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
-        expect(await service.start(request)).toEqual(receipt)
-      }
+      const receipt = await service.start({
+        lease,
+        replayKey: 'one',
+        turnId: 'turn',
+        launch: launch('sleep 30')
+      })
+      kinds.push(receipt.kind)
     }
+    expect(kinds.every((kind) => kind === 'resource')).toBe(true)
+    expect(created).toHaveLength(9)
+    expect(stopRequests).toBe(0)
   })
 
   it('seals startup admission before waiting for the Host handshake', async () => {
@@ -946,6 +1137,128 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
     expect(service.list(terminalConversationId.parse('missing'))).toEqual([])
   })
 
+  it('admits more than four active pipes and reclaims unconfirmed cleanup on explicit retry', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'scope', contextId: 'agent', bindingId: 'binding' })
+    const start = async (key: string, script: string) => {
+      const result = await service.start({ lease, replayKey: key, turnId: 'turn', launch: launch(script) })
+      if (result.kind !== 'resource') throw new Error(JSON.stringify(result))
+      return result.resource
+    }
+    const jobs = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => start(String(i), 'set -m; sleep 18 & sleep 18 & exit 0'))
+    )
+    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId).length, { timeout: 8000 }).toBe(5)
+    const next = await start('next', 'printf recovered')
+    await service.wait({ host: next.host, id: next.id }, {})
+    expect(service.readText({ host: next.host, id: next.id }).output).toBe('recovered')
+    const retry = async ({ host, id, controlRevision, cancelRevision }: (typeof jobs)[number]) => {
+      const receipt = await service.mutate(
+        { host, id },
+        { kind: 'stop', actor: { kind: 'user' }, id, controlRevision, cancelRevision, reason: 'user' }
+      )
+      expect(receipt).toMatchObject({
+        kind: 'resource',
+        resource: { cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0 } }
+      })
+    }
+    await Promise.all(jobs.map(retry))
+    expect(storage.cleanupStatus().count).toBe(0)
+  }, 25000)
+
+  it('protects all four workspace leases after Host loss even when retry cannot reach the old generation', async () => {
+    const lease = await service.attachRuntime({ conversationId: 'full', contextId: 'runtime', bindingId: 'connection' })
+    const start = (replayKey: string) => service.start({ lease, replayKey, turnId: 'turn', launch: launch('sleep 60') })
+    for (let i = 0; i < 4; i++) expect((await start(String(i))).kind).toBe('resource')
+
+    sealFault = 'unavailable'
+    faults.get('full')!()
+    await expect.poll(() => storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(4)
+    const resources = service.list(lease.conversationId)
+    expect(resources).toHaveLength(4)
+    for (const resource of resources) {
+      const { host, id, controlRevision, cancelRevision } = resource
+      expect(
+        await service.mutate(
+          { host, id },
+          {
+            kind: 'stop',
+            actor: { kind: 'user' },
+            id,
+            controlRevision,
+            cancelRevision,
+            reason: 'user'
+          }
+        )
+      ).toEqual({ kind: 'rejected', reason: 'stale_generation' })
+    }
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toHaveLength(4)
+    expect((await start('next')).kind).toBe('resource')
+  })
+
+  it('recovers all four slots on observation loss without inventing command results', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'observed',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    const start = (replayKey: string) => service.start({ lease, replayKey, turnId: 'turn', launch: launch('sleep 30') })
+    for (let i = 0; i < 4; i++) expect((await start(String(i))).kind).toBe('resource')
+    faults.get('observed')!()
+    await expect.poll(() => stopRequests, { timeout: 8000 }).toBe(1)
+    const resources = service.list(lease.conversationId)
+    expect(resources).toHaveLength(4)
+    for (const state of resources) expect(state).toMatchObject({ process: { kind: 'lost' }, cleanup: 'confirmed' })
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toEqual([])
+    expect((await start('replacement')).kind).toBe('resource')
+  })
+
+  it('only releases pipes named in a partial seal reply', async () => {
+    const lease = await service.attachRuntime({
+      conversationId: 'partial',
+      contextId: 'runtime',
+      bindingId: 'connection'
+    })
+    for (const replayKey of ['one', 'two']) {
+      const launchResult = await service.start({ lease, replayKey, turnId: 'turn', launch: launch('sleep 30') })
+      expect(launchResult.kind).toBe('resource')
+    }
+    sealFault = 'partial'
+    faults.get('partial')!()
+    await expect.poll(() => stopRequests, { timeout: 8000 }).toBe(1)
+    const [confirmed, missing] = service.list(lease.conversationId)
+    expect(confirmed.cleanup).toBe('confirmed')
+    expect(missing.cleanup).toBe('unconfirmed')
+    expect(storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([{ owner: { resourceId: missing.id } }])
+  })
+
+  it.each(['stale', 'foreign', 'unconfirmed', 'timeout'] as const)(
+    'retires without releasing usage on a %s seal reply',
+    async (fault) => {
+      const lease = await service.attachRuntime({
+        conversationId: 'guard',
+        contextId: 'runtime',
+        bindingId: 'connection'
+      })
+      const start = (replayKey: string) =>
+        service.start({ lease, replayKey, turnId: 'turn', launch: launch('sleep 30') })
+      const first = await start('old')
+      if (first.kind !== 'resource') throw new Error('Launch rejected')
+      sealFault = fault
+      faults.get('guard')!()
+      await expect.poll(() => stopRequests, { timeout: 8000 }).toBe(1)
+      expect(sealSignals).toHaveLength(1)
+      if (fault === 'timeout') expect(sealSignals[0]?.aborted).toBe(true)
+      sealFault = undefined
+      const replacement = await start('next')
+      if (replacement.kind !== 'resource') throw new Error('Replacement rejected')
+      expect(replacement.resource.host.generation).not.toBe(first.resource.host.generation)
+      expect(storage.listUnconfirmedUsage(lease.conversationId)).toMatchObject([
+        { owner: { resourceId: first.resource.id } }
+      ])
+      expect(service.list(lease.conversationId)[0].cleanup).toBe('unconfirmed')
+    }
+  )
+
   it('retains lost-generation cleanup while a sibling conversation and replacement keep running', async () => {
     const a = await service.attachRuntime({ conversationId: 'a', contextId: 'runtime', bindingId: 'connection' })
     const b = await service.attachRuntime({ conversationId: 'b', contextId: 'runtime', bindingId: 'connection' })
@@ -957,6 +1270,7 @@ describe.skipIf(process.platform === 'win32')('TerminalService native Host', { t
       launch: launch('sleep 0.2; printf SURVIVED; sleep 60')
     })
     if (first.kind !== 'resource' || sibling.kind !== 'resource') throw new Error('Launch rejected')
+    sealFault = 'unavailable'
     faults.get('a')!()
     await expect.poll(() => service.list(a.conversationId)[0]?.cleanup).toBe('unconfirmed')
     const replacement = await service.start({

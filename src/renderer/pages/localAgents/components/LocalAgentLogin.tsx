@@ -36,6 +36,7 @@ import {
   Label,
   Tooltip
 } from '@cherrystudio/ui'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsiteFromLink } from '@renderer/services/website'
@@ -652,14 +653,14 @@ export function LocalAgentLogin({
             {(accountLabel || identity?.workspace?.name) && (
               <DropdownMenuLabel className="max-w-72">
                 {accountLabel && (
-                  <Tooltip content={accountLabel} asChild>
+                  <OverflowTooltip content={accountLabel} asChild>
                     <div className="truncate">{accountLabel}</div>
-                  </Tooltip>
+                  </OverflowTooltip>
                 )}
                 {identity?.workspace?.name && (
-                  <Tooltip content={identity.workspace.name} asChild>
+                  <OverflowTooltip content={identity.workspace.name} asChild>
                     <div className="truncate text-xs text-muted-foreground">{identity.workspace.name}</div>
-                  </Tooltip>
+                  </OverflowTooltip>
                 )}
               </DropdownMenuLabel>
             )}

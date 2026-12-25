@@ -50,6 +50,24 @@ function deniedTool(part: ToolPart): ToolPart {
   }
 }
 
+// Native compaction summaries, synthetic reminders, and meta user entries are model/transcript artifacts, not dialogue.
+function isNativeMetaUser(
+  message: SDKAssistantMessage | SDKUserMessage | SessionMessage,
+  entry?: NativeArchiveEntry
+): boolean {
+  if (message.type !== 'user') return false
+  if (entry?.isCompactSummary === true || entry?.isMeta === true || entry?.isVisibleInTranscriptOnly === true)
+    return true
+  const record = message as Record<string, unknown>
+  return (
+    record.isSynthetic === true ||
+    record.isCompactSummary === true ||
+    record.isMeta === true ||
+    record.isVisibleInTranscriptOnly === true ||
+    record.is_meta === true
+  )
+}
+
 export class ClaudeProjection {
   readonly feed: ClaudeFeed
   private readonly invocations = new ClaudeInvocations()
@@ -208,6 +226,11 @@ export class ClaudeProjection {
     if (options.aborted) this.aborted.add(message.uuid)
     const partial = this.aborted.has(message.uuid)
     const content = message.message.content
+    const blocks =
+      typeof content === 'string'
+        ? [projectBlock({ type: 'text', text: content }, partial)]
+        : content.map((block) => projectBlock(block, partial))
+    if (!options.inputId && isNativeMetaUser(message)) return this.applyMetaResults(message.uuid, blocks)
     if (
       this.opening &&
       'toolCallId' in this.opening &&
@@ -220,12 +243,19 @@ export class ClaudeProjection {
     return this.updateContent(
       message.uuid,
       message.type,
-      typeof content === 'string'
-        ? [projectBlock({ type: 'text', text: content }, partial)]
-        : content.map((block) => projectBlock(block, partial)),
+      blocks,
       message.type === 'assistant' ? message.message.id : undefined,
       options
     )
+  }
+
+  private applyMetaResults(uuid: string, content: (ProjectedBlock | undefined)[]): ObservationPayload[] {
+    if (this.retracted.has(uuid)) return []
+    const events: ObservationPayload[] = []
+    for (const block of content) {
+      if (block && 'result' in block) events.push(...this.applyResult(uuid, block.result))
+    }
+    return events
   }
 
   private updateContent(
@@ -467,12 +497,20 @@ export class ClaudeProjection {
     const inputs = new Map(before.inputs.map((input) => [input.nativeInput?.id, input.inputId]))
     for (const message of selected) {
       if (message.type === 'assistant' && isSyntheticTurnCloser(message.message)) continue
-      if (metadata.get(message.uuid)?.isAbortedMidStream === true) this.aborted.add(message.uuid)
+      const entry = metadata.get(message.uuid)
+      if (entry?.isAbortedMidStream === true) this.aborted.add(message.uuid)
       const decoded = decodeArchiveContent(message.message, this.aborted.has(message.uuid))
+      const inputId = inputs.get(runtimeId<'native-input'>(message.uuid))
+      if (!inputId && isNativeMetaUser(message, entry)) {
+        this.sources.delete(message.uuid)
+        if (this.messages.delete(message.uuid)) events.push({ type: 'message.remove', ref: this.ref(message.uuid) })
+        if (decoded) events.push(...this.applyMetaResults(message.uuid, decoded.blocks))
+        continue
+      }
       if (decoded)
         events.push(
           ...this.updateContent(message.uuid, message.type, decoded.blocks, decoded.id, {
-            inputId: inputs.get(runtimeId<'native-input'>(message.uuid))
+            inputId
           })
         )
     }
@@ -533,19 +571,31 @@ export class ClaudeProjection {
     events: readonly ObservationPayload[],
     message?: ClaudeNativeMessage,
     controls: readonly ClaudeControl[] = [],
-    compactionSummary?: string
+    compactionSummary?: string,
+    boundaryInputUuids?: readonly string[]
   ): void {
     const invocations =
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
         ? this.invocations.accept(message.message)
         : []
-    if (controls.some((control) => control.type === 'input-boundary')) this.control.beginTurn()
-    if (message?.source === 'live' && message.message.type !== 'command_lifecycle')
-      this.control.accept(message.message, compactionSummary)
-    this.feed.publish(events, message ? [message] : [], this.legacyChanged ? this.legacy : undefined, invocations, [
-      ...controls,
-      ...this.pendingControls.splice(0)
-    ])
+    if (controls.some((control) => control.type === 'input-boundary'))
+      this.control.beginTurn(boundaryInputUuids, { preserveActiveInputs: true })
+    const accepted =
+      message?.source === 'live' && message.message.type !== 'command_lifecycle'
+        ? this.control.accept(message.message, compactionSummary)
+        : true
+    // Keep activity live when control rejects a stale or coalesced result during an active turn.
+    const publishedEvents =
+      message?.source === 'live' && message.message.type === 'result' && !accepted
+        ? events.filter((event) => !(event.type === 'activity.changed' && event.activity.state === 'idle'))
+        : events
+    this.feed.publish(
+      publishedEvents,
+      message ? [message] : [],
+      this.legacyChanged ? this.legacy : undefined,
+      invocations,
+      [...controls, ...this.pendingControls.splice(0)]
+    )
     this.legacyChanged = false
   }
 }

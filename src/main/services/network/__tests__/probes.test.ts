@@ -13,6 +13,11 @@ describe('classifyNetworkError', () => {
     })
   })
 
+  it('reads digit-bearing Chromium codes without truncating them at the first digit', () => {
+    expect(classifyNetworkError(new Error('net::ERR_HTTP2_PING_FAILED')).code).toBe('ERR_HTTP2_PING_FAILED')
+    expect(classifyNetworkError(new Error('net::ERR_HTTP2_PROTOCOL_ERROR')).code).toBe('ERR_HTTP2_PROTOCOL_ERROR')
+  })
+
   it('reads Node error codes', () => {
     expect(classifyNetworkError(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))).toEqual({
       kind: 'refused',

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -104,26 +105,24 @@ function GoalStatusPanel({
       data-agent-goal-panel>
       <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-xs">
         <Target aria-hidden="true" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate" title={objective}>
-          {objective}
-        </span>
+        <OverflowTitle title={objective}>
+          <span className="min-w-0 flex-1 truncate">{objective}</span>
+        </OverflowTitle>
         <Badge variant="secondary" className={phaseStyle}>
           {t(phaseLabels[phase])}
         </Badge>
       </div>
       {phase !== 'complete' && (canPause || canResume) && subcommands?.includes(continuationCommand) && (
-        <Tooltip content={continuationLabel} placement="top">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="shrink-0 text-muted-foreground"
-            aria-label={continuationLabel}
-            disabled={pending}
-            onClick={() => void runCommand(continuationCommand)}>
-            {canPause ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-          </Button>
-        </Tooltip>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 text-muted-foreground"
+          aria-label={continuationLabel}
+          disabled={pending}
+          onClick={() => void runCommand(continuationCommand)}>
+          {canPause ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+        </Button>
       )}
       {subcommands?.includes('clear') && (
         <Tooltip content={t('chat.input.slash_commands.subcommands.goal_clear')} placement="top">

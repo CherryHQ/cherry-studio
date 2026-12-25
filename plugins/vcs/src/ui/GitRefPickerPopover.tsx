@@ -228,7 +228,7 @@ function BranchList({
           {visible.map(({ index, start, size: height }) => {
             const { name, local, remotes } = rows[index]
             const item = local ?? remotes[0]
-            const selected = item.ref === activeRef
+            const selected = activeRef === undefined ? item.isCurrent : item.ref === activeRef
             const tag = item.isCurrent
               ? t('worktree.ref.current')
               : item.isDefault

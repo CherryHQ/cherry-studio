@@ -142,12 +142,12 @@ async function flushFrame() {
   })
 }
 
-it('turns off agent suggestions without filling the draft', async () => {
+it('offers only Tab to accept the suggestion and leaves global controls in settings', () => {
   MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
   render(<Harness suggestion="Run the tests." />)
-  await userEvent.setup().click(screen.getByRole('switch'))
-  expect(MockUsePreferenceUtils.getPreferenceValue('agent.input.suggestions.enabled')).toBe(false)
-  expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { pressed: true })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { pressed: false })).not.toBeInTheDocument()
 })
 
 it('fills the cold draft when clicking Tab', async () => {

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import type { AgentConversationProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { useSession } from '@renderer/hooks/agent/useSession'
@@ -11,8 +11,12 @@ export default function AgentConversation({
   sessionId,
   toolbar,
   className,
-  getContext
-}: AgentConversationProps): ReactNode {
+  getContext,
+  initialMessageId,
+  hideNavbar,
+  unavailable
+}: AgentConversationProps & { initialMessageId?: string; hideNavbar?: boolean; unavailable?: ReactNode }): ReactNode {
+  const [locateMessageId, setLocateMessageId] = useState(initialMessageId)
   const { session, isLoading: sessionLoading } = useSession(sessionId)
   const conversationBootstrap = useAgentConversationBootstrap({
     session: session ?? null,
@@ -20,12 +24,17 @@ export default function AgentConversation({
     sessionSource: session ? 'query' : 'none'
   })
 
+  if (!sessionLoading && !session && unavailable) return unavailable
+
   return (
     <div className={cn('flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background', className)}>
       {toolbar && <div className="shrink-0">{toolbar}</div>}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <AgentChat
           conversationBootstrap={conversationBootstrap}
+          conversationToolbar={hideNavbar ? false : undefined}
+          locateMessageId={locateMessageId}
+          onLocateMessageHandled={() => setLocateMessageId(undefined)}
           getPageContext={getContext}
           showResourceListControls={false}
           paneOpen={false}

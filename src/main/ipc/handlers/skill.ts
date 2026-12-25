@@ -118,6 +118,7 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
       'Failed to install skill from directory',
       (error) => describeLocalImportFailure(error, 'directory')
     ),
+  'skill.list_for_agent': (query) => skillService.list(query),
   'skill.list_catalog': (query) => skillService.listCatalog(query),
   'skill.list_local': ({ workdir }) =>
     toSkillResult(() => skillService.listLocal(workdir), 'Failed to list local plugins'),

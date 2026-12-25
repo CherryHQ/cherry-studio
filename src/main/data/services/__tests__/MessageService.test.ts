@@ -496,6 +496,43 @@ describe('MessageService', () => {
     }
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
+  })
+
   /**
    * Build a small message tree with a multi-model siblings group.
    *
@@ -1007,7 +1044,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values({ ...sibling, id: 'm-a3', createdAt: 220 })
@@ -1027,7 +1063,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values([
@@ -4342,6 +4377,36 @@ describe('MessageService', () => {
       await seedPathTree()
       const path = messageService.getPathThrough('topic-1', 'm-root')
       expect(path[path.length - 1].id).toBe('m-deep')
+    })
+
+    it('keeps a shared ancestor on the selected older branch across persisted navigation', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const before = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      const path = messageService.getPathThrough('topic-1', 'm-q1')
+      expect(path.map((message) => message.id)).toEqual(['m-root', 'm-a1', 'm-q1', 'm-b1'])
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()).toEqual(before)
+      topicService.setActiveNode('topic-1', path.at(-1)!.id)
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      expect(messageService.getBranchMessages('topic-1').items.map((item) => item.message.id)).toContain('m-b1')
+      expect(messageService.getById('m-deep').data).toEqual(mainText('deep'))
+    })
+
+    it('still locates an exclusive message on another branch and preserves explicit switching', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const path = messageService.getPathThrough('topic-1', 'm-b2')
+      expect(path.at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      topicService.setActiveNode('topic-1', 'm-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-deep')
+    })
+
+    it('uses the newest live path when no branch is selected', async () => {
+      await seedPathTree()
+      dbh.db.update(topicTable).set({ activeNodeId: null }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getPathThrough('topic-1', 'm-root').at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBeNull()
     })
 
     it('throws NOT_FOUND for unknown nodeId', async () => {

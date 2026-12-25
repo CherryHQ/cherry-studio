@@ -2,6 +2,7 @@ import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { eq } from 'drizzle-orm'
@@ -14,8 +15,10 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
-import { createMcpManagerServer } from '../mcpManager'
+import { registerMcpManager } from '../mcpManager'
 
 describe('mcp manager integration', () => {
   const dbh = setupTestDatabase()
@@ -55,8 +58,13 @@ describe('mcp manager integration', () => {
       model: 'anthropic::claude-3-5-sonnet',
       mcps: [other.id]
     })
-    const clientA = await connectMcpTestClient(() => createMcpManagerServer(a.id))
-    const clientB = await connectMcpTestClient(() => createMcpManagerServer(b.id))
+    const makeServer = (agentId: string) => {
+      const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+      registerMcpManager(server, agentId)
+      return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+    }
+    const clientA = await connectMcpTestClient(() => makeServer(a.id))
+    const clientB = await connectMcpTestClient(() => makeServer(b.id))
     clients.push(clientA, clientB)
     const args = {
       name: 'shared',

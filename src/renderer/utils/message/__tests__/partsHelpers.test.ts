@@ -5,6 +5,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   canEditAssistantMessageParts,
   getAssistantMessageEditUnavailableReason,
+  getTextFromParts,
   hasRenderableAnswerParts
 } from '../partsHelpers'
 
@@ -257,5 +258,24 @@ describe('hasRenderableAnswerParts (#19314)', () => {
         )
       )
     ).toBe(false)
+  })
+})
+
+describe('getTextFromParts', () => {
+  it('prefers non-commentary text when present and falls back when only commentary exists', () => {
+    expect(
+      getTextFromParts(
+        parts(
+          { type: 'text', text: 'Inspecting files.', providerMetadata: { codex: { phase: 'commentary' } } },
+          { type: 'text', text: 'Final answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+        )
+      )
+    ).toBe('Final answer.')
+
+    expect(
+      getTextFromParts(
+        parts({ type: 'text', text: 'Still checking.', providerMetadata: { openai: { phase: 'commentary' } } })
+      )
+    ).toBe('Still checking.')
   })
 })

@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -15,17 +16,20 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
-import { createSkillsServer } from '@main/ai/mcp/servers/skills'
+import { registerSkillMarketplace } from '@main/ai/mcp/servers/skills'
 import { SkillInstaller } from '@main/ai/skills/SkillInstaller'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { PluginError } from '@main/utils/markdownParser'
 import * as remoteFetch from '@main/utils/remoteFetch'
 import type * as ShellEnvModule from '@main/utils/shellEnv'
 import { SkillImportError } from '@main/utils/skillErrors'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import { marketplaceSkillNamespace } from '@shared/utils/cherrySkillMarketplace'
 
@@ -129,7 +133,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         return {
           get: (key: string) => {
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
           set: vi.fn()
@@ -234,7 +238,11 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
           return { tempDir: fetchedRoot, skillDir, sourceUrl: rawUrl }
         })
 
-        const client = await connectMcpTestClient(() => createSkillsServer(AGENT_ID))
+        const client = await connectMcpTestClient(() => {
+          const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+          registerSkillMarketplace(server, AGENT_ID)
+          return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+        })
         const install = () =>
           client.callTool({ name: 'install_skill', arguments: { install_source: `github:${rawUrl}` } })
         try {
@@ -248,8 +256,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
 
           const result = scenario === 'fresh' ? first : await install()
           expect(result.isError).toBeFalsy()
-          const [row] = await dbh.db.select().from(agentGlobalSkillTable)
-          expect(row).toMatchObject({ id: skill.id, isEnabled: scenario !== 'skill disabled' })
+          expect(pluginComponentService.getByTarget('skill', skill.id)?.enabled).toBe(scenario !== 'skill disabled')
           expect(pluginInstallationService.getById(pluginId)?.installState).toBe(
             scenario === 'plugin disabled' ? 'installed-disabled' : 'installed-enabled'
           )
@@ -686,7 +693,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
           return {
             get: (key: string) => {
               if (key === 'agent.skills.external_export.enabled') return true
-              if (key === 'feature.plugins.disabled_ids') return []
+
               return undefined
             },
             set: vi.fn()

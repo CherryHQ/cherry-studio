@@ -10,6 +10,7 @@ import {
   workspaceStatusCacheKey,
   clearAllGitHubUiCaches,
   createSwrCache,
+  fetchWorkspaceStatusFresh,
   prInboxCache,
   purgeLegacyGitHubLocalStorage,
   subscribeGitHubCacheCleared,
@@ -68,6 +69,41 @@ describe('createSwrCache', () => {
     const forced = await cache.fetch('k1', fetcher, { force: true })
     expect(forced).toEqual({ v: 2 })
     expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('markStale keeps the cached value readable and deduplicates the next revalidation', async () => {
+    const cache = createSwrCache<number>({ staleTimeMs: 10_000, maxMemory: 10 })
+    let seq = 0
+    const fetcher = vi.fn(async () => ++seq)
+
+    await cache.fetch('stale-k', fetcher)
+    cache.markStale('stale-k')
+    expect(cache.get('stale-k')).toMatchObject({ value: 1, isStale: true })
+
+    const [a, b] = await Promise.all([cache.fetch('stale-k', fetcher), cache.fetch('stale-k', fetcher)])
+    expect([a, b]).toEqual([2, 2])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(cache.get('stale-k')?.isStale).toBe(false)
+  })
+
+  it('coalesces forced workspace status refreshes across mounted consumers', async () => {
+    workspaceStatusCache.clear()
+    let resolveStatus!: (value: Record<string, unknown>) => void
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveStatus = resolve
+        })
+    )
+    const key = workspaceStatusCacheKey('/ws-coalesce', 'session-1')
+
+    const first = fetchWorkspaceStatusFresh(key, fetcher as never)
+    const second = fetchWorkspaceStatusFresh(key, fetcher as never)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    resolveStatus({ isGitRepo: true })
+    await Promise.all([first, second])
+    expect(workspaceStatusCache.get(key)?.value).toEqual({ isGitRepo: true })
   })
 
   it('deduplicates concurrent in-flight fetches for the same key and never caches errors', async () => {
