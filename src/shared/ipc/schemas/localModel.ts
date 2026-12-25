@@ -142,6 +142,7 @@ export const localModelRequestSchemas = {
           versions: z
             .object({
               runtimeUpdate: z.boolean().optional(),
+              runtimeUpdateVersion: z.string().optional(),
               installed: chatRelease.optional(),
               pending: chatRelease.optional(),
               available: chatRelease.optional()

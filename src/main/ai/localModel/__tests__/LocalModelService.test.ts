@@ -16,6 +16,7 @@ import {
 } from '@shared/data/presets/localModel'
 import { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 
+import * as runtimeArtifacts from '../acquisition/runtimeArtifacts'
 import type * as RuntimeStorageModule from '../acquisition/runtimeStorage'
 import * as recommendations from '../capabilities/llm/recommendations'
 import type * as StorageModule from '../installation/LocalModelStorageService'
@@ -1079,6 +1080,53 @@ describe('installation coordination', () => {
 })
 
 describe('shared artifact cleanup', () => {
+  it('offers a runtime patch once and keeps a distinct model update when weights change', async ({
+    onTestFinished
+  }) => {
+    const release = bundledLocalModels.engineModels![0]
+    const { id, runtime, engine } = release
+    const platform = vi.spyOn(runtimeArtifacts, 'currentPlatformKey').mockReturnValue(runtime.target)
+    const catalog = vi.spyOn(providerRegistryService, 'getLocalModels')
+    const feed = vi.spyOn(providerRegistryService, 'getLocalRuntimes')
+    onTestFinished(() => {
+      platform.mockRestore()
+      catalog.mockRestore()
+      feed.mockRestore()
+    })
+    const archive = (version: string, sha256: string) => ({
+      ...runtime,
+      version,
+      sha256,
+      url: runtime.url.replace(runtime.version, version)
+    })
+    const original = archive('1.0.0', 'a'.repeat(64))
+    const patch = archive('1.0.1', 'b'.repeat(64))
+    const installed = materializeChatModel({ ...release, runtime: original })
+    getInstallation.mockImplementation((key) => (key === id ? installed : undefined))
+    localInstallationIds.mockReturnValue([id])
+    onDisk({ [id]: INSTALLED })
+    chatDownloadSize.mockReturnValue({ weights: 100, archives: 200, extracted: 8000 })
+    feed.mockReturnValue({ version: 'patch', engineRuntimes: [{ ...patch, engine }] })
+    const listed = async () =>
+      localModelRequestSchemas['local_model.list'].output
+        .parse(await localModelService.listModels())
+        .models.find((model) => model.id === id)!
+    catalog.mockReturnValue({ ...bundledLocalModels, engineModels: [{ ...release, runtime: patch }] })
+    const patchOnly = await listed()
+    expect(patchOnly.updateBytes).toBeUndefined()
+    expect(patchOnly.versions?.runtimeUpdate).toBe(true)
+    const changed = {
+      ...release,
+      runtime: original,
+      files: release.files.map((file) => ({ ...file, sha256: 'c'.repeat(64) }))
+    }
+    catalog.mockReturnValue({ ...bundledLocalModels, engineModels: [changed] })
+    expect(await listed()).toMatchObject({
+      updateBytes: 300,
+      versions: { runtimeUpdateVersion: '1.0.1', available: { runtimeVersion: '1.0.0' } }
+    })
+  })
+
   it('quotes only missing bytes for a runtime update and rejects a superseded release before transferring', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
     const next = chatCandidates().get(id)!

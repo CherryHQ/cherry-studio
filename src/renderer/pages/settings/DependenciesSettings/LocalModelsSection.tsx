@@ -797,7 +797,8 @@ const ModelRow = memo(function ModelRow({
                     disabled={busy || pending}
                     onSelect={() => void manage('local_model.update_runtime')}>
                     <RefreshCw />
-                    {t('settings.dependencies.localModels.updateRuntime')} · v{versions.available?.runtimeVersion}
+                    {t('settings.dependencies.localModels.updateRuntime')} · v
+                    {versions.runtimeUpdateVersion ?? versions.available?.runtimeVersion}
                   </DropdownMenuItem>
                 )}
                 {isChat && !downloading && status !== 'unsupported' && (

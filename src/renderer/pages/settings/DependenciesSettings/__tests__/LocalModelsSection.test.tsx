@@ -699,7 +699,8 @@ describe('LocalModelsSection', () => {
               display: { name: 'Ryzen' },
               versions: {
                 installed: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.2' },
-                available: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.3' },
+                available: { capabilities: [], contextSize: 32768, runtimeVersion: '0.1.2' },
+                runtimeUpdateVersion: '0.1.3',
                 runtimeUpdate: true
               }
             }

@@ -291,8 +291,13 @@ export class LocalModelService extends BaseService {
       const { available } = versions
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
       const cloudEntry = current && overrides.get(id)
+      const upgrade = resolveRuntimeUpdate(versions.installed?.bundle, available?.bundle)
       const update =
-        versions.installed && available && !current && isBundleSupported(available.bundle)
+        versions.installed &&
+        available &&
+        !current &&
+        upgrade?.releaseId !== available.bundle.releaseId &&
+        isBundleSupported(available.bundle)
           ? chatDownloadSize(available.bundle, this.runtimePlans(available.bundle))
           : undefined
       const memory = (current && assessments.get(id)) ?? assess(describeChatBundle(bundle))
@@ -314,7 +319,7 @@ export class LocalModelService extends BaseService {
         id,
         task,
         weightBytes,
-        versions: summarizeChatVersions(versions),
+        versions: summarizeChatVersions(versions, upgrade),
         updateBytes: update ? update.archives + update.weights : undefined,
         tunedFor: bundle.tunedFor,
         ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
