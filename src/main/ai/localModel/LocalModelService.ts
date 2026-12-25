@@ -1,5 +1,8 @@
-import { statfs } from 'node:fs/promises'
+import { mkdir, readdir, stat, statfs } from 'node:fs/promises'
 import path from 'node:path'
+
+import { powerMonitor } from 'electron'
+import { currentLoad, cpuTemperature, fsStats } from 'systeminformation'
 
 import { application } from '@application'
 import type { ModelTask } from '@cherrystudio/provider-registry'
@@ -15,9 +18,12 @@ import type {
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 
-import { availableLlamaAccelerators } from './acquisition/llamaAcceleration'
+import { sampleGpu } from './acquisition/gpuHardware'
+import { availableLlamaAccelerators, detectLlamaAcceleration } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
+import { installedArtifactDir, installedArtifactVersion } from './acquisition/runtimeStorage'
+import { artifactRegistryOrder } from './acquisition/tarballArtifact'
 import { resolveChatSettings, getStoredChatSettings, setChatRecommendations } from './capabilities/llm/chatSettings'
 import { planChatRuntime, probeChatHost } from './capabilities/llm/hardware'
 import type { ChatModelHost } from './capabilities/llm/memoryFit'
@@ -34,6 +40,7 @@ import { taskHooksFor } from './capabilities/taskHooks'
 import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
+  builtinModelRecords,
   LOCAL_MODEL_BUNDLES,
   describeChatBundle,
   findBuiltinBundle,
@@ -60,6 +67,7 @@ import {
   type InstallationInterruption
 } from './installation/modelResources'
 import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
+import { inferenceMetricsService } from './metrics/InferenceMetricsService'
 import { resolveLocalInferenceProfile } from './runtime/inferenceAcceleration'
 import { requiredArtifacts } from './runtime/modelRuntime'
 
@@ -82,13 +90,45 @@ function chatBackends(active?: ChatBackend) {
   return { engines, fellBackToCpu: false }
 }
 
+/** Walk a directory tree, classifying staging/temp files as cache bytes. */
+async function measureTree(root: string, inStaging = false): Promise<{ dataBytes: number; cacheBytes: number }> {
+  let entries
+  try {
+    entries = await readdir(root, { withFileTypes: true })
+  } catch {
+    return { dataBytes: 0, cacheBytes: 0 }
+  }
+  let dataBytes = 0
+  let cacheBytes = 0
+  for (const entry of entries) {
+    const full = path.join(root, entry.name)
+    const isCache =
+      inStaging ||
+      entry.name === '.tmp' ||
+      entry.name.endsWith('.part') ||
+      entry.name.endsWith('.part.json') ||
+      entry.name.includes('.tmp-')
+    if (entry.isDirectory()) {
+      const sub = await measureTree(full, isCache)
+      dataBytes += sub.dataBytes
+      cacheBytes += sub.cacheBytes
+    } else if (entry.isFile()) {
+      const info = await stat(full).catch(() => undefined)
+      if (!info) continue
+      if (isCache) cacheBytes += info.size
+      else dataBytes += info.size
+    }
+  }
+  return { dataBytes, cacheBytes }
+}
+
 /** Free space on the volume chat model weights download to; the directory may not exist yet. */
-async function freeBytesForChatModels(): Promise<number | undefined> {
+async function modelVolume() {
   let dir = application.getPath('feature.llm.models')
   for (;;) {
     try {
       const space = await statfs(dir)
-      return space.bavail * space.bsize
+      return { diskFreeBytes: space.bavail * space.bsize, diskTotalBytes: space.blocks * space.bsize }
     } catch {
       const parent = path.dirname(dir)
       if (parent === dir) return undefined
@@ -247,6 +287,7 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onStop(): Promise<void> {
+    inferenceMetricsService.stop()
     await Promise.allSettled([
       this.stopVerification(),
       ...Array.from(this.operations.values(), async (operation) => {
@@ -257,7 +298,11 @@ export class LocalModelService extends BaseService {
   }
 
   private async probeHostContext() {
-    const [host, npu, diskFreeBytes] = await Promise.all([probeChatHost(), readNpuName(), freeBytesForChatModels()])
+    const [host, npu, diskFreeBytes] = await Promise.all([
+      probeChatHost(),
+      readNpuName(),
+      modelVolume().then((volume) => volume?.diskFreeBytes)
+    ])
     const { gpu } = host
     const cloudHost: RecommendationHost = {
       platform: process.platform,
@@ -281,19 +326,14 @@ export class LocalModelService extends BaseService {
     const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
     const { candidates, overrides, assessments, assess, resident } = this.recommendations({ host, cloudHost })
     const eligible: QuantCandidate[] = []
-    const bundleEntries: Array<{
-      id: LocalModelBundleId
-      bundle: ModelBundle
-      display?: ChatModelRecord['display']
-    }> = [...Object.values(LOCAL_MODEL_BUNDLES).map((bundle) => ({ id: bundle.id, bundle })), ...this.chats(candidates)]
-
+    const bundleEntries = [...builtinModelRecords, ...this.chats(candidates)]
     const models = bundleEntries.map(({ id, bundle, display }) => {
       const { task } = bundle
       const files = bundle.task === 'llm' ? bundle.release.files : bundle.files
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
-      if (task !== 'llm') return { id, task, weightBytes }
+      if (task !== 'llm') return { id, task, weightBytes, display }
       const versions = chatVersions(id, candidates)
       const { available } = versions
       const current = available && sameChatRelease(bundle, available.bundle) ? available : undefined
@@ -607,14 +647,147 @@ export class LocalModelService extends BaseService {
     return getBundleStatus(this.statusBundle(modelId), this.interruptions.get(modelId)).status === 'ready'
   }
 
+  async sampleHardware() {
+    const apple = process.platform === 'darwin'
+    const residency = application.get('LlmInferenceService')?.residency?.()
+    const pids = residency?.session?.pids ?? []
+    const sampledModelId = residency?.id
+    const [load, native, preferredBackend, disk, io, temperature] = await Promise.all([
+      currentLoad().catch(() => undefined),
+      inferenceMetricsService.sample(pids).catch(() => undefined),
+      apple ? undefined : detectLlamaAcceleration().catch(() => undefined),
+      modelVolume(),
+      process.platform === 'win32' ? undefined : fsStats().catch(() => undefined),
+      apple ? undefined : cpuTemperature().catch(() => undefined)
+    ])
+    // On macOS sampleGpu() only reads utilization and memory from ioreg, never GPU temperature.
+    const needsFallbackGpu = !apple || native?.gpu === undefined || native?.gpuBytes === undefined
+    const graphics = needsFallbackGpu ? await sampleGpu(preferredBackend).catch(() => undefined) : undefined
+    const nonnegative = (value?: number | null) =>
+      value != null && Number.isFinite(value) && value >= 0 ? value : undefined
+    const percent = (value?: number) => (value !== undefined && value <= 100 ? nonnegative(value) : undefined)
+    return {
+      ...disk,
+      readBps: nonnegative(io?.rx_sec),
+      writeBps: nonnegative(io?.wx_sec),
+      cpu: percent(load?.currentLoad),
+      cpuUser: percent(load?.currentLoadUser),
+      cpuSystem: percent(load?.currentLoadSystem),
+      cores: load?.cpus.length,
+      gpu: percent(native?.gpu ?? graphics?.gpu),
+      gpuBytes: nonnegative(native?.gpuBytes ?? graphics?.gpuBytes),
+      vramFreeBytes: graphics?.vramFreeBytes,
+      cpuTemp: nonnegative(native?.cpuTemp ?? temperature?.main),
+      gpuTemp: nonnegative(native?.gpuTemp ?? graphics?.gpuTemp),
+      thermal: apple ? powerMonitor.getCurrentThermalState() : undefined,
+      npuPowerWatts: nonnegative(native?.npuPowerWatts),
+      npuReadBps: nonnegative(native?.npuReadBps),
+      npuWriteBps: nonnegative(native?.npuWriteBps),
+      ...(native?.modelMetrics && {
+        modelMetrics: {
+          ...(sampledModelId && { modelId: sampledModelId }),
+          ...native.modelMetrics
+        }
+      }),
+      availableBytes: process.availableMemory()
+    }
+  }
+
   getRuntimeInfo() {
     return {
       onnxProvider: resolveLocalInferenceProfile(true).id,
-      runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => ({
-        id,
-        installed: runtimeArtifactManager.isReady(id)
-      }))
+      runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => {
+        const artifact = getSharedArtifact(id)
+        const ready = runtimeArtifactManager.isReady(id)
+        const installedVersion = ready ? artifact.version : installedArtifactVersion(artifact)
+        return {
+          id,
+          installed: ready || installedVersion !== undefined,
+          version: installedVersion ?? artifact.version,
+          ...(!ready && installedVersion !== undefined && { availableVersion: artifact.version })
+        }
+      })
     }
+  }
+
+  async updateSharedRuntime(
+    id: (typeof LOCAL_INFERENCE_RUNTIMES)[number],
+    resolvePreference: ResolveDownloadSourcePreference
+  ): Promise<void> {
+    if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
+    const artifact = getSharedArtifact(id)
+    if (!isArtifactSupported(artifact)) throw new Error(`Unsupported runtime: ${id}`)
+    const preferred = id === 'llama-server' ? await detectLlamaAcceleration() : undefined
+    const plans = runtimeArtifactManager.plan([id], preferred)
+    if (plans.length > 0) {
+      const llm = application.get('LlmInferenceService')
+      const residency = llm.residency()
+      if (residency?.session?.engine === id) await llm.unload(residency.id)
+      const registryOrder = artifactRegistryOrder(await resolvePreference())
+      await runtimeArtifactManager.ensure(plans[0], new AbortController().signal, undefined, registryOrder)
+    }
+    await localModelStorageService.syncRuntimeVersion(id, artifact.version)
+    this.refreshCatalogStatuses([...builtinModelRecords, ...this.chats()])
+    this.syncRegistration()
+  }
+
+  resolveModelOpenTarget(id: LocalModelBundleId): { kind: 'dir' | 'file'; path: string } | null {
+    const bundle = localModelStorageService.getInstallation(id)?.bundle ?? findBuiltinBundle(id)
+    return bundle ? localModelStorageService.resolveOpenTarget(bundle) : null
+  }
+
+  resolveRuntimeOpenDir(id: (typeof LOCAL_INFERENCE_RUNTIMES)[number]): string | null {
+    const artifact = getSharedArtifact(id)
+    if (!runtimeArtifactManager.isReady(id) && installedArtifactVersion(artifact) === undefined) return null
+    return installedArtifactDir(artifact) ?? null
+  }
+
+  modelsRootDir(): string {
+    return path.dirname(application.getPath('feature.llm.models'))
+  }
+
+  async ensureModelsRootDir(): Promise<string> {
+    const dir = this.modelsRootDir()
+    await mkdir(dir, { recursive: true })
+    return dir
+  }
+
+  async getStorageInfo() {
+    const modelsDir = this.modelsRootDir()
+    const [modelsTree, ...runtimeTrees] = await Promise.all([
+      measureTree(modelsDir),
+      ...LOCAL_INFERENCE_RUNTIMES.map((id) => measureTree(application.getPath(getSharedArtifact(id).installDirKey)))
+    ])
+    const runtimesBytes = runtimeTrees.reduce((sum, item) => sum + item.dataBytes, 0)
+    const cacheBytes = modelsTree.cacheBytes + runtimeTrees.reduce((sum, item) => sum + item.cacheBytes, 0)
+    return {
+      modelsDir,
+      modelsBytes: modelsTree.dataBytes,
+      runtimesBytes,
+      cacheBytes
+    }
+  }
+
+  async cleanCache(): Promise<{ freedBytes: number }> {
+    const before = await this.getStorageInfo()
+    const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
+    const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))
+    await Promise.all([
+      ...idleBundles.map((bundle) =>
+        localModelStorageService
+          .sweepStaleDownloads(bundle)
+          .catch((error) => logger.warn('failed to sweep stale local model downloads', { bundle: bundle.id, error }))
+      ),
+      localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
+      runtimeArtifactManager
+        .sweepArchives(localModelStorageService.referencedArchives())
+        .catch((error) => logger.warn('Runtime cleanup failed', error as Error)),
+      runtimeArtifactManager.sweepAll(),
+      this.collectUnusedRuntimes()
+    ])
+    const after = await this.getStorageInfo()
+    const afterTotal = after.modelsBytes + after.runtimesBytes + after.cacheBytes
+    return { freedBytes: Math.max(0, beforeTotal - afterTotal) }
   }
 
   private statusBundle(id: LocalModelBundleId) {
