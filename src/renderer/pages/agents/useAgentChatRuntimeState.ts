@@ -14,6 +14,11 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import {
+  getQueuedSessionDeliveries,
+  type QueuedSessionDeliveryItem
+} from '@renderer/components/composer/queuedSessionDeliveries'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import { useToolApprovalComposerOverrides } from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
@@ -80,6 +85,27 @@ const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
 }
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
+
+function sameDelivery(previous: QueuedSessionDeliveryItem, next: QueuedSessionDeliveryItem): boolean {
+  return (
+    previous.id === next.id &&
+    previous.senderSessionId === next.senderSessionId &&
+    previous.senderAgentName === next.senderAgentName &&
+    previous.senderSessionName === next.senderSessionName &&
+    previous.previewText === next.previewText
+  )
+}
+
+/** Returns the previous array reference while the delivery items stay equal. */
+function useStableDeliveries(messages: readonly CherryUIMessage[]): QueuedSessionDeliveryItem[] {
+  const next = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
+  const stableRef = useRef(next)
+  const previous = stableRef.current
+  if (previous.length !== next.length || previous.some((item, index) => !sameDelivery(item, next[index]))) {
+    stableRef.current = next
+  }
+  return stableRef.current
+}
 
 type AskUserQuestionApprovalPart = CherryMessagePart & {
   type?: string
@@ -257,6 +283,12 @@ export interface AgentChatRuntimeState {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted: boolean
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries: QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
 }
 
 interface UseAgentChatRuntimeStateParams {
@@ -635,11 +667,15 @@ export function useAgentChatRuntimeState({
         })
         if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
           return false
-        const index = uiMessages.findIndex((item) => item.id === editing.messageId)
+        const historyMessages = latestUiMessagesRef.current
+        const index = historyMessages.findIndex((item) => item.id === editing.messageId)
         if (index >= 0) {
           setResendingHistory({
             sessionId,
-            messages: [...uiMessages.slice(0, index), { ...uiMessages[index], parts: getAgentTurnParts(input) }]
+            messages: [
+              ...historyMessages.slice(0, index),
+              { ...historyMessages[index], parts: getAgentTurnParts(input) }
+            ]
           })
         }
         const sent = await send(input)
@@ -654,7 +690,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
+    [editBusy, editing, reportEditError, send, sessionId, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
@@ -665,6 +701,11 @@ export function useAgentChatRuntimeState({
   )
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
+  const suggestSubscriptionModel = shouldSuggestSubscriptionModel(displayMessages)
+  // Deliveries live on user messages, which live replies never change; avoid rescanning on every chunk.
+  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? uiMessages)
+  // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
+  const promptSuggestionMessages = isPending ? undefined : displayMessages
 
   const errorToasts = useConversationErrorToasts(streamTopicId, {
     trimContext: canCompact
@@ -701,6 +742,9 @@ export function useAgentChatRuntimeState({
     startEditing,
     cancelEditing,
     resendEditedMessage,
-    providerQuotaExhausted
+    providerQuotaExhausted,
+    suggestSubscriptionModel,
+    queuedSessionDeliveries,
+    promptSuggestionMessages
   }
 }
