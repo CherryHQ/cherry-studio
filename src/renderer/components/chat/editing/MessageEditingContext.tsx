@@ -23,6 +23,7 @@ interface MessageEditingContextType {
   ) => void
   cancelEditing: () => void
   stopEditing: () => void
+  stopEditingSession: (editingSessionId: number) => void
 }
 
 const MessageEditingContext = createContext<MessageEditingContextType | null>(null)
@@ -32,7 +33,8 @@ const IDLE_MESSAGE_EDITING_CONTEXT: MessageEditingContextType = {
   editingMessage: null,
   startEditing: () => {},
   cancelEditing: () => {},
-  stopEditing: () => {}
+  stopEditing: () => {},
+  stopEditingSession: () => {}
 }
 
 export function MessageEditingProvider({ children, scopeKey }: { children: ReactNode; scopeKey?: string }) {
@@ -73,15 +75,20 @@ export function MessageEditingProvider({ children, scopeKey }: { children: React
     setEditingState(null)
   }, [])
 
+  const stopEditingSession = useCallback((editingSessionId: number) => {
+    setEditingState((current) => (current?.snapshot.editingSessionId === editingSessionId ? null : current))
+  }, [])
+
   const value = useMemo<MessageEditingContextType>(
     () => ({
       editingMessageId: editingMessage?.message.id ?? null,
       editingMessage,
       startEditing,
       cancelEditing: stopEditing,
-      stopEditing
+      stopEditing,
+      stopEditingSession
     }),
-    [editingMessage, startEditing, stopEditing]
+    [editingMessage, startEditing, stopEditing, stopEditingSession]
   )
 
   if (parent) return <>{children}</>
