@@ -1216,12 +1216,14 @@ const AgentComposerInner = ({
   })
 
   const draftCacheRevisionRef = useRef(getAgentDraftCacheRevision(draftCacheKey))
+  const draftCacheMountedRef = useRef(false)
   useEffect(() => {
-    // A replaced composer's passive cleanup runs before this mount effect leaves its revision visible.
+    if (draftCacheMountedRef.current) return
+    draftCacheMountedRef.current = true
     draftCacheRevisionRef.current = getAgentDraftCacheRevision(draftCacheKey)
   }, [draftCacheKey])
   const persistedOnceRef = useRef(false)
-  useEffect(() => {
+  const persistDraft = useEffectEvent(() => {
     if (!ordinaryDraftPersistenceEnabled || isInputHistoryActive || !isKnowledgeBaseDraftHydrated) return
     if (!persistedOnceRef.current) {
       persistedOnceRef.current = true
@@ -1240,22 +1242,32 @@ const AgentComposerInner = ({
       agentId,
       shouldValidateSkills
     })
+  })
+  const previousPersistenceInputsRef = useRef<readonly unknown[] | undefined>(undefined)
+  useEffect(() => {
+    const inputs = [
+      ordinaryDraftPersistenceEnabled,
+      draftTokens,
+      files,
+      isInputHistoryActive,
+      isKnowledgeBaseDraftHydrated,
+      selectedKnowledgeBases,
+      text,
+      shouldValidateSkills
+    ]
+    // Activity reconnects passive effects even when the draft inputs have not changed.
+    const previous = previousPersistenceInputsRef.current
+    previousPersistenceInputsRef.current = inputs
+    if (previous && inputs.every((input, index) => Object.is(input, previous[index]))) return
+    persistDraft()
   }, [
-    actionsRef,
-    agentId,
-    commandIntentFor,
-    cancelGeneratedText,
-    draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
     files,
     isInputHistoryActive,
     isKnowledgeBaseDraftHydrated,
-    knowledgeBaseIdsRef,
-    supportsKnowledgeBases,
-    syncKnowledgeBaseIds,
+    selectedKnowledgeBases,
     text,
-    workspaceKey,
     shouldValidateSkills
   ])
 
