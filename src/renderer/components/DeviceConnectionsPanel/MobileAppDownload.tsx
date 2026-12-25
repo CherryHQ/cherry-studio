@@ -42,8 +42,8 @@ export function MobileAppDownload() {
   ] as const
 
   return (
-    <Tabs value={platform} onValueChange={setPlatform} className="items-center gap-6">
-      <TabsList className="w-64">
+    <Tabs value={platform} onValueChange={setPlatform} className="w-full items-center gap-6">
+      <TabsList className="w-full max-w-64">
         {mobileDownloads.map(({ platform, name, logo }) => (
           <TabsTrigger key={platform} value={platform}>
             <img src={logo} alt="" className="size-4" />
@@ -52,14 +52,14 @@ export function MobileAppDownload() {
         ))}
       </TabsList>
       {mobileDownloads.map(({ platform, label, url }) => (
-        <TabsContent key={platform} value={platform} className="w-64">
+        <TabsContent key={platform} value={platform} className="w-full max-w-64">
           <div className="flex flex-col items-center gap-4">
             {url ? (
-              <div className="rounded-xl border border-border bg-white p-3">
-                <QRCodeSVG value={url} size={176} title={t(label)} />
+              <div className="aspect-square w-[min(202px,calc(100dvh-2.5rem))] max-w-full rounded-xl border border-border bg-white p-[clamp(6px,5dvh,12px)]">
+                <QRCodeSVG value={url} size={176} className="size-full min-h-0 min-w-0" title={t(label)} />
               </div>
             ) : (
-              <div className="flex size-[202px] flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
+              <div className="flex min-h-[min(202px,calc(100dvh-2.5rem))] w-[202px] max-w-full flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
                 {error && !isValidating ? (
                   <>
                     <p role="alert">{t('deviceConnections.download.loadFailed')}</p>
@@ -102,14 +102,14 @@ export function MobileAppDownload() {
               <>
                 <Button
                   variant="outline"
-                  className="w-full"
+                  className="h-auto w-full max-w-full py-1.5 whitespace-normal"
                   onClick={() => void ipcApi.request('system.shell.open_external_website', url)}>
                   {t(label)}
                 </Button>
                 <Button
                   variant="link"
                   size="sm"
-                  className="text-muted-foreground shadow-none"
+                  className="h-auto max-w-full py-1.5 whitespace-normal text-muted-foreground shadow-none"
                   onClick={() =>
                     void ipcApi.request(
                       'system.shell.open_external_website',

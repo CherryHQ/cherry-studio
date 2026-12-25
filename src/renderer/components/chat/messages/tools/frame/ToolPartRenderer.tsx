@@ -1,7 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { useBackgroundShellChecker } from '../../blocks/BackgroundShellContext'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
@@ -18,7 +18,7 @@ import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { ToolIdentity } from '../shared/ToolIdentity'
-import { DeniedToolTarget } from '../ToolHeader'
+import { getDeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
@@ -65,6 +65,7 @@ interface ToolPartRendererProps {
 const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPartRendererProps) {
   const { t } = useTranslation()
   const route = useMemo(() => resolveToolRoute(view), [view])
+  const isBackgroundManaged = useBackgroundShellChecker()
 
   if (route.placement === 'hidden' || route.kind === 'report-artifacts') {
     return null
@@ -83,6 +84,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   }
 
   if (view.execution.phase === 'denied') {
+    const target = route.kind === 'agent-tool' ? getDeniedToolTarget(view) : undefined
     const deniedOutcome: ToolApprovalOutcomeValue = {
       approved: false,
       reason: view.execution.reason ?? view.approval?.reason
@@ -95,10 +97,11 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         phase="denied"
         approval={deniedOutcome}
         data-testid="tool-call-denied-row"
+        renderBody={target?.renderBody}
         header={
           <div className="flex min-w-0 items-center gap-1.5">
             <ToolIdentity identity={view.identity} label={toolDisplayTitle(view.identity, t)} />
-            {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
+            {target?.header}
             <ToolStatusBadge phase="denied" />
           </div>
         }
@@ -110,8 +113,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   const liveShell =
     view.execution.phase === 'aborted' &&
     route.kind === 'agent-tool' &&
-    (view.canonical?.kind === 'shell' || view.identity.displayName === 'Bash') &&
-    React.use(BackgroundShellContext).has(view.identity.toolCallId)
+    (view.canonical?.kind === 'shell' ||
+      view.identity.displayName === 'Bash' ||
+      view.identity.displayName === 'BashOutput') &&
+    isBackgroundManaged(view.identity.toolCallId)
   if (view.execution.phase === 'aborted' && route.placement !== 'subtask' && !liveShell) {
     return (
       <ToolRowFrame

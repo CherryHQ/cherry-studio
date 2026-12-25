@@ -182,3 +182,77 @@ it('rejects an oversized record without publishing a partial archive and can ret
     { id: row.uuid, parts: [{ text: 'readable retry' }] }
   ])
 }, 30000)
+
+it('omits compaction summary and meta user entries when opening and restoring a transcript', async () => {
+  const { cwd, configDir, id, file } = await transcript()
+  const prompt = message(id, null, 'Real user prompt')
+  const boundary = {
+    type: 'system',
+    subtype: 'compact_boundary',
+    uuid: randomUUID(),
+    sessionId: id,
+    parentUuid: null,
+    logicalParentUuid: prompt.uuid,
+    isSidechain: false,
+    timestamp: new Date(1).toISOString(),
+    compactMetadata: { trigger: 'auto', preTokens: 1000 }
+  }
+  const summary = {
+    ...message(id, boundary.uuid, 'This session is being continued from a previous conversation.'),
+    isCompactSummary: true,
+    isVisibleInTranscriptOnly: true
+  }
+  const meta = {
+    ...message(id, summary.uuid, '<command-name>/compact</command-name>'),
+    isMeta: true
+  }
+  const transcriptOnly = {
+    ...message(id, meta.uuid, 'Transcript-only continuation note'),
+    isVisibleInTranscriptOnly: true
+  }
+  const reply = {
+    type: 'assistant',
+    uuid: randomUUID(),
+    sessionId: id,
+    parentUuid: transcriptOnly.uuid,
+    isSidechain: false,
+    timestamp: new Date(2).toISOString(),
+    message: { role: 'assistant', content: [{ type: 'text', text: 'Real assistant reply' }] }
+  }
+  await appendFile(
+    file,
+    [prompt, boundary, summary, meta, transcriptOnly, reply].map((row) => JSON.stringify(row)).join('\n') + '\n'
+  )
+
+  const native = await readArchive(configDir, cwd, id)
+  const rootEntries = native?.entries.find((batch) => batch.subpath === undefined)?.entries ?? []
+  expect(rootEntries.find((entry) => entry.uuid === summary.uuid)).toMatchObject({
+    isCompactSummary: true,
+    isVisibleInTranscriptOnly: true
+  })
+  expect(rootEntries.find((entry) => entry.uuid === meta.uuid)).toMatchObject({ isMeta: true })
+  expect(rootEntries.find((entry) => entry.uuid === transcriptOnly.uuid)).toMatchObject({
+    isVisibleInTranscriptOnly: true
+  })
+  expect(rootEntries.find((entry) => entry.uuid === prompt.uuid)).not.toHaveProperty('isCompactSummary')
+
+  const backendId = runtimeId<'backend'>(randomUUID())
+  const runtime = createClaudeCodeRuntime({ backendId, configDir, load: async () => ({ cwd }) })
+  cleanups.push(() => runtime.shutdown())
+  const handle = confirmed(await runtime.open({ backendId, id: runtimeId(id) }))
+  cleanups.push(() => handle.release())
+
+  const archive = confirmed(await handle.claude.archive({ refresh: false }))
+  expect(archive.content.map((row) => row.id)).toEqual([reply.uuid])
+
+  let snapshotIds: string[] = []
+  const observation = confirmed(
+    await handle.claude.observe((batch) => {
+      const snapshot = batch.events[0]
+      if (snapshot?.type === 'snapshot') snapshotIds = snapshot.messages.map((row) => row.id)
+    })
+  )
+  await observation.drain()
+  await observation.stop()
+  expect(snapshotIds).toEqual([reply.uuid])
+}, 30000)

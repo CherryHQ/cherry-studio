@@ -65,6 +65,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock,
   fsLstatMock,
   fsStatMock,
+  deleteMaterialsMock,
   listMaterialUnitsMock,
   storeSearchMock,
   getMaterialByRelativePathMock,
@@ -111,6 +112,7 @@ const {
   deleteKnowledgeItemFilesBestEffortMock: vi.fn(),
   fsLstatMock: vi.fn(),
   fsStatMock: vi.fn(),
+  deleteMaterialsMock: vi.fn(),
   listMaterialUnitsMock: vi.fn(),
   storeSearchMock: vi.fn(),
   getMaterialByRelativePathMock: vi.fn(),
@@ -139,6 +141,7 @@ vi.mock('@application', async () => {
     },
     KnowledgeVectorStoreService: {
       getIndexStore: getIndexStoreMock,
+      getIndexStoreIfExists: getIndexStoreMock,
       deleteStore: deleteStoreMock
     },
     AiService: {
@@ -480,11 +483,13 @@ describe('KnowledgeService', () => {
     getJobMock.mockResolvedValue(null)
     listMock.mockResolvedValue([])
     getIndexStoreMock.mockReturnValue({
+      deleteMaterials: deleteMaterialsMock,
       search: storeSearchMock,
       listMaterialUnits: listMaterialUnitsMock,
       getMaterialByRelativePath: getMaterialByRelativePathMock,
       readMaterialContent: readMaterialContentMock
     })
+    deleteMaterialsMock.mockResolvedValue(undefined)
     listMaterialUnitsMock.mockReturnValue([])
     storeSearchMock.mockResolvedValue([])
     getMaterialByRelativePathMock.mockResolvedValue(null)
@@ -1656,6 +1661,7 @@ describe('KnowledgeService', () => {
     ).ingestionService
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
+    expect(deleteMaterialsMock).toHaveBeenCalledWith(['file-1'])
     expect(knowledgeItemClearIndexedRelativePathMock).toHaveBeenCalledWith('file-1')
     // Nothing reserves source.md once the pin is gone, so its bytes must go too or a later
     // import of that name collides with an orphan.
@@ -1695,7 +1701,9 @@ describe('KnowledgeService', () => {
     await ingestionService.scheduleItem('kb-1', 'file-1', 'reindex-job', { forceFileReprocess: true })
 
     // The processor rewrites source.md in place, so the pin still describes the refreshed file;
-    // clearing it here would strand the check handler's availability guard on a live artifact.
+    // clearing it here would strand the check handler's availability guard on a live artifact,
+    // and its stored vectors must remain available for reuse.
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
     expect(knowledgeItemClearIndexedRelativePathMock).not.toHaveBeenCalled()
     expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({

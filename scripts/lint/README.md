@@ -111,7 +111,13 @@ round trip document the reason with a single-call suppression.
 
 ## UI rules
 
-`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea padding contract.
+`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea.
+Its `no-native-scroll` rule flags vertical or two-axis scrolling on native JSX containers
+in Tailwind classes and inline styles. Horizontal-only scrolling and editable controls
+are exempt. Each literal in `native-scroll-baseline.mjs` exempts one existing occurrence
+in its file. Remove the corresponding entry when migrating a container.
+
+The `no-container-padding` rule checks the scroll boundary.
 It reports padding in `className` and `viewportProps.className` on recognized imports from
 `@cherrystudio/ui`, the shared scroll-area module, or `SettingsContentColumn` from
 `@renderer/components/SettingsPrimitives`. Content spacing belongs in
@@ -137,6 +143,7 @@ Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.te
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 `ui-composition.mjs` is the Oxlint JavaScript plugin that prevents ad-hoc UI composition regressions:
+- `cherry-ui/explicit-nested-button-icon-size` requires an explicit size for Lucide icons inside DOM wrappers in `Button` and `InputGroupButton`. See [Button icon sizes](../../packages/ui/README.md#icon-sizes).
 - `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
@@ -144,7 +151,22 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
+`chat-row-layout.mjs` guards conditional row slots:
+- `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
+
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+
+## Tool media persistence boundary
+
+`tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
+
+- `tool-media/no-raw-message-write` rejects direct calls to `saveMessage`, `saveMessagesTx`, `saveMessageTx`, `saveCompletedMessageParts`, and `replaceMessageParts` outside `AgentSessionMessageService` and the writer. Use either a `*WithDeferredToolMedia` writer (synchronous save plus post-save externalization) or `preparePersistedMessageParts` + `savePreparedMessagesTx` (pre-save externalization).
+- `tool-media/no-persisted-parts-cast` rejects casting to `PersistedMessageParts` outside the writer; the brand is only produced by the writer's preparation helpers.
+- `tool-media/no-raw-message-table-sql` rejects raw SQL against `agent_session_message*` / `agent_session_tool_output` outside `src/main/data/`. Add a method to `AgentSessionMessageService` instead.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/tool-media-boundary.test.ts`.
 
 ## Import layout
 

@@ -4,7 +4,7 @@ import '@cherrystudio/ui/components/composites/markdown/styles'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, ColFlex, Flex, Markdown, RequiredMark, Tooltip } from '@cherrystudio/ui'
+import { Badge, ColFlex, Flex, Markdown, RequiredMark } from '@cherrystudio/ui'
 import { resolveMcpSourceToolSettings } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
@@ -68,9 +68,10 @@ const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectio
           <Flex className="w-40 shrink-0 items-center gap-1">
             <span className="wrap-anywhere min-w-0 font-semibold">{key}</span>
             {required && (
-              <Tooltip content={t('common.required_field')}>
+              <>
                 <RequiredMark />
-              </Tooltip>
+                <span className="sr-only">{t('common.required_field')}</span>
+              </>
             )}
           </Flex>
           {itemType && <Badge className={`shrink-0 ${getTypeBadgeClass(type)}`}>{itemType}</Badge>}

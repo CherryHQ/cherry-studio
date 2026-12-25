@@ -58,6 +58,7 @@ import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
+  hasMalformedSchemaResourceId,
   hasSchemaResourceId,
   normalizeRootObjectSchema,
   resolveLocalPointer,
@@ -160,7 +161,7 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: MapSchemaNode): JSON
       next = Array.isArray(value) ? mapSchemaList(value, mapNode) : mapSchemas(value, mapNode)
     }
     if (next !== value) changed = true
-    result[key] = next
+    Object.defineProperty(result, key, { value: next, enumerable: true, writable: true, configurable: true })
   }
   const mapped = mapNode(result, schema)
   if (mapped !== (result as JSONSchema7)) changed = true
@@ -184,7 +185,12 @@ function mapSchemaMap(
   let changed = false
   const next: Record<string, JSONSchema7Definition> = {}
   for (const [key, value] of Object.entries(map)) {
-    next[key] = mapSchemas(value, mapNode)
+    Object.defineProperty(next, key, {
+      value: mapSchemas(value, mapNode),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    })
     if (next[key] !== value) changed = true
   }
   return changed ? next : map
@@ -194,11 +200,20 @@ function dropKeywords(node: JSONSchema7, keywords: ReadonlySet<string>): JSONSch
   let changed = false
   const kept: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(node)) {
-    if (keywords.has(key) || (key === 'required' && value === null)) {
+    if (
+      keywords.has(key) ||
+      (key === 'required' && value === null) ||
+      (key === 'additionalProperties' &&
+        typeof value === 'object' &&
+        value !== null &&
+        !Array.isArray(value) &&
+        (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) &&
+        Object.keys(value).length === 0)
+    ) {
       changed = true
       continue
     }
-    kept[key] = value
+    Object.defineProperty(kept, key, { value, enumerable: true, writable: true, configurable: true })
   }
   return changed ? kept : node
 }
@@ -558,7 +573,79 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     }
     return false
   }
-  return visit(root) === true
+  const SINGLE_SCHEMA_KEYS = [
+    'items',
+    'additionalItems',
+    'additionalProperties',
+    'contains',
+    'propertyNames',
+    'not',
+    'if',
+    'then',
+    'else',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'contentSchema'
+  ] as const
+  const SCHEMA_ARRAY_KEYS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'] as const
+  const SCHEMA_MAP_KEYS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'] as const
+
+  const hasMalformedScopedRef = (start: unknown): boolean => {
+    const seenClean = new WeakSet<object>()
+    const seenMalformed = new WeakSet<object>()
+    const stack: Array<{ node: unknown; malformedScope: boolean }> = [{ node: start, malformedScope: false }]
+
+    while (stack.length > 0) {
+      const { node, malformedScope } = stack.pop()!
+      if (typeof node !== 'object' || node === null) continue
+      const record = node as Record<string, unknown>
+      const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
+      // Track clean and malformed scope visits separately so a clean visit cannot hide a scoped $ref.
+      const seen = nextMalformed ? seenMalformed : seenClean
+      if (seen.has(node)) continue
+      seen.add(node)
+      if (nextMalformed && typeof record.$ref === 'string') return true
+
+      for (const key of SINGLE_SCHEMA_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        } else if (typeof value === 'object' && value !== null) {
+          stack.push({ node: value, malformedScope: nextMalformed })
+        }
+      }
+      for (const key of SCHEMA_ARRAY_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        }
+      }
+      for (const key of SCHEMA_MAP_KEYS) {
+        const value = record[key]
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+          for (const child of Object.values(value)) {
+            stack.push({ node: child, malformedScope: nextMalformed })
+          }
+        }
+      }
+      const dependencies = record.dependencies
+      if (typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies)) {
+        for (const value of Object.values(dependencies)) {
+          if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+            stack.push({ node: value, malformedScope: nextMalformed })
+          }
+        }
+      }
+    }
+    return false
+  }
+  const result = visit(root)
+  // Valid scoped/external refs keep the SDK recursive fallback, but malformed ids scoping a $ref must still be omitted.
+  return result === true || (result === 'recursive' && hasMalformedScopedRef(root))
 }
 
 function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {

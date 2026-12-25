@@ -78,14 +78,18 @@ export function resolveEffectiveSkillSource(
       return 'system'
     return 'local'
   }
-  // Only confirmed standalone wrappers can infer their source from the ID when a catalog is available.
-  if (ownership?.standaloneWrapperIds && !ownership.standaloneWrapperIds.has(pluginId)) return skill.source
-  if (isStandaloneSkillWrapperId(pluginId)) {
-    if (pluginId.startsWith('skill-system-')) return 'system'
-    if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
-    // Archive installs persist a local path or filename in sourceUrl; remote wrappers use an HTTP URL.
-    if (skill.sourceUrl && !isHttpUrl(skill.sourceUrl)) return 'local'
-    return 'marketplace'
+  const isConfirmedWrapper = ownership?.standaloneWrapperIds?.has(pluginId)
+  if (isConfirmedWrapper === false) return skill.source
+  const hasWrapperId = isStandaloneSkillWrapperId(pluginId)
+  if (hasWrapperId) {
+    // System imports retain their discovery namespace; local installs can use a name-shaped ID.
+    if (pluginId.startsWith('skill-system-')) {
+      if (skill.namespace !== pluginId) return 'system'
+    } else if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) {
+      return 'local'
+    }
   }
-  return skill.source
+  // Catalog-confirmed ZIP installs can use the skill name as their ID.
+  if ((isConfirmedWrapper || hasWrapperId) && skill.sourceUrl && !isHttpUrl(skill.sourceUrl)) return 'local'
+  return hasWrapperId ? 'marketplace' : skill.source
 }

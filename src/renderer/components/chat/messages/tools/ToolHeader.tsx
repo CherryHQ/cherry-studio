@@ -1,5 +1,6 @@
 import {
   Bot,
+  Braces,
   DoorOpen,
   FileEdit,
   FileSearch,
@@ -32,8 +33,10 @@ import {
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 
+import { useOptionalMessageDisclosure } from '../blocks/MessageDisclosure'
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
+import { ShellCommand } from './agent/TerminalChrome'
 import { isToolCallError, toolDisplayTitle, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
 import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
@@ -96,7 +99,9 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [AgentToolsType.ExitWorktree]: { icon: <DoorOpen size={14} /> },
   [AgentToolsType.Workflow]: { icon: <WorkflowIcon size={14} />, labelKey: 'message.tools.labels.workflow' },
   [AgentToolsType.Skill]: { icon: <ToolCase size={14} />, labelKey: 'message.tools.labels.skill' },
-  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' }
+  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' },
+  codemode: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' },
+  tool_exec: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' }
 }
 
 const DEFAULT_TOOL_ICON = <Wrench size={14} />
@@ -163,40 +168,10 @@ function getReadablePathTarget(filePath: string | undefined, t: Translate): stri
 const SEARCH_PATTERN_META_RE = /[\\^$.*+?()[\]{}|]/
 const COMMAND_PREVIEW_MAX_LENGTH = 160
 
-function normalizeCommandPreview(command: string): string {
-  return command.replace(/\s+/g, ' ').trim()
-}
-
-function truncateCommandPreview(command: string): string {
-  const normalized = normalizeCommandPreview(command)
-  if (normalized.length <= COMMAND_PREVIEW_MAX_LENGTH) return normalized
-
-  const maxContentLength = COMMAND_PREVIEW_MAX_LENGTH - 1
-  const prefix = normalized.slice(0, maxContentLength)
-  const separatorIndex = Math.max(
-    prefix.lastIndexOf(' && '),
-    prefix.lastIndexOf(' || '),
-    prefix.lastIndexOf(' ; '),
-    prefix.lastIndexOf(' | ')
-  )
-  if (separatorIndex > 0) return `${prefix.slice(0, separatorIndex).trimEnd()}…`
-
-  const whitespaceIndex = prefix.lastIndexOf(' ')
-  if (whitespaceIndex > 0) return `${prefix.slice(0, whitespaceIndex).trimEnd()}…`
-
-  return `${prefix}…`
-}
-
-function getCommandPreview(toolName: string, args: unknown): { text: string; fullText: string } | undefined {
-  if (toolName !== AgentToolsType.Bash && toolName !== AgentToolsType.BashOutput) return undefined
-
-  const command = getStringArg(args, 'command')
-  if (!command) return undefined
-
-  return {
-    text: truncateCommandPreview(command),
-    fullText: normalizeCommandPreview(command)
-  }
+function commandHead(command: string): string {
+  const end = command.search(/[\r\n]/)
+  const length = Math.min(end < 0 ? command.length : end, COMMAND_PREVIEW_MAX_LENGTH)
+  return length < command.length ? command.slice(0, length).trimEnd() + '…' : command
 }
 
 function getReadableSearchTarget(value: string | undefined, t: Translate): string {
@@ -568,32 +543,31 @@ const Stats = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
   <span className={[STATS_CLASS, className].filter(Boolean).join(' ')} {...props} />
 )
 
-const CommandPreview = ({ fullText, text, className }: { fullText: string; text: string; className: string }) => {
+function CommandPreview({ command }: { command: string }) {
+  if (useOptionalMessageDisclosure()?.isExpanded) return null
   return (
-    <code
+    <span
       data-testid="tool-command-preview"
-      title={fullText}
-      className={[
-        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
-        className
-      ].join(' ')}>
-      {text}
-    </code>
+      title={command}
+      className="block min-w-0 max-w-full shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4">
+      {commandHead(command)}
+    </span>
   )
 }
 
-export function DeniedToolTarget({ view }: { view: ToolCallView }) {
+export function getDeniedToolTarget(view: ToolCallView) {
   const { canonical, identity, input } = view
   if (identity.displayName === AgentToolsType.Write) {
     const path = canonical?.kind === 'write' ? canonical.filePath : getStringArg(input, 'file_path')
-    return path ? <Description title={path}>{getFilePreviewFileName(path)}</Description> : null
+    return path ? { header: <Description title={path}>{getFilePreviewFileName(path)}</Description> } : undefined
   }
   if (identity.displayName === AgentToolsType.Bash) {
     const args = canonical?.kind === 'shell' ? canonical : input
-    const preview = getCommandPreview(identity.displayName, args)
-    return preview ? <CommandPreview {...preview} className="block" /> : null
+    const command = getStringArg(args, 'command')
+    if (command)
+      return { header: <CommandPreview command={command} />, renderBody: () => <ShellCommand command={command} /> }
   }
-  return null
+  return undefined
 }
 
 const StatusWrapper = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
@@ -712,7 +686,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   const description = hideDescription
     ? params
     : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
-  const commandPreview = getCommandPreview(toolName, args)
+  const commandPreview = toolName === AgentToolsType.Bash ? getStringArg(args, 'command') : undefined
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
@@ -751,7 +725,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
       {description && (
         <Description className={commandPreview ? 'shrink-0 whitespace-nowrap' : 'shrink'}>{description}</Description>
       )}
-      {commandPreview && <CommandPreview {...commandPreview} className="hidden sm:block" />}
+      {commandPreview && <CommandPreview command={commandPreview} />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>

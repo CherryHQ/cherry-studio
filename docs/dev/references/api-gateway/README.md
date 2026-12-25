@@ -476,10 +476,54 @@ applies to the `open-responses` adapter, which collects system text into
 top-level `instructions`. Native inline instruction roles are preserved on
 eligible adapters, including the OpenAI Responses adapter.
 
-If a Responses upstream explicitly rejects the `developer` role with HTTP
-400 before output, an authenticated Claude Code request retries once with the
-same route and credential. Startup instructions move to `instructions` and
-text reminders follow the corresponding tool results as user content.
+If an OpenAI Responses or Chat Completions upstream explicitly rejects the
+`developer` role with HTTP 400 or 422 before output, an authenticated internal
+request retries once with the same route and credential: Responses moves startup
+instructions to top-level `instructions` (`systemMessageMode: 'remove'`) and
+carries mid-turn text reminders as user content (labeled as Claude Code runtime
+context only for authenticated Claude Code sessions), and Chat Completions
+retries with `role: 'system'`. External gateway requests retain their no-retry
+policy.
+
+### Cherry Cloud Auto for Agent sessions
+
+An Agent session may address the virtual model `cherryai-subscription:auto`.
+The gateway routes it only for internal requests that carry an Agent session.
+Other clients get the usual 400 for a model the gateway cannot route. The
+policy, plan and stickiness live in `src/main/services/cherryCloud/auto`, registered
+behind the generic model router registry in `src/main/ai/routing`, and the
+stickiness key is the Agent session.
+
+- **Claude Code (HTTP).** `runRoutedAttempts` (`routedGateway.ts`) resolves the
+  registered router for the addressed model, plans the step and runs
+  `processMessage` once per routed model, each time with that model as
+  `modelString`. Every attempt is prepared from scratch, because the
+  converted request, provider options and output clamp depend on the model.
+  A step that continues tool calls pinned to their original route is not
+  planned. It takes the usual replay path to that model, even when Auto is
+  off. An attempt that fails or goes idle before generated content may move to
+  the next model if the policy lists the failure kind. Start and end markers
+  and empty deltas do not count as content, so the HTTP response stays
+  uncommitted until real output arrives. An attempt that moves on keeps the
+  request slot and does not call `onError`. Only a model that produced content
+  is remembered, so a client that disconnects first leaves no choice behind.
+  Claude Code replay records the model that answered.
+- **Pi (object transport).** Pi computes the replay route before it calls the
+  gateway, and that route includes the wire model id. Pi therefore routes in its
+  own model binding (`piDurable/gatewayModelBinding.ts`). Each step binds the
+  routed real model, as a pending tool continuation already does, and reuses one
+  binding per model. The attempt reaches `AgentGatewayContext.routingAttempt`
+  through an `AsyncLocalStorage` scope, because one binding serves every attempt
+  on its model. When that attempt reports a failure
+  before commitment that the router's policy moves on from, `openObjectMessage`
+  rejects with `AttemptSwitchError`. Pi then drops that attempt's events and binds
+  the next model. A root step that answers reports its model with the step's usage
+  as `answeredModel` message metadata, so the reply's snapshot records the model
+  of the last step that answered. Claude Code steps do not report it, and their
+  replies keep the Auto name.
+
+After commitment, nothing moves to another model. External CLI runtimes and
+OpenClaw write a real model into their launch configuration and never send Auto.
 
 ## Adapter system
 
@@ -565,7 +609,7 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |
 | `api_gateway.models` | configured display names, model IDs, and ownership for the gateway catalog | `getGatewayModelCatalog()` |
-| `api_gateway.remote.recover_identity` | main window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
+| `api_gateway.remote.recover_identity` | main or active detached application window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
 | `api_gateway.remote.list_address_options` | available interface addresses for direct pairing setup | `ApiGatewayService.getRemoteEndpoint().addressOptions` |
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |

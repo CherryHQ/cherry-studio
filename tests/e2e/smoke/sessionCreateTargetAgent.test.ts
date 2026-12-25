@@ -279,7 +279,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
       const crossAgent = receiver.agentId !== parentAgent.id
       const targetLabel = crossAgent ? `${targetAgentName} / ${sessionTitle}` : sessionTitle
       await expect(card.getByText(targetLabel, { exact: true }).first()).toBeVisible()
-      await expect(card.getByRole('button', { name: `Open session: ${targetLabel}`, exact: true })).toBeVisible()
+      await expect(card.getByRole('link', { name: `Open session: ${targetLabel}`, exact: true })).toBeVisible()
       await expect(card.getByText(`${marker}: Review the session creation card above.`)).toBeVisible()
       if (crossAgent) {
         await expect(card.getByText('Using this agent and workspace')).toHaveCount(0)
@@ -291,9 +291,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
         await testInfo.attach('session-create-cross-agent', { path, contentType: 'image/png' })
       } else {
         await expect(card.getByText(targetAgentName)).toHaveCount(0)
-        await expect(card.getByRole('button', { name: `Open session: ${targetAgentName}`, exact: false })).toHaveCount(
-          0
-        )
+        await expect(card.getByRole('link', { name: `Open session: ${targetAgentName}`, exact: false })).toHaveCount(0)
         const path = testInfo.outputPath('session-create-same-agent.png')
         await card.scrollIntoViewIfNeeded()
         await page.bringToFront()

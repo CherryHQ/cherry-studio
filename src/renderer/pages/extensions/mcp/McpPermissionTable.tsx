@@ -30,6 +30,7 @@ type McpPermissionTableProps<T extends PermissionEntry> = Pick<
   disabled?: boolean
   getSettings: (entry: T) => Record<Field, boolean>
   onChange: (entry: T, field: Field, checked: boolean) => void
+  hideResetTooltip?: boolean
   onReset?: (entry: T, field: Field) => void
 }
 
@@ -40,6 +41,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
   getSettings,
   onChange,
   onReset,
+  hideResetTooltip,
   ...tableProps
 }: McpPermissionTableProps<T>) {
   const { t } = useTranslation()
@@ -75,7 +77,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
         ) : (
           toggle
         )}
-        <Tooltip content={resetLabel} asChild>
+        <Tooltip content={resetLabel} isDisabled={hideResetTooltip} asChild>
           <Button
             className="absolute left-1/2 ml-5 size-6 text-muted-foreground"
             variant="ghost"

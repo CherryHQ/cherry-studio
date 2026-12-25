@@ -30,6 +30,7 @@ it('keeps the scroll timeline separate from the animation shorthand in productio
 
   const rule = css.match(/\.resource-list-top-fade\s*\{([^}]*)\}/)?.[1]
   expect(rule).toContain('mask-image:')
+  expect(rule).toContain('scroll-padding-top:calc(1.5rem + 3px)')
   expect(rule).toContain('animation-timeline:scroll(self)')
   expect(rule).toContain('animation-name:resource-list-top-fade-in')
   expect(rule).toContain('animation-timing-function:linear')

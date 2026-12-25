@@ -50,6 +50,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pollIntervalMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys?: Record<string, string> | null
   questionDigest: string | null
   errorText: string | null
   detached: boolean
@@ -58,6 +59,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs?: number | null
 }
 
 export interface McpTaskRecord {
@@ -76,6 +78,7 @@ export interface McpTaskRecord {
   ttlMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys: Record<string, string> | null
   questionDigest: string | null
   result: CallToolResult | null
   errorText: string | null
@@ -85,6 +88,7 @@ export interface McpTaskRecord {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs: number | null
   createdAt: number
   updatedAt: number
 }
@@ -175,6 +179,16 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
       ? (job.metadata as Partial<McpTaskJobMetadata>)
       : {}
+  let fulfilledInputKeys: Record<string, string> | null = null
+  if (raw.fulfilledInputKeys && typeof raw.fulfilledInputKeys === 'object' && !Array.isArray(raw.fulfilledInputKeys)) {
+    const parsed: Record<string, string> = {}
+    for (const [key, value] of Object.entries(raw.fulfilledInputKeys)) {
+      if (typeof value === 'string') parsed[key] = value
+    }
+    if (Object.keys(parsed).length > 0) {
+      fulfilledInputKeys = parsed
+    }
+  }
   return {
     taskStatus:
       raw.taskStatus === 'input_required' ||
@@ -192,6 +206,7 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
       !Array.isArray(raw.pendingInputRequests)
         ? raw.pendingInputRequests
         : null,
+    fulfilledInputKeys,
     questionDigest: typeof raw.questionDigest === 'string' ? raw.questionDigest : null,
     errorText: typeof raw.errorText === 'string' ? raw.errorText : null,
     detached: raw.detached === true,
@@ -199,7 +214,11 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     cancelRequestedAt: typeof raw.cancelRequestedAt === 'number' ? raw.cancelRequestedAt : null,
     pendingWakeStatus: typeof raw.pendingWakeStatus === 'string' ? raw.pendingWakeStatus : null,
     wakeSentAt: typeof raw.wakeSentAt === 'number' ? raw.wakeSentAt : null,
-    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null
+    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null,
+    lastRemoteUpdatedAtMs:
+      typeof raw.lastRemoteUpdatedAtMs === 'number' && Number.isFinite(raw.lastRemoteUpdatedAtMs)
+        ? raw.lastRemoteUpdatedAtMs
+        : null
   }
 }
 
@@ -254,6 +273,7 @@ export function jobToMcpTaskRecord(
     ttlMs: typeof input.ttlMs === 'number' ? input.ttlMs : null,
     expiresAt: meta.expiresAt,
     pendingInputRequests: meta.pendingInputRequests,
+    fulfilledInputKeys: meta.fulfilledInputKeys ?? null,
     questionDigest: meta.questionDigest,
     result: job.output && typeof job.output === 'object' ? (job.output as CallToolResult) : null,
     errorText,
@@ -263,6 +283,7 @@ export function jobToMcpTaskRecord(
     pendingWakeStatus: meta.pendingWakeStatus,
     wakeSentAt: meta.wakeSentAt,
     lastWokeStatus: meta.lastWokeStatus,
+    lastRemoteUpdatedAtMs: meta.lastRemoteUpdatedAtMs ?? null,
     createdAt: toTimestampMs(job.createdAt),
     updatedAt: toTimestampMs(job.updatedAt)
   }

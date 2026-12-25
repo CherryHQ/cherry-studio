@@ -17,6 +17,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -153,11 +154,11 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
                           </Badge>
                         </div>
                         <div className="pointer-events-none relative flex min-w-0 items-center gap-1">
-                          <code
-                            title={report.reportId}
-                            className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                            {report.reportId}
-                          </code>
+                          <OverflowTitle title={report.reportId}>
+                            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                              {report.reportId}
+                            </code>
+                          </OverflowTitle>
                           <div className="pointer-events-auto shrink-0">
                             <Button
                               asChild

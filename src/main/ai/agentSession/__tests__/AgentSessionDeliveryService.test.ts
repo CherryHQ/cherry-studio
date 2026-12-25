@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   hasTerminalPersistenceInFlight: vi.fn(),
   whenTerminalDispatchSettled: vi.fn(),
   runtimeBusy: vi.fn(),
+  followupsRunnable: vi.fn(),
   closeSession: vi.fn(),
   prepareBranch: vi.fn(),
   getPath: vi.fn(),
@@ -215,6 +216,7 @@ vi.mock('@application', () => ({
         }
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
+      if (name === 'ComposerFollowupQueueService') return { hasRunnableItemsForSession: mocks.followupsRunnable }
       if (name === 'DbService') return dbService
       if (name === 'AgentDelegationService') return { cancelOwnedBy: async () => {} }
       if (name === 'AgentImportService') return defaultServiceInstances.AgentImportService
@@ -294,6 +296,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.hasTerminalPersistenceInFlight.mockReturnValue(false)
     mocks.whenTerminalDispatchSettled.mockResolvedValue(undefined)
     mocks.runtimeBusy.mockReturnValue(false)
+    mocks.followupsRunnable.mockReturnValue(false)
     mocks.closeSession.mockResolvedValue(undefined)
     mocks.prepareBranch.mockReset().mockResolvedValue(undefined)
     mocks.getPath.mockReturnValue('/mock/feature.agents.system_workspaces')
@@ -443,6 +446,30 @@ describe('AgentSessionDeliveryService', () => {
     )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
+    expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('defers an accepted delivery while the composer follow-up queue still owns the next turn', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.followupsRunnable.mockReturnValue(true)
+    mocks.listAccepted.mockImplementation((sessionId?: string) => (sessionId === 'target' ? [accepted] : []))
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+    expect(mocks.followupsRunnable).toHaveBeenCalledWith('target')
+    expect(mocks.validateDispatch).not.toHaveBeenCalled()
+    expect(mocks.send).not.toHaveBeenCalled()
+
+    mocks.followupsRunnable.mockReturnValue(false)
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+    for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+    await flush()
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.send).toHaveBeenCalledOnce()
   })
 

@@ -272,6 +272,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.local_model.chat_settings",
+      "type": "PreferenceTypes.LocalChatModelSettings",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Local chat inference settings by installed model bundle id"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -284,6 +291,20 @@
       "defaultValue": false,
       "status": "classified",
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.expand_live_process",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "chat.web_search.default_search_keywords_provider",
@@ -418,11 +439,6 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:scheduled_tasks",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "scheduled_tasks" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:translate",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
           "type": "shortcut"
@@ -433,23 +449,20 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:knowledge",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:marketplace",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
-          "type": "shortcut"
-        },
-        {
-          "id": "sidebar-shortcut:core.app:phone_remote",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "phone_remote" } },
           "type": "shortcut"
         }
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
     },
     {
       "targetKey": "ui.tabs.connected",

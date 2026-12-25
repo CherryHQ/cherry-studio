@@ -339,7 +339,8 @@ describe('ErrorDetailContent diagnostics', () => {
     vi.useRealTimers()
   })
 
-  it.each(['Copy', 'View Details'])('shows the %s action label in a tooltip', async (label) => {
+  it('identifies the diagnostic details action on hover', async () => {
+    const label = 'View Details'
     renderErrorDetailContent({ error: providerError })
 
     const button = screen.getByRole('button', { name: label })

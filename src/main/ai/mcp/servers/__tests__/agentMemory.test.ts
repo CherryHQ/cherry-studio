@@ -7,7 +7,10 @@ import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mockGetAgent = vi.fn()
+const { mockGetAgent, mockAssertAgentDataDirectory } = vi.hoisted(() => ({
+  mockGetAgent: vi.fn(),
+  mockAssertAgentDataDirectory: vi.fn()
+}))
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
@@ -15,7 +18,6 @@ vi.mock('@data/services/AgentService', () => ({
   }
 }))
 
-const mockAssertAgentDataDirectory = vi.fn()
 vi.mock('@main/ai/agents/agentDataDirectory', () => ({
   assertAgentDataDirectory: (...args: unknown[]) => mockAssertAgentDataDirectory(...args)
 }))

@@ -11,7 +11,7 @@ import { WORKSPACE_HOST_TOOL_NAMES, type WorkspaceHostToolName } from '@main/ai/
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { memoryInstructions, MEMORY_TOOL_NAME, workspaceMcp } from '@main/services/plugins/builtin/workspace/plugin'
 import { isPluginToolEnabled, workspacePlugin } from '@main/services/plugins/builtinAgentPlugins'
-import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 const HOST_WORKSPACE_TOOL_SET = new Set<string>(WORKSPACE_HOST_TOOL_NAMES)
@@ -31,10 +31,16 @@ export function createWorkspaceServer(options: WorkspaceServerOptions): McpServe
   const inScope = (tool: string) =>
     (!HOST_WORKSPACE_TOOL_SET.has(tool) || hostSet.has(tool as WorkspaceHostToolName)) &&
     (!options.allowedTools || options.allowedTools.has(tool))
+  const memoryInScope =
+    inScope(MEMORY_TOOL_NAME) &&
+    !isAgentMcpToolDisabled(
+      buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, MEMORY_TOOL_NAME),
+      options.disabledTools ?? []
+    )
   const instructions =
     [
       workspaceMcp.instructions(inScope),
-      inScope(MEMORY_TOOL_NAME) && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
+      memoryInScope && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
         ? (options.memoryInstructions ?? memoryInstructions(options.agentDataPath))
         : undefined,
       options.resolvedGuidance
@@ -54,12 +60,14 @@ export function createWorkspaceServer(options: WorkspaceServerOptions): McpServe
       [...hostSet].filter((tool) => inScope(tool))
     )
   }
-  if (inScope(MEMORY_TOOL_NAME)) {
+  if (memoryInScope) {
     registerAgentMemory(server, {
       agentId: options.agentId,
       agentDataPath: options.agentDataPath,
       instructions: options.memoryInstructions
     })
   }
-  return withComponentPreferences(server, CHERRY_MCP_SERVER.WORKSPACE, { scope: inScope })
+  return withComponentPreferences(server, CHERRY_MCP_SERVER.WORKSPACE, {
+    scope: (tool) => (tool === MEMORY_TOOL_NAME ? memoryInScope : inScope(tool))
+  })
 }

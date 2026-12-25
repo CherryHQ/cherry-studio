@@ -106,7 +106,6 @@ const SIDEBAR_APP_DEFINITIONS = [
   },
   { id: 'api_gateway', routePrefix: '/app/api-gateway' },
   { id: 'phone_remote', routePrefix: '/app/phone-remote' },
-  { id: 'usage', routePrefix: '/app/usage' },
   { id: 'archive', routePrefix: '/app/archive' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
@@ -445,8 +444,7 @@ export function getOrderedLaunchpadApps(stored: readonly string[] | undefined): 
 
 /**
  * Reorder the launchpad app list to `orderedIds` (typically the rendered tile
- * order after a drag). Unknown ids are dropped and any app missing from the
- * requested order is kept at the end so a partial order never loses apps.
+ * order after a drag). Leave hidden apps in their existing slots.
  */
 export function reorderLaunchpadApps(
   stored: readonly string[] | undefined,
@@ -463,9 +461,6 @@ export function reorderLaunchpadApps(
       next.push(id)
     }
   }
-  for (const id of current) {
-    if (!seen.has(id)) next.push(id)
-  }
-
-  return next
+  let index = 0
+  return current.map((id) => (seen.has(id) ? next[index++] : id))
 }

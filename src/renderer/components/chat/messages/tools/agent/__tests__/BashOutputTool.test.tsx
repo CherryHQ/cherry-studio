@@ -41,12 +41,12 @@ async function expandOutput(output: string, canonical = false) {
 }
 
 describe('BashOutput history', () => {
-  it('shows the localized timestamp with the exit code and both streams on a canonical call', async () => {
+  it('shows the localized timestamp and both streams without the exit code on a canonical call', async () => {
     const body = await expandOutput(
       `<status>completed</status><exit_code>7</exit_code>${streams}<timestamp>${timestamp}</timestamp>`,
       true
     )
-    expect(screen.getByText('Exit Code: 7')).toBeVisible()
+    expect(screen.queryByText(/Exit Code/)).toBeNull()
     const time = within(body).getByText(localizedTimestamp('en-US'))
     expect(time).toBeVisible()
     expect(time).toHaveAttribute('datetime', timestamp)
@@ -54,12 +54,12 @@ describe('BashOutput history', () => {
     expect(body).toHaveTextContent('boom')
   })
 
-  it('keeps a failed status alongside a nonzero exit code without stream text', async () => {
+  it('keeps a failed status for a nonzero exit without stream text', async () => {
     const body = await expandOutput(
       `<status>failed</status><exit_code>7</exit_code><timestamp>${timestamp}</timestamp>`
     )
     expect(screen.getByText('Failed')).toBeVisible()
-    expect(screen.getByText('Exit Code: 7')).toBeVisible()
+    expect(screen.queryByText(/Exit Code/)).toBeNull()
     expect(within(body).getByText(localizedTimestamp('en-US'))).toBeVisible()
   })
 
@@ -117,9 +117,9 @@ describe('BashOutput history', () => {
     expect(within(body).getByText('not-a-date')).toBeVisible()
   })
 
-  it('allows expansion of metadata alone and keeps exit code zero', async () => {
+  it('allows expansion of metadata alone and hides exit code zero', async () => {
     const body = await expandOutput(`<exit_code>0</exit_code><timestamp>${timestamp}</timestamp>`)
-    expect(screen.getByText('Exit Code: 0')).toBeVisible()
+    expect(screen.queryByText(/Exit Code/)).toBeNull()
     expect(within(body).getByText(localizedTimestamp('en-US'))).toBeVisible()
   })
 })

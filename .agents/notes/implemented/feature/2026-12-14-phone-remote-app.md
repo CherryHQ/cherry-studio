@@ -37,6 +37,8 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 
 ### Default pin and upgrade
 
+[Sidebar pins only core entries by default](2026-12-22-sidebar-default-core-entries.md) superseded this subsection on 2026-12-22: new installs no longer pin `phone_remote`, `PhoneRemoteShortcutSeeder` is removed, and `PhoneRemoteShortcutRemovalSeeder` removes the entry once from existing sidebars. The bullets below record the behavior as first shipped.
+
 - New installs: `phone_remote` is the last item of the default `ui.sidebar_shortcut`, defined in the data-classify source definitions and generated with `pnpm data:generate`.
 - Existing users: the run-on-change seeder `phone-remote-shortcut` (`PhoneRemoteShortcutSeeder`, manual version `1`), registered after `ScheduledTasksShortcutSeeder`, appends the shortcut to the end of the stored `ui.sidebar_shortcut` once. It leaves all other items and their order untouched, does nothing when a `core.app` `phone_remote` shortcut is already present or the preference row does not exist yet (the default then applies), and the seed journal prevents it from running again, so an unpinned entry stays unpinned.
 
@@ -54,7 +56,7 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 
 ## Consequences
 
-- Existing users see Phone Remote appended once at the end of their sidebar after upgrading; removing it is permanent.
+- Existing users who ran the `phone-remote-shortcut` seeder before its removal saw Phone Remote appended once at the end of their sidebar; the 2026-12-22 removal seeder then removes it once.
 - The desktop name differs from the mobile app's "Device Connections" screen until the mobile app adopts the new name; the desktop pairing hint keeps the mobile label so instructions stay accurate.
 - The mobile app (`CherryHQ/cherry-studio-app`) still tells users to open "Device Connections" on the computer. Until a follow-up there renames that copy, those users find the entry by its unchanged Settings position and `MonitorSmartphone` icon, or in the sidebar.
 - Starting a scan in one panel invalidates the QR code in every other panel; the other panels show the replaced state instead of a silently dead QR code. Switching away from a tab that shows a QR code and back requires starting the scan again.
@@ -66,7 +68,7 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 - AC1 — `pnpm test:renderer src/renderer/pages/phoneRemote/__tests__/PhoneRemotePage.test.tsx src/renderer/routes/settings/__tests__/device-connections.test.tsx src/renderer/components/DeviceConnectionsPanel/__tests__/DeviceConnectionsPanel.test.tsx`: catches an app page without the shared panel and an onboarding step that is not shared through `settings.device_connections.step`.
 - AC2 — `pnpm test:renderer src/renderer/pages/launchpad/__tests__/LaunchpadPage.test.tsx src/renderer/components/app/sidebarShortcuts/__tests__/providers.test.tsx src/renderer/components/layout/__tests__/TabIcon.test.tsx`: catches a missing or reused tile asset, a wrong destination, an unresolved shortcut, a wedge-filled active glyph and a mismatched tab glyph.
 - AC3 — `pnpm test:renderer src/renderer/utils/__tests__/routeTitle.test.ts src/renderer/pages/settings/__tests__/SettingsPage.test.tsx` plus `pnpm i18n:check`, `pnpm i18n:unused:check` and `pnpm i18n:hardcoded:strict`: catches an unregistered tab title, a Settings item that does not read 手机遥控电脑 and incomplete locales.
-- AC4 — `pnpm test:shared src/shared/data/preference/__tests__/preferenceSchemas.test.ts`: catches a new-install default without the Phone Remote shortcut.
-- AC5 — `pnpm test:main src/main/data/db/seeding/seeders/__tests__/phoneRemoteShortcutSeeder.test.ts`: catches reordering, duplicating an existing pin, creating a missing preference row and re-adding after unpin.
+- AC4 — `pnpm test:shared src/shared/data/preference/__tests__/preferenceSchemas.test.ts`: caught a new-install default without the Phone Remote shortcut until [Sidebar pins only core entries by default](2026-12-22-sidebar-default-core-entries.md) removed that default.
+- AC5 — `phoneRemoteShortcutSeeder.test.ts` caught reordering, duplicating an existing pin, creating a missing preference row and re-adding after unpin until [Sidebar pins only core entries by default](2026-12-22-sidebar-default-core-entries.md) removed the seeder and its test.
 - AC6 — `pnpm test:renderer src/renderer/components/chat/messages/markdown/__tests__/Link.test.tsx src/renderer/pages/settings/__tests__/SettingsPage.test.tsx` plus `pnpm build:builtin-knowledge:check`: catches an assistant link that opens `/app/phone-remote` as a file, a missing Settings entry and a stale Cherry Assistant manifest.
 - AC7 — `pnpm test:main src/main/services/remoteAccess/__tests__/RemoteAccessService.test.ts` and `pnpm test:renderer src/renderer/components/DeviceConnectionsPanel/__tests__/DeviceConnectionsPanel.test.tsx`: catches a missing `invitation_created` broadcast, a panel that keeps a replaced QR code, a panel that creates an invitation when shown again, and a relay Save that submits another instance's draft.

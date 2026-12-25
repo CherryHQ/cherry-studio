@@ -775,6 +775,26 @@ describe('AgentJobsService', () => {
       expect(agentSessionService.getByTaskScheduleId(owner.id)?.id).toBe(shared)
     })
 
+    it('keeps binding revisions on task reads and out of command responses', async () => {
+      const chosen = agentSessionService.create({ agentId: AGENT_ID, name: 'Planning', workspace: { type: 'system' } })
+      const created = service.createTask(AGENT_ID, { ...form, reuseSession: true, reuseSessionId: chosen.id })
+      const detail = () => agentTaskService.getTaskDetail(created.id)
+      expect(created).not.toHaveProperty('reuseRevision')
+      expect(detail()?.reuseRevision).toBe(0)
+      const renamed = service.updateTask(AGENT_ID, created.id, { name: 'Renamed' })
+      expect(renamed).toMatchObject({ name: 'Renamed' })
+      expect(renamed).not.toHaveProperty('reuseRevision')
+      expect(await service.pauseTask(AGENT_ID, created.id)).not.toHaveProperty('reuseRevision')
+      expect(service.resumeTask(AGENT_ID, created.id)).not.toHaveProperty('reuseRevision')
+      expect(detail()?.reuseRevision).toBe(0)
+      service.updateTask(AGENT_ID, created.id, { reuseSession: false })
+      expect(detail()?.reuseRevision).toBe(1)
+      service.updateTask(AGENT_ID, created.id, { reuseSession: true, reuseSessionId: chosen.id })
+      expect(detail()).toMatchObject({ reuseSessionId: chosen.id, reuseRevision: 2 })
+      service.updateTask(AGENT_ID, created.id, { reuseSessionId: chosen.id })
+      expect(agentTaskService.listAllTasks().tasks.find((task) => task.id === created.id)?.reuseRevision).toBe(2)
+    })
+
     it('rebinds to a chosen conversation on update and drops the binding on null', () => {
       const task = service.createTask(AGENT_ID, { ...form, reuseSession: true })
       const previous = bindSession(task.id)

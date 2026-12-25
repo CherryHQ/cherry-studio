@@ -1,5 +1,13 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import type {
+  CSSProperties,
+  FocusEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  Ref,
+  RefObject,
+  UIEvent
+} from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
@@ -31,6 +39,12 @@ import { GroupEmpty, GroupHeader, GroupShowMore, SectionHeader } from './Resourc
 import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } from './resourceListLayout'
 
 import './ResourceListVirtual.css'
+
+// The virtualizer ignores CSS scroll-padding. Match the 1.5rem top fade in ResourceListVirtual.css and the focus halo.
+const LIST_TOP_FADE_PX = 24
+const LIST_FOCUS_HALO_PX = 3
+const LIST_SCROLL_PADDING_START = LIST_TOP_FADE_PX + LIST_FOCUS_HALO_PX
+const LIST_SCROLL_PADDING_END = LIST_FOCUS_HALO_PX
 
 const ITEM_ROW_BASE_CLASS = 'flex w-full items-center py-[2px]'
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
@@ -130,6 +144,10 @@ function handleVirtualizerChange(virtualizer: Virtualizer<HTMLDivElement, Elemen
   virtualizer.scrollElement.dataset.virtualScrolling = virtualizer.isScrolling ? 'true' : 'false'
 }
 
+function handleListScroll({ currentTarget }: UIEvent<HTMLDivElement>) {
+  currentTarget.toggleAttribute('data-resource-list-at-top', currentTarget.scrollTop <= 0)
+}
+
 function VirtualItemRow({
   children,
   fixedHeight,
@@ -183,10 +201,8 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
   }
 
   if (view.sections.length > 0) {
-    const showSectionHeaders = view.sections.length > 1
-
     for (const section of view.sections) {
-      if (showSectionHeaders) {
+      if (section.showHeader) {
         groups.push({
           group: toSectionVirtualGroup(section.section),
           header: { type: 'section', section: section.section },
@@ -197,7 +213,7 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
       }
 
       for (const group of section.groups) {
-        appendGroup(group, showSectionHeaders ? section.section.id : undefined)
+        appendGroup(group, section.showHeader ? section.section.id : undefined)
       }
     }
     return groups
@@ -553,14 +569,14 @@ export function VirtualItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       estimateGroupHeaderSize={estimateResourceListChromeSize}
       estimateItemSize={estimateVirtualItemSize}
@@ -813,14 +829,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       getGroupId={getGroupId}
       getGroupBoundaryId={getGroupBoundaryId}

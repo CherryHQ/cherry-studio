@@ -1,4 +1,4 @@
-import { ExternalLink, FolderOpen, Globe, Package } from 'lucide-react'
+import { ExternalLink, FolderOpen, Globe, Package, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,15 +29,20 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
+import { isStandaloneSkillWrapperPlugin } from '@shared/utils/pluginClassification'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
 import { PluginInstallReviewBody, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
 
 const reviewHeaderClassName = 'pr-0 sm:mb-0.5 sm:pr-[var(--dialog-close-space,0px)] [@media(max-height:320px)]:pr-0'
-const reviewButtonClassName = 'h-auto min-h-7 px-1.5 py-1 sm:h-8 sm:px-2.5 sm:py-0'
+const reviewButtonClassName = 'h-auto min-h-7 px-1 py-1 sm:h-8 sm:px-2.5 sm:py-0'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
+
+type PreviewSource =
+  | { readonly kind: 'archive'; readonly file: File }
+  | { readonly kind: 'target'; readonly sourceTab: InstallExtensionSourceTab; readonly target: string }
 
 export interface InstallExtensionDialogProps {
   readonly open: boolean
@@ -49,6 +54,10 @@ export interface InstallExtensionDialogProps {
   readonly onInstalled?: (installedPlugin?: PluginCatalogItem) => void
   readonly onHandoffMcpJson?: (jsonContent: string) => void
   readonly onOpenSkillRegistries?: () => void
+}
+
+async function requestArchivePreview(file: File) {
+  return ipcApi.request('plugin.install.preview_archive', { buffer: await file.arrayBuffer(), fileName: file.name })
 }
 
 export function InstallExtensionDialog({
@@ -74,10 +83,31 @@ export function InstallExtensionDialog({
   const [loading, setLoading] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
+  const [review, setReview] = useState<{ preview: PluginInstallPreview; source: PreviewSource } | null>(null)
+  const preview = review?.preview ?? null
+  const [previewInvalidated, setPreviewInvalidated] = useState(false)
+  const previewRequestSeqRef = useRef(0)
   const isMissingRequiredSkills = isSkillScope && preview?.skills.length === 0
   const previewRef = useRef<PluginInstallPreview | null>(null)
   previewRef.current = preview
+
+  const reviewViewportRef = useRef<HTMLDivElement>(null)
+  const bindReviewContent = useCallback((content: HTMLDivElement | null) => {
+    reviewViewportRef.current = content?.closest<HTMLDivElement>('[data-slot="scroll-area-viewport"]') ?? null
+  }, [])
+  const [errorRevision, setErrorRevision] = useState(0)
+
+  const reportError = useCallback((message: string) => {
+    setErrorMessage(message)
+    setErrorRevision((n) => n + 1)
+  }, [])
+
+  useEffect(() => {
+    const viewport = reviewViewportRef.current
+    if (!viewport) return
+    viewport.scrollTop = 0
+    if (previewInvalidated && document.activeElement === document.body) viewport.focus({ preventScroll: true })
+  }, [preview?.previewId, errorRevision, previewInvalidated])
 
   const parsedSkillUrl = useMemo(
     () => (sourceTab === 'url' && target.trim() ? parseSkillSourceUrl(target.trim()) : null),
@@ -89,14 +119,24 @@ export function InstallExtensionDialog({
     await ipcApi.request('plugin.install.cancel', { previewId: activePreview.previewId }).catch(() => {})
   }, [])
 
+  const invalidatePreviewRequests = useCallback(() => {
+    previewRequestSeqRef.current++
+  }, [])
+
+  const clearReview = useCallback(() => {
+    invalidatePreviewRequests()
+    setReview(null)
+    setPreviewInvalidated(false)
+    setLoading(false)
+    setErrorMessage(null)
+  }, [invalidatePreviewRequests])
+
   const resetState = useCallback(() => {
     setTarget('')
     setSelectedArchive(null)
-    setErrorMessage(null)
-    setPreview(null)
-    setLoading(false)
+    clearReview()
     setInstalling(false)
-  }, [])
+  }, [clearReview])
 
   const tryHandoffJsonContent = useCallback(
     (content: string): string | null => {
@@ -121,6 +161,37 @@ export function InstallExtensionDialog({
     [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState, t]
   )
 
+  const requestPreview = useCallback(
+    async (source: PreviewSource, retryButton?: HTMLButtonElement) => {
+      const requestId = ++previewRequestSeqRef.current
+      setLoading(true)
+      if (!retryButton) setErrorMessage(null)
+      try {
+        const result =
+          source.kind === 'archive'
+            ? await requestArchivePreview(source.file)
+            : await ipcApi.request('plugin.install.preview', { kind: source.sourceTab, target: source.target })
+        if (requestId !== previewRequestSeqRef.current) {
+          void cancelActivePreview(result)
+          return
+        }
+        if (retryButton && document.activeElement === retryButton) {
+          reviewViewportRef.current?.focus({ preventScroll: true })
+        }
+        setReview({ preview: result, source })
+        setPreviewInvalidated(false)
+        setErrorMessage(null)
+      } catch (error) {
+        if (requestId === previewRequestSeqRef.current) {
+          reportError(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
+        }
+      } finally {
+        if (requestId === previewRequestSeqRef.current) setLoading(false)
+      }
+    },
+    [cancelActivePreview, reportError, t]
+  )
+
   const previewArchiveFile = useCallback(
     async (file: File) => {
       const lowerName = file.name.toLowerCase()
@@ -139,33 +210,25 @@ export function InstallExtensionDialog({
       if (!archivePattern.test(lowerName)) {
         const nativePath = window.api?.file?.getPathForFile?.(file)
         if (nativePath) {
+          const requestId = ++previewRequestSeqRef.current
+          setLoading(true)
           try {
             const meta = await ipcApi.request(
               'file.get_metadata',
               createFilePathHandle(AbsoluteFilePathSchema.parse(nativePath))
             )
+            if (requestId !== previewRequestSeqRef.current) return
             if (meta?.kind === 'directory') {
               setSourceTab('local_dir')
               setTarget(nativePath)
               setSelectedArchive(null)
-              setErrorMessage(null)
-              setLoading(true)
-              try {
-                const result = await ipcApi.request('plugin.install.preview', {
-                  kind: 'local_dir',
-                  target: nativePath
-                })
-                setPreview(result)
-              } catch (error) {
-                setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-              } finally {
-                setLoading(false)
-              }
-              return
+              return requestPreview({ kind: 'target', sourceTab: 'local_dir', target: nativePath })
             }
           } catch {
             // Fall through to unsupported format message
           }
+          if (requestId !== previewRequestSeqRef.current) return
+          setLoading(false)
         }
         setErrorMessage(
           isSkillScope ? t('extensions.install.skill.unsupported_file') : t('extensions.install.unsupported_file')
@@ -176,29 +239,15 @@ export function InstallExtensionDialog({
       setSourceTab('zip')
       setSelectedArchive(file)
       setTarget(file.name)
-      setErrorMessage(null)
-      setLoading(true)
-      try {
-        const buffer = await file.arrayBuffer()
-        const result = await ipcApi.request('plugin.install.preview_archive', {
-          buffer,
-          fileName: file.name
-        })
-        setPreview(result)
-      } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-      } finally {
-        setLoading(false)
-      }
+      return requestPreview({ kind: 'archive', file })
     },
-    [isSkillScope, t, tryHandoffJsonContent]
+    [isSkillScope, requestPreview, t, tryHandoffJsonContent]
   )
 
   const initOnOpen = useEffectEvent((file: File | null, tab: InstallExtensionSourceTab, initial: string) => {
     setSourceTab(file ? 'zip' : tab)
     setTarget(initial)
-    setErrorMessage(null)
-    setPreview(null)
+    clearReview()
     setSelectedArchive(file)
     if (file) {
       void previewArchiveFile(file)
@@ -208,7 +257,8 @@ export function InstallExtensionDialog({
   useEffect(() => {
     if (!open) return
     initOnOpen(initialFile, initialTab, initialTarget)
-  }, [open, initialTab, initialTarget, initialFile])
+    return invalidatePreviewRequests
+  }, [open, initialTab, initialTarget, initialFile, invalidatePreviewRequests])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -220,6 +270,7 @@ export function InstallExtensionDialog({
   }
 
   const handleTabChange = (value: string) => {
+    if (loading || installing) return
     const next = value as InstallExtensionSourceTab
     setSourceTab(next)
     setTarget('')
@@ -317,30 +368,23 @@ export function InstallExtensionDialog({
       return
     }
 
-    setLoading(true)
-    setErrorMessage(null)
-    try {
-      const result = await ipcApi.request('plugin.install.preview', {
-        kind: sourceTab,
-        target: trimmed
-      })
-      setPreview(result)
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
-    } finally {
-      setLoading(false)
-    }
+    await requestPreview({ kind: 'target', sourceTab, target: trimmed })
   }
 
   const handleBackToSource = () => {
-    const active = preview
-    setPreview(null)
-    setErrorMessage(null)
-    void cancelActivePreview(active)
+    void cancelActivePreview(preview)
+    clearReview()
+  }
+
+  const handleRePreview = (button: HTMLButtonElement) => {
+    if (!review || loading || installing) return
+    setPreviewInvalidated(true)
+    void cancelActivePreview(review.preview)
+    return requestPreview(review.source, button)
   }
 
   const handleConfirm = async () => {
-    if (!preview || isMissingRequiredSkills) return
+    if (!preview || isMissingRequiredSkills || previewInvalidated || loading || installing) return
     setInstalling(true)
     setErrorMessage(null)
     try {
@@ -357,7 +401,8 @@ export function InstallExtensionDialog({
       onOpenChange(false)
       onInstalled?.(installed)
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
+      setPreviewInvalidated(true)
+      reportError(error instanceof Error ? error.message : t('settings.plugins.installFailed'))
     } finally {
       setInstalling(false)
     }
@@ -369,7 +414,13 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
-        className={cn('flex max-h-[calc(100dvh-2rem)] flex-col sm:gap-4 sm:p-5', preview ? 'gap-2 p-2.5' : 'gap-3 p-3')}
+        className={cn(
+          'flex max-h-[calc(100dvh-2rem)] flex-col sm:gap-4 sm:p-5',
+          preview ? 'gap-2 p-2.5' : 'gap-3 p-3',
+          preview &&
+            errorMessage &&
+            'max-sm:[@media(max-height:320px)]:max-h-[calc(100dvh-0.5rem)] max-sm:[@media(max-height:320px)]:py-2'
+        )}
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
@@ -385,15 +436,15 @@ export function InstallExtensionDialog({
             </DialogHeader>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full flex-wrap border-b border-border-subtle">
-                <TabsTrigger value="url" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="url" className="gap-1.5">
                   <Globe className="size-3.5" />
                   <span>{t('settings.plugins.sourceUrl')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="local_dir" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="local_dir" className="gap-1.5">
                   <FolderOpen className="size-3.5" />
                   <span>{t('settings.plugins.sourceLocalFolder')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="zip" className="gap-1.5">
+                <TabsTrigger disabled={loading || installing} value="zip" className="gap-1.5">
                   <Package className="size-3.5" />
                   <span>{isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}</span>
                 </TabsTrigger>
@@ -470,6 +521,7 @@ export function InstallExtensionDialog({
 
               <TabsContent value="zip" className="mt-3 flex flex-col gap-3">
                 <Dropzone
+                  disabled={loading || installing}
                   accept={
                     isSkillScope
                       ? { 'application/zip': ['.zip'] }
@@ -544,11 +596,47 @@ export function InstallExtensionDialog({
         ) : (
           <ScrollArea
             key="review"
+            viewportProps={{
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': isMissingRequiredSkills
+                ? t('settings.skills.title')
+                : isStandaloneSkillWrapperPlugin({ ...preview, id: preview.pluginId, builtin: false })
+                  ? t('extensions.install.skill.review_title')
+                  : t('settings.plugins.installReviewTitle'),
+              className: 'rounded-sm'
+            }}
             className="-m-1 mr-7 min-h-0 sm:my-0 sm:mr-0 sm:max-h-[55vh] [@media(max-height:320px)]:mr-7"
             contentProps={{
-              className:
-                'flex flex-col gap-3 p-1 pr-2 sm:gap-4 sm:pt-0 sm:pr-0 sm:pb-0.5 [@media(max-height:320px)]:pr-2'
+              ref: bindReviewContent,
+              className: 'flex flex-col gap-3 p-1 pr-4 sm:gap-4 sm:pt-0 sm:pb-0.5'
             }}>
+            {errorMessage && (
+              <Alert
+                type="error"
+                showIcon={false}
+                data-testid="install-review-error"
+                className="px-1.5 py-1 sm:mr-[var(--dialog-close-space,0px)] sm:w-auto sm:px-3 sm:py-2.5 [@media(max-height:320px)]:mr-0 [@media(max-height:320px)]:py-1 max-sm:[@media(max-height:320px)]:-mt-1 max-sm:[@media(max-height:320px)]:pt-0">
+                <div className="flex min-w-0 flex-col-reverse gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3 max-sm:[@media(max-height:320px)]:gap-0">
+                  <p className="min-w-0 flex-1 text-[11px] leading-3.5 whitespace-pre-line wrap-anywhere sm:text-xs sm:leading-5">
+                    {errorMessage}
+                  </p>
+                  <div className="flex items-center gap-1 sm:contents">
+                    <XCircle aria-hidden className="size-3.5 shrink-0 sm:order-first sm:mt-0.5 sm:size-4" />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-5 min-w-0 shrink px-1 text-[11px] leading-4 whitespace-normal wrap-anywhere sm:shrink-0 sm:px-2 sm:text-xs"
+                      aria-busy={loading || undefined}
+                      aria-disabled={loading || undefined}
+                      onClick={(event) => void handleRePreview(event.currentTarget)}>
+                      {loading ? t('settings.plugins.loadingPreview') : t('extensions.install.repreview')}
+                    </Button>
+                  </div>
+                </div>
+              </Alert>
+            )}
             {isMissingRequiredSkills ? (
               <DialogHeader className={reviewHeaderClassName}>
                 <DialogTitle>{t('settings.skills.title')}</DialogTitle>
@@ -562,7 +650,7 @@ export function InstallExtensionDialog({
               <PluginInstallReviewHeader preview={preview} className={reviewHeaderClassName} />
             )}
 
-            <PluginInstallReviewBody preview={preview} errorMessage={errorMessage} />
+            <PluginInstallReviewBody preview={preview} />
           </ScrollArea>
         )}
 
@@ -603,7 +691,7 @@ export function InstallExtensionDialog({
                 variant="ghost"
                 size="sm"
                 className={cn('mr-auto', reviewButtonClassName)}
-                disabled={installing}
+                disabled={installing || loading}
                 onClick={handleBackToSource}>
                 {t('common.back')}
               </Button>
@@ -612,7 +700,7 @@ export function InstallExtensionDialog({
                 variant="outline"
                 size="sm"
                 className={reviewButtonClassName}
-                disabled={installing}
+                disabled={installing || loading}
                 onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
@@ -620,7 +708,7 @@ export function InstallExtensionDialog({
                 type="button"
                 size="sm"
                 className={reviewButtonClassName}
-                disabled={installing || isMissingRequiredSkills}
+                disabled={installing || loading || isMissingRequiredSkills || previewInvalidated}
                 onClick={() => void handleConfirm()}>
                 {installing
                   ? t('settings.plugins.installing')

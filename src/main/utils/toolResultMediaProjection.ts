@@ -2,6 +2,8 @@ import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
 import {
+  forEachRecognizedToolMediaNode,
+  hasInlineToolMedia,
   mapRecognizedToolMediaBlocks,
   persistedToolAudioRefSchema,
   persistedToolImageRefSchema,
@@ -12,12 +14,43 @@ import type { DeferredToolResultRef } from '@shared/ai/transport'
 
 const inlineImageSchema = z.object({
   type: z.literal('image'),
-  data: z.string(),
+  data: z.string().min(1),
   mimeType: z.string().startsWith('image/')
 })
 
-export const toolResultImageSchema = z.union([inlineImageSchema, persistedToolImageRefSchema])
+const anthropicInlineImageSchema = z.object({
+  type: z.literal('image'),
+  source: z.object({
+    type: z.literal('base64'),
+    media_type: z.string().startsWith('image/'),
+    data: z.string().min(1)
+  })
+})
+
+export const toolResultImageSchema = z.union([
+  inlineImageSchema,
+  anthropicInlineImageSchema,
+  persistedToolImageRefSchema
+])
 export type ToolResultImageNode = z.infer<typeof toolResultImageSchema>
+
+/** Returns the image MIME type across Pi/MCP, Anthropic, and persisted image_ref nodes. */
+export function getToolResultImageMimeType(node: ToolResultImageNode): string {
+  return node.type === 'image' && 'source' in node ? node.source.media_type : node.mimeType
+}
+
+/** Whether a tool output contains inline media that can be projected to lightweight resource links. */
+export function hasProjectableInlineToolMedia(output: unknown): boolean {
+  if (hasInlineToolMedia(output)) return true
+  let found = false
+  forEachRecognizedToolMediaNode(output, (node) => {
+    if (found) return
+    if (anthropicInlineImageSchema.safeParse(node).success) {
+      found = true
+    }
+  })
+  return found
+}
 
 function projectRecognizedToolResultMedia(
   output: unknown,
@@ -35,7 +68,7 @@ function projectRecognizedToolResultMedia(
         type: 'resource_link',
         uri: `cherry-media://tool-result/${prefix}/${imageIndex++}${partSuffix}`,
         name: 'image',
-        mimeType: image.data.mimeType
+        mimeType: getToolResultImageMimeType(image.data)
       }
     }
     if (!options.includeNonImageRefs) return block

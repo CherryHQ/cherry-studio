@@ -87,10 +87,20 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const viewportRef = useRef<HTMLDivElement>(null)
+  const pairingHeadingRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
-    if (resetScrollOnPairing && step === 'connect' && viewportRef.current) {
-      viewportRef.current.scrollTop = 0
+    const viewport = viewportRef.current
+    if (!resetScrollOnPairing || step !== 'connect' || !viewport) return
+
+    viewport.scrollTop = 0
+    const heading = pairingHeadingRef.current
+    if (!heading) return
+
+    const viewportBounds = viewport.getBoundingClientRect()
+    const headingBounds = heading.getBoundingClientRect()
+    if (headingBounds.bottom > viewportBounds.bottom) {
+      viewport.scrollTop = headingBounds.top - viewportBounds.top
     }
   }, [resetScrollOnPairing, step])
 
@@ -581,7 +591,10 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const downloadDialog = (
     <Dialog>
       <DialogTrigger asChild>{downloadLink}</DialogTrigger>
-      <DialogContent size="sm" closeLabel={t('common.close')} className="gap-6">
+      <DialogContent
+        size="sm"
+        closeLabel={t('common.close')}
+        className="max-h-[calc(100dvh-1rem)] gap-6 overflow-y-auto overscroll-contain">
         <DialogHeader className="pe-6 text-start">
           <DialogTitle>{t('deviceConnections.downloadMobile')}</DialogTitle>
           <DialogDescription className="sr-only">{t('deviceConnections.downloadMobileHint')}</DialogDescription>
@@ -784,7 +797,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
       theme={theme}
       width={isOnboardingComplete ? 'form' : 'wide'}
       className="@container min-w-0"
-      viewportProps={{ ref: viewportRef }}
+      viewportProps={{ ref: viewportRef, className: '[container-type:size]' }}
       contentProps={{ className: 'pb-18' }}
       innerClassName="flex min-h-full flex-col">
       <SettingsPageHeader
@@ -954,11 +967,17 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               <DeviceDownloadStep onContinue={() => setStep('connect')} />
             ) : (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-4 px-4">
-                  <SettingTitle role="heading" aria-level={2}>
+                <section className="flex flex-col gap-4 px-4 [@container(max-height:160px)]:gap-1">
+                  <SettingTitle
+                    ref={pairingHeadingRef}
+                    role="heading"
+                    aria-level={2}
+                    className="[@container(max-height:160px)]:leading-4.5">
                     {t('deviceConnections.pairing.title')}
                   </SettingTitle>
-                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+                  <SettingDivider
+                    className={cn(settingsFlatDividerClassName, 'my-0 [@container(max-height:160px)]:hidden')}
+                  />
                   {!isShowingScan && (
                     <RemoteRelaySettings
                       directSettings={directSettings}
