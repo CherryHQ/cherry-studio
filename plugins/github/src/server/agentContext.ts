@@ -72,11 +72,32 @@ export function createGitHubAgentContextProvider(adapter: GitHubAdapter, opts?: 
   const now = opts?.now ?? Date.now
   const cache = new Map<string, CachedContext>()
   const inFlight = new Set<string>()
+  let cacheScope: string | undefined
 
-  const refresh = (workspacePath: string, cacheKey: string): Promise<AgentContextItem | null> => {
+  const syncCacheScope = (settingsKey: string): string => {
+    const nextScope = `${settingsKey}\0${adapter.getCacheIdentity()}`
+    if (cacheScope !== undefined && cacheScope !== nextScope) {
+      cache.clear()
+      inFlight.clear()
+    }
+    cacheScope = nextScope
+    return nextScope
+  }
+
+  const refresh = (
+    workspacePath: string,
+    cacheKey: string,
+    scope: string,
+    signal: AbortSignal
+  ): Promise<AgentContextItem | null> => {
+    const refreshSignal = AbortSignal.any([signal, AbortSignal.timeout(REFRESH_TIMEOUT_MS)])
     const pending = adapter
-      .getWorkspaceStatus(workspacePath, { signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })
+      .getWorkspaceStatus(workspacePath, { signal: refreshSignal })
       .then((status) => {
+        if (cacheScope !== scope) return null
+        const previous = cache.get(cacheKey)
+        // Preserve a usable stale summary when the PR lookup fails transiently.
+        if (status.prError && previous?.item) return previous.item
         const item = buildContextItem(status)
         cache.set(cacheKey, { item, fetchedAt: now() })
         return item
@@ -89,21 +110,23 @@ export function createGitHubAgentContextProvider(adapter: GitHubAdapter, opts?: 
     return pending
   }
 
-  return async ({ workspacePath }: AgentContextInput, _ctx: CallContext): Promise<AgentContextItem | null> => {
+  return async ({ workspacePath }: AgentContextInput, ctx: CallContext): Promise<AgentContextItem | null> => {
     let settings: GitHubPluginSettings | undefined
     if (opts?.getSettings) {
       settings = await opts.getSettings()
       if (!settings.agentInjectContext) return null
     }
     const settingsKey = settings ? `${settings.githubHost}\0${settings.ghExecutablePath.trim()}` : ''
-    const cacheKey = `${workspacePath}\0${settingsKey}`
+    const scope = syncCacheScope(settingsKey)
+    const cacheKey = `${workspacePath}\0${scope}`
     const cached = cache.get(cacheKey)
     const age = cached ? now() - cached.fetchedAt : Number.POSITIVE_INFINITY
 
     if (cached && age <= freshTtlMs) return cached.item
+    if (ctx.signal.aborted) return null
 
     // Refresh in the background and return any still-useful stale item immediately.
-    const pending = !inFlight.has(cacheKey) ? refresh(workspacePath, cacheKey) : undefined
+    const pending = !inFlight.has(cacheKey) ? refresh(workspacePath, cacheKey, scope, ctx.signal) : undefined
     if (cached && age <= staleTtlMs) return cached.item
 
     // First lookup: give fast local repositories a short budget, then let the refresh finish asynchronously.

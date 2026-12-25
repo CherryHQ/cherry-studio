@@ -121,6 +121,8 @@ export interface WorkspaceStatusQueryOptions {
 }
 
 export interface GitHubAdapter {
+  /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
+  getCacheIdentity(): string
   getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
@@ -2581,6 +2583,7 @@ export function createGhCliGitHubAdapter(
 ): GitHubAdapter {
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
   let cacheEpochSeq = 0
+  let cacheInvalidationSeq = 0
   let activeEpoch: string | null = null
   let globalFlightSeq = 0
   interface WorkspaceFlightToken {
@@ -2640,6 +2643,7 @@ export function createGhCliGitHubAdapter(
   }
 
   const clearLocalMirrorState = (clearIdentities = true): void => {
+    cacheInvalidationSeq += 1
     cleanupWorkspaceFlights()
     if (clearIdentities) {
       lastAuthIdentityByHost.clear()
@@ -2672,6 +2676,7 @@ export function createGhCliGitHubAdapter(
 
   // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
   const invalidateCachesBefore = (beforeSeq: number): void => {
+    cacheInvalidationSeq += 1
     const currentEpoch = getCacheEpoch()
     memoryCache.clear()
     activeEpoch = currentEpoch
@@ -3738,6 +3743,10 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
+    getCacheIdentity() {
+      return `${getCacheEpoch()}:${cacheInvalidationSeq}`
+    },
+
     async getAuthStatus(signal, force) {
       const settings = await getSettings()
       return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)

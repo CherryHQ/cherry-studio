@@ -14,7 +14,9 @@ Status: implemented
 
 - 按 workspace 和设置身份（`githubHost` 与 `ghExecutablePath`）缓存规范化后的 `AgentContextItem`，fresh 时间 60 s，stale 时间最多 10 分钟。
 - fresh 缓存立即返回。stale 缓存立即返回并启动一个去重的后台刷新；首次无缓存查询最多等待 400 ms 以兼顾快速本地结果，之后返回 `null`，刷新继续异步执行。
-- 后台刷新使用独立的 30 s 超时，不继承单次 hook 调用的 signal，因此 prompt 构建被取消不会取消缓存更新。
+- 后台刷新将 hook signal（携带插件激活生命周期）与独立的 30 s 超时组合使用。由于 provider 在短预算内返回，hook deadline 会在刷新完成前被清除；刷新不会因 prompt 完成而取消，但插件停用时仍会中止。
+- provider 缓存 key 包含 adapter 缓存身份（`getCacheIdentity`），在账号切换、清空缓存和 adapter mutation 时变化，避免跨账号或 Clear Cache 后复用旧 PR 摘要。
+- 当刷新返回 `prError` 时，保留之前可用的摘要，而不是缓存 `null` 条目。
 - 将 adapter 的 workspace status 和 auth 缓存 TTL 提升到 30 s，减少后台刷新期间的重复 `gh` 调用。
 
 ## Alternatives considered
@@ -26,11 +28,12 @@ Status: implemented
 
 ## Consequences
 
-新 workspace 的第一个 turn 可能在后台刷新完成前没有 PR 摘要，后续 turn 会使用缓存。刷新失败时，之前加载的 PR 摘要最多可以在 stale 窗口内保留 10 分钟。缓存按 provider 实例和设置身份隔离，因此修改 host 或 `gh` 可执行文件路径不会复用旧数据。
+新 workspace 的第一个 turn 可能在后台刷新完成前没有 PR 摘要，后续 turn 会使用缓存。刷新失败时，之前加载的 PR 摘要最多可以在 stale 窗口内保留 10 分钟。缓存按 provider 实例、设置身份和 adapter 缓存身份隔离，因此修改 host 或 `gh` 可执行文件路径、切换账号、清空缓存或 adapter mutation 都会使旧数据失效。
 
 ## Verification
 
 - Regression — `agentContext.test.ts`：首次慢查询在短预算内返回 `null`，下一 turn 直接拿到缓存 PR 摘要且不再次调用 `getWorkspaceStatus`。
 - Regression — `agentContext.test.ts`：stale 条目立即返回，同时只运行一次后台刷新，刷新完成后返回新条目。
+- Regression — `agentContext.test.ts`：覆盖缓存身份变化、设置变化、`prError` 保留旧摘要以及 hook signal 中止传播。
 - Regression — `agentContext.test.ts`：禁用 `agentInjectContext` 时完全跳过查询。
-- Regression — `githubAdapter.test.ts`：现有 PR context、auth 缓存和 workspace status 行为保持通过。
+- Regression — `githubAdapter.test.ts`：host Clear Cache 和账号切换会使 provider 缓存失效；现有 PR context、auth 缓存和 workspace status 行为保持通过。

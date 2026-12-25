@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-github-agent-context-cache.md
-2026-12-25-github-agent-context-cache.md: e384e59c950fa19b12fb913aea9c7b46b6618c7f
-2026-12-25-github-agent-context-cache.zh.md: d3c6d5894349576245f96aabfb8ab8c83b2997ce
+2026-12-25-github-agent-context-cache.md: b7b8ffba864a674bab02f4e3f2394b20788da453
+2026-12-25-github-agent-context-cache.zh.md: a4d4715fabee212900f6df59bc048c08720b0438
