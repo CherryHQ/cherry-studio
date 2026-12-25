@@ -297,6 +297,15 @@ export class ComposerFollowupQueueService extends BaseService {
     return [...this.queues.keys()].some((key) => key === topicId || key.startsWith(`${topicId}:edit:`))
   }
 
+  listQueuedAgentSessionIds(): string[] {
+    const sessionIds = new Set<string>()
+    for (const key of this.queues.keys()) {
+      const baseTopicId = key.split(':edit:', 1)[0]
+      if (isAgentSessionTopic(baseTopicId)) sessionIds.add(extractAgentSessionId(baseTopicId))
+    }
+    return [...sessionIds]
+  }
+
   async send(topicId: string, id: string): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)

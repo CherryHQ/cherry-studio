@@ -26,7 +26,7 @@ For an authorized fix, start with the cheapest change supported by the trace. Re
 
 ## Worked example — code block scrolling
 
-The [CodeViewer layout-origin decision](../../../notes/implemented/bug-fix/2026-10-31-code-viewer-layout-origin.md) records repeated geometry reads during ordinary scrolling while the code list's origin in scrollable content stayed fixed.
+The [CodeViewer layout-origin decision](../../../notes/archived/bug-fix/2026-10-31-code-viewer-layout-origin.md) records repeated geometry reads during ordinary scrolling while the code list's origin in scrollable content stayed fixed.
 
 The [code-block-scroll scenario](../../../../tests/e2e/ondemand/specs/code-block-scroll.ts) loads a conversation with code blocks and drives wheel input through the real message list. The probe counts `getBoundingClientRect()` calls on the code list during synchronous scroll callbacks, leaving legitimate layout invalidations outside that count. The scenario expects zero reads during scrolling and checks that scrolling advances the viewport, renders the expected code lines, and can return to the first block. The focused `CodeViewer.test.tsx` cases in the note separately cover actual layout changes that still require an origin update.
 

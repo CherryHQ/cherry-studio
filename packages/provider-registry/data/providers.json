@@ -2888,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3130,5 +3130,5 @@
       "name": "Voight"
     }
   ],
-  "version": "17580be822aa5b79"
+  "version": "27eec8b434c3117f"
 }

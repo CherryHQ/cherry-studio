@@ -25,7 +25,7 @@ Status: proposed
 
 ## Proposal
 
-在 [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) 上实施。由 provider-registry 独立发布 `local-models.json`，共用 GGUF 发行定义、内置快照与兼容性检查。桌面端保留路径、安装状态和运行时选择。下方原始 PR 顺序作为依赖参考。
+安装清单、候选版本与本地安装的分离、共享运行时安装协调已随 [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) 合入（`e9506bde77f6`）。本记录保留原始方案及 AC1–AC9，部分真机与故障注入验收仍缺少完整证据。后续执行层的纠错与验收见[本地推理执行层纠错](2026-12-25-local-inference-execution.md)。下文的 PR 顺序记录当时的依赖关系。
 
 ### 先整理依赖，再在原 PR 内修正
 

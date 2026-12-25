@@ -300,7 +300,8 @@ export default defineConfig({
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],
         ['protocol', 'tests'],
-        ['plugin-sdk', 'tests']
+        ['plugin-sdk', 'tests'],
+        ['docs-content-mapper', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {

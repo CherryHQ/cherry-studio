@@ -785,9 +785,9 @@ function SessionDiffReviewPanel({
 
   const renderScopeRadioItem = (entry: LoadedScopeEntry) => (
     <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate">{entry.descriptor.label}</span>
+      <span className="min-w-0 flex-1 wrap-anywhere">{entry.descriptor.label}</span>
       {entry.descriptor.badge ? (
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
+        <span className="shrink-0 font-code text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
       ) : null}
     </DropdownMenuRadioItem>
   )
@@ -858,7 +858,7 @@ function SessionDiffReviewPanel({
       {selectedFile ? (
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={selectedFile.path}>
+            <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={selectedFile.path}>
               {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
             </span>
             {selectedFile.partial ? (
@@ -866,7 +866,7 @@ function SessionDiffReviewPanel({
             ) : !selectedFile.binary ? (
               <span
                 title={selectedScope?.pluginId ? undefined : t('agent.diff.cumulative')}
-                className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+                className="flex shrink-0 items-center gap-1 font-code text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>
               </span>
@@ -1049,12 +1049,12 @@ function SessionDiffReviewPanel({
                   variant="ghost"
                   size="sm"
                   data-testid="diff-scope-picker"
-                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm font-medium text-foreground hover:bg-accent">
+                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
                   <span className="min-w-0 truncate">
                     {selectedScope?.descriptor.label ?? t('agent.right_pane.tabs.changes')}
                   </span>
                   {!isCompactHeader && selectedScope?.descriptor.badge ? (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                    <span className="shrink-0 font-code text-[11px] text-muted-foreground">
                       {selectedScope.descriptor.badge}
                     </span>
                   ) : null}
@@ -1130,9 +1130,7 @@ function SessionDiffReviewPanel({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <span className="truncate px-1 text-sm font-medium text-foreground">
-              {t('agent.right_pane.tabs.changes')}
-            </span>
+            <span className="truncate px-1 text-sm text-foreground">{t('agent.right_pane.tabs.changes')}</span>
           )}
         </div>
 

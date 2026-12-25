@@ -3,6 +3,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
@@ -19,6 +20,7 @@ import type * as SessionMessageModule from '@data/services/AgentSessionMessageSe
 import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
+import { getAgentSessionRuntimeTurns } from '@main/ai/agentSession/agentSessionRuntimeState'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -44,6 +46,7 @@ import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessio
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -732,6 +735,7 @@ describe('AgentSessionRuntimeService', () => {
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
       if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService
+      if (name === 'JobManager') return { registerHandler: vi.fn(), enqueue: vi.fn() }
       throw new Error(`Unexpected application.get(${name})`)
     })
   })
@@ -1103,16 +1107,18 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks a secondary root for archive while idle teardown selects the primary entry', async () => {
+    it('closes idle primary and secondary entries only after checking archive busy state', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const secondary = getEntry(service)
       secondary.secondaryContextId = 'secondary-context'
-      secondary.connection = { close: vi.fn(), events: [] }
+      const secondaryClose = vi.fn()
+      secondary.connection = { close: secondaryClose, events: [] }
       service['entries'].delete('session-1')
       service.beginTurn(baseTurnInput)
       const primary = getEntry(service)
-      primary.connection = { close: vi.fn(), events: [] }
+      const primaryClose = vi.fn()
+      primary.connection = { close: primaryClose, events: [] }
       service.markTurnTerminal('session-1', 'success')
       service['secondaryRoots'].set(secondary.secondaryContextId, secondary)
       try {
@@ -1123,18 +1129,17 @@ describe('AgentSessionRuntimeService', () => {
           busy: true,
           reason: 'foreground_busy'
         })
-        const closeSession = vi.spyOn(service, 'closeSession').mockResolvedValue(undefined)
-        try {
-          await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(true)
-          expect(closeSession).toHaveBeenCalledExactlyOnceWith('session-1')
-          service['entries'].delete('session-1')
-          closeSession.mockClear()
-          await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
-          expect(closeSession).not.toHaveBeenCalled()
-        } finally {
-          service['entries'].set('session-1', primary)
-          closeSession.mockRestore()
-        }
+        await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(false)
+        expect(primaryClose).not.toHaveBeenCalled()
+        expect(secondaryClose).not.toHaveBeenCalled()
+
+        const secondaryTurn = getAgentSessionRuntimeTurns(secondary.runtimeState)[0] as { turnId: string }
+        service.markTurnTerminal('session-1', 'success', secondaryTurn.turnId)
+        await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
+        expect(primaryClose).toHaveBeenCalledTimes(1)
+        expect(secondaryClose).toHaveBeenCalledTimes(1)
+        expect(service['secondaryRoots'].size).toBe(0)
+        expect(service['entries'].has('session-1')).toBe(false)
       } finally {
         await service.closeSession('session-1')
       }
@@ -1754,6 +1759,52 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('respondToolApproval', () => {
+    it.each([
+      { local: true, reason: undefined, expected: 'stop' },
+      { local: true, reason: '  ', expected: 'stop' },
+      { local: true, reason: 'Explain the change without writing.', expected: 'text-only' },
+      { local: false, reason: undefined, expected: undefined }
+    ])(
+      'limits an explicit refusal to the current local reply (local: $local, reason: $reason)',
+      async ({ local, reason, expected }) => {
+        await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+        const service = new AgentSessionRuntimeService()
+        const input = {
+          ...baseTurnInput,
+          agentType: 'pi-durable',
+          modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
+        }
+        service.beginTurn(input)
+        const predictPrompt = vi.fn(async () => 'run tests')
+        getEntry(service).connection = { close: vi.fn(), send: vi.fn(), events: [], predictPrompt }
+        toolApprovalRegistry.register({
+          approvalId: 'decline-write',
+          sessionId: input.sessionId,
+          toolCallId: 'tool-write',
+          toolName: 'write',
+          originalInput: { path: 'result.txt', content: '13' },
+          resolve: vi.fn()
+        })
+        expect(service.respondToolApproval('decline-write', { approved: false, reason })).toEqual({ ok: true })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBe(expected)
+        service.markTurnTerminal(input.sessionId, 'success')
+        const prediction = (replyId: string) =>
+          service.predictPrompt({
+            sessionId: input.sessionId,
+            replyId,
+            modelId: input.modelId,
+            requestId: crypto.randomUUID()
+          })
+        expect(await prediction(input.assistantMessageId)).toEqual({ supported: true, text: local ? '' : 'run tests' })
+        expect(predictPrompt).toHaveBeenCalledTimes(local ? 0 : 1)
+        service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBeUndefined()
+        service.markTurnTerminal(input.sessionId, 'success')
+        expect(await prediction('next-reply')).toEqual({ supported: true, text: 'run tests' })
+        await service.closeSession(input.sessionId)
+      }
+    )
+
     it('clears the live awaiting-approval anchor as soon as the decision is dispatched', () => {
       const resolve = vi.fn()
       toolApprovalRegistry.register({
@@ -2507,6 +2558,36 @@ describe('AgentSessionRuntimeService', () => {
       expect(entry.currentTurn.headless).toBe(true)
       expect(entry.pendingTurns).toHaveLength(0)
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
+    })
+
+    it('reports current-turn attachment paths for read-only approval roots', () => {
+      const service = new AgentSessionRuntimeService()
+      const attachment = path.join(tmpdir(), 'photo.jpg')
+      const message = userMessage('user-attachment')
+      message.data.parts.push({
+        type: 'file',
+        url: pathToFileURL(attachment).href,
+        mediaType: 'image/jpeg',
+        filename: 'photo.jpg'
+      })
+
+      service.beginTurn({
+        ...baseTurnInput,
+        headless: true,
+        autoApproveHeadlessTools: true,
+        userMessage: message
+      })
+
+      expect(service.getInteractionState('session-1')).toEqual({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true,
+        attachmentPaths: [attachment]
+      })
+      service.markTurnTerminal('session-1', 'success')
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('attachmentPaths')
+      service.beginTurn(baseTurnInput)
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('attachmentPaths')
     })
 
     it('uses the session override for interactive and headless delivery enqueues', () => {

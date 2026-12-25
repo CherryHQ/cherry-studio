@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.11",
+    "version": "2.2.12",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -997,7 +997,7 @@
     }
   ],
   "providers": {
-    "version": "17580be822aa5b79",
+    "version": "27eec8b434c3117f",
     "count": 72,
     "entries": [
       {

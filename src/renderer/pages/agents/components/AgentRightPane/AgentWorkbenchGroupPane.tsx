@@ -29,6 +29,7 @@ import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services
 import { cn } from '@renderer/utils/style'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
+import { TaskStatusIcon } from './AgentSessionDetailsSections'
 import { useAgentWorkbench, WorkbenchToolIcon, type WorkbenchOpenTab } from './AgentWorkbenchContext'
 import { WorkbenchHeaderTrailing } from './AgentWorkbenchHeader'
 import { AgentWorkbenchLauncher } from './AgentWorkbenchLauncher'
@@ -142,12 +143,30 @@ function getTabIconAndStatus(
         path: tab.label,
         icon: <Waypoints className="size-3.5 shrink-0" aria-hidden />
       }
-    case 'flow':
+    case 'flow': {
+      const statusLabel = tab.status
+        ? {
+            pending: t('message.tools.pending'),
+            in_progress: t('message.tools.status.running'),
+            completed: t('common.completed'),
+            error: t('message.tools.status.error'),
+            stopped: t('message.tools.cancelled')
+          }[tab.status]
+        : undefined
       return {
         title: tab.label,
         path: tab.label,
-        icon: <GitBranch className="size-3.5 shrink-0" aria-hidden />
+        icon: <GitBranch className="size-3.5 shrink-0" aria-hidden />,
+        status: tab.status ? (
+          <span
+            role="status"
+            className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
+            <TaskStatusIcon compact status={tab.status} />
+            {statusLabel}
+          </span>
+        ) : undefined
       }
+    }
     case 'plugin': {
       const PluginIcon = pluginIcons.get(tab.id) ?? Puzzle
       return {
@@ -326,7 +345,7 @@ function WorkbenchGroupPaneInner({
                 className={cn(
                   'shrink-0 overflow-clip [interpolate-size:allow-keywords] motion-safe:transition-[width,opacity,translate,margin,visibility] motion-safe:duration-200 motion-safe:ease-out',
                   maximized
-                    ? 'w-auto motion-safe:duration-300 motion-safe:delay-75'
+                    ? 'w-auto motion-safe:delay-75 motion-safe:duration-300'
                     : 'invisible -mr-1 w-0 -translate-y-1 opacity-0'
                 )}>
                 <div className="w-max border-r border-border pr-1">
@@ -507,7 +526,7 @@ function WorkbenchGroupPaneInner({
                   variant="ghost"
                   aria-label={t('agent.workbench.open_new_tab')}
                   data-testid={group === 'bottom' ? 'agent-bottom-resources-plus' : 'agent-resources-plus'}
-                  className="size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
+                  className="size-6.5 shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:text-foreground"
                   onClick={() => workbench.openNewTab(group)}>
                   <Plus className="size-4" />
                 </Button>

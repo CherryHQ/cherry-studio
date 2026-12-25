@@ -34,15 +34,17 @@ const readIndex: Reader = (file) => {
 }
 
 const walkFiles = (relative: string, files: Set<string>): void => {
-  const absolute = path.join(ROOT, relative)
+  const normalized = relative.replace(/\/$/, '')
+  if (normalized === '.agents/notes/archived') return
+  const absolute = path.join(ROOT, normalized)
   if (!fs.existsSync(absolute)) return
   const stat = fs.statSync(absolute)
   if (stat.isFile()) {
-    files.add(relative)
+    files.add(normalized)
     return
   }
   for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
-    const child = `${relative.replace(/\/$/, '')}/${entry.name}`
+    const child = `${normalized}/${entry.name}`
     if (entry.isDirectory()) walkFiles(child, files)
     else if (entry.isFile()) files.add(child)
   }

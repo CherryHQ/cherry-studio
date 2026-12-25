@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { agentWorkspaceSettingsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 const { ipcRequestMock, toastErrorMock, toastSuccessMock } = vi.hoisted(() => ({
   ipcRequestMock: vi.fn(),
@@ -76,6 +80,48 @@ describe('WorkspaceEditDialog', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('allows a plugin-only change to be saved and keeps the dialog open for a failed save', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    let attempts = 0
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.settings',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceSettingsSlot, {
+            id: 'settings',
+            component: function Settings({ registerSave }) {
+              useEffect(() => registerSave?.(async () => ++attempts > 1), [registerSave])
+              return null
+            }
+          })
+        }
+      })
+    )
+    try {
+      render(
+        <WorkspaceEditDialog
+          open
+          initialName="Project"
+          initialIcon={null}
+          workspaceId="project"
+          workspacePath="/repo"
+          onOpenChange={onOpenChange}
+          onSubmit={vi.fn()}
+        />
+      )
+      const save = screen.getByRole('button', { name: 'Save' })
+      expect(save).toBeEnabled()
+      await user.click(save)
+      expect(onOpenChange).not.toHaveBeenCalled()
+      await user.click(save)
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    } finally {
+      cleanup()
+      registration.dispose()
+    }
   })
 
   it('disables Save until dirty and shows required error when submitting a blank name', async () => {

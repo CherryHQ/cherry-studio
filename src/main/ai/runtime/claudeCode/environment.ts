@@ -301,6 +301,11 @@ export async function buildEnvironment(
     }
   }
 
+  /**
+   * @quirk linux-zypak-session-bus: blank DBUS_SESSION_BUS_ADDRESS aborts packaged Claude Code
+   * @why Packaged zypak fails with a generic closed transport when login shells drop the bus
+   * @revisit Packaged Linux runtime stops depending on desktop DBUS_SESSION_BUS_ADDRESS
+   */
   if (isLinux && !env.DBUS_SESSION_BUS_ADDRESS?.trim()) {
     throw new ClaudeCodeSessionBusUnavailableError()
   }

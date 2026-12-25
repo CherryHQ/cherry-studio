@@ -291,10 +291,10 @@ the link, so several tasks can bind one conversation. `agent_session.task_id` ma
 a task's background run sessions. Session lists tell conversations apart by type alone,
 so desktop DataApi and remote lists show every conversation, task-linked or not, with
 background exclusion and pin ordering. The desktop sidebar and single-Agent panel
-each remember their own source, status and workspace filters. Both hide task-linked
-conversations by default, including manually bound conversations and retained results.
-A task link takes precedence over a channel link, followed by imported and ordinary
-conversations. These view filters leave history, search and direct navigation unchanged.
+each remember their own source, status and workspace filters. Both hide the
+scheduled source by default: conversations linked to tasks but bound by none, such as
+retained results. It takes precedence over a channel link, followed by imported and
+ordinary conversations. A bound conversation skips the scheduled source and stays listed. These view filters leave history, search and direct navigation unchanged.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.
@@ -1086,7 +1086,7 @@ the gateway credential and provider-prefixed model IDs. Provider execution owns
 upstream credentials, headers, key rotation and billing; editing those upstream
 settings does not invalidate a warm Query's gateway identity. Explicit external
 CLI subscription login retains native authentication. See the gateway's
-[internal endpoint policy](../api-gateway/README.md#internal-listener-for-cherry-consumers).
+[internal endpoint policy](../api-gateway/protocol-and-lifecycle.md#internal-listener-for-cherry-consumers).
 
 `RootMessageProjection` resolves sources to parts and applies live changes. Pi and Pi Durable
 root observers capture a single native source when reconciling structure. Their Main adapter
