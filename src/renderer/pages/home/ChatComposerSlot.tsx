@@ -6,7 +6,6 @@ import type { ComposerContextValue } from '@renderer/components/composer/Compose
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
 import {
   type ChatComposerResolvedContext,
-  type ChatContextUsageSource,
   type ChatConversationControlsChangeHandler,
   ChatPlacementComposer
 } from '@renderer/components/composer/variants/ChatComposer'
@@ -20,7 +19,6 @@ import type { AddNewTopicPayload } from './types'
 
 interface ChatComposerSlotBaseProps {
   topic: Topic
-  contextUsage: ChatContextUsageSource | null
   lastUsedModelId?: UniqueModelId | null
   lastUsedModelPending?: boolean
   providerQuotaExhausted: boolean
@@ -49,7 +47,6 @@ type ChatComposerSlotProps =
 function ChatComposerSlot({
   placement,
   topic,
-  contextUsage,
   lastUsedModelId,
   lastUsedModelPending,
   providerQuotaExhausted,
@@ -72,7 +69,6 @@ function ChatComposerSlot({
         placement="home"
         scopeKey={topic.id}
         topicId={topic.id}
-        contextUsage={contextUsage}
         lastUsedModelId={lastUsedModelId}
         lastUsedModelPending={lastUsedModelPending}
         providerQuotaExhausted={providerQuotaExhausted}
@@ -93,7 +89,6 @@ function ChatComposerSlot({
         placement="docked"
         scopeKey={topic.id}
         topicId={topic.id}
-        contextUsage={contextUsage}
         lastUsedModelId={lastUsedModelId}
         lastUsedModelPending={lastUsedModelPending}
         providerQuotaExhausted={providerQuotaExhausted}

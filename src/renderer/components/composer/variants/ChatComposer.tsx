@@ -102,6 +102,7 @@ import {
   renderChatInputControls,
   renderChatToolbarControls
 } from './chat/chatComposerControls'
+import { type ChatContextUsageSource, useChatContextUsage } from './chat/ChatContextUsageContext'
 import { ChatModelControl } from './chat/ChatConversationControls'
 import {
   type ChatComposerDraftCache,
@@ -178,10 +179,7 @@ export interface ChatConversationControlsSnapshot {
 
 export type ChatConversationControlsChangeHandler = (snapshot: ChatConversationControlsSnapshot | null) => void
 
-export interface ChatContextUsageSource {
-  contextTokens: number | 'pending'
-  modelId: UniqueModelId
-}
+export type { ChatContextUsageSource }
 
 export interface ChatComposerProps {
   topic?: Topic
@@ -240,7 +238,8 @@ type ComposerFilePart = Extract<CherryMessagePart, { type: 'file' }>
 
 type ComposerSurfaceProps = React.ComponentProps<typeof ComposerSurface>
 
-function ChatComposerContextUsage({ usage }: { usage?: ChatContextUsageSource | null }) {
+function ChatComposerContextUsage({ usage: propUsage }: { usage?: ChatContextUsageSource | null }) {
+  const usage = useChatContextUsage(propUsage)
   const { t } = useTranslation()
   const { model } = useModelById(usage?.modelId)
   const [contextUsageFormat] = usePreference('chat.input.context_usage_format')
@@ -2445,7 +2444,7 @@ const ChatComposerInner = ({
           onPause={onPause}
           queueContent={
             <>
-              {quotaExhaustion ? (
+              {quotaExhaustion && quotaExhaustion.reason !== 'unknown' ? (
                 <CherryCloudQuotaNotice exhaustion={quotaExhaustion} />
               ) : showProviderQuotaNotice ? (
                 <ProviderQuotaNotice />

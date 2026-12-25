@@ -7177,6 +7177,28 @@ describe('AgentSessionRuntimeService', () => {
     })
   })
 
+  it('preserves cached context usage across same-model reconnects and deduplicates local session info broadcasts', () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.agentType = 'local'
+    entry.contextUsageModel = baseTurnInput.modelId
+    const connection = { close: vi.fn(), send: vi.fn(), events: [] }
+    entry.connection = connection
+    mocks.cacheDeleteShared.mockClear()
+
+    ;(service as any).resetConnectionRuntimeState(entry, connection, { preserveContextUsage: true })
+    expect(mocks.cacheDeleteShared).not.toHaveBeenCalledWith('agent.session.context_usage.session-1')
+
+    mocks.broadcast.mockClear()
+    const info = { models: [], images: true, resume: true }
+    ;(service as any).publishLocalSessionInfo(entry, info)
+    ;(service as any).publishLocalSessionInfo(entry, { ...info })
+
+    const sessionUpdates = mocks.broadcast.mock.calls.filter(([event]) => event === 'ai.local_agents.session_updated')
+    expect(sessionUpdates).toHaveLength(1)
+  })
+
   it('clears session-scoped shared cache entries when closing a session', async () => {
     const service = new AgentSessionRuntimeService()
     service.beginTurn(baseTurnInput)

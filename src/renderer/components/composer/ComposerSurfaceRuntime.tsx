@@ -1014,9 +1014,6 @@ export default function ComposerSurfaceRuntime({
   const compactMeasurementInputsRef = useRef({
     draftTokens,
     fontSize,
-    renderCompactControls,
-    renderPrimaryAction,
-    sendAccessory,
     text,
     tokens
   })
@@ -1026,32 +1023,17 @@ export default function ComposerSurfaceRuntime({
     const inputsChanged =
       previousInputs.draftTokens !== draftTokens ||
       previousInputs.fontSize !== fontSize ||
-      previousInputs.renderCompactControls !== renderCompactControls ||
-      previousInputs.renderPrimaryAction !== renderPrimaryAction ||
-      previousInputs.sendAccessory !== sendAccessory ||
       previousInputs.text !== text ||
       previousInputs.tokens !== tokens
 
     compactMeasurementInputsRef.current = {
       draftTokens,
       fontSize,
-      renderCompactControls,
-      renderPrimaryAction,
-      sendAccessory,
       text,
       tokens
     }
     if (inputsChanged) requestCompactMeasurement()
-  }, [
-    draftTokens,
-    fontSize,
-    renderCompactControls,
-    renderPrimaryAction,
-    requestCompactMeasurement,
-    sendAccessory,
-    text,
-    tokens
-  ])
+  }, [draftTokens, fontSize, requestCompactMeasurement, text, tokens])
   const toggleEditorExpandedRef = useRef(toggleEditorExpanded)
 
   useLayoutEffect(() => {

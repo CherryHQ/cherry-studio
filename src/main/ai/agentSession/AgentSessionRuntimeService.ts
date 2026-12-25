@@ -527,6 +527,7 @@ type AgentSessionRuntimeEntry = {
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
   contextUsageModel?: ExecutionId
+  lastPublishedLocalSessionPayload?: unknown
 }
 
 class AgentSessionRuntimeTerminalListener implements StreamListener {
@@ -3492,15 +3493,18 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-connected', attemptId, connection })
     if (this.currentConnection(entry) !== connection) return false
     connection.bindInputs?.(this.inputCallbacks(entry, attemptId))
+    const previousContextUsageModel = entry.contextUsageModel
     entry.contextUsageModel = modelId
     entry.usageCapture = connection.usageCapture
-    this.resetConnectionRuntimeState(entry, connection)
+    this.resetConnectionRuntimeState(entry, connection, {
+      preserveContextUsage: previousContextUsageModel === undefined || previousContextUsageModel === modelId
+    })
     this.publishRuntimeControls(entry, connection)
     if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
     const connectionLoop = this.runConnectionLoop(entry, connection).finally(() => {
       if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection && !entry.closing) {
         void this.closeRuntimeConnection(connection, entry)
-        this.resetConnectionRuntimeState(entry, connection)
+        this.resetConnectionRuntimeState(entry, connection, { preserveContextUsage: true })
         this.applyRuntimeStateEvent(entry, { type: 'connection-disconnected', connection })
         this.publishRuntimeControls(entry)
         entry.connectionGeneration = undefined
@@ -5112,10 +5116,14 @@ export class AgentSessionRuntimeService extends BaseService {
    * Connection-scoped status is reset at every attach/detach boundary. Keep the mutation guarded by
    * the captured connection so a late old loop cannot clear its successor.
    */
-  private resetConnectionRuntimeState(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {
+  private resetConnectionRuntimeState(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    options?: { preserveContextUsage?: boolean }
+  ): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
     delete entry.goal
-    this.invalidateContextUsage(entry)
+    if (!options?.preserveContextUsage) this.invalidateContextUsage(entry)
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
@@ -6158,11 +6166,14 @@ export class AgentSessionRuntimeService extends BaseService {
     const view = info
       ? { ...this.localViewMetadata(this.currentConnection(entry)?.localRuntime, info), info }
       : this.localIdleView(entry.sessionId, entry.agentId)
-    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', {
+    const payload = {
       sessionId: entry.sessionId,
       ...view,
       ...options
-    })
+    }
+    if (isDeepStrictEqual(entry.lastPublishedLocalSessionPayload, payload)) return
+    entry.lastPublishedLocalSessionPayload = payload
+    application.get('IpcApiService').broadcast('ai.local_agents.session_updated', payload)
   }
 
   private shouldRetainWhileIdle(entry: AgentSessionRuntimeEntry): boolean {

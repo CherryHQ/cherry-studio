@@ -14,6 +14,7 @@ import {
   ConversationTopBarPortalProvider
 } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
+import { useChatContextUsage } from '@renderer/components/composer/variants/chat/ChatContextUsageContext'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
 import type * as EventServiceModule from '@renderer/services/EventService'
@@ -131,6 +132,15 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistantApiById: () => ({ assistant: { id: 'assistant-1', emoji: '😀' } })
 }))
 
+let capturedComposerRenderCount = 0
+
+function TestChatContextUsageLeaf() {
+  const contextUsage = useChatContextUsage()
+  if (contextUsage?.contextTokens === 'pending') return <span role="status">pending usage</span>
+  if (contextUsage) return <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
+  return null
+}
+
 vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   default: ({
     onSend,
@@ -171,7 +181,6 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     onSend,
     sendDisabled,
     onDraftAssistantChange,
-    contextUsage,
     lastUsedModelId,
     chatTarget,
     onConversationControlsChange,
@@ -184,12 +193,12 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     ) => Promise<void> | void
     sendDisabled?: boolean
     onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>
-    contextUsage?: { contextTokens: number | 'pending'; modelId: string } | null
     lastUsedModelId?: string | null
     chatTarget?: ComposerChatTarget
     suggestSubscriptionModel?: boolean
     onConversationControlsChange?: typeof capturedControlsChange
   }) => {
+    capturedComposerRenderCount += 1
     capturedOnSend = onSend
     capturedControlsChange = onConversationControlsChange
     if (placement === 'home') {
@@ -201,11 +210,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
             onClick={() => onDraftAssistantChange?.('assistant-2')}>
             home composer
           </button>
-          {contextUsage?.contextTokens === 'pending' ? (
-            <span role="status">pending usage</span>
-          ) : contextUsage ? (
-            <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
-          ) : null}
+          <TestChatContextUsageLeaf />
           {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
         </>
       )
@@ -227,11 +232,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
           }>
           send
         </button>
-        {contextUsage?.contextTokens === 'pending' ? (
-          <span role="status">pending usage</span>
-        ) : contextUsage ? (
-          <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
-        ) : null}
+        <TestChatContextUsageLeaf />
         {suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null}
       </>
     )
@@ -512,8 +513,10 @@ describe('ChatContent', () => {
       mutate: vi.fn().mockResolvedValue(undefined)
     })
     mockLiveReplies.current = [{ ...live, id: 'sibling' }]
+    capturedComposerRenderCount = 0
     const view = render(<ChatContent topic={topic} />)
     expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+    const initialComposerRenders = capturedComposerRenderCount
 
     mockLiveReplies.current = [live]
     view.rerender(<ChatContent topic={topic} />)
@@ -536,6 +539,8 @@ describe('ChatContent', () => {
     mockLiveReplies.current = []
     view.rerender(<ChatContent topic={topic} />)
     expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
+    // Dynamic context-usage updates flow through the leaf store and must not re-render the composer shell.
+    expect(capturedComposerRenderCount).toBe(initialComposerRenders)
   })
 
   it('hides context usage while topic history is stale', () => {

@@ -22,7 +22,6 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   ChatPlacementComposer: (props: {
     placement: 'home' | 'docked'
     scopeKey: string
-    contextUsage: { contextTokens: number; modelId: string } | null
     chatTarget?: ComposerChatTarget
     sendDisabled?: boolean
     onConversationControlsChange?: (snapshot: unknown) => void
@@ -52,7 +51,6 @@ const chatTarget = { parentAnchorId: 'active-node', mode: 'active-path' } as con
 const baseProps = {
   placement: 'docked' as const,
   topic,
-  contextUsage: { contextTokens: 42, modelId: 'provider::model' as const },
   providerQuotaExhausted: false,
   onSend: vi.fn(),
   chatTarget
