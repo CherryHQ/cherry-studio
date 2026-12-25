@@ -499,6 +499,48 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
   })
 })
 
+it('routes cherry session search and read through their dedicated presenters', async () => {
+  const user = userEvent.setup()
+  const { unmount } = render(
+    <AgentToolCallCard
+      toolCallId="search-session"
+      toolName="session_search"
+      isCherrySessionTool
+      input={{ query: '新增' }}
+      output={{
+        sessions: [{ sessionId: 'session-found', sessionName: 'Named session' }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('新增')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.queryByText(/'sessions'/)).not.toBeInTheDocument()
+  unmount()
+
+  render(
+    <AgentToolCallCard
+      toolCallId="read-session"
+      toolName="session_read"
+      isCherrySessionTool
+      input={{ session_id: 'session-found', message_id: 'message-1' }}
+      output={{
+        source: 'agent',
+        sessionId: 'session-found',
+        sessionName: 'Named session',
+        messages: [{ id: 'message-1', role: 'user', data: { parts: [{ type: 'text', text: 'Read me' }] } }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.getByText('message-1')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Read me')).toBeInTheDocument()
+  expect(screen.queryByText('session_id')).not.toBeInTheDocument()
+})
+
 it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {
   const entry = { oldString: 'keep\nold\nend', newString: 'keep\nnew\nmore\nend', newStartLine: 6 }
   const call = { kind: 'multi_edit' as const, filePath: '/repo/settings.ts', edits: [entry] }
