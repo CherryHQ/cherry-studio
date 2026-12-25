@@ -173,11 +173,16 @@ describe('matchOfficialProfile', () => {
   })
 })
 
-it('keeps local limits and allows a more conservative cloud rating', () => {
-  for (const fit of ['unverified', 'runnable', 'not_recommended'] as const) {
+it('promotes runnable models with official cloud recommendations while keeping unsafe local bounds and cloud downgrades', () => {
+  for (const fit of ['unverified', 'not_recommended'] as const) {
     expect(resolveEffectiveChatFit(fit, 'recommended')).toEqual({ fit, fitSource: 'local' })
   }
+  expect(resolveEffectiveChatFit('runnable', 'recommended')).toEqual({ fit: 'recommended', fitSource: 'cloud' })
   expect(resolveEffectiveChatFit('recommended', 'runnable')).toEqual({ fit: 'runnable', fitSource: 'cloud' })
+  expect(resolveEffectiveChatFit('unverified', 'not_recommended')).toEqual({
+    fit: 'not_recommended',
+    fitSource: 'cloud'
+  })
 })
 
 const fits = new Map(bundledLocalModels.models.map((release) => [release.id, 'recommended' as const]))
