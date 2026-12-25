@@ -291,6 +291,6 @@ minimumReleaseAgeExclude:
   - "@modelcontextprotocol/core@2.6.0"
   - "@modelcontextprotocol/server@2.6.0"
   - "@cherrystudio/analytics-client@2.0.0"
-  - '@isaacs/nonrecursive-glob-match@1.1.11'
+  - "@isaacs/nonrecursive-glob-match@1.1.11"
   - glob@15.0.12
   - minimatch@11.0.23
