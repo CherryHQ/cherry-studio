@@ -16,6 +16,24 @@ Testing policy and harnesses for Cherry Studio: what makes a test worth writing 
 | [Database Testing Guide](./database-testing.md) | The setupTestDatabase harness for SQLite-backed main-process code, with migration recipes and anti-patterns |
 | [Remote Agent Testing Specification](../ai/remote-agent-testing.md) | Target local WebSocket client acceptance through the real Desktop execution and persistence chain |
 
+## Test runtime
+
+Vitest itself runs on the system Node in `.node-version`, like the other development tools. It starts a
+worker process on Electron's bundled Node for each product test file, through
+[`tests/electronPool`](../../../../tests/electronPool/index.ts). Product tests therefore see the same Node
+APIs, V8, and `Intl` output as the app. The usual commands work unchanged, and a missing Electron binary is
+downloaded on the first run.
+
+- The `scripts` project tests development tools, so it stays on the system Node. So does `remote-transport`,
+  whose tests stand in for the mobile client's native crypto.
+- `process.execPath` in a worker points at the system Node. Child processes that a test starts through it
+  are not on Electron's Node. Electron itself would open as an app when `ELECTRON_RUN_AS_NODE` is missing.
+- On Linux, the files listed in `tests/electronPool/linuxSharpTests.json` run on the system Node, in the
+  `main-sharp` project, because `sharp` crashes there under Electron
+  ([#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)). `pnpm test:main` includes them. If a new
+  test file that decodes images fails on Linux with `SIGSEGV`, add it to the list.
+- Package-level `vitest.config.ts` files, used by `pnpm --filter <package> test`, do not use this pool.
+
 ## Do not write behavior-pinning tests
 
 Across all test projects, derive expectations from the promised contract, not from whatever the

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/testing/2026-12-24-electron-test-runtime.md
+2026-12-24-electron-test-runtime.md: 400b9c4e331f5ea279df902b4f18ac9b90ca45f0
+2026-12-24-electron-test-runtime.zh.md: 42e86caa3fd66234ecd2aeaf965264500c7edd20

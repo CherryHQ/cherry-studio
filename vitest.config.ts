@@ -3,6 +3,8 @@ import { resolve } from 'path'
 import { defineConfig } from 'vitest/config'
 
 import electronViteConfig from './electron.vite.config'
+import { electronPool } from './tests/electronPool'
+import linuxSharpTests from './tests/electronPool/linuxSharpTests.json'
 
 // The repository intentionally remains CommonJS while Vite bundles its TypeScript
 // config files. Native config loading cannot parse that combination yet.
@@ -25,38 +27,43 @@ const rendererConfig = (electronViteConfig as any).renderer
 // Cap workers so subprocess, worker-thread and timing tests have CPU headroom.
 const maxWorkers = process.env.CI ? '50%' : 2
 
+const mainProject = {
+  extends: true as const,
+  plugins: mainConfig.plugins,
+  define: { __CLAUDE_CODE_BINARY_MANIFEST__: mainConfig.define.__CLAUDE_CODE_BINARY_MANIFEST__ },
+  resolve: {
+    alias: [...mainConfig.resolve.alias, { find: '@renderer', replacement: resolve('src/renderer') }]
+  },
+  test: {
+    name: 'main',
+    environment: 'node',
+    setupFiles: ['tests/main.setup.ts'],
+    include: [
+      'src/main/**/*.{test,spec}.{ts,tsx}',
+      'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+      'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+    ],
+    benchmark: {
+      include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
+    }
+  }
+}
+
 export default defineConfig({
   test: {
     tags: [{ name: 'native/windows' }, { name: 'native/macos' }],
     projects: [
       // 主进程单元测试配置
-      {
-        extends: true,
-        plugins: mainConfig.plugins,
-        define: { __CLAUDE_CODE_BINARY_MANIFEST__: mainConfig.define.__CLAUDE_CODE_BINARY_MANIFEST__ },
-        resolve: {
-          alias: [...mainConfig.resolve.alias, { find: '@renderer', replacement: resolve('src/renderer') }]
-        },
-        test: {
-          name: 'main',
-          environment: 'node',
-          // pool: 'forks' — better-sqlite3 is a NAN/V8 native addon that is not safe under
-          // worker_threads (its finalizers crash at thread teardown — SIGSEGV at process exit).
-          // Forks give each worker a clean V8 isolate. (This mirrors Vitest 3's own default pool,
-          // which is `forks` for native-addon safety; the global config below overrides it back
-          // to the faster `threads` for the non-native projects.)
-          pool: 'forks',
-          setupFiles: ['tests/main.setup.ts'],
-          include: [
-            'src/main/**/*.{test,spec}.{ts,tsx}',
-            'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
-            'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
-          ],
-          benchmark: {
-            include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
-          }
-        }
-      },
+      // sharp crashes under Electron on Linux (#20485), so the files that use it run on the system Node there.
+      ...(process.platform === 'linux'
+        ? [
+            { ...mainProject, test: { ...mainProject.test, exclude: linuxSharpTests } },
+            {
+              ...mainProject,
+              test: { ...mainProject.test, name: 'main-sharp', pool: 'forks' as const, include: linuxSharpTests }
+            }
+          ]
+        : [mainProject]),
       // 渲染进程单元测试配置
       {
         extends: true,
@@ -98,6 +105,8 @@ export default defineConfig({
         test: {
           name: 'scripts',
           environment: 'node',
+          // Development tools run on the system Node, so their tests do too.
+          pool: 'threads',
           include: ['scripts/**/*.{test,spec}.{ts,tsx}', 'scripts/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
           benchmark: {
             include: ['scripts/**/*.bench.{ts,tsx}', 'scripts/**/__tests__/**/*.bench.{ts,tsx}']
@@ -111,6 +120,7 @@ export default defineConfig({
           name: 'aiCore',
           environment: 'node',
           // Extending the package config bypasses root config inheritance.
+          pool: electronPool,
           maxWorkers,
           include: [
             'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
@@ -160,10 +170,6 @@ export default defineConfig({
         test: {
           name: 'preload',
           environment: 'node',
-          // vitest shards per (groupOrder, pool) bucket and rejects buckets smaller
-          // than the shard count; preload's single test file must share main's forks
-          // pool (CI always runs it alongside main) instead of crashing --shard=i/3.
-          pool: 'forks',
           include: ['src/preload/**/*.{test,spec}.ts', 'src/preload/**/__tests__/**/*.{test,spec}.ts']
         }
       },
@@ -306,6 +312,8 @@ export default defineConfig({
         test: {
           name,
           environment: 'node' as const,
+          // These tests stand in for the mobile client, whose native ChaCha20-Poly1305 Electron lacks.
+          ...(name === 'remote-transport' && { pool: 'threads' as const }),
           include: [`packages/${name}/${directory}/**/*.{test,spec}.{ts,tsx}`]
         }
       }))
@@ -337,7 +345,8 @@ export default defineConfig({
       ]
     },
     testTimeout: 20000,
-    pool: 'threads',
+    // Product code ships on Electron's Node and V8, not the system Node that runs Vitest.
+    pool: electronPool,
     maxWorkers
   }
 })

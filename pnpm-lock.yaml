@@ -1499,6 +1499,9 @@ importers:
       semver:
         specifier: 7.7.1
         version: 7.7.1
+      seroval:
+        specifier: 1.6.7
+        version: 1.6.7
       smol-toml:
         specifier: ^1.7.1
         version: 1.7.1
