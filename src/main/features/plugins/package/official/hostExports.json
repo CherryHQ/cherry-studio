@@ -82,6 +82,7 @@
     "agentWorkspaceProvisionerOptionsSlot",
     "agentWorkspaceSettingsSlot",
     "agentWorkspaceSourceSlot",
+    "formatWorkspaceEnvironmentName",
     "useAgentSessionActions",
     "useAgentSessionScope"
   ],
