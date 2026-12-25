@@ -24,6 +24,10 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => ({
+    notifyError: mockState.notifyError,
+    openArtifactFile: mockState.openArtifactFile
+  }),
   useOptionalMessageListActions: () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,
@@ -199,6 +203,12 @@ describe('ToolPartRenderer', () => {
     render(<ToolPartRenderer view={view} />)
     const button = await screen.findByRole('button', { name: /webFetch/ })
     expect(button).toHaveAccessibleName(/webFetch.*2/)
+    expect(within(button).getByText('message.tools.labels.webFetch', { exact: true })).toBeVisible()
+    expect(
+      within(button)
+        .getAllByTestId('favicon')
+        .map((el) => el.getAttribute('data-hostname'))
+    ).toEqual(['docs.example', 'offline.example'])
     await userEvent.setup().click(button)
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([destination, failed])
     expect(screen.getByText('Guide')).toBeVisible()
@@ -253,7 +263,8 @@ describe('ToolPartRenderer', () => {
     await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
     expect(await screen.findByText('Short extract')).toBeVisible()
     expect(screen.getByRole('link', { name: /Reference/ })).toHaveAttribute('href', url)
-    expect(screen.getByText(/second.example/)).toBeVisible()
+    const content = screen.getByTestId('collapse-content-WebFetch')
+    expect(within(content).getByText(/second.example/)).toBeVisible()
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
 
@@ -305,7 +316,8 @@ describe('ToolPartRenderer', () => {
     expect(document.body).not.toHaveTextContent('private draft')
   })
 
-  it('keeps the full denied command available even when its preview is truncated', () => {
+  it('keeps the full denied command available even when its preview is truncated', async () => {
+    const user = userEvent.setup()
     const command =
       "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
     const view = buildView({
@@ -321,7 +333,11 @@ describe('ToolPartRenderer', () => {
     })
 
     render(<ToolPartRenderer view={view} />)
-    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview).toHaveAttribute('title', command)
+    await user.click(preview)
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+    expect(screen.getByText(command)).toBeVisible()
     expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
   })
 
@@ -412,7 +428,8 @@ describe('ToolPartRenderer', () => {
       })
 
       const { unmount } = render(<ToolPartRenderer view={view} />)
-      if (toolName !== 'Write') await user.click(await screen.findByRole('button'))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      await user.click(await screen.findByRole('button', { expanded: false }))
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
@@ -726,6 +743,25 @@ describe('deferred tool disclosure via ToolPartRenderer', () => {
     mockState.topicId = undefined
   })
 
+  it('keeps the shell input visible alongside a deferred result', async () => {
+    const user = userEvent.setup()
+    const command = 'ls -la src'
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'bash',
+      toolCallId: ref.toolCallId,
+      state: 'output-available',
+      input: { command },
+      output: { $deferredToolResult: ref },
+      callProviderMetadata: { cherry: { transport: 'pi-agent', canonicalTool: { kind: 'shell', command } } }
+    })
+    render(<ToolPartRenderer view={view} />)
+    await user.click(await screen.findByTestId('tool-command-preview'))
+    const details = within(screen.getByTestId('collapse-content-Bash'))
+    expect(details.getByText(command)).toBeVisible()
+    expect(await details.findByText('Bounded result page')).toBeVisible()
+  })
+
   it('reads no collapsed result, loads a bounded range on expansion and releases details on close', async () => {
     const user = userEvent.setup()
     const rawPart = buildMcpPart()
@@ -863,6 +899,11 @@ describe('deferred tool disclosure via ToolPartRenderer', () => {
 })
 
 describe('plan failure feedback', () => {
+  async function checkErrorDetails(expected: string) {
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { expanded: false }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  }
   const failure = {
     type: 'dynamic-tool',
     toolCallId: 'plan',
@@ -872,7 +913,7 @@ describe('plan failure feedback', () => {
   }
   it.each(['todo_write', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
     'labels canonical %s errors',
-    (toolName) => {
+    async (toolName) => {
       const canonicalTool = toolName.startsWith('Task')
         ? { kind: 'task_control', action: toolName.slice(4).toLowerCase(), rawName: toolName }
         : { kind: 'todo_write', todos: [], rawName: toolName }
@@ -880,13 +921,13 @@ describe('plan failure feedback', () => {
       render(<ToolPartRenderer view={view} />)
       expect(screen.getByText(toolName)).toBeVisible()
       expect(screen.getByText('Failed')).toBeVisible()
-      expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+      await checkErrorDetails('Cannot save')
     }
   )
-  it.each(['TodoWrite', 'TaskCreate', 'TaskUpdate'])('labels legacy %s errors', (toolName) => {
+  it.each(['TodoWrite', 'TaskCreate', 'TaskUpdate'])('labels legacy %s errors', async (toolName) => {
     render(<ToolPartRenderer view={buildView({ ...failure, toolName })} />)
     expect(screen.getByText(toolName)).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+    await checkErrorDetails('Cannot save')
   })
   it.each([
     {
@@ -910,21 +951,24 @@ describe('plan failure feedback', () => {
       output: { success: false, content: 'Task unavailable' },
       expected: 'Task unavailable'
     }
-  ])('shows $toolName result errors for $output', ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
-    const view = buildView({
-      type: 'dynamic-tool',
-      toolName,
-      toolCallId: 'plan',
-      state: 'output-available',
-      input: {},
-      output,
-      callProviderMetadata: { cherry: { canonicalTool } }
-    })
-    render(<ToolPartRenderer view={view} />)
-    expect(screen.getByText(toolName)).toBeVisible()
-    expect(screen.getByText('Failed')).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent(expected)
-  })
+  ])(
+    'shows $toolName result errors for $output',
+    async ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
+      const view = buildView({
+        type: 'dynamic-tool',
+        toolName,
+        toolCallId: 'plan',
+        state: 'output-available',
+        input: {},
+        output,
+        callProviderMetadata: { cherry: { canonicalTool } }
+      })
+      render(<ToolPartRenderer view={view} />)
+      expect(screen.getByText(toolName)).toBeVisible()
+      expect(screen.getByText('Failed')).toBeVisible()
+      await checkErrorDetails(expected)
+    }
+  )
   it('discloses builtin todo_write errors without canonical metadata', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={buildView({ ...failure, type: 'tool-todo_write' })} />)

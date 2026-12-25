@@ -1,8 +1,11 @@
-import { use, useMemo } from 'react'
+import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
+import { loadRecordedEdits } from '@renderer/services/agentDiff'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
@@ -13,10 +16,10 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
-import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -42,6 +45,28 @@ import {
   resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
+
+function RecordedEditBody({ output, filePath }: { output: unknown; filePath: string }) {
+  const { t } = useTranslation()
+  const [record, setRecord] = useState<{ output: unknown; hunks: Awaited<ReturnType<typeof loadRecordedEdits>> }>()
+  useEffect(() => {
+    let active = true
+    void loadRecordedEdits(output)
+      .catch(() => [])
+      .then((hunks) => {
+        if (active) setRecord({ output, hunks })
+      })
+    return () => {
+      active = false
+    }
+  }, [output])
+  if (!record || record.output !== output) return null
+  return record.hunks.length ? (
+    <AgentFileDiffView filePath={filePath} hunks={record.hunks} />
+  ) : (
+    <span>{t('agent.diff.no_patch_content')}</span>
+  )
+}
 
 function shouldShowHeaderErrorText(
   toolName: string | undefined,
@@ -146,16 +171,16 @@ export function AgentToolCallCard({
   showInlineDetails = true
 }: AgentToolCallCardProps) {
   const phase = mapStatusToPhase(status, hasError)
-  const changes = useMemo(
-    () =>
-      phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? extractEditPayloads(canonicalTool, toolName ?? '', input).filter((change) => change.hunks.length)
-        : [],
-    [canonicalTool, toolName, input, phase, isStreaming]
+  const changes = useToolChanges(
+    toolCallId,
+    phase === 'done' && !isStreaming && !canonicalTool?.turnEnded,
+    canonicalTool,
+    toolName ?? '',
+    input
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
@@ -193,6 +218,7 @@ export function AgentToolCallCard({
     canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
   const isQualifiedToMarkdown =
     toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME ||
+    toolName === buildRawMcpToolName('cherry-tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === buildRawMcpToolName('cherry_tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === `builtin_${TO_MARKDOWN_TOOL_NAME}`
   const isCherryToMarkdown = isCustomToMarkdown || isCherryToMarkdownTool || isQualifiedToMarkdown
@@ -222,7 +248,7 @@ export function AgentToolCallCard({
   const isFile = fileMutation || presentation.key === AgentToolsType.Read
   const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
   const diffAction = (change: (typeof changes)[number]) => {
-    const { additions: added, deletions: removed } = getEditLineStats(change) ?? { additions: 0, deletions: 0 }
+    const { additions: added, deletions: removed } = change.stats ?? { additions: 0, deletions: 0 }
     return (
       <button
         type="button"
@@ -281,6 +307,8 @@ export function AgentToolCallCard({
     )
   } else if (showPanel && fileMutation) {
     renderBody = undefined
+  } else if (changes[0]?.inOutput) {
+    renderBody = () => <RecordedEditBody filePath={changes[0].filePath} output={rawOutput} />
   } else if (presentation.key === AgentToolsType.Write && changes.length) {
     renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
   } else if (deferredOutput && !isFile) {
@@ -291,61 +319,84 @@ export function AgentToolCallCard({
     hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
+  const { bodyInput } = presentation
+  const renderDetails = bodyInput
+    ? () => (
+        <div className="flex flex-col gap-2">
+          {bodyInput}
+          {renderBody?.()}
+        </div>
+      )
+    : renderBody
+  const canShowInlineDetails = showInlineDetails && Boolean(renderDetails || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
       <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
     ) : (
       presentation.headerTrailing
     )
+  // Settled cards still refresh the terminal resource list when mounted.
   const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+    <ShellExecutionActions
+      toolCallId={toolCallId}
+      toolTaskId={toolTaskId}
+      running={isStreaming}
+      hidden={phase !== 'running'}
+    />
   ) : null
-  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
   const combinedActions =
-    hasMultipleActions || shellExecutionAction ? (
+    actionItems.length > 1 ? (
       <div className="flex items-center gap-1">
         {presentation.actions}
         {openDiffAction}
         {shellExecutionAction}
       </div>
     ) : (
-      (presentation.actions ?? openDiffAction)
+      (actionItems[0] ?? null)
     )
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
   const statusIndicator =
     background && !hasError ? (
-      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
+      <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
       <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
-    ) : shell && status === 'done' && !hasError && !renderBody && !trailing ? (
-      <span className="text-xs text-muted-foreground">{t('message.tools.status.success')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
+
+  const compactPreview = use(CompactLivePreviewContext)
+  const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
+  const showPreview =
+    !compactPreview && !canonicalTool?.turnEnded && !background && (isStreaming || phase === 'running')
 
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
-      className={shell ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
-      preview={presentation.preview}
+      className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
+      preview={showPreview ? presentation.preview : undefined}
       chevron={canShowInlineDetails ? 'always' : 'none'}
-      isStreaming={isStreaming && !canonicalTool?.turnEnded}
+      isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={
-        presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
+        !compactPreview &&
+        (presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow))
       }
       expandable={canShowInlineDetails}
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
-      bodyClassName={presentation.bodyClassName}
+      bodyClassName={cn(
+        presentation.bodyClassName,
+        shell && 'max-h-none overflow-visible',
+        shell && showPreview && 'mt-0 rounded-none bg-transparent p-0'
+      )}
       actions={combinedActions}
       interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}
@@ -365,7 +416,7 @@ export function AgentToolCallCard({
           </div>
         </div>
       }
-      renderBody={canShowInlineDetails ? renderBody : undefined}
+      renderBody={canShowInlineDetails ? renderDetails : undefined}
     />
   )
 }

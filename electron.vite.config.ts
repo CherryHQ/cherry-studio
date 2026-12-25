@@ -378,6 +378,8 @@ const allConfigs: UserConfig = {
             if (id.includes('/node_modules/@ai-sdk/openai/')) return 'ai-sdk-openai'
             return undefined
           },
+          // Keep function/class names under oxc minification for bundled Node deps that inspect constructor.name.
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined
         },
         onwarn(warning, warn) {
@@ -423,6 +425,7 @@ const allConfigs: UserConfig = {
         },
         external: ['electron'],
         output: {
+          keepNames: true,
           entryFileNames: '[name].js',
           format: 'cjs'
         }
@@ -522,7 +525,11 @@ const allConfigs: UserConfig = {
       }
     },
     worker: {
-      format: 'es'
+      format: 'es',
+      // Vite bundles new Worker() entries separately. PDF.js checks Annotation by class name.
+      rolldownOptions: {
+        output: { keepNames: true }
+      }
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
@@ -540,6 +547,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         },
         output: {
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined,
           advancedChunks: {
             // Without this, groups recursively capture dependencies — React

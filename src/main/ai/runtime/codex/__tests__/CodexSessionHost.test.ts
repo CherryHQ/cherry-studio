@@ -29,13 +29,16 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-vi.mock('../codexLaunch', () => ({
-  resolveCodexLaunch: async () => ({
+const resolveCodexLaunchMock = vi.hoisted(() =>
+  vi.fn<() => Promise<Record<string, unknown>>>(async () => ({
     executable: 'codex',
     args: ['app-server'],
     env: {},
     hasExplicitOpenAiEnvOverride: false
-  })
+  }))
+)
+vi.mock('../codexLaunch', () => ({
+  resolveCodexLaunch: resolveCodexLaunchMock
 }))
 
 const isRunSession = vi.hoisted(() => vi.fn(() => false))
@@ -163,7 +166,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('cmd-1')
       expect(approval.request.toolName).toBe('Codex: Command')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'shell',
           rawName: 'commandExecution',
@@ -218,7 +221,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('fc-1')
       expect(approval.request.toolName).toBe('Codex: File change')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'edit',
           rawName: 'fileChange',
@@ -338,6 +341,56 @@ describe('CodexSessionHost approval canonical tool projection', () => {
         updatedInput: { localPermissionOption: 'accept' }
       })
       await expect(approvalPromise).resolves.toEqual({ approved: true, optionId: 'accept' })
+    } finally {
+      await session.cleanup()
+    }
+  })
+})
+
+describe('CodexSessionHost local-turn-usage correlation', () => {
+  afterEach(() => {
+    resolveCodexLaunchMock.mockReset()
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: {},
+      hasExplicitOpenAiEnvOverride: false
+    })
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    { bound: true, expected: 'gateway' },
+    { bound: false, expected: 'unknown' }
+  ])('reports correlation=$expected when modelBinding bound=$bound', async ({ bound, expected }) => {
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: {},
+      hasExplicitOpenAiEnvOverride: false,
+      ...(bound ? { modelBinding: { model: 'cherry-gateway:gpt-5', dispose: async () => {} } } : {})
+    })
+    const session = await startHostSession()
+    try {
+      session.host.emit({
+        type: 'usage',
+        threadId: 'thread-1',
+        model: 'gpt-5-codex',
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          totalTokens: 120,
+          cacheReadTokens: 0,
+          noCacheTokens: 100,
+          reasoningTokens: 0
+        },
+        lastRequest: { turnId: 'turn-1', inputTokens: 100, modelContextWindow: 200_000 }
+      })
+      await vi.waitFor(() => expect(session.events.some((event) => event.type === 'local-turn-usage')).toBe(true))
+      const usageEvent = session.events.find(
+        (event): event is Extract<AgentRuntimeEvent, { type: 'local-turn-usage' }> => event.type === 'local-turn-usage'
+      )
+      expect(usageEvent?.summary.correlation).toBe(expected)
     } finally {
       await session.cleanup()
     }

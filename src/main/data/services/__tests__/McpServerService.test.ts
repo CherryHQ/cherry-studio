@@ -6,8 +6,16 @@ import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
+import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
+import {
+  type CreateMcpServerDto,
+  CreateMcpServerSchema,
+  UpdateMcpServerSchema
+} from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
@@ -29,6 +37,65 @@ describe('McpServerService', () => {
     return values
   }
 
+  it('patches one tool without replacing existing server choices or sibling rules', async () => {
+    const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
+    const row = await seedServer()
+    mcpServerService.update(row.id!, {
+      toolSettings: {
+        old: { enabled: false },
+        [wireId]: { enabled: false, autoApprove: false },
+        delete: { autoApprove: false }
+      }
+    })
+    const endpoint = mcpServerHandlers['/mcp-servers/:id/tool-access']
+    const params = { id: row.id! }
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'write', field: 'autoApprove', value: true }
+    })
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'new', field: 'enabled', value: false }
+    })
+    expect(mcpServerService.getById(row.id!).toolSettings).toEqual({
+      [wireId]: { enabled: false },
+      write: { autoApprove: true },
+      old: { enabled: false },
+      new: { enabled: false },
+      delete: { autoApprove: false }
+    })
+  })
+
+  it.each(['enabled', 'autoApprove'] as const)(
+    'editing %s preserves a sibling restriction on a shared legacy alias',
+    (field) => {
+      const server = mcpServerService.create({
+        name: 'docs',
+        command: 'npx',
+        toolSettings: { mcp__docs__readFile: { [field]: false } }
+      })
+      const change = { kind: 'tool', name: 'read_file', server: server.name, field } as const
+      for (const value of [false, true, null]) {
+        const updated = mcpServerService.updateToolAccess(server.id, { ...change, value })
+        expect(mcpToolService.resolveExternal(updated, { name: 'read-file' })[field]).toBe(false)
+        expect(mcpToolService.resolveExternal(updated, { name: 'read_file' })[field]).toBe(value === true)
+      }
+    }
+  )
+
+  it('keeps a server wildcard when an exact choice is reset', () => {
+    const server = mcpServerService.create({
+      name: 'docs',
+      command: 'npx',
+      toolSettings: { 'mcp__docs__*': { autoApprove: false }, read: { autoApprove: true } }
+    })
+    const change = { kind: 'tool', name: 'read', server: server.name, field: 'autoApprove' } as const
+    expect(() => mcpServerService.updateToolAccess(server.id, { ...change, value: true })).toThrow()
+    const updated = mcpServerService.updateToolAccess(server.id, { ...change, value: null })
+    expect(updated.toolSettings?.read).toBeUndefined()
+    expect(mcpToolService.resolveExternal(updated, { name: 'read' }).autoApprove).toBe(false)
+  })
+
   describe('importMany', () => {
     const server = {
       name: 'qa_json_probe',
@@ -36,6 +103,15 @@ describe('McpServerService', () => {
       args: ['-y', '@modelcontextprotocol/server-everything'],
       env: { MODE: 'test' }
     }
+    it('preserves explicit choices across import and replacement even when both switches default on', () => {
+      const toolSettings = { read: { enabled: true, autoApprove: true } }
+      const [row] = mcpServerService.importMany([{ ...server, toolSettings }])
+      expect(row.toolSettings).toEqual(toolSettings)
+      expect(mcpServerService.update(row.id, { toolSettings: { read: { autoApprove: true } } }).toolSettings).toEqual({
+        read: { autoApprove: true }
+      })
+    })
+
     const remote = {
       name: server.name,
       type: 'sse' as const,
@@ -188,12 +264,14 @@ describe('McpServerService', () => {
 
     it('restores same-name exports with different timeouts, tool policies or metadata only once', () => {
       const base = { ...server, type: 'stdio' as const, timeout: 30 }
-      const backup = [
+      const backup: CreateMcpServerDto[] = [
         base,
         { ...base, timeout: 120 },
         { ...base, longRunning: true },
-        { ...base, disabledTools: ['read'] },
-        { ...base, disabledAutoApproveTools: ['write'] },
+        { ...base, toolSettings: { read: { enabled: true } } },
+        { ...base, toolSettings: { read: { autoApprove: true } } },
+        { ...base, toolSettings: { read: { enabled: false } } },
+        { ...base, toolSettings: { write: { autoApprove: false } } },
         { ...base, description: 'Local' }
       ]
       const restored = mcpServerService.importMany(backup)
@@ -203,11 +281,21 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({}).total).toBe(backup.length)
     })
 
-    it('ignores tool order and omitted defaults when checking a saved import', () => {
-      mcpServerService.importMany([{ ...server, disabledTools: ['read', 'write'] }])
+    it('ignores tool order and omitted server defaults when checking a saved import', () => {
+      mcpServerService.importMany([
+        { ...server, toolSettings: { read: { enabled: false }, write: { enabled: false } } }
+      ])
       expect(() =>
         mcpServerService.importMany([
-          { ...server, disabledTools: ['write', 'read'], disabledAutoApproveTools: [], longRunning: false, tags: [] }
+          {
+            ...server,
+            toolSettings: {
+              write: { enabled: false },
+              read: { enabled: false }
+            },
+            longRunning: false,
+            tags: []
+          }
         ])
       ).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
     })
@@ -232,7 +320,17 @@ describe('McpServerService', () => {
     })
 
     it('rejects a mixed batch with a plugin conflict before inserting any rows', async () => {
-      await seedServer({ ...server, installSource: 'plugin', sourcePluginId: 'demo' })
+      await seedServer({ ...server, installSource: 'plugin' })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'srv-1',
+          targetId: 'srv-1',
+          relativePath: '.'
+        })
+      })
       const before = mcpServerService.list({})
       expect(() => mcpServerService.importMany([{ ...server, name: 'new' }, server])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
@@ -289,6 +387,33 @@ describe('McpServerService', () => {
   })
 
   describe('installPreset', () => {
+    it('preserves filesystem prompt defaults on first install and respects later user choices', () => {
+      const preset = { name: BuiltinMcpServerNames.filesystem, activate: false }
+      const created = mcpServerService.installPreset(preset)
+      expect(created.toolSettings).toEqual({
+        write: { autoApprove: false },
+        edit: { autoApprove: false },
+        delete: { autoApprove: false }
+      })
+      const change = { kind: 'tool', server: created.name, name: 'write', field: 'autoApprove', value: true } as const
+      const stored = () => mcpToolService.readTx(dbh.db, [created.id]).get(created.id)
+      expect(stored()).toBeUndefined()
+      mcpServerService.updateToolAccess(created.id, { ...change, value: false })
+      mcpServerService.update(created.id, { isActive: true })
+      expect(stored()).toEqual({ write: { autoApprove: false } })
+      expect(mcpToolService.resolve(stored()?.write, { autoApprove: true }).autoApprove).toBe(false)
+      mcpServerService.updateToolAccess(created.id, change)
+      expect(mcpServerService.installPreset(preset).toolSettings?.write.autoApprove).toBe(true)
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: false })
+      expect(mcpServerService.updateToolAccess(created.id, { ...change, value: null }).toolSettings?.write).toEqual({
+        enabled: false,
+        autoApprove: false
+      })
+      expect(stored()).toEqual({ write: { enabled: false } })
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: null })
+      expect(stored()).toBeUndefined()
+    })
+
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
       const name = BuiltinMcpServerNames.python
       await seedServer({ name })
@@ -544,7 +669,7 @@ describe('McpServerService', () => {
     })
 
     it('keeps managed MCP servers inactive without an installed owner across reads and writes', async () => {
-      await seedServer({ id: 'orphan', sourcePluginId: 'removed', installSource: 'plugin', isActive: true })
+      await seedServer({ id: 'orphan', installSource: 'plugin', isActive: true })
       const dto = { name: 'unowned', installSource: 'plugin', isActive: true } as const
       const created = mcpServerService.create(dto)
       const [batch] = mcpServerService.createMany([dto])
@@ -814,8 +939,7 @@ describe('McpServerService', () => {
       } as never)
       expect(updated.sourcePluginId).toBeUndefined()
 
-      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
-      expect(row?.sourcePluginId).toBeNull()
+      expect(pluginComponentService.getByTarget('mcp', created.id)).toBeNull()
     })
 
     it('clears omitted transport and credential fields in updatePluginProjectedTx while keeping server id', () => {
@@ -825,7 +949,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/mcp',
           headers: { Authorization: 'Bearer secret-token' },
           isActive: true
@@ -837,7 +960,6 @@ describe('McpServerService', () => {
           name: 'Plugin Local',
           type: 'stdio',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           command: 'npx',
           args: ['-y', '@acme/mcp'],
           cwd: '/tmp/plugin-data',
@@ -856,7 +978,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote No Auth',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/v2/mcp',
           isActive: true
         })

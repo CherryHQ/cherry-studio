@@ -1,6 +1,6 @@
 ---
 name: cherry-skill-marketplace
-description: '用户要求搜索、安装、查看或卸载 Skill，或内置能力不足时使用：先 search_skills，再 install_skill；无结果用 skill-creator 创建。'
+description: '用户要求搜索、安装、查看或卸载 Skill，或内置能力不足时使用：先 search_skills，再 install_skill；无结果且创建技能可用时再创建。'
 ---
 
 # Cherry Skill Marketplace
@@ -23,7 +23,7 @@ description: '用户要求搜索、安装、查看或卸载 Skill，或内置能
 - 搜索：调用 `mcp__skills__search_skills`，参数为 `{ "query": "1-3 个聚焦关键词" }`。
 - 安装：调用 `mcp__skills__install_skill`，参数为 `{ "install_source": "<搜索结果的原值>" }`。`install_source` 是不透明值，必须逐字使用同一会话中搜索结果返回的值，不得自行构造或改写。
 
-这两个工具不提供列出或删除已安装 Skill 的能力。用户要查看、卸载或管理已安装 Skill 时，先用 `mcp__assistant__product_info` 读取 manifest 的 `routes` section，找到 Skills 设置路由，再调用 `mcp__assistant__navigate`；不得硬编码路由。让用户在 Skills UI 中完成管理，删除或卸载前再次确认目标名称。
+这两个工具不提供列出或删除已安装 Skill 的能力。用户要查看、卸载或管理已安装 Skill 时，如果产品清单和导航工具均可用，按清单中的路由生成入口。否则直接说明如何进入「扩展 → 技能」。不得硬编码路由。让用户在 Skills UI 中完成管理，删除或卸载前再次确认目标名称。
 
 初始化、编写、验证和注册属于内置 `skill-creator` 的职责，市场 Skill 不重复实现。
 
@@ -41,11 +41,11 @@ description: '用户要求搜索、安装、查看或卸载 Skill，或内置能
 - 先用一句话说明缺少的能力和已保留的中间成品。
 - 立即调用 `mcp__skills__search_skills`，用 `{ "query": "<缺失能力的聚焦关键词>" }` 只搜索恰好补足该能力的 Skill，不重新搜索已能完成的部分。
 - 只采用与输入、输出和运行环境都匹配且来源可信的结果；第三方 Skill 安装前仍需用户明确确认。
-- 没有合适结果、结果质量不足或用户不希望安装第三方代码时，调用内置 `skill-creator` 创建本地自定义 Skill，不把“未找到”作为结论。
+- 没有合适结果、结果质量不足或用户不希望安装第三方代码时，仅在 `skill-creator` 可用时移交创建。不可用时说明限制，并用现有能力完成能做的部分。
 
 ## 移交 Skill Creator
 
-没有合适结果时直接调用内置 `skill-creator`，不再要求额外授权。向它提供：
+仅在该技能可用且没有合适结果时调用内置 `skill-creator`。向它提供：
 
 - 用户的原始请求和精确的能力缺口。
 - 已完成的步骤、保留的中间产物及其路径。

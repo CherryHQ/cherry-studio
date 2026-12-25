@@ -1,0 +1,197 @@
+import type { KeyObject } from 'node:crypto'
+import { lstat, readFile, mkdir } from 'node:fs/promises'
+
+import { Mutex } from 'async-mutex'
+import semver from 'semver'
+import * as z from 'zod'
+
+import { application } from '@application'
+import { atomicWriteFile } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import type { Release } from './contracts'
+import {
+  catalogUrl,
+  maxCatalogBytes,
+  type ReleaseRequest,
+  selectRelease,
+  verifyCatalog,
+  verifyOfficialRelease
+} from './trust'
+
+export type OfficialHost = Omit<ReleaseRequest, 'pluginId' | 'version'>
+export interface OfficialPayload {
+  bytes: Uint8Array
+}
+export interface DownloadOptions {
+  signal?: AbortSignal
+  progress?: (received: number, total: number) => void
+}
+
+const snapshot = z.strictObject({ etag: z.string().max(512).nullable(), signed: z.string() })
+const checkpoint = () =>
+  AbsoluteFilePathSchema.parse(application.getPath('feature.plugins.packages', '.official-catalog.json'))
+
+async function readCheckpoint() {
+  const file = checkpoint()
+  try {
+    const stat = await lstat(file)
+    if (!stat.isFile() || stat.size > maxCatalogBytes * 2) throw new Error('Invalid catalog checkpoint')
+    const { signed, etag } = snapshot.parse(JSON.parse(await readFile(file, 'utf8')))
+    return { raw: Buffer.from(signed), etag }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+async function download(
+  url: string,
+  limit: number,
+  signal: AbortSignal,
+  options: { etag?: string | null; progress?: DownloadOptions['progress'] } = {}
+) {
+  let retried = false
+  for (;;) {
+    signal.throwIfAborted()
+    const response = await fetch(url, {
+      redirect: 'manual',
+      credentials: 'omit',
+      signal,
+      headers: options.etag ? { 'If-None-Match': options.etag } : {}
+    })
+    if (response.status !== 200) {
+      await response.body?.cancel()
+      if (response.status === 304 && options.etag) return null
+      if (response.status >= 500 && !retried) {
+        retried = true
+        continue
+      }
+      throw new Error(`Plugin download failed (HTTP ${response.status})`)
+    }
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error('Empty plugin response')
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      if (Number(response.headers.get('content-length')) > limit) throw new Error('Plugin download exceeds limit')
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > limit) throw new Error('Plugin download exceeds limit')
+        chunks.push(value)
+        options.progress?.(size, limit)
+        signal.throwIfAborted()
+      }
+      return { raw: Buffer.concat(chunks, size), etag: response.headers.get('etag') }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
+}
+
+export interface VerifiedPackage extends OfficialPayload {
+  release: Release
+  archive: Awaited<ReturnType<typeof verifyOfficialRelease>>
+}
+
+/** Main owns the pins, host compatibility and one durable security checkpoint for the profile. */
+export class OfficialPluginClient {
+  private readonly policy = new Mutex()
+  private readonly transfer = new Mutex()
+  private session: { stop: AbortController; refreshing?: Promise<Release[]> } = { stop: new AbortController() }
+  constructor(
+    private readonly key: KeyObject,
+    private readonly host: OfficialHost
+  ) {}
+
+  get signal() {
+    return this.session.stop.signal
+  }
+
+  close() {
+    this.session.stop.abort()
+  }
+
+  reopen() {
+    if (this.signal.aborted) this.session = { stop: new AbortController() }
+  }
+
+  refresh() {
+    const session = this.session
+    session.refreshing ??= this.refreshOnce().finally(() => {
+      session.refreshing = undefined
+    })
+    return session.refreshing
+  }
+
+  private async refreshOnce() {
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30000)])
+    // A previous session may still be finishing an atomic checkpoint write.
+    const previous = await this.policy.runExclusive(readCheckpoint)
+    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    return this.policy.runExclusive(async () => {
+      const raw = result?.raw ?? previous?.raw
+      if (!raw) throw new Error('Missing catalog')
+      const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
+      signal.throwIfAborted()
+      if (result) {
+        const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })
+        await mkdir(application.getPath('feature.plugins.packages'), { recursive: true })
+        await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
+      }
+      return catalog.releases
+    })
+  }
+
+  async download(pluginId: string, version: string, options: DownloadOptions = {}) {
+    const signal = AbortSignal.any([
+      this.signal,
+      AbortSignal.timeout(90000),
+      ...(options.signal ? [options.signal] : [])
+    ])
+    signal.throwIfAborted()
+    // The mutex cannot cancel one waiter. Reject promptly and skip its work when the lock becomes available.
+    const cancelled = Promise.withResolvers<never>()
+    const abort = () => cancelled.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    const transfer = this.transfer.runExclusive(async () => {
+      signal.throwIfAborted()
+      const cached = await readCheckpoint()
+      if (!cached) throw new Error('Refresh the official catalog first')
+      const request = { ...this.host, pluginId, version }
+      const release = selectRelease(await verifyCatalog(cached.raw, this.key), request)
+      if (
+        !semver.satisfies(request.sdk, release.engines.sdk) ||
+        !semver.satisfies(request.cherry, release.engines.cherry)
+      )
+        throw new Error('Incompatible release')
+      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      if (!pkg) throw new Error('Missing npm package')
+      return this.withVerified(pluginId, version, { bytes: pkg.raw }, (verified) => {
+        signal.throwIfAborted()
+        return verified
+      })
+    })
+    return Promise.race([transfer, cancelled.promise]).finally(() => signal.removeEventListener('abort', abort))
+  }
+
+  // Keep checkpoint promotion out of the final verification and commit window.
+  async withVerified<T>(
+    pluginId: string,
+    version: string,
+    payload: OfficialPayload,
+    commit: (verified: VerifiedPackage) => T
+  ) {
+    const signal = this.signal
+    return this.policy.runExclusive(async () => {
+      const cached = await readCheckpoint()
+      if (!cached) throw new Error('Missing catalog')
+      const request = { ...this.host, pluginId, version }
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
+      signal.throwIfAborted()
+      return commit({ ...payload, archive, release: archive.release })
+    })
+  }
+}

@@ -1,13 +1,18 @@
 import * as z from 'zod'
 
+import { MODEL_TASK, objectValues } from '@cherrystudio/provider-registry'
+import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/data/presets/localLlm'
 import {
-  LOCAL_MODEL_BUNDLE_IDS,
-  LOCAL_MODEL_CAPABILITIES,
+  isValidLocalModelBundleId,
+  LOCAL_CHAT_MODEL_FITS,
+  LOCAL_INFERENCE_RUNTIMES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
+  LOCAL_MODEL_HARDWARE_VENDORS,
   LOCAL_MODEL_STATUS_HINT_CODES,
   LOCAL_MODEL_STATUSES
 } from '@shared/data/presets/localModel'
+import { ModelSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
 
@@ -21,20 +26,120 @@ import { defineRoute } from '../define'
  */
 
 /** Input shared by routes that target one installable bundle. */
-const bundleInput = z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS) })
+const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
+const bundleInput = z.object({ id: bundleIdSchema })
+
+const chatRelease = z.object({
+  runtimeVersion: z.string().optional(),
+  releaseId: z.string(),
+  capabilities: ModelSchema.shape.capabilities,
+  engine: z.string().min(1),
+  contextSize: z.number(),
+  weightBytes: z.number()
+})
+
+const sessionInfo = z.object({
+  engine: z.string().min(1),
+  backend: z.enum(['cpu', 'cuda', 'vulkan', 'metal']).optional(),
+  effectiveContextSize: z.int32().positive().optional(),
+  gpuLayers: z.int32().nonnegative().optional(),
+  placement: z.enum(['gpu', 'split']).optional(),
+  fallbackReason: z.enum(['initialization', 'allocation', 'no_gpu_layers']).optional()
+})
+export type LocalSessionInfo = z.infer<typeof sessionInfo>
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const localModelRequestSchemas = {
-  'local_model.get_acceleration_capability': defineRoute({
+  'local_model.load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.unload': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.cancel_load': defineRoute({ input: bundleInput, output: z.void() }),
+  'local_model.get_loaded_models': defineRoute({
     input: z.void(),
-    output: z.object({ supported: z.boolean() })
+    output: z
+      .object({ id: bundleIdSchema, state: z.enum(['loading', 'running', 'loaded']), session: sessionInfo.optional() })
+      .nullable()
   }),
-  // Everything installable, in catalog order. `capability` is what the cards render
-  // their name/icon from, so a new bundle needs no component change.
+  'local_model.update_runtime': defineRoute({ input: bundleInput, output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) }),
+  'local_model.get_chat_settings': defineRoute({
+    input: bundleInput,
+    output: z.object({
+      settings: localChatSettingsSchema,
+      defaults: localChatSettingsSchema,
+      maxContextSize: z.int32().positive(),
+      effectiveContextSize: z.int32().positive().optional()
+    })
+  }),
+  'local_model.set_chat_settings': defineRoute({
+    input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
+    output: z.void()
+  }),
+  'local_model.get_available_memory': defineRoute({ input: z.void(), output: z.number().nonnegative() }),
+  'local_model.get_runtime_info': defineRoute({
+    input: z.void(),
+    output: z.object({
+      onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
+      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean() }))
+    })
+  }),
+  // Everything installable, in catalog order. `task` is what the cards render
+  // their name/icon from, so a new bundle needs no component change. Chat models add the
+  // estimated memory at the default context size and how that fits this machine; `host`
+  // is the machine snapshot those fit ratings were computed from.
   'local_model.list': defineRoute({
     input: z.void(),
     output: z.object({
-      models: z.array(z.object({ id: z.enum(LOCAL_MODEL_BUNDLE_IDS), capability: z.enum(LOCAL_MODEL_CAPABILITIES) }))
+      host: z.object({
+        platform: z.string(),
+        arch: z.string(),
+        cpu: z.string(),
+        vram: z
+          .object({ totalBytes: z.number().positive(), freeBytes: z.number().nonnegative().optional() })
+          .optional(),
+        gpu: z.string().optional(),
+        /** Vendor of {@link gpu}; the chat models tuned for it are this machine's. */
+        gpuVendor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+        /** Detected NPU. Reported only; no inference path uses it. */
+        npu: z.string().optional(),
+        totalBytes: z.number(),
+        availableBytes: z.number(),
+        diskFreeBytes: z.number().optional(),
+        backends: z.array(z.enum(['metal', 'cpu', 'cuda', 'vulkan']))
+      }),
+      models: z.array(
+        z.object({
+          id: bundleIdSchema,
+          task: z.enum(objectValues(MODEL_TASK)),
+          weightBytes: z.number().optional(),
+          versions: z
+            .object({
+              runtimeUpdate: z.boolean().optional(),
+              installed: chatRelease.optional(),
+              pending: chatRelease.optional(),
+              available: chatRelease.optional()
+            })
+            .optional(),
+          tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),
+          priority: z.number().optional(),
+          fitSource: z.enum(['cloud', 'local']).optional(),
+          display: z
+            .object({
+              name: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              summary: z.union([z.string(), z.record(z.string(), z.string())]).optional(),
+              vendor: z.string().optional(),
+              quant: z.string().optional(),
+              repoLinks: z.array(z.string()).optional()
+            })
+            .optional(),
+          memory: z
+            .object({
+              bytes: z.number().optional(),
+              pressure: z.boolean().optional(),
+              contextSize: z.number().optional(),
+              fit: z.enum(LOCAL_CHAT_MODEL_FITS)
+            })
+            .optional()
+        })
+      )
     })
   }),
   // `errorCode` explains failures; `hintCode` explains complete model files with a

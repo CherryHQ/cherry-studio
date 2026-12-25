@@ -1,26 +1,39 @@
+import { isToolUIPart } from 'ai'
+
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
-import { digestToolItem, explorationKind, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
+import { digestToolItem, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
+import {
+  canMergeToolSubFolds,
+  classifyAddressedProcessTool,
+  mergeToolSubFoldSummary,
+  type ToolSubFoldSummary
+} from './toolGroupFold'
 
 export interface AddressedEntry {
   key: string
   part: CherryMessagePart
 }
 export type ProcessDisplayUnit =
-  | { kind: 'entry'; key: string; entry: AddressedEntry }
+  | { readonly kind: 'entry'; readonly key: string; readonly entry: AddressedEntry }
   | {
-      kind: 'explore-fold'
-      key: string
-      digest: ToolGroupDigest
-      first: ToolRenderItem
-      last: ToolRenderItem
-      items: Range<ToolRenderItem>
+      readonly kind: 'tool-subfold'
+      readonly key: string
+      readonly summary: ToolSubFoldSummary
+      readonly first: ToolRenderItem
+      readonly items: Range<ToolRenderItem>
+    }
+  | {
+      readonly kind: 'shell-run'
+      readonly key: string
+      readonly first: ToolRenderItem
+      readonly items: Range<ToolRenderItem>
     }
 export interface HistoryRun {
   key: string
@@ -36,9 +49,12 @@ export type HistorySection =
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
       hasReasoning: boolean
+      hasTools: boolean
+      hasError: boolean
       shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
+      lastRun?: HistoryRun
     }
   | { key: string; kind: 'inline'; entry: AddressedEntry }
 
@@ -57,18 +73,25 @@ export interface PartLayout {
 }
 
 function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
+  if (left.kind === 'shell-run' && right.kind === 'shell-run') {
+    return {
+      kind: 'shell-run',
+      key: left.key,
+      first: left.first,
+      items: concat(left.items, right.items)!
+    }
+  }
   if (
-    left.kind !== 'explore-fold' ||
-    right.kind !== 'explore-fold' ||
-    !!left.digest.webCount !== !!right.digest.webCount
+    left.kind !== 'tool-subfold' ||
+    right.kind !== 'tool-subfold' ||
+    !canMergeToolSubFolds(left.summary, right.summary)
   )
     return
   return {
-    kind: 'explore-fold',
+    kind: 'tool-subfold',
     key: left.key,
-    digest: mergeToolGroupDigest(left.digest, right.digest),
+    summary: mergeToolSubFoldSummary(left.summary, right.summary),
     first: left.first,
-    last: right.last,
     items: concat(left.items, right.items)!
   }
 }
@@ -106,17 +129,25 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       ...left,
       runs: joinRuns(left.runs, right.runs, joinHistory)!,
       hasReasoning: left.hasReasoning || right.hasReasoning,
+      hasTools: left.hasTools || right.hasTools,
+      hasError: left.hasError || right.hasError,
       shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
-      lastThinkingEntry: right.lastThinkingEntry
+      lastThinkingEntry: right.lastThinkingEntry,
+      lastRun: right.lastRun ?? left.lastRun
     }
   })
 
 export const EMPTY_LAYOUT: PartLayout = {}
 
-export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
+export function isUnsettledProcessPart(
+  part: CherryMessagePart,
+  tool?: ToolRenderItem,
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
+): boolean {
   if (part.type === 'reasoning') return part.state === 'streaming'
+  if (isToolUIPart(part) && isBackgroundProcessPart?.(part)) return false
   const phase = tool?.view.execution.phase
   return phase === 'streaming-input' || phase === 'running' || phase === 'awaiting-approval'
 }
@@ -145,22 +176,33 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  sealAsProcess = false
+  sealAsProcess = false,
+  previewable = kind !== 'barrier',
+  isBackgroundProcessPart?: (part: CherryMessagePart) => boolean
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
-  const hasUnsettledPart = isUnsettledProcessPart(part, tool)
-  const digest = tool ? digestToolItem(tool) : undefined
-  const displayUnit: ProcessDisplayUnit =
-    tool && explorationKind(tool)
-      ? { kind: 'explore-fold', key, digest: digest!, first: tool, last: tool, items: single(key, tool) }
-      : { kind: 'entry', key, entry }
+  const isBackground = isToolUIPart(part) && Boolean(isBackgroundProcessPart?.(part))
+  const hasUnsettledPart = isUnsettledProcessPart(part, tool, isBackgroundProcessPart)
+  const digest = tool && !isBackground ? digestToolItem(tool) : undefined
+  const classified = kind === 'process' && tool ? classifyAddressedProcessTool(tool, isBackground) : undefined
+  const displayUnits: Runs<ProcessDisplayUnit> | undefined =
+    kind === 'process'
+      ? {
+          first:
+            classified?.kind === 'subfold' && tool
+              ? { kind: 'tool-subfold', key, summary: classified.summary, first: tool, items: single(key, tool) }
+              : classified?.kind === 'shell-run' && tool
+                ? { kind: 'shell-run', key, first: tool, items: single(key, tool) }
+                : { kind: 'entry', key, entry }
+        }
+      : undefined
   const run: HistoryRun = {
     key,
     kind,
     entries,
     end: entry,
-    displayUnits: { first: displayUnit }
+    ...(displayUnits ? { displayUnits } : {})
   }
   const process = kind === 'process' || sealAsProcess
   const section: HistorySection = keepInline
@@ -170,13 +212,13 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
-        shortcuts:
-          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
-            ? single(key, tool.view)
-            : undefined,
+        shortcuts: tool && isCherrySessionToolResponse(tool.view) ? single(key, tool.view) : undefined,
         hasReasoning: part.type === 'reasoning',
+        hasTools: Boolean(tool),
+        hasError: part.type === 'data-error',
         digest,
-        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
+        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined,
+        lastRun: previewable ? run : undefined
       }
   return {
     history: process ? { first: section } : undefined,

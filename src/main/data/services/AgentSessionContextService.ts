@@ -21,6 +21,34 @@ import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from './agentSessionF
 import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 
+export interface DurableStoreRetentionInput {
+  readonly messageId: string
+  readonly nativeInputId: string | null
+  readonly locallyHandled: boolean
+}
+
+export interface DurableStoreRetentionCheckpoint {
+  readonly messageId: string
+  readonly checkpoint: unknown
+}
+
+export interface DurableStoreRetentionContext {
+  readonly id: string
+  readonly sessionId: string
+  readonly sessionDeleted: boolean
+  readonly parentContextId: string | null
+  readonly status: 'pending' | 'active'
+  readonly nativeThreadId: string | null
+  readonly isSelectableHead: boolean
+  readonly survivingInputs: readonly DurableStoreRetentionInput[]
+  readonly checkpoints: readonly DurableStoreRetentionCheckpoint[]
+}
+
+export interface DurableStoreRetentionSnapshot {
+  readonly durableStoreId: string
+  readonly contexts: readonly DurableStoreRetentionContext[]
+}
+
 export interface RootProjectionCheckpoint {
   contextId: string
   root: NonNullable<AgentSessionProjectionState['root']>
@@ -65,119 +93,156 @@ class AgentSessionContextService {
     branchHeadId: string,
     preferredKind?: AgentSessionContextRuntimeKind
   ): BranchContextResolution {
-    const pathRows = tx.all<{
-      id: string
-      role: string
-      contextId: string | null
-      inputContextId: string | null
-      depth: number
-      stopHere: number
-    }>(sql`
-      WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here) AS (
-        SELECT
-          m.id,
-          m.parent_id,
-          m.role,
-          m.context_id,
-          m.input_context_id,
-          0,
-          CASE WHEN m.role = 'root' OR EXISTS (
-            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
-        FROM agent_session_message m
-        WHERE m.session_id = ${sessionId} AND m.id = ${branchHeadId}
-        UNION ALL
-        SELECT
-          parent.id,
-          parent.parent_id,
-          parent.role,
-          parent.context_id,
-          parent.input_context_id,
-          path.depth + 1,
-          CASE WHEN parent.role = 'root' OR EXISTS (
-            SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
-        FROM path
-        JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
-        WHERE path.stop_here = 0
-      )
-      SELECT id, role, context_id AS contextId, input_context_id AS inputContextId, depth, stop_here AS stopHere
-      FROM path
-      ORDER BY depth ASC
-    `)
-
-    // Stale-resume reset boundary (#23421, #23519): a failed branch reconnects
-    // fresh instead of falling back to a healthy ancestor, while sibling
-    // branches (whose paths exclude the boundary row) keep theirs. Truncate
-    // the head-first path to the suffix starting at the most recent reset.
-    let effectiveRows = pathRows
-    let resetFound = false
-    if (pathRows.length > 0) {
-      try {
-        const flags = tx
-          .select({
-            id: messages.id,
-            reset: sql<number | null>`json_extract(${messages.data}, '$.staleResumeReset')`
-          })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.sessionId, sessionId),
-              inArray(
-                messages.id,
-                pathRows.map((row) => row.id)
-              )
-            )
-          )
-          .all()
-        const resetIds = new Set(flags.filter((flag) => flag.reset).map((flag) => flag.id))
-        if (resetIds.size > 0) {
-          const resetIndex = pathRows.findIndex((row) => resetIds.has(row.id))
-          if (resetIndex >= 0) {
-            effectiveRows = pathRows.slice(0, resetIndex + 1)
-            resetFound = true
-          }
+    const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
+    const byId = new Map(sessionContexts.map((row) => [row.id, row]))
+    const rank = (ctx: AgentSessionContextRow) =>
+      (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
+    const compareCandidates = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
+      rank(a) - rank(b) || b.createdAt - a.createdAt || b.id.localeCompare(a.id)
+    const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
+    let hasLiveContext = false
+    let hasActivePreferred = false
+    for (const ctx of sessionContexts) {
+      if (ctx.status !== 'reclaimable') {
+        hasLiveContext = true
+        if (preferredKind && ctx.status === 'active' && ctx.runtimeKind === preferredKind) {
+          hasActivePreferred = true
         }
-      } catch {
-        // Best-effort: on read failure fall back to the full path.
+      }
+      if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
+        continue
+      }
+      const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
+      if (bucket) bucket.push(ctx)
+      else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
+    }
+    for (const bucket of handoffByMessageId.values()) bucket.sort(compareCandidates)
+
+    const ordered: AgentSessionContextRow[] = []
+    const seenIds = new Set<string>()
+    let matchingActivePreferred: AgentSessionContextRow | undefined
+    const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
+      if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
+      seenIds.add(candidate.id)
+      ordered.push(candidate)
+      if (
+        ordered.length > 1 &&
+        !matchingActivePreferred &&
+        preferredKind &&
+        candidate.status === 'active' &&
+        candidate.runtimeKind === preferredKind
+      ) {
+        matchingActivePreferred = candidate
       }
     }
 
-    const hasVisibleHistory = effectiveRows.some(
-      (row) => row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')
-    )
+    const canStopEarly = () => {
+      if (!hasVisibleHistory) return false
+      if (!hasLiveContext) return true
+      if (ordered.length === 0) return false
+      const first = ordered[0]
+      if (first.status === 'pending' && preferredKind && first.runtimeKind !== preferredKind && hasActivePreferred) {
+        return matchingActivePreferred !== undefined
+      }
+      return true
+    }
 
-    let contextRow: AgentSessionContextRow | undefined
-    if (effectiveRows.length > 0) {
-      const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
-      const byId = new Map(sessionContexts.map((row) => [row.id, row]))
-      const rank = (ctx: AgentSessionContextRow) =>
-        (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
-      const compareCandidates = (a: AgentSessionContextRow, b: AgentSessionContextRow) =>
-        rank(a) - rank(b) || b.createdAt - a.createdAt || b.id.localeCompare(a.id)
-      const handoffByMessageId = new Map<string, AgentSessionContextRow[]>()
-      for (const ctx of sessionContexts) {
-        if (ctx.parentContextId !== null || ctx.status === 'reclaimable' || ctx.handoffCutoffMessageId === null) {
-          continue
+    let hasVisibleHistory = false
+    let resetFound = false
+    let sawAnyRow = false
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    const visited = new Set<string>()
+
+    // Walk in bounded chunks so long sessions resolve the nearest branch context in O(1) without walking to root.
+    while (startId && !visited.has(startId)) {
+      const chunk = tx.all<{
+        id: string
+        parentId: string | null
+        role: string
+        contextId: string | null
+        inputContextId: string | null
+        stopHere: number
+        staleResumeReset: number | null
+      }>(sql`
+        WITH RECURSIVE path(id, parent_id, role, context_id, input_context_id, depth, stop_here, stale_resume_reset) AS (
+          SELECT
+            m.id,
+            m.parent_id,
+            m.role,
+            m.context_id,
+            m.input_context_id,
+            0,
+            CASE WHEN m.role = 'root' OR EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.staleResumeReset') END
+          FROM agent_session_message m
+          WHERE m.session_id = ${sessionId} AND m.id = ${startId}
+          UNION ALL
+          SELECT
+            parent.id,
+            parent.parent_id,
+            parent.role,
+            parent.context_id,
+            parent.input_context_id,
+            path.depth + 1,
+            CASE WHEN parent.role = 'root' OR EXISTS (
+              SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
+            ) THEN 1 ELSE 0 END,
+            CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.staleResumeReset') END
+          FROM path
+          JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
+          WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
+        )
+        SELECT id, parent_id AS parentId, role, context_id AS contextId, input_context_id AS inputContextId, stop_here AS stopHere, stale_resume_reset AS staleResumeReset
+        FROM path
+        ORDER BY depth ASC
+      `)
+
+      if (chunk.length === 0) break
+      sawAnyRow = true
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          stopped = true
+          break
         }
-        const bucket = handoffByMessageId.get(ctx.handoffCutoffMessageId)
-        if (bucket) bucket.push(ctx)
-        else handoffByMessageId.set(ctx.handoffCutoffMessageId, [ctx])
-      }
-      for (const bucket of handoffByMessageId.values()) bucket.sort(compareCandidates)
-
-      const ordered: AgentSessionContextRow[] = []
-      const seenIds = new Set<string>()
-      const pushCandidate = (candidate: AgentSessionContextRow | undefined) => {
-        if (!candidate || candidate.status === 'reclaimable' || seenIds.has(candidate.id)) return
-        seenIds.add(candidate.id)
-        ordered.push(candidate)
-      }
-      for (const row of effectiveRows) {
+        visited.add(row.id)
+        if (row.stopHere === 0 && (row.role === 'user' || row.role === 'assistant')) {
+          hasVisibleHistory = true
+        }
         for (const ctx of handoffByMessageId.get(row.id) ?? []) pushCandidate(ctx)
         if (row.contextId) pushCandidate(byId.get(row.contextId))
         if (row.inputContextId) pushCandidate(byId.get(row.inputContextId))
+        if (row.staleResumeReset) {
+          // Stale-resume reset boundary (#23421, #23519): the failed branch
+          // reconnects fresh instead of falling back to a healthy ancestor,
+          // while sibling branches (whose paths exclude the boundary row)
+          // keep theirs. Truncate the walk at the most recent reset — this
+          // row's own candidates above still count.
+          resetFound = true
+          stopped = true
+          break
+        }
+        if (row.stopHere !== 0 || row.parentId === null) {
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+        if (canStopEarly()) {
+          stopped = true
+          break
+        }
       }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+
+    let contextRow: AgentSessionContextRow | undefined
+    if (sawAnyRow) {
       // When a stale-reset boundary truncates the path, do not fall back to
       // unattached root bindings: the failed branch must go fresh, while
       // siblings (no truncation) still resolve to the retained root.
@@ -265,6 +330,38 @@ class AgentSessionContextService {
       .innerJoin(contexts, eq(contexts.id, contextCheckpoints.contextId))
       .where(eq(contexts.sessionId, sessionId))
       .all()
+  }
+
+  listCheckpointsByMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]) {
+    if (messageIds.length === 0) return []
+    const rows: Array<{
+      contextId: string
+      messageId: string
+      checkpoint: unknown
+      contextStatus: AgentSessionContextRow['status']
+      runtimeKind: AgentSessionContextRow['runtimeKind']
+      durableStoreId: string | null
+    }> = []
+    for (let i = 0; i < messageIds.length; i += 500) {
+      rows.push(
+        ...tx
+          .select({
+            contextId: contextCheckpoints.contextId,
+            messageId: contextCheckpoints.messageId,
+            checkpoint: contextCheckpoints.checkpoint,
+            contextStatus: contexts.status,
+            runtimeKind: contexts.runtimeKind,
+            durableStoreId: contexts.durableStoreId
+          })
+          .from(contextCheckpoints)
+          .innerJoin(contexts, eq(contexts.id, contextCheckpoints.contextId))
+          .where(
+            and(eq(contexts.sessionId, sessionId), inArray(contextCheckpoints.messageId, messageIds.slice(i, i + 500)))
+          )
+          .all()
+      )
+    }
+    return rows
   }
 
   activateContextTx(
@@ -378,6 +475,126 @@ class AgentSessionContextService {
       .all()
     if (candidates.length === 0) return []
     return candidates.map((candidate) => this.markReclaimableTx(tx, candidate.id))
+  }
+
+  readDurableStoreRetentionTx(tx: DbOrTx, durableStoreId: string): DurableStoreRetentionSnapshot {
+    const claims = tx
+      .select({ context: contexts, deletedAt: sessions.deletedAt, activeNodeId: sessions.activeNodeId })
+      .from(contexts)
+      .innerJoin(sessions, eq(sessions.id, contexts.sessionId))
+      .where(and(eq(contexts.durableStoreId, durableStoreId), inArray(contexts.status, ['pending', 'active'])))
+      .orderBy(contexts.id)
+      .all()
+    const selectable = new Set<string>()
+    const visited = new Set<string>()
+    for (const {
+      context: { sessionId },
+      activeNodeId
+    } of claims) {
+      if (visited.has(sessionId)) continue
+      visited.add(sessionId)
+      const leaves = tx.all<{ id: string }>(sql`
+        SELECT m.id FROM agent_session_message m
+        WHERE m.session_id = ${sessionId} AND json_extract(m.data, '$.stagedFollowup') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM agent_session_message child
+          WHERE child.parent_id = m.id AND child.session_id = m.session_id
+          AND json_extract(child.data, '$.stagedFollowup') IS NULL)
+      `)
+      const heads = new Set(leaves.map((row) => row.id))
+      if (activeNodeId) heads.add(activeNodeId)
+      for (const head of heads) {
+        for (const kind of [undefined, 'pi-durable'] as const) {
+          const selected = this.resolveBranchContextTx(tx, sessionId, head, kind).branchContext
+          if (selected) selectable.add(selected.row.id)
+        }
+      }
+    }
+    return {
+      durableStoreId,
+      contexts: claims.map(({ context, deletedAt }) => {
+        const { id, sessionId, parentContextId, nativeThreadId, status } = context
+        if (status === 'reclaimable') throw new Error('Unexpected reclaimable context')
+        return {
+          id,
+          sessionId,
+          parentContextId,
+          nativeThreadId,
+          status,
+          sessionDeleted: deletedAt !== null,
+          isSelectableHead: selectable.has(id) || context.handoffStatus === 'pending',
+          survivingInputs: tx
+            .select({
+              messageId: messages.id,
+              nativeInputId: messages.nativeInputId,
+              locallyHandled: sql<boolean>`coalesce(json_extract(${messages.data}, '$.locallyHandled'),0) != 0`.mapWith(
+                Boolean
+              )
+            })
+            .from(messages)
+            .where(and(eq(messages.inputContextId, id), eq(messages.role, 'user')))
+            .orderBy(messages.id)
+            .all(),
+          checkpoints: tx
+            .select({ messageId: contextCheckpoints.messageId, checkpoint: contextCheckpoints.checkpoint })
+            .from(contextCheckpoints)
+            .where(eq(contextCheckpoints.contextId, id))
+            .orderBy(contextCheckpoints.messageId)
+            .all()
+        }
+      })
+    }
+  }
+
+  swapDurableStoreFileNameTx(
+    tx: DbOrTx,
+    durableStoreId: string,
+    expectedFileName: string,
+    newFileName: string
+  ): boolean {
+    if (!/^[a-zA-Z0-9_-]+\.sqlite$/.test(newFileName)) throw new Error('Invalid durable store file name')
+    return (
+      tx
+        .update(durableStores)
+        .set({ fileName: newFileName, updatedAt: Date.now() })
+        .where(
+          and(
+            eq(durableStores.id, durableStoreId),
+            eq(durableStores.fileName, expectedFileName),
+            eq(durableStores.state, 'bound'),
+            eq(durableStores.needsRecoveryCheck, false)
+          )
+        )
+        .run().changes === 1
+    )
+  }
+
+  listDurableStoreFileNames(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ fileName: durableStores.fileName })
+      .from(durableStores)
+      .all()
+      .map((row) => row.fileName)
+  }
+
+  listCompactionCandidateStoreIds(): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: durableStores.id })
+      .from(durableStores)
+      .where(
+        and(
+          eq(durableStores.state, 'bound'),
+          eq(durableStores.needsRecoveryCheck, false),
+          sql`EXISTS (SELECT 1 FROM agent_session_context c WHERE c.durable_store_id = ${durableStores.id}
+        AND c.status IN ('pending','active'))`
+        )
+      )
+      .orderBy(durableStores.id)
+      .all()
+      .map((row) => row.id)
   }
 
   isDurableStoreClaimed(durableStoreId: string): boolean {

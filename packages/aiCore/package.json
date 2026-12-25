@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/ai-core",
-  "version": "2.6.6",
+  "version": "2.6.9",
   "description": "Cherry Studio AI Core - Unified AI Provider Interface Based on Vercel AI SDK",
   "keywords": [
     "ai",
@@ -70,15 +70,15 @@
     "prepublishOnly": "pnpm build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/aiCore/tsconfig.json --composite false"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/aiCore/tsconfig.json --composite false"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.103",
-    "@ai-sdk/azure": "^3.0.116",
-    "@ai-sdk/deepseek": "2.0.79",
-    "@ai-sdk/openai-compatible": "^2.0.72",
+    "@ai-sdk/anthropic": "^3.0.150",
+    "@ai-sdk/azure": "^3.0.162",
+    "@ai-sdk/deepseek": "2.0.84",
+    "@ai-sdk/openai-compatible": "^2.0.96",
     "@ai-sdk/provider": "^3.0.15",
-    "@ai-sdk/xai": "^3.0.126",
+    "@ai-sdk/xai": "^3.0.156",
     "@cherrystudio/ai-sdk-provider": "workspace:*",
     "@openrouter/ai-sdk-provider": "^2.10.0",
     "quick-lru": "^5.1.1",
@@ -89,7 +89,7 @@
     "@types/node": "^24.10.4",
     "oxlint": "1.76.0",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

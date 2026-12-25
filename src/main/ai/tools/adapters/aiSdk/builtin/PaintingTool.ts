@@ -17,6 +17,7 @@ import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '../../../generateImageTool'
 import {
   type ConfiguredPaintingModel,
+  GENERATE_IMAGE_TITLE,
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
   isPaintingError,
@@ -45,6 +46,7 @@ function recordTopicImages(topicId: string, files: readonly { id: string }[]): v
 function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
   const inputSchema = buildGenerateImageToolSchema(configuredModel?.support)
   return dynamicTool({
+    title: GENERATE_IMAGE_TITLE,
     description: GENERATE_IMAGE_DESCRIPTION,
     inputSchema,
     execute: async (input, options) => {

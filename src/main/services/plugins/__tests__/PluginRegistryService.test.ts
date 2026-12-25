@@ -20,6 +20,7 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
@@ -628,6 +629,20 @@ describe('PluginRegistryService', () => {
 
   describe('ctx.storage, ctx.secrets, generation fence, and plugin.clear_data IPC', () => {
     setupTestDatabase()
+
+    beforeEach(() => {
+      const registerPlugin = service.registerPlugin.bind(service)
+      vi.spyOn(service, 'registerPlugin').mockImplementation((mod, options) => {
+        application
+          .get('DbService')
+          .getDb()
+          .insert(pluginTable)
+          .values({ id: mod.id, source: 'local', enabled: true })
+          .onConflictDoNothing()
+          .run()
+        return registerPlugin(mod, options)
+      })
+    })
 
     function seedSessionRow(id: string): void {
       const db = application.get('DbService').getDb()

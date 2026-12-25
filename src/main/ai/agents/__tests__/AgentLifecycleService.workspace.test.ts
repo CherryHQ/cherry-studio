@@ -216,6 +216,27 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     mocks.enqueueTx.mockClear()
   }
 
+  it('reuses a placeholder without closing restored sessions or removing their workspace files', async () => {
+    const terminal = vi.mocked(application.get('TerminalService').closeConversation)
+    terminal.mockClear()
+    dbh.db.update(agentSessionTable).set({ name: '', updatedAt: 100 }).where(eq(agentSessionTable.id, 'system')).run()
+    agentSessionService.update('system', { completed: true })
+    dbh.db.update(agentWorkspaceTable).set({ type: 'system' }).where(eq(agentWorkspaceTable.id, 'user')).run()
+    dbh.db.update(agentSessionTable).set({ name: '', updatedAt: 300 }).where(eq(agentSessionTable.id, 'user')).run()
+    agentSessionService.update('system', { completed: false })
+
+    const result = await lifecycle.reuseOrCreateSession({ agentId: 'agent', workspace: { type: 'system' } })
+
+    expect(result).toMatchObject({ session: { id: 'user' }, created: false, deletedDuplicateSessionIds: [] })
+    for (const id of ['system', 'user']) {
+      expect(agentSessionService.getById(id)).toMatchObject({ id, completedAt: null, workspaceId: id })
+      expect(await readFile(path.join(root, '2026-10-12', id, 'output.txt'), 'utf8')).toBe(`${id} output`)
+    }
+    expect(terminal).not.toHaveBeenCalled()
+    expect(mocks.closeSession).not.toHaveBeenCalled()
+    expect(mocks.closeSessionForArchive).not.toHaveBeenCalled()
+  })
+
   it('retains workspace files while terminal scope cleanup remains unconfirmed', async () => {
     const terminal = vi.mocked(application.get('TerminalService').closeConversation)
     terminal.mockResolvedValue([{ cleanup: 'unconfirmed' } as Awaited<ReturnType<typeof terminal>>[number]])

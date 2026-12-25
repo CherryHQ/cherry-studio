@@ -141,9 +141,10 @@ export async function mcpPromptsAndResources(app: RegressionApp, page: Page, tes
       await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
       // Since #27155 the compact composer trigger shows only the model name; the full
       // "model | provider" label lives in the trigger's title attribute.
-      await expect(
-        page.getByRole('button', { name: 'Selected models', exact: true }).locator('span[title]').first()
-      ).toHaveAttribute('title', /MP36 real provider/)
+      await expect(chat.getByRole('button', { name: 'Selected models', exact: true })).toHaveAttribute(
+        'title',
+        /MP36 real provider/
+      )
     }
     await navigate()
     const composer = page.locator('[data-ui~="chat.composer"]')

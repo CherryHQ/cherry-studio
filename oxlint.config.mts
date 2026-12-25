@@ -1,6 +1,8 @@
 import { defineConfig } from 'oxlint'
 
+import { overrides as agentDiffOverrides } from './scripts/lint/agent-diff.mjs'
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
+import { overrides as chatRowLayoutOverrides } from './scripts/lint/chat-row-layout.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
 import { overrides as filepathBrandOverrides } from './scripts/lint/filepath-brand.mjs'
@@ -18,6 +20,7 @@ import {
 import { overrides as pluginContractOverrides } from './scripts/lint/plugin-contract.mjs'
 import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
+import { overrides as toolMediaBoundaryOverrides } from './scripts/lint/tool-media-boundary.mjs'
 import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
 import { overrides as uiCompositionOverrides } from './scripts/lint/ui-composition.mjs'
 
@@ -31,7 +34,9 @@ export default defineConfig({
   globals: {},
   jsPlugins: [
     '@shadcn/lint',
+    './scripts/lint/agent-diff.mjs',
     './scripts/lint/barrel.mjs',
+    './scripts/lint/chat-row-layout.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
     './scripts/lint/filepath-brand.mjs',
@@ -46,6 +51,7 @@ export default defineConfig({
     './scripts/lint/plugin-contract.mjs',
     './scripts/lint/restricted-syntax.mjs',
     './scripts/lint/scroll-area.mjs',
+    './scripts/lint/tool-media-boundary.mjs',
     './scripts/lint/transaction-boundary.mjs',
     './scripts/lint/ui-composition.mjs',
     {
@@ -85,7 +91,9 @@ export default defineConfig({
   },
   overrides: [
     ...restrictedSyntaxOverrides,
+    ...agentDiffOverrides,
     ...barrelOverrides,
+    ...chatRowLayoutOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,
     ...filepathBrandOverrides,
@@ -99,6 +107,7 @@ export default defineConfig({
     ...namingOverrides,
     ...nativePlatformOverrides,
     ...scrollAreaOverrides,
+    ...toolMediaBoundaryOverrides,
     ...transactionBoundaryOverrides,
     ...uiCompositionOverrides,
     {
@@ -308,7 +317,9 @@ export default defineConfig({
     'no-unused-vars': [
       'error',
       {
-        caughtErrors: 'none'
+        caughtErrors: 'none',
+        ignoreRestSiblings: true,
+        argsIgnorePattern: '^_'
       }
     ],
     'no-useless-rename': 'error',

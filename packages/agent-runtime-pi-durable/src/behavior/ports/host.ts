@@ -27,7 +27,7 @@ export interface Approvals {
   authorize(
     call: GateCall & { readonly signal: AbortSignal },
     readPlan: () => Promise<boolean>,
-    remember: (ask: () => Promise<ApprovalAnswer>) => Promise<ApprovalAnswer>
+    remember: <T extends ApprovalAnswer>(ask: () => Promise<T>) => Promise<T>
   ): Promise<Exclude<ApprovalAnswer, { kind: 'recheck' }> | { kind: 'block'; reason: string }>
 }
 

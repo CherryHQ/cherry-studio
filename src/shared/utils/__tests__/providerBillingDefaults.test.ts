@@ -107,6 +107,10 @@ describe('DeepSeek official billing defaults', () => {
     expect(getDefaultProviderBilling(provider, model, 'https://api.deepseek.com/anthropic')).toEqual(billing)
     expect(getDefaultProviderBilling(provider, { ...model, endpointTypes: ['anthropic-messages'] })).toEqual(billing)
   })
+
+  it('resolves the wire id from the unique model id when apiModelId is empty', () => {
+    expect(getDefaultProviderBilling(provider, ModelSchema.parse({ ...model, apiModelId: '' }))).toEqual(billing)
+  })
 })
 
 describe('CherryIN production weekday billing defaults', () => {
