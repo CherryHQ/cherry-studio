@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Lascia Cherry Studio in esecuzione dopo l'attivazione: la CLI esterna si connette al gateway che ospita.",
   "code.api_gateway.title": "Gateway unificato",
   "code.apply_failed": "Impossibile scrivere la configurazione CLI nel file di sistema",
+  "code.cli_config.dotenv_value_incompatible": "Questo valore non può essere salvato perché un'altra CLI potrebbe leggerlo in modo diverso. Usa un valore diverso.",
   "code.cli_config.format_failed": "Formattazione non riuscita. Controlla la sintassi del file.",
   "code.cli_config.invalid_model_list": "{{field}} nella configurazione di {{tool}} deve essere un elenco. Controlla il file di configurazione CLI.",
   "code.cli_config.missing_credentials": "Manca una chiave API o un endpoint API per {{tool}}.",

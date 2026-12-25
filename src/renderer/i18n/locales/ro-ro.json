@@ -1656,6 +1656,7 @@
   "code.api_gateway.requires_running": "Păstrează Cherry Studio rulând după activare — CLI-ul extern se conectează la gateway-ul pe care îl găzduiește.",
   "code.api_gateway.title": "Gateway Unificat",
   "code.apply_failed": "Nu s-a reușit scrierea configurației CLI în fișierul de sistem",
+  "code.cli_config.dotenv_value_incompatible": "Această valoare nu poate fi salvată deoarece un alt CLI ar putea-o citi diferit. Folosește o altă valoare.",
   "code.cli_config.format_failed": "Formatarea a eșuat. Verifică sintaxa fișierului.",
   "code.cli_config.invalid_model_list": "{{field}} din configurația {{tool}} trebuie să fie o listă. Verificați fișierul de configurare CLI.",
   "code.cli_config.missing_credentials": "Lipsește o cheie API sau un punct final API pentru {{tool}}.",

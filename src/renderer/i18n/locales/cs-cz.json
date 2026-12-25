@@ -1656,6 +1656,7 @@
   "code.api_gateway.requires_running": "Po zapnutí nechte Cherry Studio spuštěné – externí CLI se připojuje k bráně, kterou hostuje.",
   "code.api_gateway.title": "Sjednocená brána",
   "code.apply_failed": "Zápis konfigurace CLI do systémového souboru se nezdařil",
+  "code.cli_config.dotenv_value_incompatible": "Tuto hodnotu nelze uložit, protože jiné CLI by ji mohlo přečíst jinak. Použijte jinou hodnotu.",
   "code.cli_config.format_failed": "Formátování se nezdařilo. Zkontrolujte syntaxi souboru.",
   "code.cli_config.invalid_model_list": "Konfigurace {{tool}}: {{field}} musí být seznam. Zkontrolujte konfigurační soubor CLI.",
   "code.cli_config.missing_credentials": "{{tool}} postrádá klíč API nebo koncový bod API.",

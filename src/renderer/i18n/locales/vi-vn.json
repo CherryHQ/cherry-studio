@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Giữ Cherry Studio chạy sau khi bật — CLI bên ngoài kết nối với cổng mà nó lưu trữ.",
   "code.api_gateway.title": "Cổng thống nhất",
   "code.apply_failed": "Không thể ghi cấu hình CLI vào tệp hệ thống",
+  "code.cli_config.dotenv_value_incompatible": "Không thể lưu giá trị này vì CLI khác có thể đọc giá trị theo cách khác. Hãy dùng giá trị khác.",
   "code.cli_config.format_failed": "Định dạng thất bại. Kiểm tra cú pháp tệp.",
   "code.cli_config.invalid_model_list": "{{field}} trong cấu hình {{tool}} phải là một danh sách. Hãy kiểm tra tệp cấu hình CLI.",
   "code.cli_config.missing_credentials": "{{tool}} thiếu khóa API hoặc địa chỉ API.",

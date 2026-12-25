@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Διατηρήστε το Cherry Studio σε λειτουργία μετά την ενεργοποίηση — το εξωτερικό CLI συνδέεται στην πύλη που φιλοξενεί.",
   "code.api_gateway.title": "Ενοποιημένη Πύλη",
   "code.apply_failed": "Αποτυχία εγγραφής της διαμόρφωσης CLI στο αρχείο συστήματος",
+  "code.cli_config.dotenv_value_incompatible": "Αυτή η τιμή δεν μπορεί να αποθηκευτεί επειδή άλλο CLI ενδέχεται να τη διαβάσει διαφορετικά. Χρησιμοποιήστε διαφορετική τιμή.",
   "code.cli_config.format_failed": "Η μορφοποίηση απέτυχε. Ελέγξτε τη σύνταξη του αρχείου.",
   "code.cli_config.invalid_model_list": "Το {{field}} στη διαμόρφωση του {{tool}} πρέπει να είναι λίστα. Ελέγξτε το αρχείο διαμόρφωσης CLI.",
   "code.cli_config.missing_credentials": "Λείπει το κλειδί API ή το τελικό σημείο API για το {{tool}}.",

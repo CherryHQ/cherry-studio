@@ -32,6 +32,21 @@ const PYTHON_DOTENV_TEST_ENV: Readonly<Record<string, string>> = {
   PRESENT: 'present'
 }
 const PYTHON_DOTENV_POSIX_VARIABLE = /\$\{([^}:]*)(?::-([^}]*))?\}/g
+const PYTHON_DOTENV_WHITESPACE = '[\\s\\u001c-\\u001f\\u0085]'
+const PYTHON_DOTENV_MULTILINE_WHITESPACE = new RegExp(`${PYTHON_DOTENV_WHITESPACE}*`, 'y')
+// oxlint-disable-next-line no-control-regex -- mirrors python-dotenv whitespace semantics.
+const PYTHON_DOTENV_INLINE_WHITESPACE = new RegExp(`(?:[^\\S\\r\\n]|[\\u001c-\\u001f\\u0085])*`, 'y')
+// oxlint-disable-next-line no-control-regex -- mirrors python-dotenv whitespace semantics.
+const PYTHON_DOTENV_EXPORT = new RegExp(`(?:export(?:[^\\S\\r\\n]|[\\u001c-\\u001f\\u0085])+)?`, 'y')
+// oxlint-disable-next-line no-control-regex -- mirrors python-dotenv whitespace semantics.
+const PYTHON_DOTENV_UNQUOTED_KEY = new RegExp(`([^=#\\s\\u001c-\\u001f\\u0085]+)`, 'y')
+// oxlint-disable-next-line no-control-regex -- mirrors python-dotenv whitespace semantics.
+const PYTHON_DOTENV_EQUAL_SIGN = new RegExp(`(=(?:[^\\S\\r\\n]|[\\u001c-\\u001f\\u0085])*)`, 'y')
+const PYTHON_DOTENV_TRAILING_COMMENT = new RegExp(`${PYTHON_DOTENV_WHITESPACE}+#.*`)
+const PYTHON_DOTENV_TRAILING_WHITESPACE = new RegExp(`${PYTHON_DOTENV_WHITESPACE}+$`)
+const PYTHON_DOTENV_COMMENT = new RegExp(`(?:[^\\S\\r\\n]*#[^\\r\\n]*)?`, 'y')
+// oxlint-disable-next-line no-control-regex -- mirrors python-dotenv whitespace semantics.
+const PYTHON_DOTENV_END_OF_LINE = new RegExp(`(?:[^\\S\\r\\n]|[\\u001c-\\u001f\\u0085])*(?:\\r\\n|\\n|\\r|$)`, 'y')
 
 function resolvePythonDotenvVariables(
   values: Map<string, string | null>,
@@ -91,31 +106,31 @@ function parseWithPythonDotenv(
     }
     if (char === '' || char === '\n' || char === '\r') return ''
     const part = read(/([^\r\n]*)/y)[0]
-    return part.replace(/\s+#.*/, '').trimEnd()
+    return part.replace(PYTHON_DOTENV_TRAILING_COMMENT, '').replace(PYTHON_DOTENV_TRAILING_WHITESPACE, '')
   }
 
   const parseBinding = (): [key: string | null, value: string | null] => {
     try {
-      read(/\s*/y)
+      read(PYTHON_DOTENV_MULTILINE_WHITESPACE)
       if (pos >= source.length) return [null, null]
-      read(/(?:export[^\S\r\n]+)?/y)
+      read(PYTHON_DOTENV_EXPORT)
       let key: string | null
       if (peek(1) === '#') {
         key = null
       } else if (peek(1) === "'") {
         key = read(/'([^']+)'/y)[0]
       } else {
-        key = read(/([^=#\s]+)/y)[0]
+        key = read(PYTHON_DOTENV_UNQUOTED_KEY)[0]
       }
-      read(/[^\S\r\n]*/y)
+      read(PYTHON_DOTENV_INLINE_WHITESPACE)
       let value: string | null = null
       if (peek(1) === '=') {
-        const [equalSign] = read(/(=[^\S\r\n]*)/y)
+        const [equalSign] = read(PYTHON_DOTENV_EQUAL_SIGN)
         if (version === '1.2.4' && equalSign.length > 1 && peek(1) === '#') value = ''
         else value = parseValue()
       }
-      read(/(?:[^\S\r\n]*#[^\r\n]*)?/y)
-      read(/[^\S\r\n]*(?:\r\n|\n|\r|$)/y)
+      read(PYTHON_DOTENV_COMMENT)
+      read(PYTHON_DOTENV_END_OF_LINE)
       return [key, value]
     } catch (error) {
       if (!(error instanceof PythonDotenvParseError)) throw error
@@ -179,21 +194,32 @@ describe('renderDotenvFile', () => {
     expect(renderDotenvFile(new Map([['KEY', `a'b"c\\`]]))).toBe('KEY=a\'b"c\\\n')
   })
 
-  it.each([`a'b"#c`, ` 'a"b `, `it's\\n # comment`, ` leading\\\\backslash`])(
+  const getUnrepresentableError = (value: string): unknown => {
+    try {
+      renderDotenvFile(new Map([['KEY', value]]))
+    } catch (error) {
+      return error
+    }
+    throw new Error(`Expected ${JSON.stringify(value)} to be rejected`)
+  }
+
+  it.each([`a'b"#c`, ` 'a"b `, `it's\\n # comment`, ` leading\\\\backslash`, `a'b"c\u001f`, `\u0085a'b"c`])(
     'rejects %j instead of emitting a value both parsers cannot read back unchanged',
     (value) => {
-      expect(() => renderDotenvFile(new Map([['KEY', value]]))).toThrow(
-        'Cannot render dotenv value compatibly with npm dotenv and python-dotenv'
-      )
+      expect(getUnrepresentableError(value)).toMatchObject({
+        name: 'CliConfigError',
+        key: 'code.cli_config.dotenv_value_incompatible'
+      })
     }
   )
 
   it.each(['sk-${HOME}-x', '${TOKEN}', '${MISSING:-fallback}', 'a${}:b', '"quoted-${HOME}"'])(
     'rejects %j because python-dotenv interpolates POSIX variables after unquoting',
     (value) => {
-      expect(() => renderDotenvFile(new Map([['KEY', value]]))).toThrow(
-        'Cannot render dotenv value compatibly with npm dotenv and python-dotenv'
-      )
+      expect(getUnrepresentableError(value)).toMatchObject({
+        name: 'CliConfigError',
+        key: 'code.cli_config.dotenv_value_incompatible'
+      })
     }
   )
 })
@@ -217,7 +243,12 @@ describe('renderDotenvFile output round-trips through npm dotenv and python-dote
     'line1\nline2',
     'sk-$HOME-x',
     'sk-${HOME-x',
-    'sk-${HOME:literal}-x'
+    'sk-${HOME:literal}-x',
+    'a\x1f',
+    '\x1fabc\x1f',
+    'a\x85',
+    '\x85abc',
+    '\x1c\x1d\x1e\x1f\x85'
   ]
 
   it.each(cases)('renders %j so both parsers read it back unchanged', (value) => {

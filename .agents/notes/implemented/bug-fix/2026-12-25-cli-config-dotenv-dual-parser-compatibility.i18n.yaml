@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-cli-config-dotenv-dual-parser-compatibility.md
-2026-12-25-cli-config-dotenv-dual-parser-compatibility.md: 748ce42160ef79e27ac030f58518e92136a72916
-2026-12-25-cli-config-dotenv-dual-parser-compatibility.zh.md: 205d3c49323eefca65a0bab29b3723f6df0e179b
+2026-12-25-cli-config-dotenv-dual-parser-compatibility.md: 02d4c613d37cbb936e43913949d7c02e2968a2ce
+2026-12-25-cli-config-dotenv-dual-parser-compatibility.zh.md: 9c73c75a4dccacf6701a670aefdcddab6f73bca6

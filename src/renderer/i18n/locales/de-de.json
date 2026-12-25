@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Lassen Sie Cherry Studio nach der Aktivierung weiterlaufen — die externe CLI verbindet sich mit dem von ihr gehosteten Gateway.",
   "code.api_gateway.title": "Einheitliches Gateway",
   "code.apply_failed": "Fehler beim Schreiben der CLI-Konfiguration in die Systemdatei",
+  "code.cli_config.dotenv_value_incompatible": "Dieser Wert kann nicht gespeichert werden, da eine andere CLI ihn möglicherweise anders liest. Verwenden Sie einen anderen Wert.",
   "code.cli_config.format_failed": "Formatierung fehlgeschlagen. Überprüfen Sie die Dateisyntax.",
   "code.cli_config.invalid_model_list": "{{field}} in der Konfiguration von {{tool}} muss eine Liste sein. Prüfen Sie die CLI-Konfigurationsdatei.",
   "code.cli_config.missing_credentials": "Für {{tool}} fehlt ein API-Schlüssel oder API-Endpunkt.",

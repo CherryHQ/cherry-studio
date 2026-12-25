@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "활성화 후에도 Cherry Studio를 계속 실행하세요. 외부 CLI는 Cherry Studio가 호스팅하는 게이트웨이에 연결됩니다.",
   "code.api_gateway.title": "통합 게이트웨이",
   "code.apply_failed": "CLI 설정을 시스템 파일에 기록하지 못했습니다",
+  "code.cli_config.dotenv_value_incompatible": "다른 CLI가 다르게 읽을 수 있으므로 이 값은 저장할 수 없습니다. 다른 값을 사용하세요.",
   "code.cli_config.format_failed": "서식 지정에 실패했습니다. 파일 구문을 확인하세요.",
   "code.cli_config.invalid_model_list": "{{tool}} 설정: {{field}}은(는) 목록이어야 합니다. CLI 설정 파일을 확인하세요.",
   "code.cli_config.missing_credentials": "{{tool}}에 API 키 또는 API 엔드포인트가 없습니다.",

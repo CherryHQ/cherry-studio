@@ -1681,6 +1681,7 @@
   "code.api_gateway.requires_running": "Nie wyłączaj Cherry Studio po włączeniu — zewnętrzne CLI łączy się z bramą hostowaną przez aplikację.",
   "code.api_gateway.title": "Zunifikowana brama",
   "code.apply_failed": "Nie udało się zapisać konfiguracji CLI do pliku systemowego",
+  "code.cli_config.dotenv_value_incompatible": "Tej wartości nie można zapisać, ponieważ inne CLI może odczytać ją inaczej. Użyj innej wartości.",
   "code.cli_config.format_failed": "Formatowanie nie powiodło się. Sprawdź składnię pliku.",
   "code.cli_config.invalid_model_list": "Konfiguracja {{tool}}: {{field}} musi być listą. Sprawdź plik konfiguracyjny CLI.",
   "code.cli_config.missing_credentials": "{{tool}} nie ma klucza API ani punktu końcowego API.",

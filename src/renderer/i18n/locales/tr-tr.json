@@ -1653,6 +1653,7 @@
   "code.api_gateway.requires_running": "Etkinleştirdikten sonra Cherry Studio çalışır durumda tutulmalıdır — harici CLI, Cherry Studio'nun barındırdığı ağ geçidine bağlanır.",
   "code.api_gateway.title": "Birleşik Ağ Geçidi",
   "code.apply_failed": "CLI yapılandırması sistem dosyasına yazılamadı",
+  "code.cli_config.dotenv_value_incompatible": "Bu değer, başka bir CLI farklı okuyabileceği için kaydedilemiyor. Farklı bir değer kullanın.",
   "code.cli_config.format_failed": "Biçimlendirme başarısız oldu. Dosya söz dizimini kontrol edin.",
   "code.cli_config.invalid_model_list": "{{tool}} yapılandırmasındaki {{field}} bir liste olmalıdır. CLI yapılandırma dosyasını kontrol edin.",
   "code.cli_config.missing_credentials": "{{tool}} için API anahtarı veya API uç noktası eksik.",

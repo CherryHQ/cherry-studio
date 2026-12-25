@@ -1,5 +1,7 @@
 import { parse as parseWithDotenv } from 'dotenv'
 
+import { CliConfigError } from './file'
+
 /**
  * Parse a dotenv file into an ordered key-value map.
  *
@@ -14,13 +16,17 @@ export function parseDotenv(content: string): Map<string, string> {
   return new Map(Object.entries(parseWithDotenv(content)))
 }
 
+// python-dotenv also treats these control characters as edge whitespace.
+// oxlint-disable-next-line no-control-regex -- python-dotenv whitespace semantics.
+const DOTENV_EDGE_WHITESPACE = /^[\s\x1c-\x1f\x85]|[\s\x1c-\x1f\x85]$/
+
 // Bare (unquoted) dotenv values are truncated by standard dotenv parsers at the
 // first `#`, lose leading/trailing whitespace, and — for an embedded newline —
 // get split across physical lines (dropping everything after the first line).
 // Quote whenever that would otherwise corrupt the value on read-back by the CLI
 // tool's own loader.
 function needsDotenvQuoting(value: string): boolean {
-  return value === '' || /^\s|\s$|[\n\r"'`#\\]/.test(value)
+  return value === '' || DOTENV_EDGE_WHITESPACE.test(value) || /[\n\r"'`#\\]/.test(value)
 }
 
 // npm dotenv is Cherry's reader while python-dotenv is used by Vibe and Hermes; they disagree on
@@ -37,7 +43,7 @@ function canDoubleQuote(value: string): boolean {
 
 // Bare values stay literal in both parsers; only `#` and a leading quote or backtick change meaning.
 function canRenderBare(value: string): boolean {
-  return value !== '' && !/^\s|\s$/.test(value) && !/[\r\n#]/.test(value) && !/^['"`]/.test(value)
+  return value !== '' && !DOTENV_EDGE_WHITESPACE.test(value) && !/[\r\n#]/.test(value) && !/^['"`]/.test(value)
 }
 
 function doubleQuoteDotenvValue(value: string): string {
@@ -50,7 +56,7 @@ function quoteDotenvValue(value: string): string {
   if (canRenderBare(value)) return value
   // No quoting style round-trips such values through both parsers; writing one would silently
   // corrupt it on read-back.
-  throw new Error('Cannot render dotenv value compatibly with npm dotenv and python-dotenv')
+  throw new CliConfigError('code.cli_config.dotenv_value_incompatible', {})
 }
 
 // python-dotenv expands `${VAR}` / `${VAR:-default}` after quote handling, so no quote style
@@ -59,7 +65,7 @@ const PYTHON_DOTENV_POSIX_VARIABLE = /\$\{[^}:]*(?::-[^}]*)?\}/
 
 function renderDotenvEntry(key: string, value: string): string {
   if (PYTHON_DOTENV_POSIX_VARIABLE.test(value)) {
-    throw new Error('Cannot render dotenv value compatibly with npm dotenv and python-dotenv')
+    throw new CliConfigError('code.cli_config.dotenv_value_incompatible', {})
   }
   return `${key}=${needsDotenvQuoting(value) ? quoteDotenvValue(value) : value}`
 }

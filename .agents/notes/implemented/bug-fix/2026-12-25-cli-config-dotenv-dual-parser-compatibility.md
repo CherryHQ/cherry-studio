@@ -10,7 +10,7 @@ CLI credential files are read by different loaders: Cherry validates them with n
 
 ## Decision
 
-`renderDotenvFile` selects only representations that both parsers decode to the original value. Single quotes are preferred when literal in both; double quotes are used when no shared backslash escape conflict exists; otherwise bare rendering is allowed only when both parsers keep it literal. Values with no representation both parsers decode identically, including POSIX `${VAR}` interpolation references, fail closed with an explicit error instead of being written in a corrupted form. Unchanged entries remain verbatim, and block splitting mirrors npm `dotenv`'s CRLF and lone-CR normalization so existing interpolated settings are preserved rather than treated as newly written values.
+`renderDotenvFile` selects only representations that both parsers decode to the original value. Single quotes are preferred when literal in both; double quotes are used when no shared backslash escape conflict exists; otherwise bare rendering is allowed only when both parsers keep it literal. Values with no representation both parsers decode identically, including POSIX `${VAR}` interpolation references, fail closed with a localized `CliConfigError` instead of being written in a corrupted form. Unchanged entries remain verbatim, and block splitting mirrors npm `dotenv`'s CRLF and lone-CR normalization so existing interpolated settings are preserved rather than treated as newly written values.
 
 ## Alternatives considered
 
@@ -22,4 +22,4 @@ Validating only with npm `dotenv` was rejected because it accepts representation
 
 ## Verification
 
-- Regression — `dotenv.test.ts` verifies round-trips through npm `dotenv` and the `python-dotenv` 1.2.2/1.2.4 oracle, rejection of unrepresentable values, preservation of unchanged interpolated entries, and lone-CR input handling.
+- Regression — `dotenv.test.ts` verifies round-trips through npm `dotenv` and the `python-dotenv` 1.2.2/1.2.4 oracle (including whitespace only python-dotenv strips), rejection of unrepresentable values with a localized `CliConfigError`, preservation of unchanged interpolated entries, and lone-CR input handling.

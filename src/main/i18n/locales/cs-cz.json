@@ -153,6 +153,7 @@
   "chat.cherry_cloud.auto_model_name": "Výchozí",
   "chat.cherryai.sign_in_required": "Pro použití tohoto modelu se přihlaste k Cherry AI",
   "chat.conversation.new": "Nový chat",
+  "code.cli_config.dotenv_value_incompatible": "Tuto hodnotu nelze uložit, protože jiné CLI by ji mohlo přečíst jinak. Použijte jinou hodnotu.",
   "code.cli_config.invalid_model_list": "Konfigurace {{tool}}: {{field}} musí být seznam. Zkontrolujte konfigurační soubor CLI.",
   "code.cli_config.missing_credentials": "{{tool}} postrádá klíč API nebo koncový bod API.",
   "code.cli_config.model_conflict": "{{tool}} již má vlastní model s tímto ID. Nejprve upravte jeho konfiguraci CLI.",
