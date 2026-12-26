@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "正在建立工作階段分支，無法執行此指令。",
   "common.agent_compaction_background": "仍有背景工作在執行，請等待結束後再壓縮。",
   "common.agent_compaction_busy": "目前工作仍在執行，請等待結束或停止後再壓縮。",
+  "common.agent_compaction_content_filtered": "上下文壓縮的摘要請求被服務商內容安全策略攔截，可嘗試切換模型、裁剪訊息或重試。",
   "common.agent_compaction_empty": "目前工作階段沒有可壓縮的訊息。",
   "common.agent_compaction_failed": "壓縮失敗。",
   "common.agent_compaction_reconnected": "Agent 已重新連線，請再次執行 /compact。",

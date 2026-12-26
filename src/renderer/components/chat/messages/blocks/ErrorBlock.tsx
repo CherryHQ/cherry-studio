@@ -178,7 +178,8 @@ const MessageErrorInfo: React.FC<{
     openErrorDetail,
     navigateErrorTarget,
     notifyError,
-    renderLocalAgentUpgrade
+    renderLocalAgentUpgrade,
+    renderCompactionRecoveryActions
   } = useMessageListActions()
   const { setTimeoutTimer } = useTimer()
   const { t, i18n } = useTranslation()
@@ -410,6 +411,8 @@ const MessageErrorInfo: React.FC<{
       {/* Footer */}
       <div className="mt-2.5 ml-5.75 flex flex-wrap items-center gap-2">
         {classification.i18nKey === 'error.diagnosis.codex_model_unsupported' && renderLocalAgentUpgrade?.()}
+        {classification.i18nKey === 'error.diagnosis.compaction_content_filtered' &&
+          renderCompactionRecoveryActions?.(message)}
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}

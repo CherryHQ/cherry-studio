@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "ไม่สามารถเรียกใช้คำสั่งนี้ได้ขณะที่กำลังแยกสาขาเซสชัน",
   "common.agent_compaction_background": "โปรดรอให้งานเบื้องหลังเสร็จสิ้นแล้วลองอีกครั้ง",
   "common.agent_compaction_busy": "โปรดรอให้การทำงานปัจจุบันเสร็จสิ้นแล้วลองอีกครั้ง",
+  "common.agent_compaction_content_filtered": "คำขอสรุปการบีบอัดบริบทถูกบล็อกโดยตัวกรองเนื้อหาของผู้ให้บริการ ลองเปลี่ยนโมเดล ตัดทอนข้อความ หรือลองอีกครั้ง",
   "common.agent_compaction_empty": "เซสชันนี้ไม่มีข้อความให้ย่อ",
   "common.agent_compaction_failed": "การบีบอัดล้มเหลว",
   "common.agent_compaction_reconnected": "เอเจนต์เชื่อมต่อใหม่แล้ว โปรดเรียกใช้ /compact อีกครั้ง",

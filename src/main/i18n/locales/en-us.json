@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Cannot run this command while a session fork is in progress.",
   "common.agent_compaction_background": "Wait for background work to finish before compacting.",
   "common.agent_compaction_busy": "Wait for the current run to finish before compacting.",
+  "common.agent_compaction_content_filtered": "Context compaction summary was blocked by the provider's content filter. Try switching models, trimming your message, or retrying.",
   "common.agent_compaction_empty": "This session has no messages to compact.",
   "common.agent_compaction_failed": "Compaction failed.",
   "common.agent_compaction_reconnected": "The agent reconnected. Run /compact again.",

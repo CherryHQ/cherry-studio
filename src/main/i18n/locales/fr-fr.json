@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "Impossible d’exécuter cette commande tant qu’une branche de la session est en cours de création.",
   "common.agent_compaction_background": "Attendez la fin du travail en arrière-plan, puis réessayez.",
   "common.agent_compaction_busy": "Attendez la fin de l’exécution en cours, puis réessayez.",
+  "common.agent_compaction_content_filtered": "Le résumé de compactage du contexte a été bloqué par le filtre de contenu du fournisseur. Essayez de changer de modèle, de raccourcir votre message ou de réessayer.",
   "common.agent_compaction_empty": "Cette session ne contient aucun message à compacter.",
   "common.agent_compaction_failed": "Échec de la compaction.",
   "common.agent_compaction_reconnected": "L’agent s’est reconnecté. Exécutez /compact à nouveau.",

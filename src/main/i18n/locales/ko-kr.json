@@ -202,6 +202,7 @@
   "common.agent_command_busy_fork": "세션을 분기하는 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_compaction_background": "백그라운드 작업이 끝난 후 압축하세요.",
   "common.agent_compaction_busy": "현재 실행이 끝난 후 압축하세요.",
+  "common.agent_compaction_content_filtered": "컨텍스트 압축 요약이 제공업체의 콘텐츠 필터에 의해 차단되었습니다. 모델 전환, 메시지 축소 또는 다시 시도를 해보세요.",
   "common.agent_compaction_empty": "이 세션에는 압축할 메시지가 없습니다.",
   "common.agent_compaction_failed": "압축하지 못했습니다.",
   "common.agent_compaction_reconnected": "에이전트가 다시 연결되었습니다. /compact를 다시 실행하세요.",
