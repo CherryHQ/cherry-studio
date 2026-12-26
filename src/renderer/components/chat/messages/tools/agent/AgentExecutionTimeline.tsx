@@ -21,6 +21,7 @@ import { isSubagentToolCall } from '../toolResponse'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
+import { shouldPreviewDeferredReadImage } from './readToolImages'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
@@ -37,7 +38,8 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     displayName === 'mcp__app__navigate' ||
     wireName === 'mcp__assistant__navigate' ||
     displayName === 'mcp__assistant__navigate' ||
-    isCherrySessionToolResponse(originalView)
+    isCherrySessionToolResponse(originalView) ||
+    shouldPreviewDeferredReadImage(originalView)
 
   const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
@@ -72,7 +74,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
   ) {
     const effectiveNavInput =
       input !== undefined && input !== null ? (input as Record<string, unknown>) : parsedPartialArgs
-    return <NavigateToolInline input={effectiveNavInput} output={rawOutput} />
+    return <NavigateToolInline variant="card" input={effectiveNavInput} output={rawOutput} />
   }
 
   if (isAskUserQuestionToolName(identity.wireName) || isAskUserQuestionToolName(identity.displayName)) {

@@ -2,6 +2,7 @@
 // Shared by main and renderer; everything here is pure — no runtime state.
 
 import { maskApiKey } from './api'
+import { clampSurrogateBoundary } from './text'
 
 export const REDACTED = '<redacted>'
 
@@ -48,7 +49,9 @@ export function redactDeep(value: unknown): unknown {
   const redact = (val: any, seen: WeakSet<object>): any => {
     if (val == null) return val
     if (typeof val === 'string') {
-      return val.length > MAX_STRING ? `${val.slice(0, MAX_STRING)}…<${val.length - MAX_STRING} more>` : val
+      if (val.length <= MAX_STRING) return val
+      const end = clampSurrogateBoundary(val, MAX_STRING)
+      return `${val.slice(0, end)}…<${val.length - end} more>`
     }
     if (typeof val !== 'object') return val
     if (seen.has(val)) return '[Circular]'

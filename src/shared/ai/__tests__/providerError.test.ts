@@ -256,6 +256,14 @@ describe('getSafeProviderErrorMessage', () => {
     expect(serialized).toHaveProperty('errors.0.message', 'provider concurrency limit reached')
     expect(JSON.stringify(serialized)).not.toMatch(/url-secret|private user prompt|header-secret|data-secret/)
   })
+
+  it('keeps surrogate pairs intact when truncating provider error messages', () => {
+    const message = `${'a'.repeat(499)}😀${'b'.repeat(100)}`
+    const truncated = `${'a'.repeat(499)}…`
+
+    expect(getSafeProviderErrorMessage({ message })).toBe(truncated)
+    expect(extractProviderErrorFromValidationValue({ error: { message } })).toMatchObject({ message: truncated })
+  })
 })
 
 describe('stripClaudeCodeRejectionPrefix', () => {

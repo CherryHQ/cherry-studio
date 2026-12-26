@@ -52,6 +52,7 @@ export default defineConfig({
             'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',
             'tests/helpers/**/__tests__/**/*.{test,spec}.{ts,tsx}'
           ],
+          exclude: ['tests/helpers/renderer/**'],
           benchmark: {
             include: ['src/main/**/*.bench.{ts,tsx}', 'src/main/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -68,7 +69,11 @@ export default defineConfig({
           name: 'renderer',
           environment: 'jsdom',
           setupFiles: ['@vitest/web-worker', 'tests/renderer.setup.ts'],
-          include: ['src/renderer/**/*.{test,spec}.{ts,tsx}', 'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'],
+          include: [
+            'src/renderer/**/*.{test,spec}.{ts,tsx}',
+            'src/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}',
+            'tests/helpers/renderer/**/__tests__/**/*.{test,spec}.{ts,tsx}'
+          ],
           benchmark: {
             include: ['src/renderer/**/*.bench.{ts,tsx}', 'src/renderer/**/__tests__/**/*.bench.{ts,tsx}']
           }
@@ -300,7 +305,8 @@ export default defineConfig({
         ['remote-transport', 'tests'],
         ['gen-ui-protocol', 'tests'],
         ['protocol', 'tests'],
-        ['plugin-sdk', 'tests']
+        ['plugin-sdk', 'tests'],
+        ['docs-content-mapper', 'tests']
       ].map(([name, directory]) => ({
         extends: true as const,
         test: {

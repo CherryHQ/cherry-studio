@@ -8,7 +8,7 @@ Status: proposed
 
 Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并在 `/v1/models` 里用 `is_default` 标出推荐模型。Cloud API #333 把这两样都删掉了。之后 Cloud API #392（提交 54baa14）恢复了目录的 `is_default` 和后台的默认模型选择，服务端团队已确认它部署到了生产环境。#333 改为提供 `GET /v1/auto-model/policy` 取代服务端的 `auto`：客户端拿到一个虚拟的 Auto 入口和每种任务档位下按顺序排好的真实模型，每轮自己选真实模型、在首个 token 之前重试，并记录实际作答的模型。协议见 Cloud API 仓库的 `docs/protocol/auto-model-policy.md`。
 
-桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)在付费套餐生效时把默认模型切到目录的 `is_default`，但那是任何已登录用户都能用的免费模型，新套餐并不会让用户用上所付费的模型。默认模型是 `cherryai-subscription::auto` 的用户，在下次目录刷新后会发现它已下架，只能另选模型，也没有地方再提供 Auto。
+桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../archived/feature/2026-12-07-cloud-default-model-on-subscription.md)在付费套餐生效时把默认模型切到目录的 `is_default`，但那是任何已登录用户都能用的免费模型，新套餐并不会让用户用上所付费的模型。默认模型是 `cherryai-subscription::auto` 的用户，在下次目录刷新后会发现它已下架，只能另选模型，也没有地方再提供 Auto。
 
 ## Proposal
 

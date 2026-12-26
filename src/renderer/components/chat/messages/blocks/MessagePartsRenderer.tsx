@@ -78,13 +78,11 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
 import { settleToolCallView, type ToolCallView } from '../tools/model/toolCallView'
 import { canRenderToolCall, resolveToolRoute } from '../tools/registry/resolveToolRoute'
-import { SessionResultCards } from '../tools/SessionResultCards'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '../tools/toolParentMetadata'
 import {
@@ -145,15 +143,22 @@ import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
-import { AddressedShellRun, ToolBlockGroupContent, ToolBlockGroupRow, ToolSubFold } from './ToolBlockGroup'
+import {
+  AddressedShellRun,
+  ToolBlockGroupContent,
+  ToolBlockGroupRow,
+  ToolStretchFold,
+  ToolSubFold
+} from './ToolBlockGroup'
 import { digestCompletedTools } from './toolGroupDigest'
+import { isToolStretchFoldEligible } from './toolGroupFold'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
 
 // The same references array must convert to the same citation array identities
 // across renders: a fresh array here cascades into ChatMarkdown's components
-// map and forces Streamdown to re-render (and re-animate) every markdown block
+// map and forces the markdown renderer to re-render every markdown block
 // on each streaming tick.
 const referenceCitationsCache = new WeakMap<
   ContentReference[],
@@ -422,6 +427,8 @@ interface RenderGroupedEntryOptions {
   onTextPlayoutSettledChange?: (partId: string, settled: boolean) => void
   onTextPartExpandedChange?: (partId: string, expanded: boolean) => void
   reasoningDisplay?: 'content' | 'disclosure'
+  foldToolStretches?: boolean
+  isBackgroundItem?: (item: ToolRenderItem) => boolean
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
@@ -1372,22 +1379,55 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
+function splitToolEntriesForStretch(
+  entries: readonly PartEntry[],
+  message: MessageListItem,
+  options: RenderGroupedEntryOptions
+): Array<{ entries: PartEntry[]; foldable: boolean }> {
+  const segments: Array<{ entries: PartEntry[]; foldable: boolean }> = []
+  let current: PartEntry[] = []
+  let currentFoldable = false
+  const flush = () => {
+    if (!current.length) return
+    segments.push({ entries: current, foldable: currentFoldable })
+    current = []
+  }
+  for (const entry of entries) {
+    const partId = entry.partId ?? `${message.id}-part-${entry.index}`
+    const cached = getCachedToolProjection(entry.part, partId).renderItem
+    const item = cached && options.settleActiveTools ? settleToolRenderItem(cached) : cached
+    const foldable = !!item && isToolStretchFoldEligible(item, options.isBackgroundItem?.(item) ?? false)
+    if (current.length && foldable !== currentFoldable) flush()
+    if (!current.length) currentFoldable = foldable
+    current.push(entry)
+  }
+  flush()
+  return segments
+}
+
 function renderNestedHistory(
   entries: readonly PartEntry[],
   message: MessageListItem,
   options: RenderGroupedEntryOptions
 ): React.ReactNode {
   const nested = groupNestedHistoryEntries(entries)
+  const renderEntry = (entry: GroupedEntry) =>
+    renderGroupedEntry(entry, message, false, { ...options, enableAnimation: false, reasoningDisplay: 'disclosure' })
   return nested.map((item) => {
     if (item.kind === 'content') return renderGroupedEntry(item.entry, message, false, options)
     const groups = groupPartEntries(item.entries)
     return (
       <React.Fragment key={item.key}>
-        {groups.map((entry) => {
-          return renderGroupedEntry(entry, message, false, {
-            ...options,
-            enableAnimation: false,
-            reasoningDisplay: 'disclosure'
+        {groups.flatMap((entry) => {
+          if (!options.foldToolStretches || !Array.isArray(entry) || !isToolUIPart(entry[0].part)) {
+            return [renderEntry(entry)]
+          }
+          return splitToolEntriesForStretch(entry, message, options).map((segment) => {
+            if (!segment.foldable || segment.entries.length < 2) return renderEntry(segment.entries)
+            const toolItems = buildToolRenderItems(segment.entries, message.id, options.settleActiveTools)
+            if (toolItems.length < 2) return renderEntry(segment.entries)
+            const groupKey = segment.entries.map((e) => e.partId ?? `${message.id}-part-${e.index}`).join('-')
+            return <ToolStretchFold key={`tool-stretch-${groupKey}`} items={toolItems} />
           })
         })}
       </React.Fragment>
@@ -1521,13 +1561,12 @@ function ProcessHistory({
     renderNestedHistory(entries, message, {
       ...options,
       settleStreamingReasoning: !live,
-      settleActiveTools: !running
+      settleActiveTools: !running,
+      foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+      isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
     })
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
-  const shortcuts = !running
-    ? toolItems.map((item) => item.view).filter((view) => isCherrySessionToolResponse(view))
-    : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
   const latestEntry =
@@ -1540,7 +1579,9 @@ function ProcessHistory({
     ? renderNestedHistory([latestEntry], message, {
         ...options,
         settleStreamingReasoning: !live,
-        settleActiveTools: !running
+        settleActiveTools: !running,
+        foldToolStretches: !active && entries.some((entry) => isCommentaryTextPart(entry.part)),
+        isBackgroundItem: (item) => !!item.part && isBackgroundPart(item.part)
       })
     : null
   return (
@@ -1550,7 +1591,7 @@ function ProcessHistory({
       syncReasoning={!running && reasoningOnly ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
-      collapsedContent={running ? livePreview : shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
+      collapsedContent={running ? livePreview : null}
       digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
@@ -1854,16 +1895,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
-  // Minimal mode hides process tool rows, so session jump cards remain at the tail there only.
-  const sessionToolResponses = useMemo(
-    () =>
-      hideProcessDetails && !isActiveTurnProcessing
-        ? buildToolRenderItems(partEntries, message.id, true)
-            .map((item) => item.view)
-            .filter((view) => isCherrySessionToolResponse(view))
-        : [],
-    [hideProcessDetails, isActiveTurnProcessing, message.id, partEntries]
-  )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(
     (preview: ReadOnlyComposerFileTokenPreview, token: ChatTokenView) => {
@@ -2066,11 +2097,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   ) : null
 
   const empty =
-    !liveLayout?.visible &&
-    !hasVisibleNonArtifactEntry &&
-    !canRenderReportArtifacts &&
-    !subagentEntries.length &&
-    !(hideProcessDetails && sessionToolResponses.length > 0)
+    !liveLayout?.visible && !hasVisibleNonArtifactEntry && !canRenderReportArtifacts && !subagentEntries.length
   const pendingIds = useMemo(
     () =>
       !empty || !isActiveTurnProcessing
@@ -2127,11 +2154,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       {activeRetry && !hasActiveProcessGroup && (
         <AnimatedBlockWrapper key={`retry-status-${message.id}`} enableAnimation={false} animation="fade">
           <RetryStatusBlock data={activeRetry} />
-        </AnimatedBlockWrapper>
-      )}
-      {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
-        <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
-          <SessionResultCards toolCalls={sessionToolResponses} />
         </AnimatedBlockWrapper>
       )}
       {message.role === 'assistant' && message.status !== 'pending' && (
@@ -2276,15 +2298,7 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
       phase={completed ? 'completed' : 'active'}
       syncReasoning={completed && reasoningOnly ? !options.thoughtAutoCollapse : undefined}
       waitingForInput={!completed && last && options.waitingForInput}
-      collapsedContent={
-        completed ? (
-          section.shortcuts ? (
-            <SessionResultCards toolCalls={collect(section.shortcuts)} />
-          ) : null
-        ) : !retry && section.lastRun ? (
-          renderHistory(section.lastRun)
-        ) : null
-      }
+      collapsedContent={completed ? null : !retry && section.lastRun ? renderHistory(section.lastRun) : null}
       outcome={section.hasError ? 'error' : 'success'}
       defaultExpanded={
         (reasoningOnly && !options.thoughtAutoCollapse) ||

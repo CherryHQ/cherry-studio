@@ -385,7 +385,7 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 | 真实 Pi 与 Durable | 子线程从本地测试文件读取随机值，提示词不包含该值。父回复结束、子线程 UI 输出、同一子线程读取第二个随机文件的续接，以及内容落盘均通过。核对的会话包含九条 Pi、八条 Durable 用量记录。 |
 | 真实 Claude Code | 父回复结束、原生子线程 shell／读取工具、子线程面板中的首个随机值及历史落盘通过。续接未通过：该轮创建了三个额外 Agent 子线程，没有把要求的后续输入交付给原子线程。已停止该轮并保留证据，原因尚未确认。 |
 | 修复后的真实 Claude steer | 后续回复保留新捕获的作者，用量归属该回复，后续输入仅绑定一次。但 LongCat 仍返回原来的 `SLEEP_FINISHED`，没有执行追加的读取文件指令。回复归属通过，遵循 steer 指令未通过。 |
-| AI SDK 流兼容 | 捕获的 LongCat Anthropic 流以 `usage: {}` 开始。未打补丁的 `@ai-sdk/anthropic@3.0.125` schema 要求 `message_start.message.usage.input_tokens` 必须存在；校验错误中断流，随后被 `doStream` 包装为 `statusCode: 500` 的 `AI_APICallError`。这定位的是客户端 AI SDK 的兼容性拒绝，不能据此认定提供商返回了 HTTP 500 或 agent-runtime 生命周期有缺陷。本地回放确认：HTTP 200 流即使后续带有完整用量，也会因首帧用量为空而被拒绝；同一条流在首帧带有 `input_tokens` 时正常完成并更新最终计量。初始真实成功场景仅在隔离 profile 中选择 OpenAI 接口。后续 [Anthropic 用量兼容修复](../../implemented/bug-fix/2026-11-06-anthropic-usage-compatibility.md) 覆盖流式／非流式用量，并通过 LongCat-2.5 Anthropic 接口的真实文件读取请求，输出落盘且记录两条用量。其他尝试的开发配置返回 401、403 或额度耗尽的 429，均不算 runtime 验收通过。 |
+| AI SDK 流兼容 | 捕获的 LongCat Anthropic 流以 `usage: {}` 开始。未打补丁的 `@ai-sdk/anthropic@3.0.125` schema 要求 `message_start.message.usage.input_tokens` 必须存在；校验错误中断流，随后被 `doStream` 包装为 `statusCode: 500` 的 `AI_APICallError`。这定位的是客户端 AI SDK 的兼容性拒绝，不能据此认定提供商返回了 HTTP 500 或 agent-runtime 生命周期有缺陷。本地回放确认：HTTP 200 流即使后续带有完整用量，也会因首帧用量为空而被拒绝；同一条流在首帧带有 `input_tokens` 时正常完成并更新最终计量。初始真实成功场景仅在隔离 profile 中选择 OpenAI 接口。后续 [Anthropic 用量兼容修复](../../archived/bug-fix/2026-11-06-anthropic-usage-compatibility.md) 覆盖流式／非流式用量，并通过 LongCat-2.5 Anthropic 接口的真实文件读取请求，输出落盘且记录两条用量。其他尝试的开发配置返回 401、403 或额度耗尽的 429，均不算 runtime 验收通过。 |
 
 输入捕获场景发现 Claude 的一处归属缺陷：steer 正文落入前一条回复，捕获了新身份的回复却为空。原生 `status: requesting` 已携带本次请求的输入 UUID，但 adapter 此前等待 assistant／result 关联，而这份关联可能直到终态结果前仍只带原输入。adapter 现校验已有的请求成员字段，在后续正文和计费前交付输入边界。无需 SDK 补丁、新协议类型或额外 pending 状态。使用真实 SDK／CLI 的回归断言先因正文前缺少边界而失败，修复后通过。重新构建并重启 Electron 后，steer 和 headless 的 UI／SQLite 检查通过，回复及用量分别归属正确。
 
@@ -480,7 +480,7 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 
 #### 12.6 已实现契约与验证（2026-11-07）
 
-此处记录的独立后台回复兜底已由[后台回复连续性修复](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md)替代；后台生成现在复用已有助手消息。
+此处记录的独立后台回复兜底已由[后台回复连续性修复](../../archived/bug-fix/2026-11-09-agent-background-reply-continuity.md)替代；后台生成现在复用已有助手消息。
 
 第 12.5 节已批准的范围已实现。`awaitingReply` 和根据展示任务数量判断结束的分支已删除。现有原生记录提供未排空结果的来源，`AgentSessionRuntimeReply.pendingResultToolCallIds` 持有产品等待状态。只有通知的全部来源调用均属于该回复时，才恢复该回复；来源缺失或混合归属沿用现有独立回合交接。此次实现没有增加 SDK patch、schema、manager 或模型参数。
 

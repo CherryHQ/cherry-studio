@@ -42,7 +42,12 @@ function TestComposer({
   const actions = useRef(nextActions)
   actions.current = nextActions
   useComposerQuoteInsertion(actions, topicId, !editing)
-  return <pre data-testid="composer-draft">{draft.text}</pre>
+  return (
+    <>
+      <pre data-testid="composer-draft">{draft.text}</pre>
+      <pre data-testid="composer-tokens">{JSON.stringify(draft.tokens)}</pre>
+    </>
+  )
 }
 
 interface SelectionFixtureProps {
@@ -213,9 +218,19 @@ describe('automatic selected-text actions', () => {
     const composer = screen.getByTestId('composer-draft')
     expect(composer.textContent).toBe('Existing draft')
     await user.click(saveButton)
-    expect(composer.textContent).toContain('Existing draft\n\n')
-    expect(composer.textContent).toContain('Selected message text')
-    expect(composer.textContent).toMatch(/\n    first line\n    second line$/)
+    const replyPromptText = '<blockquote>\n\nSelected message text\n</blockquote>\n    first line\n    second line'
+    expect(composer.textContent).toBe(`Existing draft\n\n${replyPromptText}`)
+    expect(JSON.parse(screen.getByTestId('composer-tokens').textContent ?? '[]')).toEqual([
+      expect.objectContaining({
+        kind: 'reply',
+        label: 'chat.message.reply',
+        description: 'Selected message text',
+        sourceMessageId: 'source-message',
+        index: 0,
+        textOffset: 'Existing draft\n\n'.length,
+        promptText: replyPromptText
+      })
+    ])
     await waitFor(() => expect(input).not.toBeInTheDocument())
   })
 

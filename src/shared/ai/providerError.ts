@@ -5,6 +5,7 @@ import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
+import { clampSurrogateBoundary } from '../utils/text'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -28,6 +29,17 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
+/**
+ * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
+ * Response headers are dropped before the renderer sees the error, so every reader must ask here.
+ */
+export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  return Object.entries(headers as Record<string, unknown>).some(
+    ([name, code]) => name.toLowerCase() === 'cherry-error-code' && code === 'QUOTA_EXHAUSTED'
+  )
+}
 
 interface ProviderErrorSource {
   message?: unknown
@@ -279,7 +291,9 @@ export function getSafeProviderErrorMessage(source: ProviderErrorSource): string
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, clampSurrogateBoundary(text, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -338,7 +352,7 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   if (!rawMessage) return undefined
   const message =
     rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
-      ? `${rawMessage.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+      ? `${rawMessage.slice(0, clampSurrogateBoundary(rawMessage, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
       : rawMessage
 
   const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
@@ -512,6 +526,7 @@ function serializeNestedProviderErrorAtDepth(
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
+    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
     return {
       ...attribution,
       name: value.name,
@@ -520,8 +535,9 @@ function serializeNestedProviderErrorAtDepth(
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory:
-        diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+      providerErrorCategory: headerQuotaRefusal
+        ? 'quota'
+        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
           : diagnostic && (category === 'unknown' || category === 'parse')
             ? 'parse'

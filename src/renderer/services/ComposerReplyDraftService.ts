@@ -4,6 +4,8 @@ export type ComposerReplyDraft = {
   sourceMessageId?: string
 }
 
+export type ComposerReplyQuote = Pick<ComposerReplyDraft, 'selectedText' | 'sourceMessageId'>
+
 type ReplyDestination = (reply: ComposerReplyDraft) => boolean
 
 class ComposerReplyDraftService {

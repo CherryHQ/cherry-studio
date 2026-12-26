@@ -295,6 +295,11 @@ function normalizeProviderError(error: unknown): {
       type,
       category
     }
+  /**
+   * @quirk sdk-invalid-argument-statusless: AI_InvalidArgumentError arrives without HTTP status
+   * @why Google/AI SDK throws before fetch and serialized stream errors lose class instances
+   * @revisit AI SDK attaches statusCode 400 to AI_InvalidArgumentError natively
+   */
   if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
     return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
   }
