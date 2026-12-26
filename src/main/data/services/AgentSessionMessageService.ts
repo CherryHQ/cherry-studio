@@ -3564,11 +3564,7 @@ export class AgentSessionMessageService {
           const load = (meta: Meta) => {
             stage = 'payload'
             messageId = meta.id
-            const row = database
-              .select()
-              .from(sessionMessagesTable)
-              .where(eq(sessionMessagesTable.id, meta.id))
-              .get()!
+            const row = database.select().from(sessionMessagesTable).where(eq(sessionMessagesTable.id, meta.id)).get()!
             return attachAgentSessionMessagePartsTx(
               database,
               [{ ...row, provenance: meta.provenance }],
