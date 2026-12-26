@@ -3766,6 +3766,7 @@
   "message.tools.placeholder.elapsed.seconds": "{{seconds}} s",
   "message.tools.placeholder.generating": "Sestavuji odpověď",
   "message.tools.placeholder.preparing": "Připravuji odpověď",
+  "message.tools.placeholder.prompt_progress": "Čtu konverzaci… {{percent}} (zbývá ~{{eta}})",
   "message.tools.placeholder.thinking": "Nechte mě to pořádně promyslet",
   "message.tools.placeholder.usingTools": "Pokračuji v úkolu",
   "message.tools.processed": "Zpracováno",

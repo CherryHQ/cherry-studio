@@ -3761,6 +3761,7 @@
   "message.tools.placeholder.elapsed.seconds": "{{seconds}}초",
   "message.tools.placeholder.generating": "응답을 작성하는 중",
   "message.tools.placeholder.preparing": "응답 준비 중",
+  "message.tools.placeholder.prompt_progress": "대화를 읽는 중… {{percent}} (약 {{eta}} 남음)",
   "message.tools.placeholder.thinking": "생각하는 중",
   "message.tools.placeholder.usingTools": "진행 중",
   "message.tools.processed": "처리됨",
