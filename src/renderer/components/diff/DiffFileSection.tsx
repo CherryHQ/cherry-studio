@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import type { DiffFileContent, DiffFileFullContents, DiffFileSummary } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { cn } from '@renderer/utils/style'
 
 import { useDiffReview } from './DiffReviewContext'
 import { DiffSkeleton } from './DiffSkeleton'
@@ -288,10 +287,7 @@ export const DiffFileSection = memo(function DiffFileSection({
       ref={setSectionElement}
       data-testid="diff-file-section"
       data-file={file.path}
-      className={cn(
-        'border-b border-border-subtle last:border-b-0',
-        isActivated && '[contain-intrinsic-size:auto_240px] [content-visibility:auto]'
-      )}>
+      className="border-b border-border-subtle last:border-b-0">
       <div className="flex min-h-10 items-center justify-between gap-2 py-1 pr-2 pl-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs">
           <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={file.path}>

@@ -210,6 +210,7 @@
   "common.agent_context": "Kontekst",
   "common.agent_context_usage": "W użyciu {{used}} / {{window}} ({{percent}}) · Zarezerwowane na odpowiedź {{output}} · Bufor kompresji {{buffer}} · Wolne {{free}}",
   "common.agent_session_cleared": "Rozpoczęto nową rozmowę z pustym kontekstem.",
+  "common.channel_attachment_dropped": "⚠️ Nie udało się dostarczyć niektórych załączników. Wyślij je ponownie.",
   "common.channel_available_commands": "Dostępne polecenia:",
   "common.channel_command_processing_error": "⚠️ Wystąpił błąd podczas przetwarzania polecenia. Spróbuj ponownie później.",
   "common.channel_error": "Błąd: {{error}}",
