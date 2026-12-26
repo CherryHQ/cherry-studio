@@ -4150,7 +4150,9 @@ export class AgentSessionRuntimeService extends BaseService {
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
     const existingEntry = this.entries.get(sessionId)
     if (existingEntry && (existingEntry.agentId !== agent.id || existingEntry.agentType !== agent.type)) {
-      if (expectedConnection || this.isSessionBusy(sessionId)) return { accepted: false }
+      if (expectedConnection || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+        return { accepted: false }
+      }
       existingEntry.lastResumeToken = undefined
       existingEntry.usageCapture = undefined
       const closing = this.closingSessions.get(sessionId)

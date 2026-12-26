@@ -122,12 +122,8 @@ export class AgentLifecycleService extends BaseService {
         if (!targetAgent) throw DataApiErrorFactory.notFound('Agent', agentId)
 
         const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
-        if (runtimeService?.assertSessionEditable) {
-          try {
-            runtimeService.assertSessionEditable(sessionId)
-          } catch {
-            throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'an active turn or queued input')
-          }
+        if (runtimeService?.getSessionBusyState?.(sessionId, { scope: 'teardown' }).busy) {
+          throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'an active turn or queued input')
         }
         if (agentSessionMessageService.hasUnsettledWork(sessionId)) {
           throw DataApiErrorFactory.resourceLocked('Agent session', sessionId, 'unsettled work')

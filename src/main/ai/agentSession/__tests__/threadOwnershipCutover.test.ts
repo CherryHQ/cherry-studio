@@ -1214,26 +1214,25 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply 1' }] } }
     })
 
-    const assertSessionEditable = vi.fn()
+    const getSessionBusyState = vi.fn<() => { busy: boolean; reason?: 'background_work' }>(() => ({ busy: false }))
     const closeSessionForArchive = vi.fn().mockResolvedValue(undefined)
     const deleteShared = vi.fn()
     vi.spyOn(application, 'isReady').mockReturnValue(true)
     MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
     MockApplicationUtils.setService('CacheService', { deleteShared })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
-      assertSessionEditable,
+      getSessionBusyState,
       closeSessionForArchive
     })
 
     const lifecycle = new AgentLifecycleService()
 
-    // 1. Rejects when runtime has an active turn or queued input.
-    assertSessionEditable.mockImplementationOnce(() => {
-      throw new Error('busy')
-    })
+    // 1. Rejects when runtime has an active turn, queued input, or secondary background work.
+    getSessionBusyState.mockReturnValueOnce({ busy: true, reason: 'background_work' })
     await expect(lifecycle.reassignSession(sessionId, { agentId: 'ag-dur' })).rejects.toMatchObject({
       code: 'RESOURCE_LOCKED'
     })
+    expect(getSessionBusyState).toHaveBeenCalledWith(sessionId, { scope: 'teardown' })
     expect(sessions.getById(sessionId).agentId).toBe('ag-cc')
     expect(contexts.context(hClaude.id).status).toBe('active')
     expect(closeSessionForArchive).not.toHaveBeenCalled()

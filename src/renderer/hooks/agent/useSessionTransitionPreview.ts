@@ -27,8 +27,10 @@ export function useSessionTransitionPreview({
   revisionKey,
   enabled = true
 }: UseSessionTransitionPreviewOptions): UseSessionTransitionPreviewResult {
+  const queryKey =
+    enabled && sessionId ? `${sessionId}\0${agentId ?? ''}\0${branchHeadId ?? ''}\0${revisionKey ?? ''}` : null
   const [snapshot, setSnapshot] = useState<{
-    sessionId: string
+    key: string
     preview: AgentSessionTransitionPreview | null
   } | null>(null)
   const [refreshSeq, setRefreshSeq] = useState(0)
@@ -40,7 +42,7 @@ export function useSessionTransitionPreview({
 
   useEffect(() => {
     const requestSeq = ++requestSeqRef.current
-    if (!enabled || !sessionId) {
+    if (!queryKey || !sessionId) {
       return
     }
 
@@ -52,19 +54,19 @@ export function useSessionTransitionPreview({
       })
       .then((result) => {
         if (cancelled || requestSeqRef.current !== requestSeq) return
-        setSnapshot({ sessionId, preview: result ?? null })
+        setSnapshot({ key: queryKey, preview: result ?? null })
       })
       .catch((error) => {
         if (cancelled || requestSeqRef.current !== requestSeq) return
         logger.warn('Failed to fetch session transition preview', { sessionId, error })
-        setSnapshot({ sessionId, preview: null })
+        setSnapshot({ key: queryKey, preview: null })
       })
 
     return () => {
       cancelled = true
     }
-  }, [agentId, branchHeadId, enabled, refreshSeq, revisionKey, sessionId])
+  }, [agentId, branchHeadId, enabled, queryKey, refreshSeq, revisionKey, sessionId])
 
-  const preview = enabled && sessionId && snapshot?.sessionId === sessionId ? snapshot.preview : null
+  const preview = queryKey && snapshot?.key === queryKey ? snapshot.preview : null
   return { preview, refresh }
 }

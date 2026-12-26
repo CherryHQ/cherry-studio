@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { appStateTable } from '@data/db/schemas/appState'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -17,7 +18,7 @@ import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/p
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
-import { DEFAULT_HANDOFF_MAX_TOKENS } from '../sessionHistory'
+import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory } from '../sessionHistory'
 import { resolveTurnHandover } from '../sessionTransition'
 
 const dbh = setupTestDatabase()
@@ -383,5 +384,54 @@ describe('resolveTurnHandover', () => {
         toAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' }
       }
     })
+  })
+
+  it('preserves full history fallback for imported tool-only transcripts with no user or assistant rows', async () => {
+    const piOne = agentService.getAgent('ag-pi-1')!
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
+    const imported = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: rootId,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: '[Historical tool result: shell]\n\nbuild passed' }] }
+      }
+    })
+    dbh.db
+      .insert(appStateTable)
+      .values({
+        key: `conversation-import:message:session-1:${imported.id}`,
+        value: { source: 'codex', sourceOrder: 0 }
+      })
+      .run()
+    const u1 = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: imported.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'continue' }] }
+      }
+    })
+    const hPi = contexts.activateContext(prepareDurableBranch('session-1', imported.id).id, '1', {
+      supersedeSession: false
+    }).activated
+
+    expect(
+      resolveTurnHandover(dbh.db, {
+        sessionId: 'session-1',
+        userMessageId: u1.id,
+        agent: piOne,
+        target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt },
+        admittedContextId: hPi.id
+      })
+    ).toEqual({
+      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS }
+    })
+
+    const serialized = await readSessionHistory('session-1', u1.id, hPi.id)
+    expect(serialized).toBeDefined()
+    expect(JSON.stringify(serialized)).toContain('build passed')
   })
 })

@@ -146,4 +146,93 @@ describe('useSessionTransitionPreview', () => {
     })
     await waitFor(() => expect(result.current.preview?.kind).toBe('delta'))
   })
+
+  it('clears a stale preview immediately when agentId, branchHeadId, or revisionKey changes', async () => {
+    const first = deferred<AgentSessionTransitionPreview>()
+    const second = deferred<AgentSessionTransitionPreview>()
+    const third = deferred<AgentSessionTransitionPreview>()
+    const fourth = deferred<AgentSessionTransitionPreview>()
+    requestMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise)
+      .mockReturnValueOnce(fourth.promise)
+
+    const { result, rerender } = renderHook(
+      (props: UseSessionTransitionPreviewOptions) => useSessionTransitionPreview(props),
+      {
+        initialProps: {
+          sessionId: 'session-1',
+          agentId: 'agent-b',
+          branchHeadId: 'msg-1',
+          revisionKey: 'rev-1',
+          enabled: true
+        }
+      }
+    )
+
+    await act(async () => {
+      first.resolve({
+        kind: 'full',
+        fromAgent: { id: 'agent-a', name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' }
+      })
+      await first.promise
+    })
+    expect(result.current.preview?.kind).toBe('full')
+
+    rerender({
+      sessionId: 'session-1',
+      agentId: 'agent-a',
+      branchHeadId: 'msg-1',
+      revisionKey: 'rev-1',
+      enabled: true
+    })
+    expect(result.current.preview).toBeNull()
+
+    await act(async () => {
+      second.resolve({
+        kind: 'delta',
+        fromAgent: { id: 'agent-a', name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' },
+        deltaMessageCount: 1
+      })
+      await second.promise
+    })
+    expect(result.current.preview?.kind).toBe('delta')
+
+    rerender({
+      sessionId: 'session-1',
+      agentId: 'agent-a',
+      branchHeadId: 'msg-2',
+      revisionKey: 'rev-1',
+      enabled: true
+    })
+    expect(result.current.preview).toBeNull()
+
+    await act(async () => {
+      third.resolve({
+        kind: 'native_reuse',
+        fromAgent: { id: 'agent-a', name: 'Agent A' },
+        toAgent: { id: 'agent-b', name: 'Agent B' }
+      })
+      await third.promise
+    })
+    expect(result.current.preview?.kind).toBe('native_reuse')
+
+    rerender({
+      sessionId: 'session-1',
+      agentId: 'agent-a',
+      branchHeadId: 'msg-2',
+      revisionKey: 'rev-2',
+      enabled: true
+    })
+    expect(result.current.preview).toBeNull()
+
+    await act(async () => {
+      fourth.resolve({ kind: 'none' })
+      await fourth.promise
+    })
+    expect(result.current.preview).toEqual({ kind: 'none' })
+  })
 })

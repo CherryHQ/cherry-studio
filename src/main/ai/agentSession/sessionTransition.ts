@@ -8,8 +8,9 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { readAgentSessionPath, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { providerService } from '@data/services/ProviderService'
 import { resolveClaudeConfigDirForProvider } from '@main/ai/runtime/claudeCode'
 import { getShellEnv } from '@main/utils/shellEnv'
@@ -243,6 +244,19 @@ export async function previewSessionTransition(
   }
 }
 
+function hasImportedToolHistoryTx(db: DbOrTx, sessionId: string, preTurnHead: string): boolean {
+  const path = readAgentSessionPath(db, sessionId, preTurnHead)
+  const boundary = path.findLastIndex((row) => row.data.parts?.some((part) => part.type === 'data-clear'))
+  return path
+    .slice(boundary + 1)
+    .some(
+      (row) =>
+        row.role === 'system' &&
+        Boolean(row.provenance) &&
+        Boolean(row.data.parts?.some((part) => part.type === 'text' && matchImportedToolText(part.text)))
+    )
+}
+
 /** Decide the single authoritative history injection directive and timeline handoff divider for an admitted turn. */
 export function resolveTurnHandover(
   db: DbOrTx,
@@ -276,7 +290,16 @@ export function resolveTurnHandover(
     input.target,
     preTurnHead
   )
-  if (!hasVisibleHistory) return { history: { kind: 'none' } }
+  if (!hasVisibleHistory) {
+    // Preserve the serializer fallback for imported tool-only transcripts (`system` rows with provenance).
+    if (
+      (!effectiveContext || !agentSessionMessageService.hasContextModelInput(input.sessionId, effectiveContext.id)) &&
+      hasImportedToolHistoryTx(db, input.sessionId, preTurnHead)
+    ) {
+      return { history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS } }
+    }
+    return { history: { kind: 'none' } }
+  }
 
   if (
     effectiveContext &&

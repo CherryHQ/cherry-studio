@@ -16,7 +16,7 @@ import {
   WORKSPACE_ENVIRONMENT_CANCELLED_CODE
 } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 
 import AgentChat from '../AgentChat'
 
@@ -800,16 +800,17 @@ describe('AgentChat settings panel', () => {
   })
 
   it('disables topbar agent switching while background tasks are running even when foreground stream is idle', () => {
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-1'), [
-      { id: 'bg-1', type: 'local_bash', description: 'sleep 15' }
-    ])
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'background_work'
+    })
 
     const view = renderAgentChat()
     const controls = screen.getByTestId('agent-conversation-controls')
     expect(controls).toHaveAttribute('data-agent-disabled', 'true')
     expect(controls).toHaveAttribute('data-agent-disabled-tooltip', 'agent.session.agent_switch_disabled_busy')
 
-    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-1'), [])
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
     view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
     expect(controls).toHaveAttribute('data-agent-disabled', 'false')
   })
