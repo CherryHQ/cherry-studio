@@ -149,7 +149,8 @@ export class AgentBrowserRuntimeService {
         (existing.securityProfile === WebviewSecurityProfile.AgentHtmlArtifact
           ? WebviewSecurityProfile.AgentBrowser
           : existing.securityProfile))
-    if (url !== existing.url && (url !== existing.sourceUrl || securityProfile !== existing.securityProfile)) {
+    if (url === existing.sourceUrl && securityProfile === existing.securityProfile) return
+    if (url !== existing.url) {
       this.markPendingEntry(sessionId, pageId)
     }
     this.update(sessionId, { sourceUrl: url, entryUrl: url, securityProfile }, pageId)
@@ -203,16 +204,28 @@ export class AgentBrowserRuntimeService {
     )
       rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
     const isPendingEntry = this.pendingEntryNavigations.get(sessionId)?.has(existing.pageId) ?? false
-    const nextPatch =
+    const uncommittedPendingEntry =
       existing.ready &&
-      !isPendingEntry &&
-      patch.url !== undefined &&
-      patch.url !== existing.url &&
-      patch.url !== existing.entryUrl &&
-      patch.entryUrl === undefined
+      isPendingEntry &&
+      patch.url === undefined &&
+      patch.entryUrl === undefined &&
+      (patch.loading === false || patch.failed === true)
+    const nextPatch =
+      patch.entryUrl === undefined &&
+      (uncommittedPendingEntry ||
+        (existing.ready &&
+          !isPendingEntry &&
+          patch.url !== undefined &&
+          patch.url !== existing.url &&
+          patch.url !== existing.entryUrl))
         ? { ...patch, entryUrl: undefined }
         : patch
-    if (isPendingEntry && (!existing.ready ? patch.ready === true : patch.url !== undefined || patch.failed === true)) {
+    if (
+      isPendingEntry &&
+      (!existing.ready
+        ? patch.ready === true
+        : patch.url !== undefined || patch.loading === false || patch.failed === true)
+    ) {
       this.clearPendingEntry(sessionId, existing.pageId)
     }
     this.sessions.set(sessionId, {

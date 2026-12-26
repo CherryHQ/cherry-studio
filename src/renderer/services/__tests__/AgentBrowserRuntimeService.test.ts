@@ -150,6 +150,38 @@ describe('conversation browser pages', () => {
     expect(runtime.openPage('one', 'https://example.com/short')).toBe(tab)
   })
 
+  it('does not restore stale entryUrl on a no-op navigate(sourceUrl) after in-webview navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // In-webview navigation to B clears entryUrl while sourceUrl remains A.
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+
+    // Re-entering A in the address bar is a no-op in WebviewHost because sourceUrl is still A;
+    // it must not restore entryUrl = A while the tab is still displaying B.
+    runtime.navigate('one', tab, 'https://example.com/a')
+    const reopened = runtime.openPage('one', 'https://example.com/a')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.get('one', tab)?.url).toBe('https://example.com/b')
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('clears pending entryUrl when a navigation stops loading without committing (e.g. download or HTTP 204)', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Address-bar navigation to a download/204 URL starts and stops loading without did-navigate.
+    runtime.navigate('one', tab, 'https://example.com/download.zip')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    // Subsequent in-webview navigation to B must not leave B reusable under the download URL.
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    const reopened = runtime.openPage('one', 'https://example.com/download.zip')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {
