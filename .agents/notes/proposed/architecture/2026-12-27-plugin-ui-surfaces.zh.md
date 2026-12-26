@@ -89,7 +89,7 @@ sequenceDiagram
 
 ## 考虑过的替代方案
 
-[官方插件平台](../../implemented/architecture/2026-12-18-official-plugin-platform.md) 描述了把外部 React 入口链接进渲染进程的方式，独立发布因此依赖宿主模块导出。每行嵌入 WebView 会增加大量页面实例。用通用文档表达差异编辑器又会迫使宿主承担选区与虚拟滚动。[MiniMax 扩展](https://code.minimax.cn/docs/extension/overview) 和[轻应用](https://code.minimax.cn/docs/miniapp/overview) 展示了两种职责。Cherry 可以复用既有服务，无需每个插件启动本地 HTTP 服务。
+[官方插件平台](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) 已退役外部 React 链接方案，因为它让独立发布依赖渲染进程的模块导出。每行嵌入 WebView 会增加大量页面实例。用通用文档表达差异编辑器又会迫使宿主承担选区与虚拟滚动。[MiniMax 扩展](https://code.minimax.cn/docs/extension/overview) 和[轻应用](https://code.minimax.cn/docs/miniapp/overview) 展示了两种职责。Cherry 可以复用既有服务，无需每个插件启动本地 HTTP 服务。
 
 ## 提案
 
@@ -116,7 +116,7 @@ flowchart TD
 
 ## 兼容性与迁移
 
-本提案只替换官方平台设计中的外部 UI 加载方式。保留包校验、服务信任和内置路径。隔离验证外部 GitHub 路径，每项贡献只有一个所有者。行为一致后再移除内置路径。无法识别的入口保持不可用并显示诊断，不回退到宿主执行。
+本提案承接原外部 UI 加载方案退役后留下的界面需求。保留包校验、服务信任和内置路径。隔离验证外部 GitHub 路径，每项贡献只有一个所有者。行为一致后再移除内置路径。无法识别的入口保持不可用并显示诊断，不回退到宿主执行。
 
 ## 验收标准
 

@@ -4,8 +4,6 @@ Status: implemented
 
 [English](2026-12-18-official-plugin-platform.md) | 中文
 
-[外部插件界面](../../proposed/architecture/2026-12-27-plugin-ui-surfaces.md) 提议替换下文的外部 React 入口与渲染进程链接机制。服务端信任、分发与安装决策保持不变。
-
 ## Problem
 
 GitHub 目前通过[后端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。
