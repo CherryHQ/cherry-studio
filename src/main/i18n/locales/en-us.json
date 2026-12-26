@@ -360,6 +360,8 @@
   "notification.result.failed": "Task failed",
   "notification.result.interrupted": "Task interrupted",
   "notification.result.succeeded": "Task completed",
+  "notification.result.timeout": "Reached the {{minutes}}-minute maximum execution time",
+  "notification.result.timeout_generic": "Reached maximum execution time",
   "notification.subscription.activated_message": "Your subscription is active. Choose a model provided by CherryAI in the model selector to use it.",
   "notification.subscription.auto_renew_enabled_message": "Your auto-renewal status has been updated. View details in Settings › Account › Manage subscription.",
   "notification.subscription.entitlement_restored_message": "Your subscription entitlements have been restored. View details in Settings › Account › Manage subscription.",

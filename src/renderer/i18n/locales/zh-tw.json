@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "錯過 {{count}} 次",
   "scheduledTasks.run.relayFailed": "智慧體未能回覆",
   "scheduledTasks.run.silent": "無需關注",
+  "scheduledTasks.run.timeoutReason": "已達到最長執行時間（{{minutes}} 分鐘）",
+  "scheduledTasks.run.timeoutReasonGeneric": "已達到最長執行時間",
   "scheduledTasks.run.undelivered": "未能傳到工作階段",
   "scheduledTasks.run.unread": "未讀",
   "scheduledTasks.run.viewConversation": "在工作階段中查看",

@@ -4935,6 +4935,8 @@
   "scheduledTasks.run.missedTimes": "Пропущено ({{count}})",
   "scheduledTasks.run.relayFailed": "Агент не смог ответить",
   "scheduledTasks.run.silent": "Внимания не требует",
+  "scheduledTasks.run.timeoutReason": "Достигнуто максимальное время выполнения ({{minutes}} мин)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Достигнуто максимальное время выполнения",
   "scheduledTasks.run.undelivered": "Не дошло до сессии",
   "scheduledTasks.run.unread": "Не прочитано",
   "scheduledTasks.run.viewConversation": "Открыть в сессии",

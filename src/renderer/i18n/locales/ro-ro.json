@@ -4866,6 +4866,8 @@
   "scheduledTasks.run.missedTimes": "Ratată ({{count}})",
   "scheduledTasks.run.relayFailed": "Agentul nu a putut răspunde",
   "scheduledTasks.run.silent": "Nu necesită atenție",
+  "scheduledTasks.run.timeoutReason": "S-a atins timpul maxim de execuție ({{minutes}} min)",
+  "scheduledTasks.run.timeoutReasonGeneric": "S-a atins timpul maxim de execuție",
   "scheduledTasks.run.undelivered": "Nu a ajuns în sesiune",
   "scheduledTasks.run.unread": "Necitit",
   "scheduledTasks.run.viewConversation": "Vezi în sesiune",
