@@ -2057,6 +2057,7 @@
   "error.diagnosis.bad_request": "Provider request failed (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "This provider has disabled Chat Completions. Switch this model to OpenAI Responses API in Provider settings, then retry.",
   "error.diagnosis.codex_model_unsupported": "Codex cannot use this model with the current account or CLI version. Switch models, or upgrade the CLI in Agent Services and try again.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "This endpoint does not support composite API keys. Use a compatible key in provider settings, or select a different model.",
   "error.diagnosis.content": "Content blocked by safety system, please modify and retry",
   "error.diagnosis.context_length": "The provider rejected this request because it exceeds the input or context limit. Shorten the input or start a new chat.",
   "error.diagnosis.default_model_unavailable": "AI diagnosis couldn't run with your default model. Check the model in Settings and try again.",

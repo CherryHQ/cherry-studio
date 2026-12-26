@@ -2057,6 +2057,7 @@
   "error.diagnosis.bad_request": "O pedido ao fornecedor falhou (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Este fornecedor desativou o Chat Completions. Altere este modelo para OpenAI Responses API nas definições do fornecedor e tente novamente.",
   "error.diagnosis.codex_model_unsupported": "O Codex não pode utilizar este modelo com a conta ou versão da CLI atual. Mude de modelo ou atualize a CLI em Serviços de agentes e tente novamente.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Este endpoint não suporta chaves de API compostas. Use uma chave compatível nas definições do fornecedor ou selecione outro modelo.",
   "error.diagnosis.content": "Conteúdo bloqueado pelo sistema de segurança, modifique e tente novamente",
   "error.diagnosis.context_length": "O fornecedor rejeitou o pedido por exceder o limite de entrada ou de contexto. Encurte o texto ou inicie uma nova conversa.",
   "error.diagnosis.default_model_unavailable": "Não foi possível executar o diagnóstico por IA com o modelo predefinido. Verifique o modelo nas definições e tente novamente.",

@@ -2095,6 +2095,7 @@
   "error.diagnosis.bad_request": "Żądanie do dostawcy nie powiodło się (HTTP 400)",
   "error.diagnosis.chat_completions_disabled": "Ten dostawca wyłączył Chat Completions. Przełącz ten model na OpenAI Responses API w ustawieniach dostawcy i spróbuj ponownie.",
   "error.diagnosis.codex_model_unsupported": "Codex nie może użyć tego modelu z bieżącym kontem lub wersją CLI. Przełącz model lub zaktualizuj CLI w Usługach agentów i spróbuj ponownie.",
+  "error.diagnosis.composite_key_endpoint_unsupported": "Ten punkt końcowy nie obsługuje złożonych kluczy API. Użyj zgodnego klucza w ustawieniach dostawcy lub wybierz inny model.",
   "error.diagnosis.content": "Treść została zablokowana przez system bezpieczeństwa, zmodyfikuj ją i spróbuj ponownie",
   "error.diagnosis.context_length": "Dostawca odrzucił żądanie z powodu przekroczenia limitu danych wejściowych lub kontekstu. Skróć tekst lub rozpocznij nowy czat.",
   "error.diagnosis.default_model_unavailable": "Diagnoza AI nie mogła zostać uruchomiona z modelem domyślnym. Sprawdź model w ustawieniach i spróbuj ponownie.",
