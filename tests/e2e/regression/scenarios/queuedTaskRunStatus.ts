@@ -406,6 +406,9 @@ export async function queuedTaskRunStatus(app: RegressionApp, page: Page, testIn
     await expect(queuedSoloRow.locator(CLOCK_ICON)).toHaveCount(1)
     await expect(queuedSoloRow.locator(SPINNING)).toHaveCount(0)
     await screenshot('MP-198 Overview of the queued conversation')
+    // Wait for the closing popup to clear before opening Overview for the next conversation.
+    await page.keyboard.press('Escape')
+    await expect(overview).toBeHidden()
 
     await switchTo(runningHubId)
     await openOverview()
