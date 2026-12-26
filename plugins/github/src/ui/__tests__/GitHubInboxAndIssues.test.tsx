@@ -1635,7 +1635,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     })
     mockInboxDetail.mockResolvedValueOnce(makePrDetail(401, { title: 'Alice PR', body: 'Alice body' }))
 
-    render(<GitHubPrInboxPage />)
+    const view = render(<GitHubPrInboxPage />)
     await waitFor(() => expect(screen.getByText('Alice body')).toBeTruthy())
     mockInboxDetail.mockClear()
 
@@ -1671,6 +1671,17 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await act(async () => {
       await Promise.resolve()
     })
+    expect(mockInboxDetail).not.toHaveBeenCalled()
+    expect(screen.queryByText('Alice PR')).toBeNull()
+
+    // Simulate switching away from the inbox tab and back while Bob's auth.status is STILL pending:
+    // Alice's cached preview and identity MUST NOT resurrect on re-entry!
+    view.unmount()
+    render(<GitHubPrInboxPage />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice PR')).toBeNull()
     expect(mockInboxDetail).not.toHaveBeenCalled()
 
     await act(async () => {

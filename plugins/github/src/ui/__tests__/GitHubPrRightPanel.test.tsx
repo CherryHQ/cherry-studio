@@ -27,6 +27,7 @@ const mockCheckLog = vi.fn()
 const mockMerge = vi.fn()
 const mockNotify = vi.fn()
 const mockSubmitTurn = vi.fn()
+const persistMockState = new Map<string, unknown>()
 
 const mockRpcClient = {
   workspace: {
@@ -62,7 +63,8 @@ vi.mock('@cherrystudio/plugin-sdk', async (importOriginal) => {
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useAgent: () => ({ turns: { submit: (...args: unknown[]) => mockSubmitTurn(...args) } }),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
-  usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
+  usePersistCache: <T,>(key: string, initial: T) =>
+    [persistMockState.has(key) ? (persistMockState.get(key) as T) : initial, vi.fn()] as const,
   usePluginEvent: (token: never, handler: never) => useMockPluginEvent(token, handler),
   usePluginQuery: (opts: never) => useMockPluginQuery(opts),
   usePluginRpcClient: () => mockRpcClient,
@@ -1120,6 +1122,70 @@ describe('GitHubPrRightPanel', () => {
       expect.objectContaining({ workspacePath: '/ws-b', number: 50 }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
+  })
+
+  it('derives auth draft host from the displayed workspace PR even when a bound enterprise PR exists, and ignores inbox events on non-GitHub workspaces', async () => {
+    // 1. Non-GitHub workspace ignores repository-qualified inbox events without workspacePath.
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({ isGitHubRepo: false, host: undefined, owner: undefined, repo: undefined, pr: null })
+    )
+    function NonGitHubProbe() {
+      const q = useWorkspaceGitHubStatusQuery('/local-non-gh', 's-local')
+      return <output data-testid="non-gh-status">{q.data ? String(q.data.isGitHubRepo) : 'loading'}</output>
+    }
+    const localView = render(<NonGitHubProbe />)
+    await waitFor(() => expect(screen.getByTestId('non-gh-status').textContent).toBe('false'))
+    mockWorkspaceStatus.mockClear()
+
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 123
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockWorkspaceStatus).not.toHaveBeenCalled()
+    localView.unmount()
+
+    // 2. Session bound to an enterprise PR on a github.com workspace displaying its own branch PR:
+    //    displayed host is github.com, so ghe.corp.com auth change MUST NOT clear the github.com draft.
+    persistMockState.set('pr_agent_sessions', {
+      'ghe.corp.com/corp/app#7': ['s-mixed']
+    })
+    try {
+      mockWorkspaceStatus.mockResolvedValue(
+        makeStatus({ host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' })
+      )
+      mockPrDetail.mockResolvedValue(makeDetail({ host: 'github.com', title: 'Workspace Branch PR' }))
+
+      render(
+        <GitHubPrRightPanel
+          active
+          panelId="github-pr"
+          scope={{ sessionId: 's-mixed', workspacePath: '/ws-mixed' } as never}
+        />
+      )
+      await waitFor(() => expect(screen.getByText('Workspace Branch PR')).toBeTruthy())
+
+      const commentBox = screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder')
+      fireEvent.change(commentBox, { target: { value: 'Draft on displayed github.com PR' } })
+
+      act(() => {
+        emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+          host: 'ghe.corp.com',
+          authenticated: true,
+          username: 'ent-bob'
+        })
+      })
+      expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+        'Draft on displayed github.com PR'
+      )
+    } finally {
+      persistMockState.clear()
+    }
   })
 
   it('preserves configured prDefaultDraft=true on warm mounts when header pre-populated shared workspace query', async () => {

@@ -723,9 +723,13 @@ export function GitHubPrInboxPage() {
         activeIdentityRef.current !== null &&
         (!payload.authenticated || incomingIdentity !== activeIdentityRef.current)
       if (identityChanged) {
-        // Fence superseded account immediately so concurrent github.pr.updated cannot fetch under the old tab.
+        // Fence superseded account completely (identity, auth, tabs, and shared UI caches) so neither
+        // concurrent github.pr.updated nor inbox tab re-entry can resurrect the previous account before verification.
+        syncGitHubIdentity(null)
         activeIdentityRef.current = null
         activeTabRef.current = null
+        authRef.current = null
+        setAuth(null)
         displayedInboxRef.current = null
         setDisplayedInbox(null)
         resetPerAccountState()

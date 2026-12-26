@@ -375,7 +375,6 @@ export function GitHubPrRightPanel({
     refreshOn: active ? ['focus', 'visible'] : undefined
   })
   const status = workspaceQuery.error ? null : (workspaceQuery.data ?? null)
-  activeHostRef.current = (repoScope?.host ?? status?.host ?? 'github.com').toLowerCase()
 
   const resolvedDetailTarget = useMemo<PullRequestDetailQueryTarget | null>(() => {
     const scoped =
@@ -404,6 +403,12 @@ export function GitHubPrRightPanel({
       expectedRepo
     }
   }, [scope.sessionId, selectedPr, status, uniqueBoundPr, workspacePath])
+
+  const displayedHost =
+    resolvedDetailTarget?.mode === 'repo'
+      ? resolvedDetailTarget.host
+      : (resolvedDetailTarget?.expectedRepo?.host ?? status?.host)
+  activeHostRef.current = (displayedHost ?? repoScope?.host ?? 'github.com').toLowerCase()
 
   const pollDetail = useCallback(
     ({ data }: { readonly data: PullRequestDetail | AccountPullRequestDetail | null | undefined }) => {

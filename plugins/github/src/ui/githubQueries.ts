@@ -173,6 +173,7 @@ export function useWorkspaceGitHubStatusQuery(
   const enabled = Boolean(workspacePath) && options?.enabled !== false
   const runFetch = options?.runFetch
   const resolvedRepoRef = useRef<{
+    readonly knownNonGitHub: boolean
     readonly host?: string
     readonly owner?: string
     readonly repo?: string
@@ -181,23 +182,27 @@ export function useWorkspaceGitHubStatusQuery(
     () => [
       {
         token: githubEvents.tokens['github.pr.updated'],
-        match: (payload) =>
-          matchesRepoPrTarget(payload, {
+        match: (payload) => {
+          if (resolvedRepoRef.current?.knownNonGitHub && !payload?.workspacePath) return false
+          return matchesRepoPrTarget(payload, {
             workspacePath: workspacePath ?? undefined,
             host: resolvedRepoRef.current?.host,
             owner: resolvedRepoRef.current?.owner,
             repo: resolvedRepoRef.current?.repo
           })
+        }
       },
       {
         token: githubEvents.tokens['github.pr.merged'],
-        match: (payload) =>
-          matchesRepoPrTarget(payload, {
+        match: (payload) => {
+          if (resolvedRepoRef.current?.knownNonGitHub && !payload?.workspacePath) return false
+          return matchesRepoPrTarget(payload, {
             workspacePath: workspacePath ?? undefined,
             host: resolvedRepoRef.current?.host,
             owner: resolvedRepoRef.current?.owner,
             repo: resolvedRepoRef.current?.repo
           })
+        }
       },
       githubEvents.tokens['github.auth.changed'],
       {
@@ -231,8 +236,10 @@ export function useWorkspaceGitHubStatusQuery(
 
   resolvedRepoRef.current =
     query.data?.owner && query.data?.repo
-      ? { host: query.data.host ?? undefined, owner: query.data.owner, repo: query.data.repo }
-      : null
+      ? { knownNonGitHub: false, host: query.data.host ?? undefined, owner: query.data.owner, repo: query.data.repo }
+      : query.data && !query.data.isGitHubRepo
+        ? { knownNonGitHub: true }
+        : null
 
   const { refresh } = query
   useEffect(() => {

@@ -69,13 +69,15 @@ export function clearMockPluginQueries(): void {
 
 export function emitMockPluginEvent(tokenOrName: PluginEventToken | string, payload: unknown): void {
   const key = typeof tokenOrName === 'string' ? tokenOrName : `${tokenOrName.pluginId}:${tokenOrName.event}`
-  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries matching this event and preserve force.
+  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries matching this event,
+  // retain force: true rules after an ordinary eviction, and preserve force across remount.
   const trackedRules = eventToQueryRules.get(key)
   if (trackedRules) {
     let evicted = false
     for (const rule of [...trackedRules]) {
       const entry = entries.get(rule.queryKey)
-      if (!entry || entry.activeCount > 0) continue
+      if (entry && entry.activeCount > 0) continue
+      if (!entry && !rule.force) continue
       if (rule.match && !rule.match(payload)) continue
       entries.delete(rule.queryKey)
       trackedRules.delete(rule)
@@ -215,17 +217,31 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
   }, [currentGen, enabled, key, runFetch, staleTimeMs])
 
   const normalizedRulesSnapshot = (options.events ?? []).map(normalizeSub)
-  const latestMatchesRef = useRef<readonly (((payload: any) => boolean) | undefined)[]>([])
-  latestMatchesRef.current = normalizedRulesSnapshot.map((rule) => rule.match)
-
   const eventsKey = normalizedRulesSnapshot
     .map((normalized) => `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`)
     .join('\u0001')
+
+  // Mirror production useHostPluginQuery: scope mutable matchers to the active (key, eventsKey) registration
+  // so switching keys freezes the prior key's retained inactive predicates.
+  const activeBoxRef = useRef<{
+    readonly key: string
+    readonly eventsKey: string
+    matches: readonly (((payload: any) => boolean) | undefined)[]
+  } | null>(null)
+  if (activeBoxRef.current && activeBoxRef.current.key === key && activeBoxRef.current.eventsKey === eventsKey) {
+    activeBoxRef.current.matches = normalizedRulesSnapshot.map((rule) => rule.match)
+  }
 
   useEffect(() => {
     if (!enabled) return
     const rules = (optionsRef.current.events ?? []).map(normalizeSub)
     if (rules.length === 0) return
+    const registrationBox = {
+      key,
+      eventsKey,
+      matches: rules.map((rule) => rule.match)
+    }
+    activeBoxRef.current = registrationBox
     const unsubs: Array<() => void> = []
     for (let index = 0; index < rules.length; index += 1) {
       const rule = rules[index]
@@ -238,7 +254,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
       // Match production PluginQueryHostManager.scheduleEventRevalidate + SWR mutate(key) (`dedupe: false`):
       // coalesce same-tick events, upgrade force, and initiate a fresh flight instead of joining a pending read.
       const handler = (payload: unknown) => {
-        const latestMatch = latestMatchesRef.current[index]
+        const latestMatch = registrationBox.matches[index]
         if (latestMatch && !latestMatch(payload)) return
         const trigger = (force: boolean) => {
           void runFetch(force, true)
@@ -269,7 +285,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
         queryKey: key,
         force: rule.force,
         match: (payload) => {
-          const latestMatch = latestMatchesRef.current[index]
+          const latestMatch = registrationBox.matches[index]
           return latestMatch ? latestMatch(payload) : true
         }
       }
@@ -280,6 +296,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
       })
     }
     return () => {
+      if (activeBoxRef.current === registrationBox) activeBoxRef.current = null
       for (const unsub of unsubs) unsub()
     }
   }, [enabled, eventsKey, key, runFetch])
