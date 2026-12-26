@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
@@ -3386,6 +3387,41 @@ describe('ChatComposer', () => {
     expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('topic one draft')
   })
+
+  it.each([
+    { initial: 'Monday', resume: true, edit: false },
+    { initial: '', resume: false, edit: false },
+    { initial: 'Monday', resume: true, edit: true }
+  ])(
+    'preserves the latest topic draft across tabs (initial "$initial", resume $resume, edit $edit)',
+    ({ initial, resume, edit }) => {
+      const drafts = new Map<string, unknown>()
+      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+        drafts.set(key, value)
+      })
+      mocks.getDraft.mockImplementation((props: ComposerSurfaceProps) => ({ text: props.text, tokens: [] }))
+      const other = { ...topic, id: 'topic-2' }
+      const composer = (current = topic, mode: 'visible' | 'hidden' = 'visible') => (
+        <KeepAliveActivity mode={mode}>
+          <ChatComposer topic={current} onSend={vi.fn()} />
+        </KeepAliveActivity>
+      )
+      const older = render(composer())
+      if (initial) act(() => mocks.surfaceProps?.onTextChange(initial))
+      if (resume) older.rerender(composer(topic, 'hidden'))
+
+      const newer = render(composer())
+      expect(mocks.surfaceProps?.text).toBe(initial)
+      act(() => mocks.surfaceProps?.onTextChange('Friday'))
+      newer.rerender(composer(other))
+      if (resume) older.rerender(composer())
+      if (edit) act(() => mocks.surfaceProps?.onTextChange('Saturday'))
+      older.rerender(composer(other))
+      older.rerender(composer())
+      expect(mocks.surfaceProps?.text).toBe(edit ? 'Saturday' : 'Friday')
+    }
+  )
 
   it('restores knowledge tokens and selection from the topic draft cache', async () => {
     const base = { id: 'base-1', name: 'Base 1' } as KnowledgeBase
