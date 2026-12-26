@@ -17,6 +17,10 @@ import { parsePluginPackage } from '../package/parser'
 import { fetchPluginSource, fetchViaGitClone } from '../package/sourceFetcher'
 
 const execFileAsync = promisify(execFile)
+const skillCollection = {
+  'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: First skill\n---\n# Alpha\n',
+  'skills/beta/SKILL.md': '---\nname: beta\ndescription: Second skill\n---\n# Beta\n'
+}
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync(
@@ -316,12 +320,112 @@ describe('sourceFetcher hardening', () => {
     expect(archiveFetched.sourceKind).toBe('remote')
     expect(archiveFetched.sourceUrl).toBe(archiveZipUrl)
     expect(archiveFetched.commitSha).toBeNull()
-    expect(archiveFetched.fallbackName).toBe('v1.2.3')
     const archiveParsed = await parsePluginPackage(archiveFetched.packageRoot, {
       fallbackName: archiveFetched.fallbackName
     })
     expect(archiveParsed.id).toBe('acme-tag')
     expect(archiveParsed.version).toBe('1.2.3')
+  })
+
+  it('uses the GitHub archive repository as the fallback identity across refs', async () => {
+    const urls = [
+      'https://github.com/acme/skills/archive/refs/heads/master.zip',
+      'https://github.com/other/skills/archive/refs/heads/master.zip',
+      'https://github.com/ACME/Skills.git/archive/refs/tags/v1.2.3.ZIP?download=1#skills'
+    ]
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      await writeZipArchive(destination, { ...skillCollection, 'README.md': `Skills from ${url}` })
+    })
+
+    const ids: string[] = []
+    for (const [index, url] of urls.entries()) {
+      const fetched = await fetchPluginSource({ kind: 'url', target: url }, path.join(tempRoot, `archive-${index}`))
+      expect(fetched.sourceUrl).toBe(url)
+      const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+      ids.push(parsed.id)
+    }
+
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[2]).toBe(ids[0])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual(urls)
+  })
+
+  it('derives the same repository identity for percent-encoded equivalent GitHub archive paths', async () => {
+    const urls = [
+      'https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip',
+      'https://github.com/vercel-labs/agent%2Dskills/archive/refs/heads/main.zip',
+      'https://github.com/vercel-labs/agent-skills/%61rchive/refs/heads/main.zip',
+      'https://github.com/vercel%2Dlabs/agent%2Dskills%2Egit/%61rchive/refs/tags/v1.0.0.zip'
+    ]
+    const downloadSpy = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (url, destination) => {
+      await writeZipArchive(destination, { ...skillCollection, 'README.md': `Skills from ${url}` })
+    })
+
+    const ids: string[] = []
+    for (const [index, url] of urls.entries()) {
+      const fetched = await fetchPluginSource(
+        { kind: 'url', target: url },
+        path.join(tempRoot, `archive-encoded-${index}`)
+      )
+      expect(fetched.sourceUrl).toBe(url)
+      const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+      ids.push(parsed.id)
+    }
+
+    expect(ids[0]).not.toBe('main')
+    expect(ids).toEqual([ids[0], ids[0], ids[0], ids[0]])
+    expect(downloadSpy.mock.calls.map(([url]) => url)).toEqual(urls)
+  })
+
+  it('does not decode reserved escapes or double-decode percent-encoded GitHub archive paths', async () => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await writeZipArchive(destination, skillCollection)
+    })
+
+    const resolveId = async (url: string, label: string): Promise<string> => {
+      const fetched = await fetchPluginSource({ kind: 'url', target: url }, path.join(tempRoot, label))
+      return (await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })).id
+    }
+
+    const baseId = await resolveId('https://github.com/vercel-labs/agent-skills/archive/refs/heads/main.zip', 'base')
+    const slashInRepoId = await resolveId(
+      'https://github.com/vercel-labs/agent%2Fskills/archive/refs/heads/main.zip',
+      'slash-repo'
+    )
+    const slashInOwnerId = await resolveId(
+      'https://github.com/vercel-labs%2Fagent-skills/archive/refs/heads/main.zip',
+      'slash-owner'
+    )
+    const doubleEncodedId = await resolveId(
+      'https://github.com/vercel-labs/agent%252Dskills/archive/refs/heads/main.zip',
+      'double-encoded'
+    )
+    const attachmentDoubleEncodedId = await resolveId(
+      'https://github.com/user-attachments/files/12345678/skillforge%252Dskills.zip',
+      'attachment-double-encoded'
+    )
+    const attachmentMalformedEscapeId = await resolveId(
+      'https://github.com/user-attachments/files/12345678/skillforge%ZZskills.zip',
+      'attachment-malformed'
+    )
+
+    expect(slashInRepoId).not.toBe(baseId)
+    expect(slashInOwnerId).toBe('main')
+    expect(doubleEncodedId).not.toBe(baseId)
+    expect(attachmentDoubleEncodedId).not.toBe('skillforge-skills')
+    expect(attachmentMalformedEscapeId).not.toBe('skillforge-skills')
+  })
+
+  it.each([
+    ['https://example.com/tools.zip', 'tools'],
+    ['https://github.com/acme/toolkit/releases/download/v1.2.3/acme-toolkit.zip', 'acme-toolkit']
+  ])('keeps the filename as the fallback identity for %s', async (url, expectedId) => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_url, destination) => {
+      await writeZipArchive(destination, skillCollection)
+    })
+
+    const fetched = await fetchPluginSource({ kind: 'url', target: url }, path.join(tempRoot, 'staging'))
+    expect((await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })).id).toBe(expectedId)
   })
 
   it('preserves GitHub repository root, tree, and blob URL resolution', async () => {

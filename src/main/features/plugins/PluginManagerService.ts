@@ -61,7 +61,12 @@ import {
 } from './package/official/OfficialActivation'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
-import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
+import {
+  decodeUnreservedPercentEscapes,
+  type FetchedPluginSource,
+  fetchPluginArchiveBuffer,
+  fetchPluginSource
+} from './package/sourceFetcher'
 import { applyPluginMcpProjectionTx } from './projection/mcpProjector'
 import { type PluginSkillProjectionOverride, preparePluginSkillsProjection } from './projection/skillProjector'
 import { createMarketplacePreview, getMarketplaceSkill } from './skills/cherrySkillMarketplace'
@@ -158,7 +163,7 @@ function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefine
   try {
     const parsed = new URL(trimmed)
     if (parsed.hostname.toLowerCase() === 'github.com') {
-      const segments = parsed.pathname.split('/').filter(Boolean)
+      const segments = parsed.pathname.split('/').filter(Boolean).map(decodeUnreservedPercentEscapes)
       if (segments.length >= 2) {
         const owner = segments[0].toLowerCase()
         const repo = segments[1].replace(/\.git$/i, '').toLowerCase()
