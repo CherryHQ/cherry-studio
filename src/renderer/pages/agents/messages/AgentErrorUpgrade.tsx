@@ -16,6 +16,7 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  managed_executable: 'local_agents.install_error.managed_executable',
   incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
   package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',

@@ -144,6 +144,17 @@ class AgentProviderService {
     })
     if (!validation.success) throw toDataApiError(validation.error)
     const config = validation.data
+    // An explicit executable bypasses the preset-managed launch that binds
+    // Cherry gateway models (the launch binding and gateway endpoints reject
+    // overrides). Retaining the previous agent-level gateway model would leave
+    // the agent unable to launch chats even though the connection check —
+    // which performs protocol initialization without binding a model —
+    // succeeds. Fall back to the CLI's own model instead of persisting an
+    // unlaunchable combination.
+    if (config.executableOverride && config.sourceModelViaGateway && config.sourceModelId) {
+      config.sourceModelViaGateway = undefined
+      config.sourceModelId = undefined
+    }
     if (Boolean(config.sourceModelViaGateway) !== Boolean(config.sourceModelId)) {
       throw DataApiErrorFactory.invalidOperation('save local model', 'Invalid Cherry model selection')
     }

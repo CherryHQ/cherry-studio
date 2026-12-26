@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-disabled-local-agent-settings.md
+2026-12-04-disabled-local-agent-settings.md: 458529b66d813d97692cfad58365ae8ca86a6a27
+2026-12-04-disabled-local-agent-settings.zh.md: 223b71dffcd647e5a612fc68f65c65eadc78e525

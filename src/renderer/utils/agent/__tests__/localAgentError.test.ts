@@ -12,7 +12,12 @@ describe('classifyLocalAgentError', () => {
     ['region', 'IpcError: Error: Unsupported location', 'Unsupported location'],
     ['region', 'IpcError: Error: Unsupported region', 'Unsupported region'],
     ['timeout', new Error('Authentication timed out after 30s'), 'Authentication timed out after 30s'],
-    ['unknown', 'Error: IpcError: Process exited: Error: missing config', 'Process exited: Error: missing config']
+    ['unknown', 'Error: IpcError: Process exited: Error: missing config', 'Process exited: Error: missing config'],
+    [
+      'unknown',
+      'Install failed: point the manager at a system location\nC:\\Users\\me\\AppData\\Roaming\\auth-required\\npm',
+      'Install failed: point the manager at a system location\nC:\\Users\\me\\AppData\\Roaming\\auth-required\\npm'
+    ]
   ])('classifies %s and preserves diagnostic detail: %s', (kind, input, message) => {
     expect(classifyLocalAgentError(input)).toEqual({ kind, message })
   })
