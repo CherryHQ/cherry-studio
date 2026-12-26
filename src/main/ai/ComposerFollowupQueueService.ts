@@ -69,6 +69,7 @@ function cloneItem(item: ComposerFollowupQueueItem): ComposerFollowupQueueItem {
     draft: { ...item.draft, tokens: [...item.draft.tokens] },
     payload: {
       ...item.payload,
+      ...(item.payload.chatTarget ? { chatTarget: { ...item.payload.chatTarget } } : {}),
       userMessageParts: [...item.payload.userMessageParts],
       ...(item.payload.attachments ? { attachments: [...item.payload.attachments] } : {})
     }
@@ -210,7 +211,12 @@ export class ComposerFollowupQueueService extends BaseService {
     const item: ComposerFollowupQueueItem = {
       id: randomUUID(),
       draft: input.draft,
-      payload: input.payload
+      payload: input.consumeEditId
+        ? {
+            ...input.payload,
+            chatTarget: record.items.find((candidate) => candidate.id === input.consumeEditId)?.payload.chatTarget
+          }
+        : input.payload
     }
     record.items.push(item)
     if (input.consumeEditId) {
@@ -272,7 +278,7 @@ export class ComposerFollowupQueueService extends BaseService {
       record.items[outgoingIndex] = {
         id: outgoing.id,
         draft: outgoing.draft,
-        payload: outgoing.payload
+        payload: { ...outgoing.payload, chatTarget: record.items[outgoingIndex].payload.chatTarget }
       }
       record.editors.delete(outgoing.id)
     }
@@ -318,13 +324,42 @@ export class ComposerFollowupQueueService extends BaseService {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
     if (!record || !item || record.sendingIds.has(id) || record.editors.has(id)) return false
+    if (!isAgentSessionTopic(topicId) && item.payload.chatTarget && record.sendingIds.size > 0) return false
+
+    const targetAnchor = item.payload.chatTarget?.parentAnchorId
+    if (
+      item.payload.chatTarget?.mode === 'active-path' &&
+      targetAnchor &&
+      application.get('AiStreamManager').hasPendingSteerReply(topicId, targetAnchor)
+    )
+      return false
 
     record.sendingIds.add(id)
     this.publish(record)
-    let sent = false
     try {
-      sent = await this.dispatchItem(record, item)
-      if (!sent) throw new Error('Follow-up dispatch was blocked')
+      const ack = await this.dispatchItem(record, item)
+      if (ack.mode === 'blocked') throw new Error('Follow-up dispatch was blocked')
+      const target = item.payload.chatTarget
+      const question = ack.reservedMessages?.find((message) => message.role === 'user')
+      const reply =
+        ack.submittedAssistantAnchorId ??
+        (ack.mode === 'started' && !ack.preserveActiveNode
+          ? ack.reservedMessages?.filter((message) => message.role === 'assistant').at(-1)?.id
+          : undefined)
+      if (target?.mode === 'active-path' && question && reply) {
+        for (const pending of record.items) {
+          if (
+            pending.id === id ||
+            pending.payload.chatTarget?.mode !== 'active-path' ||
+            pending.payload.chatTarget.parentAnchorId !== target.parentAnchorId
+          )
+            continue
+          pending.payload = {
+            ...pending.payload,
+            chatTarget: { mode: 'active-path', parentAnchorId: reply, fallbackParentAnchorId: question.id }
+          }
+        }
+      }
       application
         .get('CacheService')
         .setShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(id), { acceptedAt: Date.now() }, 60_000)
@@ -351,7 +386,7 @@ export class ComposerFollowupQueueService extends BaseService {
     await this.send(topicId, head.id)
   }
 
-  private async dispatchItem(record: QueueRecord, item: ComposerFollowupQueueItem): Promise<boolean> {
+  private async dispatchItem(record: QueueRecord, item: ComposerFollowupQueueItem): Promise<AiStreamOpenResponse> {
     const fileParts = await this.buildFileParts(record.topicId, item.payload.attachments ?? [])
     const payload = item.payload
     const request: MainDispatchRequest = {
@@ -359,14 +394,15 @@ export class ComposerFollowupQueueService extends BaseService {
       topicId: record.topicId,
       parentAnchorId: payload.chatTarget?.parentAnchorId ?? undefined,
       targetMode: payload.chatTarget?.mode,
+      queuedFallbackParentAnchorId:
+        payload.chatTarget?.mode === 'active-path' ? payload.chatTarget.fallbackParentAnchorId : undefined,
       userMessageParts: [...payload.userMessageParts, ...fileParts],
       mentionedModelIds: payload.mentionedModels,
       reasoningEffort: payload.reasoningEffort,
       serviceTier: payload.serviceTier,
       ...(payload.fastMode ? { fastMode: true } : {})
     }
-    const ack: AiStreamOpenResponse = await application.get('AiStreamManager').dispatch(backgroundListener, request)
-    return ack.mode !== 'blocked'
+    return application.get('AiStreamManager').dispatch(backgroundListener, request)
   }
 
   private async buildFileParts(topicId: string, attachments: ComposerQueuedAttachment[]): Promise<FileUIPart[]> {

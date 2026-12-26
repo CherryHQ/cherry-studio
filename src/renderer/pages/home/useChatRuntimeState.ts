@@ -223,13 +223,17 @@ export function useChatRuntimeState({
     const active = index === undefined ? undefined : messages[index]
     return active && !isRenderableConversationMessage(active) ? active.id : null
   }, [activeNodeId, displayIndex, messages])
-  const composerChatTarget = useMemo<ComposerChatTarget>(
-    () => ({
+  const composerChatTarget = useMemo<ComposerChatTarget>(() => {
+    const index = activeNodeId ? displayIndex(activeNodeId) : undefined
+    const active = index === undefined ? undefined : messages[index]
+    return {
       parentAnchorId: activeNodeId,
-      mode: activeAwaitingInputMessageId ? 'reserved-branch' : 'active-path'
-    }),
-    [activeAwaitingInputMessageId, activeNodeId]
-  )
+      mode: activeAwaitingInputMessageId ? 'reserved-branch' : 'active-path',
+      ...(!activeAwaitingInputMessageId && active?.role === 'assistant' && active.metadata?.parentId
+        ? { fallbackParentAnchorId: active.metadata.parentId }
+        : {})
+    }
+  }, [activeAwaitingInputMessageId, activeNodeId, displayIndex, messages])
   const visibleHistory = useMemo(() => {
     if (messages.every(isRenderableConversationMessage)) return { messages, displayIndex }
     const visible = messages.filter(isRenderableConversationMessage)

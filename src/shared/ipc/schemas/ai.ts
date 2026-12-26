@@ -310,6 +310,7 @@ const composerFollowupPayloadSchema = z.strictObject({
   chatTarget: z
     .strictObject({
       parentAnchorId: z.string().nullable(),
+      fallbackParentAnchorId: z.string().min(1).optional(),
       mode: z.enum(['active-path', 'reserved-branch'])
     })
     .optional()

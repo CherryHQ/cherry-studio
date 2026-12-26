@@ -18,11 +18,12 @@ import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
+import { ComposerFollowupQueueService } from '../../../ComposerFollowupQueueService'
 import { startAiChildTurnSpan } from '../../../observability'
 import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
 import type { StreamListener } from '../../types'
-import type { MainSteerContinuationRequest } from '../dispatch'
+import type { MainDispatchRequest, MainSteerContinuationRequest } from '../dispatch'
 import type * as ModelResolution from '../modelResolution'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from '../modelResolution'
 
@@ -33,7 +34,9 @@ const MODEL_ID = createUniqueModelId('openai', 'gpt-4o')
 const aiStreamManager = vi.hoisted(() => ({
   admitLiveExecutionChange: vi.fn(),
   awaitExecutionRetry: vi.fn(),
-  broadcastTopicError: vi.fn()
+  broadcastTopicError: vi.fn(),
+  dispatch: vi.fn(),
+  hasPendingSteerReply: vi.fn(() => false)
 }))
 
 vi.mock('@application', async () => {
@@ -168,6 +171,228 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     ).rejects.toThrow('mentionedModelIds must not contain duplicate model ids')
 
     expect(messageService.getChildrenByParentId('a1')).toEqual(childrenBefore)
+  })
+
+  it('resumes the main-owned paused queue on B after another window finishes X', async () => {
+    const topicId = 'topic-1'
+    const queue = new ComposerFollowupQueueService()
+    const dispatch = vi.fn(async (listener: StreamListener, request: MainDispatchRequest) => {
+      const prepared = await provider.prepareDispatch(listener, request, { hasLiveStream: false })
+      return { mode: 'started', reservedMessages: prepared.reservedMessages, prepared }
+    })
+    aiStreamManager.dispatch.mockImplementation(dispatch)
+    const enqueue = (text: string) =>
+      queue.enqueue({
+        topicId,
+        draft: { text, tokens: [] },
+        payload: {
+          text,
+          userMessageParts: [{ type: 'text', text }],
+          chatTarget: { mode: 'active-path', parentAnchorId: 'a1', fallbackParentAnchorId: 'u1' }
+        }
+      })
+    const b = enqueue('B')
+    const c = enqueue('C')
+    expect(await queue.send(topicId, b.id)).toBe(true)
+    const bReply = (await dispatch.mock.results[0].value).reservedMessages!.at(-1)!
+    messageService.update(bReply.id, { status: 'success', data: { parts: [{ type: 'text', text: 'B answer' }] } })
+    queue.setPaused(topicId, true)
+    const x = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        topicId,
+        trigger: 'submit-message',
+        parentAnchorId: 'a1',
+        userMessageParts: [{ type: 'text', text: 'X' }]
+      },
+      { hasLiveStream: false }
+    )
+    const xReply = x.reservedMessages!.at(-1)!
+    messageService.update(xReply.id, { status: 'success', data: { parts: [{ type: 'text', text: 'X answer' }] } })
+    queue.setPaused(topicId, false)
+    expect(await queue.send(topicId, c.id)).toBe(true)
+    const sent = await dispatch.mock.results[1].value
+    const cUser = sent.reservedMessages!.find((message) => message.role === 'user')!
+    expect(messageService.getById(cUser.id).parentId).toBe(bReply.id)
+    expect(flatten(sent.prepared.models[0].request.messages)).toEqual([
+      { role: 'user', text: 'first question' },
+      { role: 'assistant', text: PARTIAL },
+      { role: 'user', text: 'B' },
+      { role: 'assistant', text: 'B answer' },
+      { role: 'user', text: 'C' }
+    ])
+    expect(messageService.getChildrenByParentId(xReply.id)).toHaveLength(0)
+    expect(messageService.getById(xReply.id).data.parts).toEqual([{ type: 'text', text: 'X answer' }])
+  })
+  it('persists an explicitly anchored follow-up on its original path when a sibling branch is active', async () => {
+    const submit = (text: string, parentAnchorId: string) =>
+      provider.prepareDispatch(
+        makeSubscriber(),
+        { trigger: 'submit-message', topicId: 'topic-1', parentAnchorId, userMessageParts: [{ type: 'text', text }] },
+        { hasLiveStream: false }
+      )
+
+    const queued = await submit('first queued question', 'a1')
+    const queuedReply = queued.reservedMessages!.find((message) => message.role === 'assistant')!
+    messageService.update(queuedReply.id, {
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'first queued answer' }] }
+    })
+
+    const branch = await submit('other branch question', 'a1')
+    const otherReply = branch.reservedMessages!.find((message) => message.role === 'assistant')!
+    messageService.update(otherReply.id, {
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'other branch answer' }] }
+    })
+
+    const next = await submit('second queued question', queuedReply.id)
+
+    expect(flatten(next.models[0].request.messages!)).toEqual([
+      { role: 'user', text: 'first question' },
+      { role: 'assistant', text: PARTIAL },
+      { role: 'user', text: 'first queued question' },
+      { role: 'assistant', text: 'first queued answer' },
+      { role: 'user', text: 'second queued question' }
+    ])
+    expect(messageService.getChildrenByParentId(queuedReply.id).map((message) => message.id)).toEqual([
+      next.reservedMessages!.find((message) => message.role === 'user')!.id
+    ])
+    expect(messageService.getChildrenByParentId(otherReply.id)).toHaveLength(0)
+  })
+
+  it('continues from the surviving queued question after its reply is deleted, even on another active branch', async () => {
+    const submit = (text: string, parentAnchorId: string, fallbackParentAnchorId?: string) =>
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId,
+          queuedFallbackParentAnchorId: fallbackParentAnchorId,
+          targetMode: 'active-path',
+          userMessageParts: [{ type: 'text', text }]
+        },
+        { hasLiveStream: false }
+      )
+
+    const queued = await submit('surviving queued question', 'a1')
+    const question = queued.reservedMessages!.find((message) => message.role === 'user')!
+    const reply = queued.reservedMessages!.find((message) => message.role === 'assistant')!
+    messageService.update(reply.id, {
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'deleted queued answer' }] }
+    })
+    const sibling = await submit('other branch question', 'a1')
+    const otherReply = sibling.reservedMessages!.find((message) => message.role === 'assistant')!
+    messageService.delete(reply.id)
+
+    const next = await submit('next queued question', reply.id, question.id)
+    const context = flatten(next.models[0].request.messages!)
+      .map((message) => message.text)
+      .join('\n')
+    expect(context).toContain('surviving queued question')
+    expect(context).toContain('next queued question')
+    expect(context).not.toContain('deleted queued answer')
+    expect(context).not.toContain('other branch question')
+    expect(messageService.getChildrenByParentId(question.id).map((message) => message.id)).toEqual([
+      next.reservedMessages!.find((message) => message.role === 'user')!.id
+    ])
+    expect(messageService.getChildrenByParentId(otherReply.id)).toHaveLength(0)
+
+    messageService.delete(question.id)
+    await expect(submit('should stay queued', reply.id, question.id)).rejects.toThrow('not found')
+    expect(messageService.getChildrenByParentId(otherReply.id)).toHaveLength(0)
+  })
+
+  it.each([false, true])(
+    'rejects invalid fallback anchors with live=%s without writing a message',
+    async (hasLiveStream) => {
+      const blank = messageService.reserveBranch('a1', false)
+      await dbh.db.insert(topicTable).values({ id: 'topic-2', orderKey: 'a1' })
+      await dbh.db.insert(messageTable).values(withRoot('topic-2', []))
+      const foreign = messageService.create('topic-2', {
+        role: 'user',
+        parentId: null,
+        data: { parts: [{ type: 'text', text: 'foreign' }] },
+        status: 'success'
+      })
+      const before = messageService.getChildrenByParentId('u1').map((message) => message.id)
+      for (const fallback of ['a1', blank.id, foreign.id, 'missing']) {
+        await expect(
+          provider.prepareDispatch(
+            makeSubscriber(),
+            {
+              trigger: 'submit-message',
+              topicId: 'topic-1',
+              parentAnchorId: 'missing-reply',
+              queuedFallbackParentAnchorId: fallback,
+              targetMode: 'active-path',
+              userMessageParts: [{ type: 'text', text: 'must not send' }]
+            },
+            { hasLiveStream }
+          )
+        ).rejects.toThrow('not found')
+      }
+      await expect(
+        provider.prepareDispatch(
+          makeSubscriber(),
+          {
+            trigger: 'submit-message',
+            topicId: 'topic-1',
+            parentAnchorId: foreign.id,
+            queuedFallbackParentAnchorId: 'u1',
+            targetMode: 'active-path',
+            userMessageParts: [{ type: 'text', text: 'must not send' }]
+          },
+          { hasLiveStream }
+        )
+      ).rejects.toThrow('does not belong')
+      expect(messageService.getChildrenByParentId('u1').map((message) => message.id)).toEqual(before)
+      expect(messageService.getChildrenByParentId(blank.id)).toEqual([])
+      expect(messageService.getChildrenByParentId(foreign.id)).toEqual([])
+    }
+  )
+  it('reserves a live steer on its surviving question instead of the active unrelated branch', async () => {
+    const other = messageService.create('topic-1', {
+      role: 'user',
+      parentId: 'u1',
+      data: { parts: [{ type: 'text', text: 'unrelated branch' }] }
+    })
+    messageService.delete('a1')
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'submit-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'a1',
+        queuedFallbackParentAnchorId: 'u1',
+        targetMode: 'active-path',
+        userMessageParts: [{ type: 'text', text: 'steered question' }]
+      },
+      { hasLiveStream: true }
+    )
+    expect(messageService.getById(prepared.pendingSteerUserMessageId!).parentId).toBe('u1')
+    const replyId = '019606a0-0000-7000-8000-00000000aa09'
+    const continuation = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'steer-continuation',
+        topicId: 'topic-1',
+        userMessageId: prepared.pendingSteerUserMessageId!,
+        assistantMessageId: replyId,
+        fastMode: false
+      },
+      { hasLiveStream: false }
+    )
+    expect(messageService.getById(replyId).parentId).toBe(prepared.pendingSteerUserMessageId)
+    const history = flatten(continuation.models[0].request.messages!)
+      .map((message) => message.text)
+      .join(' ')
+    expect(history).toContain('first question')
+    expect(history).toContain('steered question')
+    expect(history).not.toContain('unrelated branch')
+    expect(messageService.getById(other.id)).toMatchObject({ role: 'user' })
   })
 
   it('fills a reserved branch and creates its assistant placeholder when the topic is idle', async () => {

@@ -92,6 +92,8 @@ export interface ActiveExecution {
 /** Chat-tree target captured when a queued draft is created. */
 export interface ComposerChatTarget {
   parentAnchorId: string | null
+  /** Original question, used only when a queued reply anchor no longer exists. */
+  fallbackParentAnchorId?: string
   /** Reserved branches wait for topic idle and must not be injected into the running turn. */
   mode: 'active-path' | 'reserved-branch'
 }
@@ -359,6 +361,8 @@ export type AiStreamOpenResponse =
        * reconcile final content/status from a DB refresh.
        */
       reservedMessages?: CherryUIMessage[]
+      /** Reply id reserved for an accepted live chat steer, persisted by its continuation. */
+      submittedAssistantAnchorId?: string
     }
   | {
       mode: 'blocked'

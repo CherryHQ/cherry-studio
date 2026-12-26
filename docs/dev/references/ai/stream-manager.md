@@ -477,8 +477,9 @@ class AiStreamManager {
   hasLiveStream(topicId: string): boolean
   // Queue a steer user row persisted while a turn was live; the running turn
   // yields and `onExecutionDone` chains a `steer-continuation` to answer it.
-  enqueuePendingSteer(topicId: string, userMessageId: string): void
+  enqueuePendingSteer(topicId: string, userMessageId: string): string | undefined
   hasPendingSteer(topicId: string): boolean
+  hasPendingSteerReply(topicId: string, replyId: string): boolean
 
   // ── Execution-loop callbacks (driven internally; public for tests) ─
   onChunk(topicId, modelId, chunk): void
@@ -752,7 +753,9 @@ is still streaming:
 4. `onExecutionDone` sees the queued steer and, instead of finalizing the topic,
    chains a `steer-continuation` dispatch (`startNextChatTurn`) that answers the
    head of the queue, carrying the prior turn's renderer listeners forward. The
-   FIFO drains one continuation per completed turn.
+   FIFO drains one continuation per completed turn. The enqueue acknowledgment
+   reserves the continuation reply ID; a queued follow-up targeting it waits
+   until the reservation is created, rather than treating it as deleted.
 
 **Drop-on-abort:** a steer chains only after a clean `done`. If the turn is
 aborted (Stop) or errors, the queue is dropped and its persisted user rows stay
@@ -822,7 +825,7 @@ chunks-only prompt stream with no message target. See
 
 | Channel | Payload | Response | Semantics |
 |---|---|---|---|
-| `ai.stream.open` | `AiStreamOpenRequest` (`submit-message` \| `regenerate-message`) | `{ mode, activeExecutions?, reservedMessages?, preserveActiveNode? }` | Open / inject; provider routes by topicId |
+| `ai.stream.open` | `AiStreamOpenRequest` (`submit-message` \| `regenerate-message`) | `{ mode, activeExecutions?, reservedMessages?, preserveActiveNode?, submittedAssistantAnchorId? }` | Open / inject; provider routes by topicId |
 | `ai.projection.attach` | `{ target, subscriptionId }` | message baseline or `null` | Subscribe to a desktop topic or child view |
 | `ai.projection.detach` | `{ target, subscriptionId }` | void | Release a desktop delivery subscription (execution continues) |
 | `ai.stream.attach` | `{ topicId }` | `AiStreamAttachResponse` | Raw-stream consumers: subscribe and receive compact replay when streaming |
@@ -897,7 +900,7 @@ dispatchStreamRequest(manager, subscriber, req)
   → provider = providers.find(p => p.canHandle(req.topicId))
   → prepared = await provider.prepareDispatch(subscriber, req, { hasLiveStream })
   → result   = manager.send(prepared)        // ← the only manager.send call
-  → return { mode, activeExecutions?, reservedMessages?, preserveActiveNode? }
+  → return { mode, activeExecutions?, reservedMessages?, preserveActiveNode?, submittedAssistantAnchorId? }
 ```
 
 Providers only "prepare" — they never call `manager.send` directly. Two

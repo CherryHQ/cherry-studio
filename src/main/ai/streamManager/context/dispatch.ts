@@ -44,6 +44,8 @@ export interface MainSteerContinuationRequest {
   topicId: string
   /** The already-persisted steer user message to answer. */
   userMessageId: string
+  /** Reply identity reserved when the steer was accepted. */
+  assistantMessageId?: string
   /** Selection captured with the original busy submit. */
   reasoningEffort?: ReasoningEffortOption
   /** Provider request tier captured with the original busy submit. */
@@ -66,6 +68,8 @@ export type MainDispatchRequest = (
    * task), so runtimes must not enable ask-the-user tools. Never set on renderer requests.
    */
   headless?: boolean
+  /** Only main-owned queued active-path submissions can recover a deleted reply. */
+  queuedFallbackParentAnchorId?: string
   /** Main-only durable user row accepted by the cross-session delivery path. */
   agentDeliveryMessage?: AgentSessionMessageEntity
   /** Trusted main-process sender identity for targeted MCP interaction requests. */
@@ -136,8 +140,9 @@ export async function dispatchStreamRequest(
   // Inject-steer: a live persistent-chat submit took the `hasLiveStream` branch, which sets an
   // explicit `pendingSteerUserMessageId`. Enqueue it so the running turn yields (`hasPendingSteer`)
   // and `onExecutionDone` chains a `steer-continuation` to answer it.
+  let submittedAssistantAnchorId: string | undefined
   if (prepared.pendingSteerUserMessageId) {
-    manager.enqueuePendingSteer(
+    submittedAssistantAnchorId = manager.enqueuePendingSteer(
       req.topicId,
       prepared.pendingSteerUserMessageId,
       prepared.pendingSteerReasoningEffort,
@@ -216,6 +221,7 @@ export async function dispatchStreamRequest(
     mode: result.mode,
     activeExecutions: result.activeExecutions.length > 0 ? result.activeExecutions : undefined,
     preserveActiveNode,
-    reservedMessages: prepared.reservedMessages
+    reservedMessages: prepared.reservedMessages,
+    ...(submittedAssistantAnchorId ? { submittedAssistantAnchorId } : {})
   }
 }

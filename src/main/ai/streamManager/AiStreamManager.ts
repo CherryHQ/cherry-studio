@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { context as otelContext, type Span, SpanStatusCode, trace } from '@opentelemetry/api'
 import { isToolUIPart, type UIMessageChunk } from 'ai'
 import { omit } from 'es-toolkit'
+import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { cloneObservationValue } from '@cherrystudio/agent-runtime'
@@ -537,6 +538,7 @@ export class AiStreamManager extends BaseService {
     string,
     Array<{
       userMessageId: string
+      assistantMessageId: string
       reasoningEffort?: ReasoningEffortOption
       serviceTier?: ServiceTierSelection
       fastMode: boolean
@@ -545,6 +547,7 @@ export class AiStreamManager extends BaseService {
   /** Topics whose steer continuation is mid-launch — dedups `scheduleNextChatTurn`, mirroring the
    *  agent runtime's explicit launch state. */
   private readonly startingNextChatTopicIds = new Set<string>()
+  private readonly startingSteerReplies = new Map<string, string>()
   /** Write-quiesce holds (backup restore). Quiesced ⇔ non-empty. Distinct from the BaseService
    *  lifecycle pause — this never touches service state. See `pause()`. */
   private readonly pauseHolds = new Set<symbol>()
@@ -1352,6 +1355,14 @@ export class AiStreamManager extends BaseService {
     return (this.pendingSteers.get(topicId)?.length ?? 0) > 0
   }
 
+  /** The reply is promised but its continuation has not finished reserving it. */
+  hasPendingSteerReply(topicId: string, replyId: string): boolean {
+    return (
+      this.startingSteerReplies.get(topicId) === replyId ||
+      (this.pendingSteers.get(topicId)?.some((item) => item.assistantMessageId === replyId) ?? false)
+    )
+  }
+
   /** Enqueue a steer user message (already persisted by the provider). If the topic settled before
    *  this landed, start the continuation immediately. Mirrors `AgentSessionRuntimeService.enqueueUserMessage`. */
   enqueuePendingSteer(
@@ -1360,7 +1371,7 @@ export class AiStreamManager extends BaseService {
     reasoningEffort?: ReasoningEffortOption,
     serviceTier?: ServiceTierSelection,
     fastMode?: boolean
-  ): void {
+  ): string | undefined {
     // The turn may have settled between `prepareDispatch` and here (the loop's terminal hooks don't
     // hold the dispatch lock), so no hook would fire to chain this steer. Decide from the single
     // authority — the resolved `status` on the still-in-grace stream — not a separate shadow flag:
@@ -1372,8 +1383,7 @@ export class AiStreamManager extends BaseService {
     //   • aborted / error   → drop; the persisted user row stays for the user to resend.
     const status = this.activeStreams.get(topicId)?.status
     if (status && isLiveStatus(status)) {
-      this.appendPendingSteer(topicId, userMessageId, reasoningEffort, serviceTier, fastMode)
-      return
+      return this.appendPendingSteer(topicId, userMessageId, reasoningEffort, serviceTier, fastMode)
     }
     if (status === 'aborted' || status === 'error') {
       logger.warn('Steer landed after a non-clean terminal — dropping (row stays resendable)', {
@@ -1383,8 +1393,9 @@ export class AiStreamManager extends BaseService {
       })
       return
     }
-    this.appendPendingSteer(topicId, userMessageId, reasoningEffort, serviceTier, fastMode)
+    const assistantMessageId = this.appendPendingSteer(topicId, userMessageId, reasoningEffort, serviceTier, fastMode)
     if (status !== 'awaiting-approval') this.scheduleNextChatTurn(topicId)
+    return assistantMessageId
   }
 
   private appendPendingSteer(
@@ -1393,11 +1404,13 @@ export class AiStreamManager extends BaseService {
     reasoningEffort?: ReasoningEffortOption,
     serviceTier?: ServiceTierSelection,
     fastMode?: boolean
-  ): void {
+  ): string {
     const queue = this.pendingSteers.get(topicId)
-    const item = { userMessageId, reasoningEffort, serviceTier, fastMode: fastMode === true }
+    const assistantMessageId = uuidv7()
+    const item = { userMessageId, assistantMessageId, reasoningEffort, serviceTier, fastMode: fastMode === true }
     if (queue) queue.push(item)
     else this.pendingSteers.set(topicId, [item])
+    return assistantMessageId
   }
 
   // ── Public: listener management ───────────────────────────────────
@@ -2140,15 +2153,17 @@ export class AiStreamManager extends BaseService {
     const carried = previous ? [...previous.listeners.values()].filter(isRendererListener) : []
     if (previous) this.evictStream(topicId)
 
-    const { userMessageId, reasoningEffort, serviceTier, fastMode } = pending
+    const { userMessageId, assistantMessageId, reasoningEffort, serviceTier, fastMode } = pending
     const req: MainDispatchRequest = {
       trigger: 'steer-continuation',
       topicId,
       userMessageId,
+      assistantMessageId,
       reasoningEffort,
       serviceTier,
       fastMode
     }
+    this.startingSteerReplies.set(topicId, assistantMessageId)
     try {
       await this.dispatch(carried[0] ?? nullStreamListener, req)
     } catch (error) {
@@ -2160,6 +2175,8 @@ export class AiStreamManager extends BaseService {
       logger.error('Chat steer continuation failed to launch', { topicId, userMessageId, error })
       if (previous) this.failChatContinuation(previous, carried, serializeError(error))
       return
+    } finally {
+      this.startingSteerReplies.delete(topicId)
     }
     // Re-attach any other windows that were on the prior turn (single subscriber goes through
     // `dispatch`; the rest catch up via buffer replay).

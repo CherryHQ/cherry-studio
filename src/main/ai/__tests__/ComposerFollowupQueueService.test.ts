@@ -75,6 +75,7 @@ describe('ComposerFollowupQueueService', () => {
   const cacheService = application.get('CacheService')
   let service: ComposerFollowupQueueService
   let dispatch: ReturnType<typeof vi.fn>
+  let hasPendingSteerReply: ReturnType<typeof vi.fn>
   let windows: ReturnType<typeof createWindowManager>
   let statusListeners: Map<string, (value: unknown) => void>
   let createInternalEntry: ReturnType<typeof vi.fn>
@@ -101,7 +102,8 @@ describe('ComposerFollowupQueueService', () => {
     windows = createWindowManager()
     deliveryKick = vi.fn()
     MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: deliveryKick })
-    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    hasPendingSteerReply = vi.fn(() => false)
+    MockApplicationUtils.setService('AiStreamManager', { dispatch, hasPendingSteerReply })
     MockApplicationUtils.setService('WindowManager', windows.manager)
     MockApplicationUtils.setService('FileManager', {
       createInternalEntry,
@@ -193,6 +195,142 @@ describe('ComposerFollowupQueueService', () => {
     const [, request] = dispatch.mock.calls[0]
     expect(request.reasoningEffort).toBe('low')
     expect(request).not.toHaveProperty('reasoningEffortSelection')
+  })
+
+  it('continues successive queued turns from the accepted reply without moving other branches', async () => {
+    const active = (parentAnchorId: string, fallbackParentAnchorId = 'question-a') =>
+      payload({ chatTarget: { mode: 'active-path', parentAnchorId, fallbackParentAnchorId } })
+    const enqueue = (value: ComposerQueuedMessagePayload) => service.enqueue({ topicId, draft, payload: value })
+    const b = enqueue(active('reply-a'))
+    const c = enqueue(active('reply-a'))
+    const d = enqueue(active('reply-a'))
+    const other = enqueue(active('reply-x', 'question-x'))
+    const reserved = enqueue(payload({ chatTarget: { mode: 'reserved-branch', parentAnchorId: 'blank' } }))
+    dispatch.mockImplementation(async (_listener, request) => {
+      const id = request.parentAnchorId === 'reply-a' ? 'b' : request.parentAnchorId === 'reply-b' ? 'c' : 'd'
+      return {
+        mode: 'started',
+        reservedMessages: [
+          { id: `question-${id}`, role: 'user', parts: [] },
+          { id: `reply-${id}-earlier`, role: 'assistant', parts: [], metadata: { parentId: `question-${id}` } },
+          { id: `reply-${id}`, role: 'assistant', parts: [], metadata: { parentId: `question-${id}` } }
+        ]
+      }
+    })
+    for (const item of [b, c, d]) await expect(service.send(topicId, item.id)).resolves.toBe(true)
+    expect(dispatch.mock.calls.map(([, request]) => request.parentAnchorId)).toEqual(['reply-a', 'reply-b', 'reply-c'])
+    expect(
+      cacheService
+        .getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+        ?.items.map(({ id, payload }) => [id, payload.chatTarget?.parentAnchorId])
+    ).toEqual([
+      [other.id, 'reply-x'],
+      [reserved.id, 'blank']
+    ])
+  })
+
+  it('preserves the main-owned continuation when a window returns a stale edited payload', async () => {
+    const original = payload({
+      chatTarget: { mode: 'active-path', parentAnchorId: 'reply-a', fallbackParentAnchorId: 'question-a' }
+    })
+    const first = service.enqueue({ topicId, draft, payload: original })
+    const held = service.enqueue({ topicId, draft, payload: original })
+    const other = service.enqueue({ topicId, draft, payload: payload() })
+    expect(service.beginEdit(topicId, held.id, 'window-1')).not.toBeNull()
+    dispatch.mockResolvedValueOnce({
+      mode: 'injected',
+      submittedAssistantAnchorId: 'reply-b',
+      reservedMessages: [{ id: 'question-b', role: 'user', parts: [] }]
+    })
+    await expect(service.send(topicId, first.id)).resolves.toBe(true)
+    expect(service.beginEdit(topicId, other.id, 'window-1', { id: held.id, draft, payload: original })).not.toBeNull()
+    expect(
+      cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.find((item) => item.id === held.id)?.payload
+        .chatTarget
+    ).toEqual({ mode: 'active-path', parentAnchorId: 'reply-b', fallbackParentAnchorId: 'question-b' })
+  })
+  it('keeps the advanced target when a stale edited draft is requeued', async () => {
+    const original = payload({ chatTarget: { mode: 'active-path', parentAnchorId: 'reply-a' } })
+    const b = service.enqueue({ topicId, draft, payload: original })
+    const c = service.enqueue({ topicId, draft, payload: original })
+    expect(service.beginEdit(topicId, c.id, 'window-1')).not.toBeNull()
+    dispatch.mockResolvedValueOnce({
+      mode: 'injected',
+      submittedAssistantAnchorId: 'reply-b',
+      reservedMessages: [{ id: 'question-b', role: 'user', parts: [] }]
+    })
+    expect(await service.send(topicId, b.id)).toBe(true)
+    const revised = service.enqueue({ topicId, draft, payload: original, consumeEditId: c.id }, 'window-1')
+    expect(revised.payload.chatTarget).toEqual({
+      mode: 'active-path',
+      parentAnchorId: 'reply-b',
+      fallbackParentAnchorId: 'question-b'
+    })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
+      revised.id
+    ])
+  })
+  it('advances the target before automatically draining after pause and resume', async () => {
+    const queued = payload({ chatTarget: { mode: 'active-path', parentAnchorId: 'reply-a' } })
+    const b = service.enqueue({ topicId, draft, payload: queued })
+    service.enqueue({ topicId, draft, payload: queued })
+    dispatch.mockResolvedValueOnce({
+      mode: 'started',
+      reservedMessages: [
+        { id: 'question-b', role: 'user', parts: [] },
+        { id: 'reply-b', role: 'assistant', parts: [], metadata: { parentId: 'question-b' } }
+      ]
+    })
+    expect(await service.send(topicId, b.id)).toBe(true)
+    service.setPaused(topicId, true)
+    completeTurn()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    service.setPaused(topicId, false)
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
+    expect(dispatch.mock.calls[1][1]).toMatchObject({
+      parentAnchorId: 'reply-b',
+      queuedFallbackParentAnchorId: 'question-b'
+    })
+  })
+
+  it('does not serialize independent Agent queue submissions under the Chat guard', async () => {
+    const agentTopicId = 'agent-session:agent-session-1'
+    const first = service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+    const second = service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+    let finish: (value: { mode: 'injected' }) => void = () => {}
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise<{ mode: 'injected' }>((resolve) => {
+          finish = resolve
+        })
+    )
+    const sending = service.send(agentTopicId, first.id)
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    expect(await service.send(agentTopicId, second.id)).toBe(true)
+    finish({ mode: 'injected' })
+    expect(await sending).toBe(true)
+    expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+  it('keeps the next draft queued until its promised steer reply exists', async () => {
+    const queued = payload({ chatTarget: { mode: 'active-path', parentAnchorId: 'reply-a' } })
+    const b = service.enqueue({ topicId, draft, payload: queued })
+    const c = service.enqueue({ topicId, draft, payload: queued })
+    dispatch.mockResolvedValueOnce({
+      mode: 'injected',
+      submittedAssistantAnchorId: 'reply-b',
+      reservedMessages: [{ id: 'question-b', role: 'user', parts: [] }]
+    })
+    expect(await service.send(topicId, b.id)).toBe(true)
+    hasPendingSteerReply.mockImplementation((_topic, reply) => reply === 'reply-b')
+    expect(await service.send(topicId, c.id)).toBe(false)
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(false)
+    hasPendingSteerReply.mockReturnValue(false)
+    expect(await service.send(topicId, c.id)).toBe(true)
+    expect(dispatch.mock.calls[1][1]).toMatchObject({
+      parentAnchorId: 'reply-b',
+      queuedFallbackParentAnchorId: 'question-b'
+    })
   })
 
   it('steers a queued item through the normal stream dispatch path', async () => {

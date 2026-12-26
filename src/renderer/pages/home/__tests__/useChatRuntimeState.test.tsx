@@ -202,6 +202,27 @@ function ActivityHarness({ topicId, mode }: { topicId: string; mode: 'visible' |
 }
 
 describe('useChatRuntimeState', () => {
+  it('captures the original question for a queued reply but not an empty reserved branch', () => {
+    const messages: CherryUIMessage[] = [
+      { id: 'q1', role: 'user', parts: [{ type: 'text', text: 'question' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'answer' }],
+        metadata: { parentId: 'q1', status: 'success' }
+      },
+      { id: 'blank', role: 'user', parts: [], metadata: { parentId: 'a1', status: 'success' } }
+    ]
+    const rendered = render(<RuntimeHost topicId="topic-1" activeNodeId="a1" messages={messages} />)
+    expect(latestRuntime?.composerChatTarget).toEqual({
+      mode: 'active-path',
+      parentAnchorId: 'a1',
+      fallbackParentAnchorId: 'q1'
+    })
+    rendered.rerender(<RuntimeHost topicId="topic-1" activeNodeId="blank" messages={messages} />)
+    expect(latestRuntime?.composerChatTarget).toEqual({ mode: 'reserved-branch', parentAnchorId: 'blank' })
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.turnControllerConfig = null
