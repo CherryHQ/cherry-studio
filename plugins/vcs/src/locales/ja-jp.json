@@ -133,6 +133,7 @@
   "worktree.ref.remote": "リモート",
   "worktree.ref.worktree": "ワークツリー",
   "worktree.release.delete_branch": "ブランチも削除する",
+  "worktree.risk.ignored_files": "無視されたファイルが {{count}} 件含まれており、完全に削除されます",
   "worktree.risk.inaccessible": "ワークツリーディレクトリを検査できませんでした。削除前にストレージの利用可否を確認してください",
   "worktree.risk.locked": "ワークツリーは Git でロックされています。削除する前にロックを解除してください",
   "worktree.risk.submodules": "{{count}} 個の初期化済み Git サブモジュールが含まれています。削除するには強制クリーンアップが必要です",

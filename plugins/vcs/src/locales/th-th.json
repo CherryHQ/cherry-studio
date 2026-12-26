@@ -133,6 +133,7 @@
   "worktree.ref.remote": "ระยะไกล",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "ลบสาขาด้วย",
+  "worktree.risk.ignored_files": "มีไฟล์ที่ถูกเพิกเฉย {{count}} ไฟล์ซึ่งจะถูกลบอย่างถาวร",
   "worktree.risk.inaccessible": "ไม่สามารถตรวจสอบไดเรกทอรีของ worktree ได้ โปรดตรวจสอบความพร้อมของพื้นที่จัดเก็บก่อนลบ",
   "worktree.risk.locked": "worktree ถูกล็อกอยู่ใน Git โปรดปลดล็อกก่อนลบ",
   "worktree.risk.submodules": "มีซับโมดูล Git ที่เริ่มต้นแล้ว {{count}} รายการ การลบต้องใช้การล้างแบบบังคับ",

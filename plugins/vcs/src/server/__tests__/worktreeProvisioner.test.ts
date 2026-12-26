@@ -1,6 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  unlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -1956,5 +1968,46 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
+  })
+
+  it('conservatively protects ignored files during unattended inspectRelease and release', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '.env\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore env files')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/unattended-ignored' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    const envFile = path.join(created.path, '.env')
+    await writeFile(envFile, 'SECRET=1\n')
+
+    const manualInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(manualInspect.risks).toEqual([])
+
+    const unattendedInspect = await p.inspectRelease(
+      { path: created.path, state: created.state, unattended: true },
+      call()
+    )
+    expect(unattendedInspect.risks).toContainEqual({ messageKey: 'worktree.risk.ignored_files', params: { count: 1 } })
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: false, options: {}, unattended: true }, call())
+    ).rejects.toThrow(/ignored files/i)
+    await expect(readFile(envFile, 'utf8')).resolves.toBe('SECRET=1\n')
+
+    await unlink(envFile)
+    const cleanUnattendedInspect = await p.inspectRelease(
+      { path: created.path, state: created.state, unattended: true },
+      call()
+    )
+    expect(cleanUnattendedInspect.risks).toEqual([])
+    await p.release({ path: created.path, state: created.state, force: false, options: {}, unattended: true }, call())
   })
 })

@@ -100,6 +100,9 @@ export function buildPathRegistry() {
     'app.temp': appTemp, // Cherry-specific temp under sys.temp
     'app.userdata': appUserData, // Electron per-app data dir (Cherry-owned)
     'app.userdata.data': appUserDataData,
+    'app.userdata.runtime': appUserDataRuntime,
+    'app.userdata.runtime.models': path.join(appUserDataRuntime, 'models'),
+    'app.userdata.toolchain': appUserDataToolchain,
     'app.database.file': path.join(appUserDataData, 'cherrystudio.sqlite'),
     // Dev: relative to __dirname; packaged: shipped via extraResources
     'app.database.migrations': app.isPackaged
@@ -278,6 +281,7 @@ export function buildPathRegistry() {
     // OVMS (OpenVINO Model Server)
     'feature.ovms': path.join(CHERRY_HOME, 'ovms'),
     'feature.ovms.ovms': path.join(CHERRY_HOME, 'ovms', 'ovms'),
+    'feature.ovms.models': path.join(CHERRY_HOME, 'ovms', 'ovms', 'models'),
     'feature.ovms.patch': path.join(CHERRY_HOME, 'ovms', 'patch'),
     'feature.ovms.ovocr': path.join(CHERRY_HOME, 'ovms', 'ovocr'),
 
@@ -622,7 +626,12 @@ const NO_ENSURE = [
   'feature.plugins.user_assets.repos',
   'feature.plugins.packages',
   'feature.plugins.uninstalls',
-  'feature.plugins.staging'
+  'feature.plugins.staging',
+  // Read-only storage overview roots; scanners must never create absent directories.
+  'app.userdata.runtime',
+  'app.userdata.runtime.models',
+  'app.userdata.toolchain',
+  'feature.ovms.models'
 ] as const satisfies readonly NoEnsureEntry[]
 
 /** Whether Application.getPath() should auto-create the directory for this key. */

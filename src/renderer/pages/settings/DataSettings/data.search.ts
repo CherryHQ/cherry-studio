@@ -34,13 +34,6 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['logs', '日志']
   },
   {
-    anchorId: 'data-clear-cache',
-    titleKey: 'settings.data.clear_cache.title',
-    panel: 'data',
-    groupKey: 'settings.data.data.title',
-    aliases: ['cache', '缓存']
-  },
-  {
     anchorId: 'data-reset',
     titleKey: 'settings.data.data_reset.title',
     panel: 'data',
@@ -52,6 +45,43 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'settings.privacy.enable_privacy_mode',
     panel: 'data',
     groupKey: 'settings.privacy.title'
+  },
+  {
+    anchorId: 'local-storage-overview',
+    titleKey: 'settings.data.local_storage.overview.title',
+    panel: 'local_storage',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['local storage', 'disk usage', 'storage', '存储空间', '本机存储', '磁盘空间']
+  },
+  {
+    anchorId: 'local-storage-worktrees',
+    titleKey: 'settings.data.local_storage.worktrees.title',
+    panel: 'local_storage',
+    view: 'worktrees',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['worktree', 'git worktree', 'isolated environment', '托管环境', '工作树']
+  },
+  {
+    anchorId: 'local-storage-auto-release',
+    titleKey: 'settings.data.local_storage.auto_release.label',
+    panel: 'local_storage',
+    view: 'worktrees',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['auto release', 'worktree retention', 'worktree cleanup', '自动释放', '定期清理', '分支树']
+  },
+  {
+    anchorId: 'local-storage-repos',
+    titleKey: 'settings.data.local_storage.repos.title',
+    panel: 'local_storage',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['cloned repos', 'git repos', '克隆仓库']
+  },
+  {
+    anchorId: 'local-storage-clear-cache',
+    titleKey: 'settings.data.clear_cache.title',
+    panel: 'local_storage',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['cache', '缓存', 'cleanable cache', '可清理缓存']
   },
   {
     anchorId: 'local-backup-directory',

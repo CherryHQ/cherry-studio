@@ -11,6 +11,7 @@ import {
 import { USER_DATA_RELOCATION_VALIDATION_REASONS } from '../../types/userDataRelocation'
 import { isStableReleaseVersion } from '../../utils/releaseNotes'
 import { defineRoute } from '../define'
+import { WorkspaceEnvironmentReleaseRiskSchema } from './agent'
 
 const relocationInspectionSchema = z.discriminatedUnion('valid', [
   z.object({ valid: z.literal(true), targetEmpty: z.boolean() }),
@@ -31,6 +32,99 @@ const cacheCleanupGroupsInputSchema = z
     message: 'Cache cleanup groups must be unique',
     path: ['groups']
   })
+
+const localStorageCategoryKeySchema = z.enum([
+  'worktrees',
+  'repos',
+  'app_data',
+  'local_models',
+  'dependencies',
+  'cache_logs'
+])
+const localStorageCompletenessSchema = z.enum(['complete', 'partial'])
+const localStorageCategoryUsageSchema = z.object({
+  key: localStorageCategoryKeySchema,
+  bytes: z.number().int().nonnegative().nullable(),
+  completeness: localStorageCompletenessSchema
+})
+const localStorageClonedRepoSchema = z.object({
+  pluginId: z.string(),
+  name: z.string(),
+  displayPath: z.string(),
+  path: z.string(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema,
+  inUse: z.boolean(),
+  hasActiveCloneLock: z.boolean()
+})
+const localStorageOverviewSchema = z.object({
+  disk: z.object({
+    freeBytes: z.number().int().nonnegative().nullable()
+  }),
+  categories: z.array(localStorageCategoryUsageSchema),
+  totalBytes: z.number().int().nonnegative(),
+  completeness: localStorageCompletenessSchema,
+  paths: z.object({
+    appDataPath: z.string(),
+    worktreesRoot: z.string(),
+    reposRoot: z.string(),
+    homePath: z.string()
+  }),
+  clonedRepos: z.array(localStorageClonedRepoSchema),
+  cacheGroups: z.array(
+    z.object({
+      group: cacheCleanupGroupSchema,
+      size: cacheCleanupSizeSchema
+    })
+  )
+})
+const localStorageEnvironmentStatusSchema = z.enum([
+  'in_use',
+  'safe',
+  'risky',
+  'missing',
+  'inaccessible',
+  'unavailable'
+])
+const localStorageManagedEnvironmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  branch: z.string().nullable(),
+  path: z.string(),
+  pluginId: z.string(),
+  workspaceName: z.string().nullable(),
+  workspacePath: z.string().nullable(),
+  pathStatus: z.enum(['exists', 'missing', 'inaccessible']),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema,
+  claimedByWorkspace: z.boolean(),
+  boundSessions: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      trashed: z.boolean()
+    })
+  ),
+  status: localStorageEnvironmentStatusSchema,
+  risks: z.array(WorkspaceEnvironmentReleaseRiskSchema)
+})
+const localStorageOrphanDirectorySchema = z.object({
+  pluginId: z.string(),
+  name: z.string(),
+  path: z.string(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema
+})
+const localStorageEnvironmentsSnapshotSchema = z.object({
+  worktreesRoot: z.string(),
+  environments: z.array(localStorageManagedEnvironmentSchema),
+  orphanDirectories: z.array(localStorageOrphanDirectorySchema)
+})
+const localStorageCleanSafeResultSchema = z.object({
+  releasedCount: z.number().int().nonnegative(),
+  failedCount: z.number().int().nonnegative(),
+  freedBytes: z.number().int().nonnegative()
+})
 
 export const appRequestSchemas = {
   'app.quit_confirmation.ack': defineRoute({
@@ -92,6 +186,26 @@ export const appRequestSchemas = {
         })
       )
     })
+  }),
+  'app.local_storage.inspect_overview': defineRoute({
+    input: z.void(),
+    output: localStorageOverviewSchema
+  }),
+  'app.local_storage.list_environments': defineRoute({
+    input: z.void(),
+    output: localStorageEnvironmentsSnapshotSchema
+  }),
+  'app.local_storage.clean_safe_environments': defineRoute({
+    input: z.void(),
+    output: localStorageCleanSafeResultSchema
+  }),
+  'app.local_storage.remove_orphan_directory': defineRoute({
+    input: z.strictObject({ path: z.string().min(1), pluginId: z.string().min(1).optional() }),
+    output: z.void()
+  }),
+  'app.local_storage.remove_cloned_repo': defineRoute({
+    input: z.strictObject({ path: z.string().min(1), pluginId: z.string().min(1).optional() }),
+    output: z.void()
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),
   // `resolve` expands a leading `~` to the home directory before resolving to an absolute path.
@@ -157,4 +271,5 @@ export type AppEventSchemas = {
   'app.updater.not_available': AppUpdaterNotAvailablePayload
   'app.updater.download_progress': ProgressInfo
   'app.updater.downloaded': UpdateInfo
+  'app.local_storage.changed': { reason: 'environment_released' | 'orphan_removed' | 'repo_removed' }
 }

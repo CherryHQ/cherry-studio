@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Từ xa",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Xóa cả nhánh",
+  "worktree.risk.ignored_files": "Chứa {{count}} tệp bị bỏ qua sẽ bị xóa vĩnh viễn",
   "worktree.risk.inaccessible": "Không thể kiểm tra thư mục cây làm việc; hãy kiểm tra tình trạng bộ nhớ trước khi xóa",
   "worktree.risk.locked": "Cây làm việc đang bị khóa trong Git; hãy mở khóa trước khi xóa",
   "worktree.risk.submodules": "Chứa {{count}} submodule Git đã khởi tạo; việc xóa yêu cầu dọn dẹp bắt buộc",

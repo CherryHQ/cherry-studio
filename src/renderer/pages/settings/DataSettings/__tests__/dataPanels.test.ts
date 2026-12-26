@@ -18,4 +18,15 @@ describe('dataPanelSearchSchema', () => {
   it('treats a missing panel as optional', () => {
     expect(dataPanelSearchSchema.parse({})).toEqual({})
   })
+
+  it('accepts the worktrees sub-view and degrades unknown view values', () => {
+    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'worktrees' })).toEqual({
+      panel: 'local_storage',
+      view: 'worktrees'
+    })
+    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'invalid' })).toEqual({
+      panel: 'local_storage',
+      view: undefined
+    })
+  })
 })

@@ -1,6 +1,6 @@
 import { FileDiff, GitBranch } from 'lucide-react'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin, localStorageSettingsSlot, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
   agentSessionDetailsSlot,
@@ -32,6 +32,50 @@ const localeLoaders = Object.fromEntries(
   ])
 )
 
+const WORKTREE_SETTINGS_SCHEMA: readonly SettingsFieldSchema[] = [
+  {
+    key: 'worktree.rootDir',
+    type: 'string',
+    sectionKey: 'settings.section.worktree',
+    inputKind: 'directory',
+    labelKey: 'settings.worktree.root_dir.label',
+    descriptionKey: 'settings.worktree.root_dir.description',
+    placeholderKey: 'settings.worktree.root_dir.placeholder',
+    defaultValue: ''
+  },
+  {
+    key: 'worktree.branchPrefix',
+    type: 'string',
+    sectionKey: 'settings.section.worktree',
+    inputKind: 'code',
+    labelKey: 'settings.worktree.branch_prefix.label',
+    descriptionKey: 'settings.worktree.branch_prefix.description',
+    placeholderKey: 'settings.worktree.branch_prefix.placeholder',
+    defaultValue: 'cherry/'
+  },
+  {
+    key: 'worktree.deleteBranchDefault',
+    type: 'select',
+    sectionKey: 'settings.section.worktree',
+    labelKey: 'settings.worktree.delete_branch.label',
+    descriptionKey: 'settings.worktree.delete_branch.description',
+    defaultValue: 'when-safe',
+    options: [
+      { value: 'when-safe', labelKey: 'settings.worktree.delete_branch.when_safe' },
+      { value: 'always', labelKey: 'settings.worktree.delete_branch.always' },
+      { value: 'never', labelKey: 'settings.worktree.delete_branch.never' }
+    ]
+  },
+  {
+    key: 'worktree.startFromRemote',
+    type: 'boolean',
+    sectionKey: 'settings.section.worktree',
+    labelKey: 'settings.worktree.start_from_remote.label',
+    descriptionKey: 'settings.worktree.start_from_remote.description',
+    defaultValue: false
+  }
+]
+
 export const vcsUiPlugin = defineUiPlugin({
   id: gitProviderId,
   icon: GitLogoIcon,
@@ -47,47 +91,6 @@ export const vcsUiPlugin = defineUiPlugin({
     componentPlacement: 'top',
     componentTitleKey: 'settings.status.title',
     schema: [
-      {
-        key: 'worktree.branchPrefix',
-        type: 'string',
-        sectionKey: 'settings.section.worktree',
-        inputKind: 'code',
-        labelKey: 'settings.worktree.branch_prefix.label',
-        descriptionKey: 'settings.worktree.branch_prefix.description',
-        placeholderKey: 'settings.worktree.branch_prefix.placeholder',
-        defaultValue: 'cherry/'
-      },
-      {
-        key: 'worktree.rootDir',
-        type: 'string',
-        sectionKey: 'settings.section.worktree',
-        inputKind: 'directory',
-        labelKey: 'settings.worktree.root_dir.label',
-        descriptionKey: 'settings.worktree.root_dir.description',
-        placeholderKey: 'settings.worktree.root_dir.placeholder',
-        defaultValue: ''
-      },
-      {
-        key: 'worktree.deleteBranchDefault',
-        type: 'select',
-        sectionKey: 'settings.section.worktree',
-        labelKey: 'settings.worktree.delete_branch.label',
-        descriptionKey: 'settings.worktree.delete_branch.description',
-        defaultValue: 'when-safe',
-        options: [
-          { value: 'when-safe', labelKey: 'settings.worktree.delete_branch.when_safe' },
-          { value: 'always', labelKey: 'settings.worktree.delete_branch.always' },
-          { value: 'never', labelKey: 'settings.worktree.delete_branch.never' }
-        ]
-      },
-      {
-        key: 'worktree.startFromRemote',
-        type: 'boolean',
-        sectionKey: 'settings.section.worktree',
-        labelKey: 'settings.worktree.start_from_remote.label',
-        descriptionKey: 'settings.worktree.start_from_remote.description',
-        defaultValue: false
-      },
       {
         key: 'git.injectAgentContext',
         type: 'boolean',
@@ -109,6 +112,12 @@ export const vcsUiPlugin = defineUiPlugin({
     ]
   },
   setup(ctx) {
+    ctx.slots.register(localStorageSettingsSlot, {
+      id: 'worktree-settings',
+      order: 10,
+      titleKey: 'settings.section.worktree',
+      schema: WORKTREE_SETTINGS_SCHEMA
+    })
     ctx.slots.register(agentSessionHeaderSlot, {
       id: 'git-quick-actions',
       order: 10,

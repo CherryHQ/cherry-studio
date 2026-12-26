@@ -11,7 +11,12 @@ const {
   cacheCleanupRunMock,
   inspectTargetMock,
   requestDataResetMock,
-  requestRelocationMock
+  requestRelocationMock,
+  localStorageInspectOverviewMock,
+  localStorageListEnvironmentsMock,
+  localStorageCleanSafeMock,
+  localStorageRemoveOrphanMock,
+  localStorageRemoveRepoMock
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   appGetPathMock: vi.fn(),
@@ -20,7 +25,12 @@ const {
   cacheCleanupRunMock: vi.fn(),
   inspectTargetMock: vi.fn(),
   requestDataResetMock: vi.fn(),
-  requestRelocationMock: vi.fn()
+  requestRelocationMock: vi.fn(),
+  localStorageInspectOverviewMock: vi.fn(),
+  localStorageListEnvironmentsMock: vi.fn(),
+  localStorageCleanSafeMock: vi.fn(),
+  localStorageRemoveOrphanMock: vi.fn(),
+  localStorageRemoveRepoMock: vi.fn()
 }))
 
 vi.mock('@application', () => ({
@@ -39,6 +49,15 @@ vi.mock('@main/services/userDataRelocation', () => ({
 }))
 vi.mock('@main/services/cacheCleanup', () => ({
   cacheCleanupService: { inspect: cacheCleanupInspectMock, run: cacheCleanupRunMock }
+}))
+vi.mock('@main/services/localStorage', () => ({
+  localStorageService: {
+    inspectOverview: localStorageInspectOverviewMock,
+    listEnvironments: localStorageListEnvironmentsMock,
+    cleanSafeEnvironments: localStorageCleanSafeMock,
+    removeOrphanDirectory: localStorageRemoveOrphanMock,
+    removeClonedRepo: localStorageRemoveRepoMock
+  }
 }))
 vi.mock('electron', () => ({
   app: { getVersion: () => '1.0.0', isPackaged: true },
@@ -172,5 +191,25 @@ describe('appHandlers', () => {
     requestDataResetMock.mockRejectedValueOnce(new Error('EACCES: permission denied'))
 
     await expect(appHandlers['app.data_reset.request'](undefined, ctx)).rejects.toThrow('EACCES')
+  })
+
+  it('delegates local storage routes to localStorageService', async () => {
+    const overview = { totalBytes: 0 }
+    localStorageInspectOverviewMock.mockResolvedValueOnce(overview)
+    await expect(appHandlers['app.local_storage.inspect_overview'](undefined, ctx)).resolves.toBe(overview)
+
+    const snapshot = { worktreesRoot: '/wt', environments: [], orphanDirectories: [] }
+    localStorageListEnvironmentsMock.mockResolvedValueOnce(snapshot)
+    await expect(appHandlers['app.local_storage.list_environments'](undefined, ctx)).resolves.toBe(snapshot)
+
+    const cleanResult = { releasedCount: 1, failedCount: 0, freedBytes: 128 }
+    localStorageCleanSafeMock.mockResolvedValueOnce(cleanResult)
+    await expect(appHandlers['app.local_storage.clean_safe_environments'](undefined, ctx)).resolves.toBe(cleanResult)
+
+    await appHandlers['app.local_storage.remove_orphan_directory']({ path: '/wt/orphan', pluginId: 'builtin.vcs' }, ctx)
+    expect(localStorageRemoveOrphanMock).toHaveBeenCalledWith('/wt/orphan', 'builtin.vcs')
+
+    await appHandlers['app.local_storage.remove_cloned_repo']({ path: '/repos/r' }, ctx)
+    expect(localStorageRemoveRepoMock).toHaveBeenCalledWith('/repos/r', undefined)
   })
 })

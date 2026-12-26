@@ -968,6 +968,45 @@ describe('WorkspaceEnvironmentService', () => {
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
     await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
     expect(broadcast).toHaveBeenCalledWith('agent.workspace.environment.changed', { workspaceId })
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
+  })
+
+  it('reserves ordinary provisioning destinations and releases reservation after commit', async () => {
+    const releaseReservation = vi.fn()
+    const reserveSpy = vi
+      .spyOn(application.get('AgentWorkspaceStorageService'), 'reserveEnvironmentPath')
+      .mockReturnValue(releaseReservation)
+
+    const reservedPath = '/tmp/ordinary-provision-reserved'
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ parentPath, reserveDirectory }) => {
+      reserveDirectory?.(reservedPath)
+      expect(reserveSpy).toHaveBeenCalledWith(reservedPath)
+      expect(releaseReservation).not.toHaveBeenCalled()
+      return { path: reservedPath, name: 'reserved', state: { source: parentPath } }
+    })
+
+    try {
+      await create({ operationId: 'op-ordinary-reserve', options: { label: 'reserve' } })
+      expect(releaseReservation).toHaveBeenCalledOnce()
+    } finally {
+      reserveSpy.mockRestore()
+    }
+  })
+
+  it('broadcasts app.local_storage.changed even when releasing a detached environment with null workspaceId', async () => {
+    const broadcast = vi.spyOn(application.get('IpcApiService'), 'broadcast')
+    const session = await create({ operationId: 'op-detached-release', options: { label: 'detach' } })
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    dbh.db
+      .update(agentWorkspaceEnvironmentTable)
+      .set({ workspaceId: null })
+      .where(eq(agentWorkspaceEnvironmentTable.id, session.environmentId!))
+      .run()
+
+    broadcast.mockClear()
+    await service.release(session.environmentId!, { keepFiles: true, force: false, options: {} })
+    expect(broadcast).not.toHaveBeenCalledWith('agent.workspace.environment.changed', expect.anything())
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'environment_released' })
   })
 
   // Catches plugin disable mid-provision stranding reserved resources because system handles were fenced before compensation.
@@ -1127,5 +1166,28 @@ describe('WorkspaceEnvironmentService', () => {
       })
     ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
     expect(provisioner.provision).not.toHaveBeenCalled()
+  })
+
+  it('rejects relative reserveDirectory paths and blocks ancestor workspace registration during active child reservations', async () => {
+    vi.mocked(provisioner.provision).mockImplementationOnce(async ({ reserveDirectory }) => {
+      reserveDirectory?.('relative/worktree-dir')
+      return { path: '/tmp/never-reached', name: 'bad', state: { source: '/tmp/env-parent' } }
+    })
+
+    await expect(create({ operationId: 'op-relative-reserve', options: { label: 'bad' } })).rejects.toMatchObject({
+      code: IpcErrorCode.VALIDATION_FAILED
+    })
+
+    const parentDir = path.join('/tmp', `cherry-res-parent-${Date.now()}`)
+    const childDir = path.join(parentDir, 'nested-repo')
+    const release = agentWorkspaceStorageService.reserveEnvironmentPath(childDir)
+    try {
+      expect(() => agentWorkspaceStorageService.assertWorkspacePathRegistrable(parentDir)).toThrow(
+        /Workspace storage is in use/
+      )
+    } finally {
+      release()
+    }
+    expect(() => agentWorkspaceStorageService.assertWorkspacePathRegistrable(parentDir)).not.toThrow()
   })
 })

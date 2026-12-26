@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import * as z from 'zod'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type {
   AgentWorkspaceProvisioner,
@@ -446,7 +446,7 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
-    async provision({ workspaceId, parentPath, options, source, onProgress }, { signal }) {
+    async provision({ workspaceId, parentPath, options, source, reserveDirectory, onProgress }, { signal }) {
       onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
@@ -602,9 +602,15 @@ export function createWorktreeProvisioner(deps: {
         }
         try {
           await assertSafeProvisionDestination()
-          await mkdir(bucketDir, { recursive: true })
+          let journal: { checkpoint(state: WorktreeState): Promise<void> } | undefined
+          if (source) {
+            journal = await source.prepareDirectory(worktreePath, state)
+            await mkdir(bucketDir, { recursive: true })
+          } else {
+            reserveDirectory?.(worktreePath)
+            await mkdir(bucketDir, { recursive: true })
+          }
           await assertSafeProvisionDestination()
-          const journal = await source?.prepareDirectory(worktreePath, state)
           if (created) {
             // Zero old-oid fails atomically if another process creates `branch` first.
             await git.run(['update-ref', `refs/heads/${branch}`, baseCommitOid, '0'.repeat(baseCommitOid.length)], {
@@ -684,6 +690,10 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
+    describeState(state) {
+      return { label: state.branch }
+    },
+
     async rollback({ path: worktreePath, state, directoryMissing }) {
       await assertInsideManagedRoot(worktreePath, state)
       if (directoryMissing) {
@@ -714,7 +724,7 @@ export function createWorktreeProvisioner(deps: {
       }
     },
 
-    async inspectRelease({ path: worktreePath, state }, { signal }) {
+    async inspectRelease({ path: worktreePath, state, unattended }, { signal }) {
       const risks: WorkspaceEnvironmentReleaseRisk[] = []
       let branchIsSafe = false
       const settings = await loadSettings()
@@ -736,15 +746,24 @@ export function createWorktreeProvisioner(deps: {
       } else if (pathState === 'directory') {
         const runWorktreeGit = (args: readonly string[]) => git.run(args, { cwd: worktreePath, signal })
         const runWorktreeGitSucceeds = (args: readonly string[]) => git.succeeds(args, { cwd: worktreePath, signal })
-        const [{ changed }, submodules, retainedBaseRef, headRef] = await Promise.all([
-          runWorktreeGit(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']).then(
-            parseStatus
-          ),
+        const statusArgs = [
+          'status',
+          '--porcelain=v1',
+          '-z',
+          '--untracked-files=all',
+          ...(unattended ? ['--ignored=matching'] : []),
+          '--ignore-submodules=none'
+        ]
+        const [{ changed, ignored }, submodules, retainedBaseRef, headRef] = await Promise.all([
+          runWorktreeGit(statusArgs).then(parseStatusCounts),
           inspectSubmodules(git, worktreePath, signal),
           resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch),
           currentHeadRef(git, worktreePath, signal)
         ])
         if (changed > 0) risks.push({ messageKey: 'worktree.risk.uncommitted', params: { count: changed } })
+        if (unattended && ignored > 0) {
+          risks.push({ messageKey: 'worktree.risk.ignored_files', params: { count: ignored } })
+        }
         if (submodules.count > 0) {
           risks.push({ messageKey: 'worktree.risk.submodules', params: { count: submodules.count } })
         } else if (submodules.inspectionFailed) {
@@ -805,13 +824,34 @@ export function createWorktreeProvisioner(deps: {
       return { risks, options }
     },
 
-    async release({ path: worktreePath, state, force, options }) {
+    async release({ path: worktreePath, state, force, options, unattended }, { signal }) {
       await assertInsideManagedRoot(worktreePath, state)
       const pathState = await inspectPathState(worktreePath)
       if (pathState === 'inaccessible') {
         throw new Error(`Worktree path is inaccessible; refusing to prune registration: ${worktreePath}`)
       }
       if (pathState === 'directory') {
+        if (unattended && !force) {
+          const status = parseStatusCounts(
+            await git.run(
+              [
+                'status',
+                '--porcelain=v1',
+                '-z',
+                '--untracked-files=all',
+                '--ignored=matching',
+                '--ignore-submodules=none'
+              ],
+              { cwd: worktreePath, signal }
+            )
+          )
+          if (status.changed > 0 || status.ignored > 0) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              'Refusing unattended removal of worktree with uncommitted or ignored files'
+            )
+          }
+        }
         await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
       } else {
         await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
@@ -1465,16 +1505,26 @@ async function removeRegisteredWorktreeAdminDir(
   }
 }
 
-/** Number of changed or untracked paths in `git status --porcelain=v1 -z` output. */
-export function parseStatus(stdout: string): { changed: number } {
+function parseStatusCounts(stdout: string): { changed: number; ignored: number } {
   const entries = stdout.split('\0').filter(Boolean)
   let changed = 0
+  let ignored = 0
   for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]
+    if (entry.startsWith('!! ')) {
+      ignored++
+      continue
+    }
     changed++
     // Renames and copies carry their original path as the next entry.
-    if (/^[RC]/.test(entries[index])) index++
+    if (/^[RC]/.test(entry)) index++
   }
-  return { changed }
+  return { changed, ignored }
+}
+
+/** Number of changed or untracked paths in `git status --porcelain=v1 -z` output. */
+export function parseStatus(stdout: string): { changed: number } {
+  return { changed: parseStatusCounts(stdout).changed }
 }
 
 function parseCheckedOutBranches(porcelain: string): Set<string> {

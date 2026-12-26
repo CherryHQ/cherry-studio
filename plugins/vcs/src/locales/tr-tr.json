@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Uzak",
   "worktree.ref.worktree": "Çalışma ağacı",
   "worktree.release.delete_branch": "Dalı da sil",
+  "worktree.risk.ignored_files": "Kalıcı olarak silinecek {{count}} yoksayılan dosya içeriyor",
   "worktree.risk.inaccessible": "Çalışma ağacı dizini incelenemedi; kaldırmadan önce depolama kullanılabilirliğini kontrol edin",
   "worktree.risk.locked": "Çalışma ağacı Git'te kilitli; kaldırmadan önce kilidini açın",
   "worktree.risk.submodules": "{{count}} adet başlatılmış Git alt modülü içeriyor; kaldırmak için zorunlu temizlik gerekiyor",

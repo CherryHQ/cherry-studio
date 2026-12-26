@@ -78,9 +78,12 @@ async function collectLogTargets(minAgeDays: number): Promise<{
   )
 }
 
-export async function inspectLogs(): Promise<CacheCleanupSizeSnapshot> {
+export async function inspectLogs(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
   const { targets, issues } = await collectLogTargets(0)
-  const measurement = await measurePaths(targets.map(({ item, path: targetPath }) => ({ item, path: targetPath })))
+  const withExcluded = excludedPaths ? { excludedPaths } : {}
+  const measurement = await measurePaths(
+    targets.map(({ item, path: targetPath }) => ({ item, path: targetPath, ...withExcluded }))
+  )
   measurement.issues.push(...issues)
   return toSizeSnapshot(measurement, 'exact')
 }

@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Distante",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Supprimer aussi la branche",
+  "worktree.risk.ignored_files": "Contient {{count}} fichiers ignorés qui seraient définitivement supprimés",
   "worktree.risk.inaccessible": "Impossible d'inspecter le répertoire de l'arbre de travail ; vérifiez la disponibilité du stockage avant de le supprimer",
   "worktree.risk.locked": "L'arbre de travail est verrouillé dans Git ; déverrouillez-le avant de le supprimer",
   "worktree.risk.submodules": "Contient {{count}} sous-module(s) Git initialisé(s) ; la suppression nécessite un nettoyage forcé",

@@ -82,6 +82,7 @@ import {
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
 import { LocalAgentAuthService, LocalAgentOverlayService } from '@main/services/localRuntime'
+import { WorkspaceEnvironmentRetentionService } from '@main/services/localStorage'
 import { LogRetentionService } from '@main/services/LogRetentionService'
 import { MainNetworkDevtoolsService } from '@main/services/mainNetworkDevtools'
 import { MainWindowService } from '@main/services/MainWindowService'
@@ -208,6 +209,7 @@ export const services = {
   DoctorService,
   DoctorAgentService,
   LogRetentionService,
+  WorkspaceEnvironmentRetentionService,
   PythonService,
   SandboxService,
   TrayService,

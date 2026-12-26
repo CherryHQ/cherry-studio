@@ -155,6 +155,7 @@ export function rankEntries(
         result: {
           route,
           panel: entry.panel,
+          view: entry.view,
           providerId: entry.providerId,
           focusId: getSettingDomId(route, entry.anchorId),
           title,

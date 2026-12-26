@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Remote",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Also delete the branch",
+  "worktree.risk.ignored_files": "Contains {{count}} ignored files that would be permanently deleted",
   "worktree.risk.inaccessible": "Worktree directory could not be inspected; check storage availability before removing",
   "worktree.risk.locked": "Worktree is locked in Git; unlock it before removing",
   "worktree.risk.submodules": "Contains {{count}} initialized Git submodule(s); removing requires forced cleanup",

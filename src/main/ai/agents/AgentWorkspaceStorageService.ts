@@ -187,11 +187,17 @@ export class AgentWorkspaceStorageService extends BaseService {
     paths: readonly string[]
     overlaps: (candidate: string) => boolean
     contains: (candidate: string) => boolean
+    blocksAncestorRegistration: boolean
   }>()
 
   assertWorkspacePathRegistrable(workspacePath: string): void {
     const trimmed = workspacePath.trim()
-    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
+    if (
+      [...this.reservations].some(
+        (reservation) =>
+          reservation.contains(trimmed) || (reservation.blocksAncestorRegistration && reservation.overlaps(trimmed))
+      )
+    ) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
     if (trimmed && path.isAbsolute(trimmed)) {
@@ -249,6 +255,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
+  /** True when any in-flight provisioning, rollback, release, or cleanup holds an overlapping reservation. */
+  hasOverlappingReservation(targetPath: string): boolean {
+    return [...this.reservations].some((reservation) => reservation.overlaps(targetPath))
+  }
+
   /** Protects an environment during provisioning, rollback or release. */
   reserveEnvironmentPath(envPath: string): () => void {
     if ([...this.reservations].some((reservation) => reservation.overlaps(envPath))) {
@@ -262,7 +273,8 @@ export class AgentWorkspaceStorageService extends BaseService {
         const target = resolvePathVariantsSafe(candidate)
         return containsResolvedPath(reserved, target) || containsResolvedPath(target, reserved)
       },
-      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate))
+      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate)),
+      blocksAncestorRegistration: true
     }
     this.reservations.add(reservation)
     let released = false
@@ -348,7 +360,7 @@ export class AgentWorkspaceStorageService extends BaseService {
       [...this.reservations].some((reservation) => paths.some(reservation.overlaps) || reservation.paths.some(overlaps))
     )
       return 'in-use'
-    const reservation = { paths, overlaps, contains }
+    const reservation = { paths, overlaps, contains, blocksAncestorRegistration: false }
     this.reservations.add(reservation)
     return Object.assign(
       () => {

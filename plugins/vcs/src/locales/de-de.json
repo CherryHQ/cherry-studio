@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Remote",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Branch ebenfalls löschen",
+  "worktree.risk.ignored_files": "Enthält {{count}} ignorierte Dateien, die dauerhaft gelöscht würden",
   "worktree.risk.inaccessible": "Das Arbeitsverzeichnis konnte nicht geprüft werden; prüfen Sie vor dem Entfernen die Verfügbarkeit des Speichers",
   "worktree.risk.locked": "Der Arbeitsbaum ist in Git gesperrt; entsperren Sie ihn vor dem Entfernen",
   "worktree.risk.submodules": "Enthält {{count}} initialisierte(s) Git-Submodul(e); das Entfernen erfordert eine erzwungene Bereinigung",

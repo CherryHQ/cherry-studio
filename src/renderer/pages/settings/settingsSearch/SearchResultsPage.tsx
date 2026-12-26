@@ -60,6 +60,7 @@ const SearchResultsPage = () => {
       setPendingFocus(result.focusId)
       const search: Record<string, string> = {}
       if (result.panel) search.panel = result.panel
+      if (result.view) search.view = result.view
       if (result.providerId) search.id = result.providerId
       void navigate({ to: result.route, search: Object.keys(search).length ? search : undefined })
     },

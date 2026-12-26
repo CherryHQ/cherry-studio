@@ -133,6 +133,7 @@
   "worktree.ref.remote": "远程",
   "worktree.ref.worktree": "工作树",
   "worktree.release.delete_branch": "同时删除该分支",
+  "worktree.risk.ignored_files": "包含 {{count}} 个被忽略的文件，删除后将无法恢复",
   "worktree.risk.inaccessible": "无法检查工作树目录；移除前请先确认存储是否可用",
   "worktree.risk.locked": "工作树在 Git 中处于锁定状态；移除前请先解锁",
   "worktree.risk.submodules": "包含 {{count}} 个已初始化的 Git 子模块，移除需要强制清理",

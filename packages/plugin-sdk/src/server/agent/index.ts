@@ -58,6 +58,12 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
          */
         prepareDirectory(path: string, state: TState): Promise<{ checkpoint(state: TState): Promise<void> }>
       }
+      /**
+       * Optional host reservation hook for ordinary (non-fork) provisioning.
+       * Call before creating the destination directory so concurrent cleanup
+       * cannot delete it before the database row is published or rolled back.
+       */
+      readonly reserveDirectory?: (path: string) => void
       readonly onProgress: (progress: WorkspaceEnvironmentProgress) => void
     },
     ctx: CallContext
@@ -78,12 +84,19 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     ctx: CallContext
   ): Promise<void>
   inspectRelease(
-    input: { readonly path: string; readonly state: TState },
+    input: {
+      readonly path: string
+      readonly state: TState
+      /** When true, unattended callers should conservatively treat ignored/untracked files as release risks. */
+      readonly unattended?: boolean
+    },
     ctx: CallContext
   ): Promise<{
     readonly risks: readonly WorkspaceEnvironmentReleaseRisk[]
     readonly options: readonly WorkspaceEnvironmentReleaseOption[]
   }>
+  /** Optional host-safe display metadata extracted by the provisioner from its validated state. */
+  describeState?(state: TState): { readonly label?: string | null }
   /** `force` is true only after the user confirmed the reported risks. */
   release(
     input: {
@@ -91,12 +104,64 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
       readonly state: TState
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
+      /** When true, unattended callers should re-verify no uncommitted or ignored files remain before deleting. */
+      readonly unattended?: boolean
     },
     ctx: CallContext
   ): Promise<void>
 }
 
 export const agentWorkspaceProvisionerToken = defineProvider<AgentWorkspaceProvisioner>('agent.workspace.provisioner')
+
+export interface AgentWorkspaceStorageRoots {
+  readonly activeEnvironmentsRoot: string
+  readonly defaultEnvironmentsRoot: string
+  readonly reposRoot?: string
+}
+
+export interface AgentWorkspaceManagedRepo {
+  readonly name: string
+  readonly displayPath: string
+  readonly path: string
+  readonly sizeBytes: number | null
+  readonly sizeCompleteness: 'complete' | 'partial'
+  readonly hasActiveCloneLock: boolean
+  readonly inUse: boolean
+}
+
+/**
+ * Plugin-owned storage discovery and safe cleanup provider for provisioned
+ * workspace environments and managed repositories. The host supplies
+ * host-owned claims and holds reservations while delegating provider-specific
+ * dependency inspection and filesystem removal to the plugin.
+ */
+export interface AgentWorkspaceStorageProvider {
+  readonly id: string
+  getRoots(ctx: CallContext): Promise<AgentWorkspaceStorageRoots>
+  scanOrphanDirectories(
+    input: { readonly excludedPaths: readonly string[] },
+    ctx: CallContext
+  ): Promise<readonly string[]>
+  removeOrphanDirectory(
+    input: { readonly path: string; readonly protectedPaths: readonly string[] },
+    ctx: CallContext
+  ): Promise<void>
+  listRepos(
+    input: {
+      readonly workspacePaths: readonly string[]
+      readonly environmentPaths: readonly string[]
+      readonly environmentParentPaths: readonly string[]
+    },
+    ctx: CallContext
+  ): Promise<readonly AgentWorkspaceManagedRepo[]>
+  removeRepo(
+    input: { readonly path: string; readonly protectedPaths: readonly string[] },
+    ctx: CallContext
+  ): Promise<void>
+}
+
+export const agentWorkspaceStorageProviderToken =
+  defineProvider<AgentWorkspaceStorageProvider>('agent.workspace.storage')
 
 export interface AgentContextInput {
   /** The Agent's working directory for this runtime connection. */

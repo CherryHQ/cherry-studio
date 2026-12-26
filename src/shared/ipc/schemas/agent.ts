@@ -83,12 +83,12 @@ export type AgentSystemPromptPreview = z.infer<typeof AgentSystemPromptPreviewSc
 
 const IdSchema = z.string().min(1).max(200)
 
-const WorkspaceEnvironmentReleaseRiskSchema = z.object({
+export const WorkspaceEnvironmentReleaseRiskSchema = z.object({
   messageKey: z.string(),
   params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
 }) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseRisk>
 
-const WorkspaceEnvironmentReleaseOptionSchema = z.object({
+export const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   id: z.string(),
   labelKey: z.string(),
   defaultChecked: z.boolean()

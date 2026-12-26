@@ -133,6 +133,7 @@
   "worktree.ref.remote": "Remota",
   "worktree.ref.worktree": "Worktree",
   "worktree.release.delete_branch": "Eliminar também o ramo",
+  "worktree.risk.ignored_files": "Contém {{count}} ficheiros ignorados que seriam eliminados permanentemente",
   "worktree.risk.inaccessible": "Não foi possível inspecionar o diretório da árvore de trabalho; verifique a disponibilidade do armazenamento antes de remover",
   "worktree.risk.locked": "A árvore de trabalho está bloqueada no Git; desbloqueie-a antes de remover",
   "worktree.risk.submodules": "Contém {{count}} submódulo(s) Git inicializado(s); a remoção requer limpeza forçada",

@@ -302,8 +302,10 @@ provisioner's own opaque lifecycle/release `state` is stored on the host row in
 annotations live in `plugin_entity_state` on entity type
 `workspace_environment` (purged on `plugin.clear_data` or environment deletion).
 Plugins contribute an `AgentWorkspaceProvisioner` through
-`agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
-host never interprets the directory.
+`agentWorkspaceProvisionerToken` and optional storage discovery/cleanup through
+`agentWorkspaceStorageProviderToken` (`@cherrystudio/plugin-sdk/server/agent`);
+the host never interprets `provisioner_state_json`, obtaining optional display
+labels via `provisioner.describeState()`.
 
 `WorkspaceEnvironmentService` owns creation, binding, and release. Native renderer
 commands use `agent.workspace.environment.*` and receive progress through
@@ -314,7 +316,9 @@ window, matched by call ID. Disabling the caller cancels pending creation. Closi
 or pooling its window also cancels the request.
 
 - **Create** validates the provisioner options, runs `provision` outside any
-  transaction, then
+  transaction (acquiring an `AgentWorkspaceStorageService.reserveEnvironmentPath`
+  lock via `reserveDirectory`, validated with `AbsoluteFilePathSchema`, before
+  creating directories on disk), then
   inserts the `agent_workspace_environment` row with `provisioner_state_json`,
   creates or binds the Session (`workspaceId` stays on the logical workspace while
   `environmentId` points to the environment), and applies optional `entityWrites`
@@ -338,10 +342,25 @@ or pooling its window also cancels the request.
   (evaluated outside `withWriteTx` with per-path permission isolation) and hold
   a workspace storage path reservation across async provider checks and
   deletion. Release clears `provisioner_state_json` and sets `releasedAt` in
-  one transaction. With `keepFiles` the host only stops tracking the directory
-  and leaves it to the user, which also works while the provisioning plugin is
-  inactive. Otherwise the provisioner's `release` removes it; without `force`
-  the host refuses while `inspectRelease` reports risks.
+  one transaction, broadcasting `app.local_storage.changed` (including when the
+  parent `workspaceId` was detached) alongside `agent.workspace.environment.changed`
+  when `workspaceId` is present. With `keepFiles` the host only stops tracking
+  the directory and leaves it to the user, which also works while the
+  provisioning plugin is inactive or the directory is inaccessible. Otherwise
+  the provisioner's `release` removes it; without `force` the host refuses while
+  `inspectRelease` reports risks.
+- **Local storage & scheduled idle retention**: `LocalStorageService` aggregates
+  active `agentWorkspaceStorageProviderToken` providers for overview sizing,
+  orphan directory cleanup, cloned repository removal, and safe batch release,
+  serializing cleanup sweeps through `cleanupMutex` while holding bidirectional
+  `AgentWorkspaceStorageService` path reservations. When
+  `data.local_storage.worktree_auto_release_days` is greater than zero,
+  `WorkspaceEnvironmentRetentionService` schedules 12-hour `JobManager` sweeps
+  (`local-storage.worktree-retention`, honoring `BackupManager` quiescing and
+  draining in-flight sweeps in `onStop()`): unreferenced environments past the
+  cutoff first run `inspectRelease` with `unattended: true` (rejecting dirty,
+  unpushed, untracked, or ignored-file checkouts), then verify linked gitdir and
+  recursive filesystem timestamps before calling `release` with `unattended: true`.
 - **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
   deletion with its Sessions, and parent `agent_workspace` deletion) then sweep
   only the environment IDs owned by the deleted Sessions or workspace, releasing
