@@ -64,29 +64,26 @@ export function GitHubPrArtifactsTab({
   const [reports, setReports] = useState<PrArtifact[] | null>()
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState<number | null>()
+  const { host, owner, repo, number } = detail
+  const headRefOid = detail.headRefOid || undefined
+
   useEffect(() => {
-    const { host, owner, repo, number } = detail
     if (!host || !owner || !repo) {
       setReports(null)
       return
     }
     const controller = new AbortController()
     setReports(undefined)
-    void client.pr
-      .artifacts(
-        { host, owner, repo, number, headRefOid: detail.headRefOid || undefined },
-        { signal: controller.signal }
-      )
-      .then(
-        (items) => {
-          if (!controller.signal.aborted) setReports(items)
-        },
-        () => {
-          if (!controller.signal.aborted) setReports(null)
-        }
-      )
+    void client.pr.artifacts({ host, owner, repo, number, headRefOid }, { signal: controller.signal }).then(
+      (items) => {
+        if (!controller.signal.aborted) setReports(items)
+      },
+      () => {
+        if (!controller.signal.aborted) setReports(null)
+      }
+    )
     return () => controller.abort()
-  }, [client, detail, reload])
+  }, [client, host, owner, repo, number, headRefOid, reload])
 
   const current = selected === null ? null : (reports?.find((item) => item.number === selected) ?? reports?.[0])
   const url = `${detail.url}/artifacts`

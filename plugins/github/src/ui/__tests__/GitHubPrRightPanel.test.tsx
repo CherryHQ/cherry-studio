@@ -296,7 +296,7 @@ describe('GitHubPrRightPanel', () => {
     expect(draftCheckbox.checked).toBe(true)
   })
 
-  it('requests workspace artifacts for the displayed repository and revision only on GitHub.com', async () => {
+  it('keeps artifact source open across detail refreshes and reloads only for a new GitHub.com revision', async () => {
     const target = {
       host: 'github.com',
       owner: 'CherryHQ',
@@ -306,11 +306,29 @@ describe('GitHubPrRightPanel', () => {
     }
     mockWorkspaceStatus.mockResolvedValue(makeStatus())
     mockPrDetail.mockResolvedValue(makeDetail(target))
-    mockRpcClient.pr.artifacts.mockResolvedValue([])
+    const html = '<p>Verification</p>'
+    mockRpcClient.pr.artifacts
+      .mockResolvedValueOnce([
+        { number: 1, name: 'report', type: 'embedded_html', body: html, commitOid: target.headRefOid, author: null }
+      ])
+      .mockResolvedValue([])
     render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
     fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
-    expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
+    fireEvent.click(await screen.findByText('pr.artifacts.source'))
     expect(mockRpcClient.pr.artifacts.mock.calls[0][0]).toEqual(target)
+
+    mockPrDetail.mockResolvedValue(makeDetail({ ...target, title: 'Updated title' }))
+    await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
+    expect(screen.getByText('Updated title')).toBeTruthy()
+    expect(screen.getByText(html)).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(1)
+
+    const next = { ...target, headRefOid: 'b'.repeat(40) }
+    mockPrDetail.mockResolvedValue(makeDetail(next))
+    act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+    expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts.mock.lastCall?.[0]).toEqual(next)
+
     mockPrDetail.mockResolvedValue(makeDetail({ ...target, host: 'github.example.org' }))
     act(() => dispatchGitHubWorkspaceRefresh('/ws'))
     await waitFor(() => expect(screen.queryByText('pr.tabs.artifacts')).toBeNull())
