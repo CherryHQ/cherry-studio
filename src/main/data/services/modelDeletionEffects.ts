@@ -1,9 +1,12 @@
 import { and, inArray, isNotNull, sql } from 'drizzle-orm'
 
+import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbType } from '@data/db/types'
+import { loggerService } from '@logger'
 
+const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
 
 /**
@@ -55,9 +58,31 @@ export function clearSessionsUsingLocalModelsTx(
   return sessionIds
 }
 
+/**
+ * Clear the global compression model preference if it points at one of the deleted models.
+ * Otherwise General Settings logs a 404 on load and runtime compression silently stops
+ * instead of falling back to the current chat model.
+ */
+function clearDeletedCompressionModelPreference(uniqueModelIds: readonly string[]): void {
+  const preferenceService = application.get('PreferenceService')
+  const savedCompressModelId = preferenceService.get('chat.context_settings.compress.model_id')
+  if (typeof savedCompressModelId !== 'string') return
+
+  const normalizedId = savedCompressModelId.trim()
+  if (!normalizedId || !uniqueModelIds.includes(normalizedId)) return
+
+  void Promise.resolve(preferenceService.set('chat.context_settings.compress.model_id', null)).catch((error) => {
+    logger.warn('Failed to clear stale compression model preference after model deletion', {
+      savedCompressModelId: normalizedId,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  })
+}
+
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
 export function notifyModelsDeleted(uniqueModelIds: readonly string[], sessionIds: readonly string[]): void {
   if (uniqueModelIds.length === 0) return
+  clearDeletedCompressionModelPreference(uniqueModelIds)
   const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([
     { endpoint: '/models', kind: 'membership', entityIds: [...uniqueModelIds] },
