@@ -1299,9 +1299,9 @@ export class PluginManagerService extends BaseService {
       registry.clearPluginCache(pluginId)
       return
     }
-    this.clearPersistedCacheEntries(pluginId)
+    const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
     registry.purgePluginCacheDirectory(pluginId)
-    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
+    registry.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
@@ -1330,7 +1330,7 @@ export class PluginManagerService extends BaseService {
         this.broadcastOfficial(pluginId)
         try {
           const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
-          this.clearPersistedCacheEntries(pluginId)
+          registry.clearPluginCacheStorage(pluginId)
           registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
           registry.purgePluginCacheDirectory(pluginId)
           await registry.purgePluginDataDirectory(pluginId)
@@ -1348,7 +1348,7 @@ export class PluginManagerService extends BaseService {
       if (await this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
-      this.clearPersistedCacheEntries(pluginId)
+      registry.clearPluginCacheStorage(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
       try {
         registry.purgePluginCacheDirectory(pluginId)
@@ -1585,7 +1585,7 @@ export class PluginManagerService extends BaseService {
 
   private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
-    this.clearPersistedCacheEntries(pluginId)
+    registry.clearPluginCacheStorage(pluginId)
     registry.purgePluginCacheDirectory(pluginId)
     const dir = this.uninstallDir(pluginId)
     const paths = this.uninstallPaths(dir, pluginId, skills)
@@ -1945,14 +1945,6 @@ export class PluginManagerService extends BaseService {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
       throw error
     }
-  }
-
-  private clearPersistedCacheEntries(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
   }
 
   private broadcastStateChanged(summary: PluginDescriptorSummary): PluginDescriptorSummary {

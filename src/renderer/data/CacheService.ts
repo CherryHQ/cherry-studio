@@ -648,6 +648,35 @@ export class CacheService {
     return true
   }
 
+  /** Counts concrete shared cache entries whose keys start with `prefix`. */
+  countSharedByPrefix(prefix: string): number {
+    let count = 0
+    for (const key of this.sharedCache.keys()) {
+      if (key.startsWith(prefix)) count += 1
+    }
+    return count
+  }
+
+  /** Deletes every shared cache key starting with `prefix` (unprotected keys only). */
+  deleteSharedByPrefix(prefix: string, options?: { readonly broadcast?: boolean }): number {
+    let removed = 0
+    for (const key of [...this.sharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      if (this.activeHookCounts.get(key)) continue
+      this.sharedCache.delete(key)
+      this.notifySubscribers(key)
+      if (options?.broadcast !== false) {
+        this.broadcastSync({
+          type: 'shared',
+          key,
+          value: undefined
+        })
+      }
+      removed += 1
+    }
+    return removed
+  }
+
   // ============ Persist Cache (Cross-window + localStorage) ============
 
   /**

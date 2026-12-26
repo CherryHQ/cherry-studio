@@ -56,7 +56,7 @@ import {
 import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
-  clearPluginUiPersistCache,
+  clearPluginUiCaches,
   uiPluginRegistry,
   usePluginNamespaceTranslation,
   type UiPluginRegistry,
@@ -467,7 +467,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId, 'data')
+    clearPluginUiCaches(pluginId, 'data', registry, undefined, { broadcast: false })
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -555,7 +555,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingCache(true)
     try {
       await ipcApi.request('plugin.clear_cache', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiCaches(pluginId, 'cache', registry)
       toast.success({ title: t('settings.plugins.clearCacheSuccess', { name: title }) })
     } catch {
       toast.error({ title: t('settings.plugins.clearCacheFailed', { name: title }) })
@@ -568,7 +568,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId, 'data')
+      clearPluginUiCaches(pluginId, 'data', registry)
       await reloadSettings()
       setSettingsRevision((rev) => rev + 1)
       setConfirmClearDataOpen(false)
@@ -588,7 +588,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         'plugin.uninstall',
         uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
       )
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiCaches(pluginId, 'cache', registry)
       syncCachedPlugin(pluginId, null)
       setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })

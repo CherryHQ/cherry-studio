@@ -499,6 +499,26 @@ export class CacheService extends BaseService {
     return true
   }
 
+  /** Removes every shared cache key matching `prefix` and broadcasts deletion tombstones. */
+  deleteSharedByPrefix(prefix: string): number {
+    let removed = 0
+    for (const key of [...this.sharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      const oldValue = this.peekShared(key)
+      this.sharedCache.delete(key)
+      this.broadcastSync({
+        type: 'shared',
+        key,
+        value: undefined
+      })
+      if (oldValue !== undefined) {
+        this.sharedNotifier.notify(key, undefined, oldValue)
+      }
+      removed += 1
+    }
+    return removed
+  }
+
   /**
    * Subscribe to internal cache changes for an exact key.
    *

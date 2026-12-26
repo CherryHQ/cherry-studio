@@ -20,7 +20,17 @@ import type {
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
 import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
-import type { Disposable, ExecutionProfile, PluginEventToken } from '../shared'
+import type { Disposable, ExecutionProfile, PluginEventMeta, PluginEventToken } from '../shared'
+import {
+  type PluginQueryFetcherContext,
+  type PluginQueryOptions,
+  type PluginQueryPollContext,
+  type PluginQueryPollInterval,
+  type PluginQueryRefreshTrigger,
+  type PluginQueryResult,
+  type PluginQuerySnapshot,
+  usePluginQuery
+} from './query'
 import {
   createPluginRpcClient,
   getPluginContextKey,
@@ -30,7 +40,16 @@ import {
   useRequiredPluginScope
 } from './scope'
 
-export { getPluginContextKey }
+export { getPluginContextKey, usePluginQuery }
+export type {
+  PluginQueryFetcherContext,
+  PluginQueryOptions,
+  PluginQueryPollContext,
+  PluginQueryPollInterval,
+  PluginQueryRefreshTrigger,
+  PluginQueryResult,
+  PluginQuerySnapshot
+}
 export type {
   AnyContractRouter,
   ContractRouterClient,
@@ -333,25 +352,47 @@ export function usePluginRpcClient<TContract extends AnyContractRouter>(): Contr
   )
 }
 
-export type PluginEventSubscriber = <TPayload = unknown>(
-  event: string | PluginEventToken<TPayload>,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
-) => () => void
+export interface PluginEventSubscriber {
+  <TPayload>(
+    event: PluginEventToken<TPayload>,
+    handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+  ): () => void
+  <TPayload = unknown>(
+    event: string,
+    handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+  ): () => void
+}
 
 export function usePluginEventSubscriber(): PluginEventSubscriber {
   return useRequiredPluginScope().subscribeEvent
 }
 
+export function usePluginEvent<TPayload>(
+  event: PluginEventToken<TPayload>,
+  handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+): void
+export function usePluginEvent<TPayload = unknown>(
+  event: string,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+): void
 export function usePluginEvent<TPayload = unknown>(
   event: string | PluginEventToken<TPayload>,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
 ): void {
   const scope = useRequiredPluginScope()
-  useEffect(() => scope.subscribeEvent<TPayload>(event, handler), [scope, event, handler])
+  useEffect(() => {
+    if (typeof event === 'string') return scope.subscribeEvent<TPayload>(event, handler)
+    return scope.subscribeEvent<TPayload>(event, handler)
+  }, [scope, event, handler])
 }
 
 export function usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
   return useRequiredPluginScope().usePersistCache(key, initialValue)
+}
+
+/** Cross-window, plugin-scoped in-memory cache with per-key sync and read-only default mounts. */
+export function useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
+  return useRequiredPluginScope().useSharedCache(key, initialValue)
 }
 
 export function usePluginContextKey(key: string, value: boolean | number | string | undefined): void {
