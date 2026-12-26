@@ -1049,6 +1049,29 @@ describe('ExportService', () => {
       expect(markdown).toContain('\n[^3]: [Example](https://example.com)')
     })
 
+    it('exports citations after a fence with U+2028 in its info string without rewriting code', async () => {
+      const block = '```ts\u2028meta\nconst x = values[2]\n```'
+      const message = createExportView([
+        {
+          type: 'text',
+          text: `${block}\n\nBody [3].`,
+          providerMetadata: {
+            cherry: {
+              references: [{ category: 'citation', number: 3, title: 'Example', url: 'https://example.com' }]
+            }
+          }
+        }
+      ])
+
+      const normalized = await messagesToMarkdown([message], false, false)
+      const removed = await messagesToMarkdown([message], false, true)
+
+      expect(normalized).toContain(`${block}\n\nBody [^3].`)
+      expect(normalized).toContain('\n[^3]: [Example](https://example.com)')
+      expect(removed).toContain(`${block}\n\nBody .`)
+      expect(removed).not.toContain('https://example.com')
+    })
+
     it('should handle an empty array of messages', async () => {
       expect(await messagesToMarkdown([])).toBe('')
     })
