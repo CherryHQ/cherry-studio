@@ -3279,4 +3279,155 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect((config.providerSettings as Record<string, unknown>).baseURL).toBe(expected)
     })
   })
+
+  describe('Trailing-# full endpoint URLs (#30331)', () => {
+    it.each([
+      {
+        label: 'DeepSeek full chat/completions endpoint with /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint without /v1',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/chat/completions#',
+        expectedBaseURL: 'https://api.deepseek.com',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'DeepSeek full chat/completions endpoint with trailing slash and space',
+        providerId: 'deepseek',
+        adapterFamily: 'deepseek' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.deepseek.com/v1/chat/completions/# ',
+        expectedBaseURL: 'https://api.deepseek.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'OpenAI Responses full endpoint',
+        providerId: 'openai',
+        adapterFamily: 'openai' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        baseUrl: 'https://api.openai.com/v1/responses#',
+        expectedBaseURL: 'https://api.openai.com/v1',
+        expectedEndpoint: 'responses'
+      },
+      {
+        label: 'Anthropic Messages full endpoint',
+        providerId: 'anthropic',
+        adapterFamily: 'anthropic' as const,
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'https://api.anthropic.com/v1/messages#',
+        expectedBaseURL: 'https://api.anthropic.com/v1',
+        expectedEndpoint: 'messages'
+      },
+      {
+        label: 'NewAPI full chat/completions endpoint',
+        providerId: 'my-newapi',
+        adapterFamily: 'newapi' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://api.newapi.com/v1/chat/completions#',
+        expectedBaseURL: 'https://api.newapi.com/v1',
+        expectedEndpoint: 'chat/completions'
+      },
+      {
+        label: 'AiHubMix full chat/completions endpoint',
+        providerId: 'aihubmix',
+        adapterFamily: 'aihubmix' as const,
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        baseUrl: 'https://aihubmix.com/v1/chat/completions#',
+        expectedBaseURL: 'https://aihubmix.com/v1',
+        expectedEndpoint: 'chat/completions'
+      }
+    ])(
+      'strips duplicated endpoint suffix for $label',
+      async ({ providerId, adapterFamily, endpointType, baseUrl, expectedBaseURL, expectedEndpoint }) => {
+        const provider = makeProvider({
+          id: providerId,
+          presetProviderId: providerId === 'my-newapi' ? undefined : providerId,
+          defaultChatEndpoint: endpointType,
+          endpointConfigs: {
+            [endpointType]: { baseUrl, adapterFamily }
+          }
+        })
+        const model = makeModel({ providerId, endpointTypes: [endpointType] })
+
+        const config = await providerToAiSdkConfig(provider, model)
+        const settings = config.providerSettings as Record<string, unknown>
+
+        expect(settings.baseURL).toBe(expectedBaseURL)
+        expect(config.endpoint).toBe(expectedEndpoint)
+        if (providerId === 'aihubmix') {
+          expect((settings.endpointBaseURLs as Record<string, string>)[endpointType]).toBe(expectedBaseURL)
+        }
+      }
+    )
+
+    it('keeps /tenant/messages# intact for OpenAI chat, strips full Gemini model path, and routes CherryIN anthropicBaseURL (#30331)', async () => {
+      const chatRelay = makeProvider({
+        id: 'custom-relay',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example/tenant/messages#',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const chatConfig = await providerToAiSdkConfig(
+        chatRelay,
+        makeModel({ providerId: 'custom-relay', endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+      )
+      expect((chatConfig.providerSettings as Record<string, unknown>).baseURL).toBe(
+        'https://relay.example/tenant/messages'
+      )
+      expect(chatConfig.endpoint).toBe('')
+
+      const geminiRelay = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+            baseUrl: 'https://relay.example/v1beta/models/gemini-2.5-flash:generateContent#',
+            adapterFamily: 'google'
+          }
+        }
+      })
+      const geminiConfig = await providerToAiSdkConfig(
+        geminiRelay,
+        makeModel({
+          providerId: 'custom-gemini',
+          apiModelId: 'gemini-2.5-flash',
+          endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+        })
+      )
+      expect((geminiConfig.providerSettings as Record<string, unknown>).baseURL).toBe('https://relay.example/v1beta')
+      expect(geminiConfig.endpoint).toBe('generateContent')
+
+      const cherryin = makeProvider({
+        id: 'cherryin',
+        presetProviderId: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example/v1/messages#',
+            adapterFamily: 'cherryin'
+          }
+        }
+      })
+      const cherryinConfig = await providerToAiSdkConfig(
+        cherryin,
+        makeModel({ providerId: 'cherryin', endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      )
+      expect((cherryinConfig.providerSettings as Record<string, unknown>).anthropicBaseURL).toBe(
+        'https://relay.example/v1'
+      )
+    })
+  })
 })
