@@ -12,7 +12,7 @@ Status: implemented
 
 在追问和上下文压缩后保留用户为当前任务指定的操作方式。在已启用的 Automation REPL 描述中说明失败恢复流程，在技能中介绍如何在资源限制内采集数据。技能出现在目录中或智能体自行阅读技能，均不代表用户指定了操作方式。切换指定方式前先询问用户。独立获权的工具仍然可用。
 
-基于 [SDK 提案](https://github.com/CherryHQ/cherry-computer-use/pull/42) 扩展现有 QuickJS 宿主。根据客户端和运行时探测能力。将窗口绑定到已授权的应用会话，操作前重新定位控件，保留观察不完整的证据。允许程序用 `emit: false` 隐藏观察正文。保留操作回执、错误和停止决定。在访问缓存数据或派发输入前复查[应用授权](../../proposed/feature/2026-11-13-computer-use-app-approval.md)。不同所有者之间有冲突的桌面操作串行执行，等待授权时释放队列。
+基于 [SDK 提案](https://github.com/CherryHQ/cherry-computer-use/pull/42) 扩展现有 QuickJS 宿主。根据客户端和运行时探测能力。将窗口绑定到已授权的应用会话，操作前重新定位控件，保留观察不完整的证据。允许程序用 `emit: false` 隐藏观察正文。保留操作回执、错误和停止决定。在访问缓存数据或派发输入前复查[应用授权](../../implemented/feature/2026-11-13-computer-use-app-approval.md)。不同所有者之间有冲突的桌面操作串行执行，等待授权时释放队列。
 
 ## 考虑过的替代方案
 
