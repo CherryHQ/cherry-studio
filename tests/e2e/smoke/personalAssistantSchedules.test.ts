@@ -7,6 +7,7 @@ import * as z from 'zod'
 import { AgentEntitySchema } from '../../../src/shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/agentSessions'
 import { AgentWorkspaceEntitySchema } from '../../../src/shared/data/api/schemas/agentWorkspaces'
+import { AbsoluteFilePathSchema } from '../../../src/shared/types/file'
 import type { MockChatRequest } from '../../helpers/http/mockChatServer'
 import { selectSidebarApp } from '../regression/helpers/navigation'
 import { expect } from './fixtures/electron.fixture'
@@ -35,6 +36,7 @@ import {
   workerRequest,
   workListShape
 } from './fixtures/personalAssistantModel'
+import { planCard, plansPanel, openPlans, closePlans } from './fixtures/personalAssistantProjects'
 import { uiLocator } from './utils/uiLocator'
 
 const tools = {
@@ -129,24 +131,7 @@ async function expectRuns(id: string, expected: { kind: Run['kind']; status: Run
   return runs(id)
 }
 
-function planCard(page: Page, instruction: string) {
-  return plansDialog(page)
-    .getByRole('article')
-    .filter({ has: page.getByText(instruction, { exact: true }) })
-}
-
-const plansDialog = (page: Page) => page.getByRole('dialog', { name: 'Plans', exact: true })
 const timeline = (page: Page) => assistantSurface(page).getByRole('log')
-
-async function openPlans(page: Page) {
-  await assistantSurface(page).getByRole('button', { name: 'Plans', exact: true }).click()
-  await expect(plansDialog(page)).toBeVisible()
-}
-
-async function closePlans(page: Page) {
-  await plansDialog(page).getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(plansDialog(page)).toBeHidden()
-}
 
 function nextWeeklyTrigger() {
   // Keep real timers armed well outside the test, regardless of the runner's current weekday.
@@ -297,7 +282,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   await expect(reopened.getByText('Asia/Shanghai', { exact: true })).toBeVisible()
   await expect(reopened.getByText('Paused', { exact: true })).toBeVisible()
   await expect(reopened.getByRole('button', { name: 'Run now', exact: true })).toHaveCount(0)
-  await capturePlan(plansDialog(page), 'reopened-plans')
+  await capturePlan(plansPanel(page), 'reopened-plans')
   expect(runs(before.id)).toEqual([])
   await reopened.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(reopened.getByText('Active', { exact: true })).toBeVisible()
@@ -395,10 +380,10 @@ async function prepareProjectSession(page: Page, model: PersonalAssistantModel, 
   // Test setup uses raw IPC, so reload the renderer's cached agent list after seeding.
   await page.reload()
   await selectSidebarApp(page, 'Work')
-  const view = uiLocator(page, 'agent.view').filter({ visible: true })
-  const group = view.getByRole('button', { name: worker, exact: true })
-  const existing = view.getByText(session, { exact: true })
-  await expect(group).toBeVisible()
+  const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
+  const group = view.getByRole('button', { name: worker, exact: true }).first()
+  const existing = view.getByText(session, { exact: true }).first()
+  await group.click()
   if (!(await existing.isVisible())) {
     await group.hover()
     await group.locator('..').getByRole('button', { name: 'Expand', exact: true }).click()
@@ -406,47 +391,39 @@ async function prepareProjectSession(page: Page, model: PersonalAssistantModel, 
   await existing.click()
   const prompt = 'Start this ordinary register conversation.'
   const ready = 'Ordinary register conversation ready.'
-  const input = uiLocator(view, 'chat.composer').filter({ visible: true })
-  await input.locator('[contenteditable="true"]').fill(prompt)
-  await view.getByRole('button', { name: 'Send', exact: true }).click()
+  const input = uiLocator(view, 'chat.composer').filter({ visible: true }).first()
+  const send = uiLocator(input, 'chat.composer.action.send')
+  await input.locator('[data-ui~="part:composer-input"] [contenteditable="true"]').fill(prompt)
+  await send.click()
   const warmup = await model.user('anchor the ordinary worker conversation', prompt)
   model.answer(warmup, 'complete the ordinary worker warm-up', ready)
   await expect(uiLocator(view, 'chat.message').getByText(ready, { exact: true })).toBeVisible()
-  await view.getByRole('button', { name: 'Send', exact: true }).waitFor({ state: 'visible' })
+  await expect(send).toBeVisible()
 
   await openPersonalAssistant(page)
-  const statuses = await page.evaluate(async (workspaceId) => {
-    const api = window.api.dataApi
-    const enabled = await api.request({
-      id: 'pa-register-project',
-      method: 'POST',
-      path: '/pa/projects',
-      body: { workspaceId }
-    })
-    const bound = await api.request({
-      id: 'pa-register-project-binding',
-      method: 'POST',
-      path: '/pa/scopes/ensure',
-      body: { workspaceId }
-    })
-    return [enabled.status, bound.status]
-  }, workspace.id)
-  expect(statuses).toEqual([201, 201])
-  await selectProject(page, project)
-  return { workspaceId: workspace.id, targetId: target.id, name: project, session }
+  const enabled = await page.evaluate(
+    (workspaceId) =>
+      window.api.dataApi.request({
+        id: 'pa-register-project',
+        method: 'POST',
+        path: '/pa/projects',
+        body: { workspaceId }
+      }),
+    workspace.id
+  )
+  expect(enabled.status).toBe(201)
+  const { revision } = z.object({ revision: z.int().positive() }).parse(enabled.data)
+  return { workspaceId: workspace.id, targetId: target.id, revision, session }
 }
 
-async function selectProject(page: Page, name: string) {
-  const picker = assistantSurface(page).getByRole('combobox', { name: 'Project scope', exact: true })
-  await expect(picker).toBeVisible()
-  if ((await picker.textContent())?.trim() !== name) {
-    await picker.click()
-    await page.getByRole('option', { name, exact: true }).click()
-  }
-  await expect(picker).toHaveText(name)
-}
-
-async function linkFile(app: ElectronApplication, page: Page, filePath: string) {
+// The global composer has no workspace picker. Seed the live source through the same PA admission and native grant.
+async function submitLinkedRequest(
+  app: ElectronApplication,
+  page: Page,
+  filePath: string,
+  project: { workspaceId: string; revision: number },
+  prompt: string
+) {
   const original = await app.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
   try {
     await app.evaluate(
@@ -461,12 +438,28 @@ async function linkFile(app: ElectronApplication, page: Page, filePath: string) 
       },
       await realpath(filePath)
     )
-    const editor = assistantSurface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
-    await editor.pressSequentially(' @weekly-register')
-    const panel = page.getByTestId('quick-panel').filter({ visible: true })
-    await expect(panel.getByRole('button', { name: /weekly-register\.txt/ })).toBeVisible()
-    await editor.press('Enter')
-    await expect(editor.getByText(sourceName, { exact: true })).toBeVisible()
+    const grant = await page.evaluate(
+      (input) => window.api.ipcApi.request('ai.personal_assistant.workspace_file.select', input),
+      {
+        workspaceId: project.workspaceId,
+        suggestion: { path: AbsoluteFilePathSchema.parse(filePath), expectedRevision: project.revision }
+      }
+    )
+    const { id } = z
+      .object({ ok: z.literal(true), data: z.object({ id: z.uuid(), filename: z.literal(sourceName) }) })
+      .parse(grant).data
+    const submitted = await page.evaluate(
+      ({ workspaceId, prompt, id }) =>
+        window.api.ipcApi.request('ai.personal_assistant.submit', {
+          workspaceId,
+          userMessageParts: [
+            { type: 'text', text: prompt },
+            { type: 'workspace-file', id }
+          ]
+        }),
+      { workspaceId: project.workspaceId, prompt, id }
+    )
+    expect(submitted).toMatchObject({ ok: true, data: { mode: 'accepted' } })
   } finally {
     await app.evaluate(({ dialog }, handler) => {
       dialog.showOpenDialog = handler
@@ -614,14 +607,10 @@ test('checks the live project source and only delivers new register entries afte
   const project = await prepareProjectSession(page, model, directory)
   const { trigger, day, nextRun } = nextWeeklyTrigger()
   const prompt = `Every ${day} at 09:00 UTC, use my existing ${project.session} conversation. ${monitor} ${monitorCondition}`
-  const input = assistantSurface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
-  await input.fill(prompt)
-  await linkFile(app, page, register)
+  await submitLinkedRequest(app, page, register, project, prompt)
 
   const finishObservation = await trackUnexpectedDialogs(page)
   try {
-    await assistantSurface(page).getByRole('button', { name: 'Send', exact: true }).click()
-    await expect(input).toHaveText('')
     const { turn, request } = await readTurn(model, 'receive monitor request and resolve the linked source', prompt)
     const list = await callTool(model, turn, 'list current source and available worker', paTools.list, {
       input_id: request
@@ -629,6 +618,7 @@ test('checks the live project source and only delivers new register entries afte
     const candidates = toolJson(list.request, list.call, sessionTargets)
     const target = candidates.sessions.find(({ name }) => name === project.session)
     if (!target) throw new Error('The existing worker was not offered in this project')
+    expect(target).toMatchObject({ workspace_id: project.workspaceId, session_id: project.targetId })
     const create = await callTool(model, list.request, 'create the project’s change monitor', tools.cron, {
       action: 'add',
       input_id: request,
@@ -705,7 +695,6 @@ test('checks the live project source and only delivers new register entries afte
   await expect(timeline(page).getByText(notices[0], { exact: true })).toHaveCount(1)
 
   const reopened = await restart()
-  await selectProject(reopened, project.name)
   await exactNotices(reopened, project.workspaceId, notices)
   await expect(timeline(reopened).getByText(notices[0], { exact: true })).toHaveCount(1)
 
@@ -769,14 +758,20 @@ test('checks the live project source and only delivers new register entries afte
   })
 })
 
-async function projectSettings(page: Page, name: string) {
-  await assistantSurface(page).getByRole('button', { name: 'Project settings', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Project settings', exact: true })
-  await settings
-    .getByRole('button')
-    .filter({ has: page.getByText(name, { exact: true }) })
-    .click()
-  return settings
+async function setProjectState(page: Page, workspaceId: string, expectedRevision: number, state: 'paused' | 'active') {
+  const result = await page.evaluate(
+    ({ workspaceId, expectedRevision, state }) =>
+      window.api.dataApi.request({
+        id: 'pa-register-project-state',
+        method: 'PUT',
+        path: `/pa/projects/${workspaceId}`,
+        body: { expectedRevision, state }
+      }),
+    { workspaceId, expectedRevision, state }
+  )
+  expect(result.status).toBe(200)
+  expect(result.data).toMatchObject({ workspaceId, state })
+  return z.object({ revision: z.int().positive() }).parse(result.data).revision
 }
 
 type ScheduledPair = {
@@ -842,6 +837,7 @@ test('continues the original placed schedule after restarting with its project p
   const targets = toolJson(listed.request, listed.call, sessionTargets).sessions
   const target = targets.find(({ name }) => name === project.session)
   if (!target) throw new Error('The project execution session is unavailable')
+  expect(target).toMatchObject({ workspace_id: project.workspaceId, session_id: project.targetId })
   const created = await callTool(model, listed.request, 'create the project schedule', tools.cron, {
     action: 'add',
     input_id: request.request,
@@ -897,9 +893,7 @@ test('continues the original placed schedule after restarting with its project p
     })
   ])
 
-  const settings = await projectSettings(page, project.name)
-  await settings.getByRole('button', { name: 'Pause', exact: true }).click()
-  await expect(settings.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  const pausedRevision = await setProjectState(page, project.workspaceId, project.revision, 'paused')
   expect((await readPlans(page, project.workspaceId))[0]).toMatchObject({ id: plan.id, state: 'paused' })
   expect(runs(plan.id)).toEqual([run])
   await exactNotices(page, project.workspaceId, [])
@@ -916,10 +910,7 @@ test('continues the original placed schedule after restarting with its project p
   expect(scheduledPair(plan.id, project.targetId)).toEqual(originalPair)
   await expect(timeline(reopened).getByText(notice, { exact: true })).toHaveCount(0)
 
-  const reopenedSettings = await projectSettings(reopened, project.name)
-  await reopenedSettings.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect(reopenedSettings.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
-  await reopenedSettings.getByRole('button', { name: 'Close', exact: true }).click()
+  await setProjectState(reopened, project.workspaceId, pausedRevision, 'active')
   const continued = await model.follow('resume the exact persisted notice tool result', staged.call)
   expect(toolText(continued, staged.call)).toBe('Decision recorded for this scheduled run.')
   model.answer(continued, 'settle the original scheduled turn once', answer)

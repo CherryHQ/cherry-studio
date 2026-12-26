@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 
@@ -9,7 +8,6 @@ import * as z from 'zod'
 import type { MockChatRequest } from '../../helpers/http/mockChatServer'
 import { expect } from './fixtures/electron.fixture'
 import {
-  assign,
   assistantBinding,
   card,
   checkResult,
@@ -44,7 +42,6 @@ import {
   modelInputId,
   modelAssignmentId,
   paTools,
-  type PersonalAssistantModel,
   publicationShape,
   receiptResult,
   reportFiles,
@@ -55,6 +52,17 @@ import {
   workListShape,
   writeResult
 } from './fixtures/personalAssistantModel'
+import {
+  projectTools,
+  projectCatalog,
+  reportedShape,
+  createProject,
+  currentProjectWork,
+  discoverProject,
+  delegateProject,
+  publishCompletion,
+  newlyAcceptedWork
+} from './fixtures/personalAssistantProjects'
 import { uiLocator } from './utils/uiLocator'
 
 test.use({ trace: 'off' })
@@ -65,14 +73,7 @@ reviewTest('routes selected material via a project and approves the worker write
   const page = first.page
   await openAssistant(page)
   const binding = await assistantBinding(page)
-  const project = createdProject.parse(
-    await page.evaluate(
-      (operationKey) =>
-        window.api.ipcApi.request('ai.personal_assistant.projects.create', { name: 'Project figures', operationKey }),
-      randomUUID()
-    )
-  )
-  expect(project).toMatchObject({ ok: true, data: { binding: 'unbound' } })
+  const project = await createProject(page, 'Project figures')
   const globalText = 'Coordinate this project. ' + originalPrompt + ' Leave the first file out.'
   const inputs = await Promise.all([desktop.csv(independent), desktop.csv(template)])
   await send(page, globalText, inputs)
@@ -92,7 +93,7 @@ reviewTest('routes selected material via a project and approves the worker write
   })
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
   const start = await workerRequest(model, originalPrompt)
-  const mainWork = await newlyAcceptedWork(page, project.data.workspaceId)
+  const mainWork = await newlyAcceptedWork(page, project.workspaceId)
   await expectDelegationSettled(surface(page), model, mainWork, dispatch)
   expect(mainWork.status).toMatch(/accepted|running/)
   record('Global root assigned the selected input to the project without a prompt')
@@ -137,14 +138,22 @@ reviewTest('routes selected material via a project and approves the worker write
   expect(model.unexpectedRequests()).toBe(0)
   record('Start was consumed without closing the responsibility or releasing both input files')
   async function approveReport() {
-    await expect(approval).toContainText(workerTitle, { timeout })
-    await expect(approval).toContainText(paTools.write)
+    await expect(surface(page).getByRole('complementary', { name: title, exact: true })).toBeVisible({ timeout })
+    await expect(approval).toContainText(/write/i)
     await expect(approval).toContainText(report.name)
+    await approval.getByRole('button', { name: 'View content', exact: true }).click()
     await expect(approval).toContainText(report.visible)
+    const globalApprovals = await page.evaluate(() =>
+      window.api.ipcApi.request('ai.personal_assistant.approvals.list', {})
+    )
+    expect(globalApprovals).toMatchObject({
+      ok: true,
+      data: [{ source: { workRef: mainWork.workRef, workTitle: workerTitle } }]
+    })
     const projectApprovals = await page.evaluate(
       (coordinatorWorkspaceId) =>
         window.api.ipcApi.request('ai.personal_assistant.approvals.list', { coordinatorWorkspaceId }),
-      project.data.workspaceId
+      project.workspaceId
     )
     expect(projectApprovals).toMatchObject({ ok: true, data: [] })
     await approval.getByRole('button', { name: 'Approve', exact: true }).click()
@@ -194,14 +203,7 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   const page = first.page
   await openAssistant(page)
   const binding = await assistantBinding(page)
-  const project = createdProject.parse(
-    await page.evaluate(
-      (operationKey) =>
-        window.api.ipcApi.request('ai.personal_assistant.projects.create', { name: 'Project figures', operationKey }),
-      randomUUID()
-    )
-  )
-  expect(project).toMatchObject({ ok: true, data: { binding: 'unbound' } })
+  const project = await createProject(page, 'Project figures')
   const globalText = 'Coordinate this project. ' + originalPrompt + ' Leave the second file out.'
   const inputs = await Promise.all([desktop.csv(template), desktop.csv(independent)])
   await send(page, globalText, inputs)
@@ -219,7 +221,7 @@ test('asks once for missing project evidence and keeps the unanswered review blo
     attachments: [inputMaterialLabel(catalog.materials, template.name)]
   })
   const start = await workerRequest(model, originalPrompt)
-  const mainWork = await newlyAcceptedWork(page, project.data.workspaceId)
+  const mainWork = await newlyAcceptedWork(page, project.workspaceId)
   await expectDelegationSettled(surface(page), model, mainWork, dispatch)
   expect(mainWork.status).toMatch(/accepted|running/)
   record('Global root assigned the selected input to the project without a prompt')
@@ -280,59 +282,6 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   expect(model.unexpectedRequests()).toBe(0)
 })
 
-const projectTools = {
-  coordinate: 'mcp__workspace__coordinate_project',
-  reply: 'mcp__workspace__reply'
-}
-const projectCatalog = workListShape.extend({
-  workspaces: z.array(z.object({ name: z.string(), workspace_id: z.string(), project: z.string().optional() })),
-  previousWork: z.array(workListShape.shape.work.element.omit({ item: true })).optional()
-})
-const reportedShape = z.object({
-  reported: z.literal(true),
-  final: z.boolean(),
-  assignment_id: z.string(),
-  message_id: z.string().min(1)
-})
-const createdProject = z.object({
-  ok: z.literal(true),
-  data: z.object({ name: z.string(), workspaceId: z.string(), binding: z.literal('unbound') })
-})
-
-async function createProject(page: Page, name: string) {
-  const response = await page.evaluate(
-    (input) => window.api.ipcApi.request('ai.personal_assistant.projects.create', input),
-    { name, operationKey: randomUUID() }
-  )
-  expect(response).toMatchObject({ ok: true, data: { binding: 'unbound' } })
-  return createdProject.parse(response).data
-}
-
-async function selectProject(page: Page, name: string) {
-  const picker = surface(page).getByRole('combobox', { name: 'Project scope' })
-  await expect(picker).toBeVisible()
-  if ((await picker.textContent())?.trim() === name) return
-  await picker.click()
-  await page.getByRole('option', { name, exact: true }).click()
-  await expect(picker).toHaveText(name)
-}
-
-async function currentProjectWork(model: PersonalAssistantModel, request: MockChatRequest, ref?: string) {
-  const result = await callTool(model, request, 'list currently authorized project work', paTools.list, {
-    ...(ref && { input_id: ref })
-  })
-  return { ...result, catalog: toolJson(result.request, result.call, projectCatalog) }
-}
-
-async function newlyAcceptedWork(page: Page, workspaceId: string, previous: readonly string[] = []) {
-  const newWork = (await conversation(page)).work.filter(
-    (work) => work.workspaceId === workspaceId && !previous.includes(work.workRef)
-  )
-  expect(newWork).toHaveLength(1)
-  expect(newWork[0]).toMatchObject({ title, revision: 1 })
-  return newWork[0]
-}
-
 function projectStarts(workspaceId: string) {
   return profileRows<{ workRef: string }>(
     'SELECT work.work_ref AS workRef FROM assistant_work work INNER JOIN assistant_assignment assignment ON assignment.delivery_id = work.delivery_id WHERE work.workspace_id = ? ORDER BY work.item',
@@ -368,7 +317,7 @@ async function checkPublishedFiles(
   }
 }
 
-test('offers files from a newly created project on its first selection', async ({ desktop }) => {
+test('reads a file in a newly created project on its first global handoff', async ({ desktop }) => {
   const { page } = desktop.first
   await openAssistant(page)
   const project = await createProject(page, 'New project')
@@ -379,17 +328,13 @@ test('offers files from a newly created project on its first selection', async (
   }
   await writeFile(join(workspace.path, 'risk.md'), 'Test project risks', { flag: 'wx' })
 
-  await selectProject(page, project.name)
-  const composer = surface(page)
-  await composer.getByRole('button', { name: 'Input Quick Panel' }).click()
-  const link = page.getByRole('button', { name: 'Link workspace file', exact: true })
-  await expect(link).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(link).toBeHidden()
-
-  await composer.getByRole('textbox', { name: 'Ask a question or give me a task' }).pressSequentially('Review @risk')
-  const suggestions = page.getByTestId('quick-panel').filter({ visible: true })
-  await expect(suggestions.getByRole('button', { name: /risk\.md/ })).toBeVisible()
+  const prompt = 'Read risk.md in New project and tell me what it says.'
+  const { worker, work } = await delegateProject(page, desktop.model, project, prompt, 'worker')
+  const read = await callTool(desktop.model, worker, 'read the project file', 'read', { path: 'risk.md' })
+  const answer = 'Test project risks'
+  expect(toolText(read.request, read.call)).toContain(answer)
+  desktop.model.answer(read.request, 'return the project file contents', answer)
+  await publishCompletion(page, desktop.model, work.workRef, answer)
   expect(desktop.model.unexpectedRequests()).toBe(0)
 })
 
@@ -402,28 +347,21 @@ test('keeps a direct handoff, another project question and out-of-order results 
   const northBaseline = { name: 'north-baseline.md', visible: 'North schema baseline recorded.' }
   const southBaseline = { name: 'south-baseline.md', visible: 'South release notes recorded.' }
 
-  await selectProject(page, north.name)
   const northPrompt = 'Prepare the Weekly report baseline for North Release.'
-  await send(page, northPrompt)
-  const northWorker = await assign(page, model, northPrompt)
-  const northWork = await newlyAcceptedWork(page, north.workspaceId)
+  const { worker: northWorker, work: northWork } = await delegateProject(page, model, north, northPrompt, 'worker')
   expect(projectStarts(north.workspaceId), 'A direct handoff must not start the project coordinator').toEqual([])
   await writeResult(model, northWorker, northBaseline)
   const northAnswer = 'The North baseline is ready.'
   const northPublication = await publish(page, model, await receiptResult(model, northBaseline.name, northAnswer))
   await checkResult(page, northWork.workRef, 1, northPublication, northAnswer, northBaseline)
 
-  await selectProject(page, south.name)
   const southPrompt = 'Prepare the Weekly report notes for South Release.'
-  await send(page, southPrompt)
-  const southWorker = await assign(page, model, southPrompt)
-  const southWork = await newlyAcceptedWork(page, south.workspaceId)
+  const { worker: southWorker, work: southWork } = await delegateProject(page, model, south, southPrompt, 'worker')
   expect(southWork.title).toBe(northWork.title)
   expect(southWork.workRef).not.toBe(northWork.workRef)
   // Keep South in flight so substituting its same-title history for North's cannot pass the check below.
   expect(southWork.status).toBe('running')
 
-  await selectProject(page, north.name)
   const migration = 'Run the North migration for the Weekly report.'
   const testing = 'Run the North testing for the Weekly report.'
   const acceptance = 'Deliver both North results together.'
@@ -433,7 +371,7 @@ test('keeps a direct handoff, another project question and out-of-order results 
   const request = modelInputId(inspectRequest(global).currentUserText)
   const available = await currentProjectWork(model, global, request)
   const project = available.catalog.workspaces.find(({ name, project }) => name === north.name && project === 'active')
-  if (!project) throw new Error('North Release was not available in the selected scope')
+  if (!project) throw new Error('North Release was not available to the global assistant')
   const dispatch = model.call(available.request, 'coordinate North', projectTools.coordinate, {
     input_id: request,
     workspace_id: project.workspace_id,
@@ -449,7 +387,9 @@ test('keeps a direct handoff, another project question and out-of-order results 
   const assignment_id = modelAssignmentId(inspectRequest(projectInput).currentUserText)
   expect(assignment_id).toBe(root.deliveryId)
   const inspection = await currentProjectWork(model, projectInput)
-  expect(inspection.catalog.previousWork).toMatchObject([{ title, status: 'completed', work_id: northWork.workRef }])
+  expect(inspection.catalog.previousWork).toMatchObject([
+    { title: northPrompt, status: 'completed', work_id: northWork.workRef }
+  ])
   expect(inspection.catalog.workspaces.map(({ name }) => name)).toEqual([north.name])
 
   await writeResult(model, southWorker, southBaseline)
@@ -541,17 +481,17 @@ test('keeps a direct handoff, another project question and out-of-order results 
   await expect(surface(page).getByRole('log').getByText(progressText, { exact: true })).toHaveCount(1, { timeout })
   record('Routine progress stayed silent until the user asked for it')
 
-  await selectProject(page, south.name)
   const question = 'What is the status of the South Release Weekly report?'
   const answer = 'The South Weekly report is complete and its notes are ready.'
   await send(page, question)
   const status = await model.user('answer South while North migration waits', question)
-  const statusRef = modelInputId(inspectRequest(status).currentUserText)
-  const southOnly = await currentProjectWork(model, status, statusRef)
+  const { request: lookup, input_id: statusRef, workspace_id } = await discoverProject(model, status, south.name)
+  const southOnly = await currentProjectWork(model, lookup, statusRef, workspace_id)
   expect(southOnly.catalog.workspaces.map(({ name }) => name)).toEqual([south.name])
   expect(southOnly.catalog.work).toEqual([
     expect.objectContaining({
-      title,
+      title: southPrompt,
+      work_id: southWork.workRef,
       status: 'consumed',
       results: [expect.objectContaining({ name: southBaseline.name })]
     })
@@ -567,7 +507,6 @@ test('keeps a direct handoff, another project question and out-of-order results 
   expect(receiptRows(root.deliveryId)).toEqual([])
   record('South answered while the North migration was still held')
 
-  await selectProject(page, north.name)
   await writeResult(model, migrationWorker, migrationReport)
   const summary = 'North migration and testing are both complete.'
   const feedback = await receiptResult(model, migrationReport.name, summary)
@@ -626,18 +565,7 @@ for (const timing of ['before', 'after'] as const) {
     await openAssistant(first.page)
     const project = await createProject(first.page, 'Pending report')
     const prompt = 'Prepare the weekly report for Pending report and ask which language to use.'
-    await send(first.page, prompt)
-    const available = await currentProjectWork(model, await model.user('receive the report request', prompt))
-    const target = available.catalog.workspaces.find((item) => item.name === project.name && item.project === 'active')
-    if (!target) throw new Error('The requested project was not discoverable')
-    const dispatch = model.call(available.request, 'assign the project worker', paTools.dispatch, {
-      workspace_id: target.workspace_id,
-      title,
-      message: prompt
-    })
-    const worker = await workerRequest(model, prompt)
-    const work = await newlyAcceptedWork(first.page, project.workspaceId)
-    await expectDelegationSettled(surface(first.page), model, work, dispatch)
+    const { worker, work } = await delegateProject(first.page, model, project, prompt, 'worker')
     const [original] = revisions(work.workRef)
     const question = 'Which language should I use?'
     const call = model.call(worker, 'ask for the report language', 'AskUserQuestion', {
@@ -704,20 +632,20 @@ for (const delivery of ['separate answers', 'one two-file answer'] as const) {
     const { first, model, evidence, record } = desktop
     await openAssistant(first.page)
     const project = await createProject(first.page, 'Resume Release')
-    await selectProject(first.page, project.name)
     const migration = 'Write the Weekly report Migration evidence.'
     const testing = 'Write the Weekly report Testing evidence.'
     const separate = delivery === 'separate answers'
     const plan = [
+      `In ${project.name}:`,
       migration,
       testing,
       separate ? 'Send each file when ready.' : 'Publish these two items together.'
     ].join(' ')
     await send(first.page, plan)
     const root = await model.user('receive the two requested reports', plan)
-    const request = modelInputId(inspectRequest(root).currentUserText)
-    const args = { input_id: request, message: migration, title }
-    const firstItem = await callTool(model, root, 'assign the first of two promised items', paTools.dispatch, args)
+    const { request: listed, input_id: request, workspace_id } = await discoverProject(model, root, project.name)
+    const args = { input_id: request, workspace_id, message: migration, title }
+    const firstItem = await callTool(model, listed, 'assign the first of two promised items', paTools.dispatch, args)
     const firstReceipt = toolJson(firstItem.request, firstItem.call, acceptedShape)
     await expect(surface(first.page).getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
     const accepted = await newlyAcceptedWork(first.page, project.workspaceId)
@@ -736,12 +664,12 @@ for (const delivery of ['separate answers', 'one two-file answer'] as const) {
     record('Crash after durable item 1 and before asking to admit item 2')
 
     const page = await desktop.restart(firstItem.request)
-    await selectProject(page, project.name)
     const same = await newlyAcceptedWork(page, project.workspaceId)
     expect(same.workRef).toBe(accepted.workRef)
     const resumed = await model.follow('recover the first committed tool result', firstItem.call)
     expect(inspectRequest(resumed).containsUserText(plan)).toBe(true)
     const recovered = await currentProjectWork(model, resumed, request)
+    expect(recovered.catalog.workspaces).toContainEqual({ name: project.name, project: 'active', workspace_id })
     const admitted = recovered.catalog.work
     expect(admitted).toMatchObject([{ item: 1, work_id: same.workRef, delivery_id: before.deliveryId }])
     const replay = await callTool(
@@ -928,25 +856,12 @@ test('shares coordinator settings with an existing project and preserves them ac
   const { first, model, evidence, record } = desktop
   const { mkdir } = await import('node:fs/promises')
   const { startMcpImportServer } = await import('../regression/fixtures/mcpImportServer')
-  const { selectSidebarApp } = await import('../regression/helpers/navigation')
   const mcp = await startMcpImportServer()
   try {
     const page = first.page
     await openAssistant(page)
     const global = await assistantBinding(page)
     const project = await createProject(page, 'Shared configuration project')
-    const projectSurface = (target: Page) => uiLocator(target, 'projects.view').filter({ visible: true })
-    const inputName = 'Ask a question or give me a task'
-    const openProject = async (target: Page) => {
-      await selectSidebarApp(target, 'Projects')
-      const view = projectSurface(target)
-      await view
-        .getByRole('navigation', { name: 'Projects' })
-        .getByRole('link', { name: project.name, exact: true })
-        .click()
-      await expect(view.getByRole('textbox', { name: inputName })).toBeEditable({ timeout })
-      return view
-    }
     const bindingStatus = async (target: Page) => {
       const response = await target.evaluate(
         (workspaceId) =>
@@ -977,15 +892,60 @@ test('shares coordinator settings with an existing project and preserves them ac
         })
         .parse(response.data)
     }
-    const openSettings = async (target: Page, view: ReturnType<typeof projectSurface>) => {
-      await view.getByRole('button', { name: 'Project settings', exact: true }).click()
-      await target.getByRole('dialog').getByRole('button', { name: 'Shared assistant settings', exact: true }).click()
+    const openSettings = async (target: Page) => {
+      await surface(target).getByRole('button', { name: 'Show Sidebar', exact: true }).click()
+      await surface(target).getByRole('button', { name: 'Shared assistant settings', exact: true }).click()
       const dialog = target.getByRole('dialog', { name: 'Shared assistant settings' })
       await expect(dialog).toBeVisible({ timeout })
       return dialog
     }
+    const closeSettings = async (target: Page) => {
+      await target
+        .getByRole('dialog', { name: 'Shared assistant settings' })
+        .getByRole('button', { name: 'Close', exact: true })
+        .click()
+      await surface(target).getByRole('button', { name: 'Close sidebar', exact: true }).click()
+    }
+    const finishProjectTurn = async (target: Page, request: MockChatRequest, workRef: string, answer: string) => {
+      const assignment_id = modelAssignmentId(inspectRequest(request).currentUserText)
+      const final = await callTool(
+        model,
+        request,
+        'report the project configuration to the global assistant',
+        projectTools.reply,
+        {
+          assignment_id,
+          message: answer,
+          final: true,
+          outcome: 'success'
+        }
+      )
+      expect(toolJson(final.request, final.call, reportedShape)).toMatchObject({ assignment_id, final: true })
+      model.answer(final.request, 'finish the project configuration turn', privateText)
+      const id = await publishCompletion(target, model, workRef, answer)
+      await expect
+        .poll(
+          () =>
+            profileRows(
+              `SELECT r.status, m.session_id AS sessionId FROM agent_session_message m
+         JOIN agent_session_message r ON r.id=m.reply_id WHERE m.id=? AND m.role='user'`,
+              assignment_id
+            ),
+          { timeout }
+        )
+        .toEqual([{ status: 'success', sessionId: original.mainSessionId }])
+      await expect.poll(() => receiptRows(assignment_id).map(({ status }) => status), { timeout }).toEqual(['consumed'])
+      return id
+    }
 
-    const initialView = await openProject(page)
+    const baselinePrompt = 'Establish the coordinator baseline for Shared configuration project.'
+    const { worker: baseline, work: baselineWork } = await delegateProject(
+      page,
+      model,
+      project,
+      baselinePrompt,
+      'coordinator'
+    )
     const original = await bindingStatus(page)
     expect(original.agentId).not.toBe(global.agentId)
     expect(original.mainSessionId).not.toBe(global.mainSessionId)
@@ -1000,34 +960,14 @@ test('shares coordinator settings with an existing project and preserves them ac
         "SELECT id, json_extract(configuration, '$.permission_mode') AS permissionMode, disabled_tools AS disabledTools FROM agent WHERE json_extract(configuration, '$.builtin_role')='assistant'"
       )
     const originalWorkerSettings = workerSettings()
-    const baselinePrompt = 'Establish the project coordinator baseline.'
     const baselineAnswer = 'The original project coordinator is ready.'
-    await initialView.getByRole('textbox', { name: inputName }).fill(baselinePrompt)
-    await initialView.getByRole('button', { name: 'Send', exact: true }).click()
-    const baseline = await model.user('receive the project baseline request', baselinePrompt)
     expect(
       z
         .array(z.object({ function: z.object({ name: z.string() }) }))
         .parse(baseline.body.tools)
         .map(({ function: tool }) => tool.name)
     ).toContain('bash')
-    const baselinePublished = await callTool(model, baseline, 'publish the project baseline', paTools.publish, {
-      message: baselineAnswer
-    })
-    model.answer(baselinePublished.request, 'complete the initial project turn', privateText)
-    await expect(initialView.getByRole('log').getByText(baselineAnswer, { exact: true })).toHaveCount(1, { timeout })
-    await expect
-      .poll(
-        () =>
-          profileRows(
-            `SELECT r.status FROM agent_session_message m
-      JOIN agent_session_message r ON r.id=m.reply_id WHERE m.session_id=? AND m.role='user'
-      ORDER BY m.created_at DESC LIMIT 1`,
-            original.mainSessionId
-          ),
-        { timeout }
-      )
-      .toEqual([{ status: 'success' }])
+    await finishProjectTurn(page, baseline, baselineWork.workRef, baselineAnswer)
     record('Started the original project coordinator with shell available before changing shared settings')
 
     const serverName = 'PA settings local echo'
@@ -1070,7 +1010,7 @@ test('shares coordinator settings with an existing project and preserves them ac
     })
     await page.reload()
     await openAssistant(page)
-    const settings = await openSettings(page, surface(page))
+    const settings = await openSettings(page)
     const mcpSwitch = settings.getByRole('switch', { name: serverName, exact: true })
     await expect(mcpSwitch).not.toBeChecked()
     await mcpSwitch.click()
@@ -1083,37 +1023,39 @@ test('shares coordinator settings with an existing project and preserves them ac
     await expect(shellSwitch).toBeChecked()
     await shellSwitch.click()
     const permissionLabel = 'Permission mode'
-    await settings.getByRole('combobox', { name: permissionLabel, exact: true }).click()
-    await page.getByRole('option', { name: 'Ask Before Acting', exact: true }).click()
-    await settings.getByRole('button', { name: 'Save', exact: true }).click()
-    const expectedSettings = () => ({
+    const modes = { default: 'Ask Before Acting', auto: 'Approve for Me' }
+    const expectedSettings = (permissionMode: keyof typeof modes) => ({
       mcps: [serverId],
       disabledTools: expect.arrayContaining(['bash']),
-      permissionMode: 'default',
+      permissionMode,
       skills: expect.arrayContaining([expect.objectContaining({ id: skill.id, isEnabled: true })])
     })
-    await expect.poll(() => readSettings(page), { timeout }).toMatchObject(expectedSettings())
-    await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-    await settings.getByRole('button', { name: 'Close', exact: true }).click()
+    const saveMode = async (dialog: typeof settings, mode: keyof typeof modes) => {
+      await dialog.getByRole('combobox', { name: permissionLabel, exact: true }).click()
+      await page.getByRole('option', { name: modes[mode], exact: true }).click()
+      const save = dialog.getByRole('button', { name: 'Save', exact: true })
+      await save.click()
+      await expect.poll(() => readSettings(page), { timeout }).toMatchObject(expectedSettings(mode))
+      await expect(save).toBeDisabled()
+      await closeSettings(page)
+    }
+    await saveMode(settings, 'default')
     record('Saved external MCP, installed skill, disabled shell and permission mode from the global UI')
 
-    const verifyProjectSettings = async (target: Page, view: ReturnType<typeof projectSurface>) => {
-      const dialog = await openSettings(target, view)
+    const verifySharedSettings = async (target: Page, mode: keyof typeof modes) => {
+      const dialog = await openSettings(target)
       await expect(dialog.getByRole('switch', { name: serverName, exact: true })).toBeChecked({ timeout })
-      await expect(dialog.getByRole('combobox', { name: permissionLabel, exact: true })).toContainText(
-        'Ask Before Acting'
-      )
+      await expect(dialog.getByRole('combobox', { name: permissionLabel, exact: true })).toContainText(modes[mode])
       await dialog.getByRole('tab', { name: 'Skills', exact: true }).click()
       await expect(dialog.getByRole('switch', { name: skillName, exact: true })).toBeChecked()
       await dialog.getByRole('tab', { name: 'Built-in tools', exact: true }).click()
       await expect(dialog.getByRole('switch', { name: 'Run shell commands', exact: true })).not.toBeChecked()
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+      await closeSettings(target)
     }
     let connectorToolName: string | undefined
-    const projectTurn = async (view: ReturnType<typeof projectSurface>, prompt: string, answer: string) => {
-      await view.getByRole('textbox', { name: inputName }).fill(prompt)
-      await view.getByRole('button', { name: 'Send', exact: true }).click()
-      const turn = await model.user('receive a project coordinator input', prompt)
+    const projectTurn = async (target: Page, prompt: string, answer: string, mode: keyof typeof modes) => {
+      const { worker: turn, work } = await delegateProject(target, model, project, prompt, 'coordinator')
+      expect(await bindingStatus(target)).toEqual(original)
       const offered = z
         .array(z.object({ function: z.object({ name: z.string() }) }))
         .parse(turn.body.tools)
@@ -1140,49 +1082,43 @@ test('shares coordinator settings with an existing project and preserves them ac
       if (connectorToolName) expect(echoName).toBe(connectorToolName)
       connectorToolName = echoName
       const echoed = await callTool(model, ready, 'call the selected loopback connector', echoName, { message: prompt })
-      expect(toolText(echoed.request, echoed.call)).toContain(prompt)
-      expect(mcp.calls).toContain(prompt)
-      const sent = await callTool(model, echoed.request, 'publish the project configuration result', paTools.publish, {
-        message: answer
-      })
-      const id = toolJson(sent.request, sent.call, publicationShape).message_id
-      model.answer(sent.request, 'complete the project configuration turn', privateText)
-      await expect(view.getByRole('log').getByText(answer, { exact: true })).toHaveCount(1, { timeout })
-      await expect
-        .poll(
-          () =>
-            profileRows(
-              `SELECT r.status FROM agent_session_message m
-        JOIN agent_session_message r ON r.id=m.reply_id WHERE m.session_id=? AND m.role='user'
-        ORDER BY m.created_at DESC LIMIT 1`,
-              original.mainSessionId
-            ),
-          { timeout }
-        )
-        .toEqual([{ status: 'success' }])
-      return id
+      // A delegated project turn runs unattended, so it cannot ask for an external tool approval.
+      if (mode === 'default') {
+        expect(toolText(echoed.request, echoed.call)).toContain('Tool call blocked')
+        expect(mcp.calls).not.toContain(prompt)
+      } else {
+        expect(toolText(echoed.request, echoed.call)).toContain(prompt)
+        expect(mcp.calls).toContain(prompt)
+      }
+      return finishProjectTurn(target, echoed.request, work.workRef, answer)
     }
 
-    const view = await openProject(page)
-    expect(await bindingStatus(page)).toEqual(original)
-    await verifyProjectSettings(page, view)
-    const prompt = 'Check the newly shared coordinator configuration.'
+    await verifySharedSettings(page, 'default')
+    await projectTurn(
+      page,
+      'Check whether Shared configuration project can use the echo connector without approval.',
+      'The project cannot call the connector with the current permissions.',
+      'default'
+    )
+    record('Ask Before Acting blocked the unattended project call before it reached the connector')
+    await saveMode(await openSettings(page), 'auto')
+    const prompt = 'Check the newly shared coordinator configuration for Shared configuration project.'
     const answer = 'The selected project capabilities are available.'
-    const firstAnswer = await projectTurn(view, prompt, answer)
+    const firstAnswer = await projectTurn(page, prompt, answer, 'auto')
     record('The already-open project used shared runtime settings while keeping its original identity')
 
     const reopened = await desktop.restart()
     expect(await assistantBinding(reopened)).toEqual(global)
-    const restored = await openProject(reopened)
     expect(await bindingStatus(reopened)).toEqual(original)
-    expect(await readSettings(reopened)).toMatchObject(expectedSettings())
-    await verifyProjectSettings(reopened, restored)
-    await expect(restored.getByRole('log').getByText(prompt, { exact: true })).toHaveCount(1)
-    await expect(restored.getByRole('log').getByText(answer, { exact: true })).toHaveCount(1)
+    expect(await readSettings(reopened)).toMatchObject(expectedSettings('auto'))
+    await verifySharedSettings(reopened, 'auto')
+    await expect(surface(reopened).getByRole('log').getByText(prompt, { exact: true })).toHaveCount(1)
+    await expect(surface(reopened).getByRole('log').getByText(answer, { exact: true })).toHaveCount(1)
     const secondAnswer = await projectTurn(
-      restored,
-      'Check the saved coordinator configuration after restart.',
-      'The shared configuration survived restart.'
+      reopened,
+      'Check the saved coordinator configuration for Shared configuration project after restart.',
+      'The shared configuration survived restart.',
+      'auto'
     )
     expect(secondAnswer).not.toBe(firstAnswer)
     expect(rawAgentSettings(original.agentId)).toEqual(originalProjectSettings)

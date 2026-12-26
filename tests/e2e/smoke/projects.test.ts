@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -6,17 +5,21 @@ import { DatabaseSync } from 'node:sqlite'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import * as z from 'zod'
 
-import type { AssistantConversation, ProjectScope } from '../../../src/shared/data/api/schemas/personalAssistant'
-import { launchpadAppButton, selectSidebarApp } from '../regression/helpers/navigation'
+import type { ProjectScope, UpdateProject } from '../../../src/shared/data/api/schemas/personalAssistant'
+import { selectConversationListOption, selectSidebarApp } from '../regression/helpers/navigation'
 import { expect } from './fixtures/electron.fixture'
 import {
   assertOriginalBranch,
+  assistantBinding,
+  card,
   conversation,
   expectDelegationSettled,
   expectWorkerInput,
   openAssistant,
+  openSecond,
   privateText,
   profileRows,
+  publish,
   receiptRows,
   revisions,
   send,
@@ -25,31 +28,36 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
-  artifactShape,
   callTool,
   inspectRequest,
+  modelAssignmentId,
   modelInputId,
   modelWorkDelivery,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
   receiptResult,
-  reportFiles,
-  type ScriptFile,
   toolJson,
   workerRequest,
   workListShape,
   writeResult
 } from './fixtures/personalAssistantModel'
+import {
+  projectTools,
+  reportedShape,
+  createProject,
+  discoverProject,
+  delegateProject,
+  publishCompletion,
+  planCard,
+  openPlans,
+  closePlans
+} from './fixtures/personalAssistantProjects'
 import { uiLocator } from './utils/uiLocator'
 
-const projectsView = (page: Page) => uiLocator(page, 'projects.view').filter({ visible: true })
-const projectLinks = (page: Page) => projectsView(page).getByRole('navigation', { name: 'Projects', exact: true })
 const input = (view: Locator) => view.getByRole('textbox', { name: 'Ask a question or give me a task', exact: true })
 const timeline = (view: Locator) => view.getByRole('log')
 const unavailableWork = 'This task is no longer available.'
-const brokenProject = 'The project’s assistant connection needs repair. Work that depends on it is unavailable.'
-const projectRoute = '/app/projects'
 const planReply = 'I saved the project reminder.'
 
 function ownedProfile() {
@@ -64,21 +72,6 @@ async function scopes(page: Page) {
   )
   expect(response.status).toBe(200)
   return response.data as ProjectScope[]
-}
-
-async function scopedConversation(page: Page, workspaceId: string) {
-  const response = await page.evaluate(
-    (coordinatorWorkspaceId) =>
-      window.api.dataApi.request({
-        id: 'smoke-project-history',
-        method: 'GET',
-        path: '/pa/conversation',
-        params: { coordinatorWorkspaceId }
-      }),
-    workspaceId
-  )
-  expect(response.status).toBe(200)
-  return response.data as AssistantConversation
 }
 
 function projectSessions(workspaceId: string) {
@@ -115,44 +108,6 @@ function breakFixtureBinding(workspaceId: string, sessionId: string) {
   }
 }
 
-async function captureProjects(page: Page, name: string) {
-  const path = test.info().outputPath(name + '.png')
-  await projectsView(page).screenshot({ path, animations: 'disabled' })
-  await test.info().attach(name, { path, contentType: 'image/png' })
-}
-
-async function setupProjectsShortcut(page: Page) {
-  const projects = await launchpadAppButton(page, 'Projects')
-  await projects.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Add to Sidebar', exact: true }).click()
-  await expect(uiLocator(page, 'app.sidebar').getByLabel('Projects', { exact: true })).toBeVisible()
-  await openProjects(page)
-}
-
-async function openProjects(page: Page) {
-  await selectSidebarApp(page, 'Projects')
-  await expect(projectsView(page).getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
-}
-
-async function createProject(page: Page, name: string) {
-  await projectsView(page).getByRole('button', { name: 'Manage projects', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Project settings', exact: true })
-  await settings.getByRole('button', { name: 'Create project', exact: true }).click()
-  await settings.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
-  await settings.getByRole('button', { name: 'Create project', exact: true }).click()
-  await expect(settings.getByText(name, { exact: true })).toBeVisible()
-  await settings.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(projectLinks(page).getByRole('link', { name, exact: true })).toBeVisible()
-  const project = (await scopes(page)).find((item) => item.name === name)
-  if (!project) throw new Error('The visible project has no saved workspace')
-  expect(project).toMatchObject({ binding: 'unbound', state: 'active' })
-  return project
-}
-
-function projectUrl(workspaceId: string, search: Record<string, string> = {}) {
-  return `${projectRoute}?${new URLSearchParams({ workspaceId, view: 'overview', ...search })}`
-}
-
 async function deliverDeepLink(app: ElectronApplication, route: string) {
   // Exercise the owned Main protocol handler without launching the machine's registered app.
   const dispatched = await app.evaluate(
@@ -162,59 +117,7 @@ async function deliverDeepLink(app: ElectronApplication, route: string) {
   expect(dispatched).toBe(true)
 }
 
-async function openProject(page: Page, project: ProjectScope) {
-  await projectLinks(page).getByRole('link', { name: project.name, exact: true }).click()
-  await expect(input(projectsView(page))).toBeEditable()
-}
-
-async function openProjectInSecondWindow(app: ElectronApplication, page: Page, project: ProjectScope) {
-  const response = await page.evaluate(
-    ({ id, url }) => window.api.ipcApi.request('tab.detach', { id, url, title: 'Projects', type: 'route' }),
-    { id: randomUUID(), url: projectUrl(project.workspaceId) }
-  )
-  expect(response).toMatchObject({ ok: true })
-  let other: Page | undefined
-  await expect
-    .poll(
-      async () => {
-        for (const window of app.windows()) {
-          if (window.url().includes('/windows/subWindow/') && (await projectsView(window).isVisible())) {
-            other = window
-            return true
-          }
-        }
-        return false
-      },
-      { timeout: 30_000 }
-    )
-    .toBe(true)
-  if (!other) throw new Error('The isolated app did not open a Projects subwindow')
-  await expect(projectsView(other).getByText('This project has no work yet.', { exact: true })).toBeVisible()
-  return other
-}
-
-async function sendFrom(view: Locator, text: string, turn: 'current' | 'next' = 'current') {
-  const composer = input(view)
-  await composer.fill(text)
-  await view.getByRole('button', { name: turn === 'next' ? 'Send next turn' : 'Send', exact: true }).click()
-  await expect(composer).toHaveText('')
-}
-
-async function answerProject(page: Page, model: PersonalAssistantModel, prompt: string, answer: string) {
-  await sendFrom(projectsView(page), prompt)
-  const current = await model.user('read a direct project user message', prompt)
-  const request = modelInputId(inspectRequest(current).currentUserText)
-  const sent = await callTool(model, current, 'publish in the fixed project conversation', paTools.publish, {
-    input_id: request,
-    message: answer
-  })
-  const { message_id: messageId } = toolJson(sent.request, sent.call, publicationShape)
-  model.answer(sent.request, 'complete the fixed project turn', privateText)
-  await expect(timeline(projectsView(page)).getByText(answer, { exact: true })).toBeVisible()
-  return messageId
-}
-
-async function projectFixtureFile(page: Page, project: ProjectScope) {
+async function projectFixtureFile(page: Page, project: Pick<ProjectScope, 'workspaceId'>) {
   const result = await page.evaluate(
     (workspaceId) =>
       window.api.dataApi.request({
@@ -278,346 +181,21 @@ async function projectPlans(page: Page, workspaceId: string) {
     .parse(result.data)
 }
 
-test.use({ trace: 'off' })
-test.describe.configure({ retries: 0, timeout: 240_000 })
-
-test('opens one fixed project identity across two windows, archive and restart', async ({ desktop }) => {
-  const { first, model, restart, evidence } = desktop
-  const page = first.page
-  await openAssistant(page)
-  await setupProjectsShortcut(page)
-  const north = await createProject(page, 'North continuity')
-  const south = await createProject(page, 'South continuity')
-  const retainedFile = await projectFixtureFile(page, north)
-  const ordinary = await createOrdinarySession(page, north.workspaceId)
-  const northUrl = projectUrl(north.workspaceId)
-  await deliverDeepLink(first.app, northUrl)
-  await expect(projectsView(page).getByText('This project has no work yet.', { exact: true })).toBeVisible()
-  await expect(input(projectsView(page))).toHaveCount(0)
-  const other = await openProjectInSecondWindow(first.app, page, north)
-  expect(projectSessions(north.workspaceId)).toEqual([])
-  expect(projectSessions(south.workspaceId)).toEqual([])
-  expect(savedBinding(north.workspaceId)).toEqual({ agentId: null, mainSessionId: null })
-
-  const openConversation = async (window: Page) => {
-    await projectsView(window).getByRole('link', { name: 'Conversation', exact: true }).click()
-    await expect(input(projectsView(window))).toBeEditable()
-  }
-  await Promise.all([openConversation(page), openConversation(other)])
-  const northBinding = savedBinding(north.workspaceId)
-  if (!northBinding.mainSessionId || !northBinding.agentId) throw new Error('North did not receive a fixed binding')
-  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
-  const northReply = 'North continuity is ready.'
-  const northMessage = await answerProject(other, model, 'Check North continuity.', northReply)
-  await expect(timeline(projectsView(page)).getByText(northReply, { exact: true })).toHaveCount(1)
-  expect((await scopedConversation(page, north.workspaceId)).entries.map(({ id }) => id)).toContain(northMessage)
-
-  await openProject(page, south)
-  await expect(timeline(projectsView(page)).getByText(northReply, { exact: true })).toHaveCount(0)
-  const southBinding = savedBinding(south.workspaceId)
-  expect(southBinding.mainSessionId).not.toBeNull()
-  expect(southBinding.mainSessionId).not.toBe(northBinding.mainSessionId)
-  const southReply = 'South continuity is ready.'
-  await answerProject(page, model, 'Check South continuity.', southReply)
-  await expect(timeline(projectsView(other)).getByText(southReply, { exact: true })).toHaveCount(0)
-  await openProject(page, north)
-  await expect(timeline(projectsView(page)).getByText(northReply, { exact: true })).toHaveCount(1)
-  await expect(timeline(projectsView(page)).getByText(southReply, { exact: true })).toHaveCount(0)
-  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
-  await captureProjects(page, 'project-conversation')
-
-  await selectGlobalProject(page, north)
-  const reminder = 'Review the North timeline.'
-  await createProjectReminder(page, model, reminder)
-  const [plan] = await projectPlans(page, north.workspaceId)
-  expect(plan).toMatchObject({ instruction: reminder, state: 'active' })
-  await openProjects(page)
-  await openProject(page, north)
-  await projectsView(page).getByRole('button', { name: 'Project settings', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Project settings', exact: true })
-  await settings.getByRole('button', { name: 'Archive', exact: true }).click()
-  await expect(settings.getByRole('button', { name: 'Restore', exact: true })).toBeEnabled()
-  await expect(input(projectsView(other))).toHaveCount(0)
-  await expect(projectLinks(other).getByRole('button', { name: 'Archived projects', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  )
-  expect((await scopes(page)).find(({ workspaceId }) => workspaceId === north.workspaceId)?.state).toBe('archived')
-  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
-  expect(await projectPlans(page, north.workspaceId)).toEqual([{ ...plan, state: 'paused' }])
-  expect(await ordinarySessions(page, [ordinary, northBinding.mainSessionId])).toEqual([{ id: ordinary }])
-  expect(await readFile(retainedFile, 'utf8')).toBe('Owned fixture file survives archiving.\n')
-
-  await settings.getByRole('button', { name: 'Restore', exact: true }).click()
-  await expect(settings.getByRole('button', { name: 'Archive', exact: true })).toBeEnabled()
-  await settings.getByRole('button', { name: 'Close', exact: true }).click()
-  await openConversation(page)
-  await expect(timeline(projectsView(page)).getByText(northReply, { exact: true })).toHaveCount(1)
-  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
-
-  await other.close()
-  const reopened = await restart()
-  await openProjects(reopened)
-  await openProject(reopened, north)
-  await expect(timeline(projectsView(reopened)).getByText(northReply, { exact: true })).toHaveCount(1)
-  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
-  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
-  expect(savedBinding(south.workspaceId)).toEqual(southBinding)
-  expect(await projectPlans(reopened, north.workspaceId)).toEqual([plan])
-  expect(await ordinarySessions(reopened, [ordinary, northBinding.mainSessionId])).toEqual([{ id: ordinary }])
-
-  breakFixtureBinding(north.workspaceId, northBinding.mainSessionId)
-  await reopened.reload()
-  await openProjects(reopened)
-  await projectLinks(reopened).getByRole('link', { name: north.name, exact: true }).click()
-  await expect(projectsView(reopened).getByText(brokenProject, { exact: true })).toBeVisible()
-  await expect(projectsView(reopened).getByRole('link', { name: 'Conversation', exact: true })).toHaveCount(0)
-  await expect(input(projectsView(reopened))).toHaveCount(0)
-  expect((await scopes(reopened)).find(({ workspaceId }) => workspaceId === north.workspaceId)?.binding).toBe(
-    'needs_repair'
-  )
-  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
-  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
-  await openProject(reopened, south)
-  await expect(timeline(projectsView(reopened)).getByText(southReply, { exact: true })).toHaveCount(1)
-  expect(model.unexpectedRequests()).toBe(0)
-  evidence.fixedProjectBindings = { northBinding, southBinding, northMessage }
-})
-
-test('enables a newly registered workspace and protects unsaved edits across windows', async ({ desktop }) => {
-  const { app, page } = desktop.first
-  await openAssistant(page)
-  await setupProjectsShortcut(page)
-  const settings = (win: Page) => win.getByRole('dialog', { name: 'Project settings', exact: true })
-  const dialog = settings(page)
-  const picker = dialog.getByRole('combobox', { name: 'Select project' })
-  const openExisting = async () => {
-    await projectsView(page).getByRole('button', { name: 'Manage projects', exact: true }).click()
-    await dialog.getByRole('button', { name: 'Use an existing workspace' }).click()
-  }
-  await openExisting()
-  await expect(picker).toBeDisabled()
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  const folder = join(ownedProfile(), 'Editorial')
-  await mkdir(folder)
-  const name = 'Weekly meetings'
-  const registered = await page.evaluate(
-    ({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }),
-    { path: folder, name }
-  )
-  const {
-    data: { id: workspaceId }
-  } = z.object({ ok: z.literal(true), data: z.object({ id: z.string() }) }).parse(registered)
-  const ordinaryId = await createOrdinarySession(page, workspaceId)
-  const current = await page.evaluate(() =>
-    window.api.dataApi.request({ id: 'workspace-control', method: 'GET', path: '/agent-workspaces' })
-  )
-  expect(current.status).toBe(200)
-  expect(current.data).toEqual(
-    expect.arrayContaining([expect.objectContaining({ id: workspaceId, name, type: 'user' })])
-  )
-  expect(await scopes(page)).toEqual([])
-  await openExisting()
-  await expect(picker).toBeEnabled()
-  await picker.click()
-  await page.getByRole('option').filter({ hasText: name }).click()
-  await dialog.getByRole('button', { name: 'Enable project', exact: true }).click()
-  await expect(dialog.getByText(name, { exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  const record = async () => (await scopes(page)).find((p) => p.workspaceId === workspaceId)
-  const scope = await record()
-  if (!scope) throw new Error('Missing registered project')
-  expect(scope).toMatchObject({ workspaceId, name, revision: 1, binding: 'unbound', managed: false })
-  await deliverDeepLink(app, projectUrl(workspaceId))
-  await expect(projectsView(page).getByText('This project has no work yet.', { exact: true })).toBeVisible()
-  const other = await openProjectInSecondWindow(app, page, scope)
-  for (const w of [page, other])
-    await projectsView(w).getByRole('button', { name: 'Project settings', exact: true }).click()
-  const save = (win: Page) => settings(win).getByRole('button', { name: 'Save', exact: true })
-  const local = settings(page).getByRole('textbox', { name: 'Name', exact: true })
-  const draft = 'Editorial meetings'
-  await local.fill(draft)
-  await expect(save(page)).toBeEnabled()
-  const remote = settings(other).getByRole('textbox', { name: 'Name', exact: true })
-  await remote.fill('Second window name')
-  await save(other).click()
-  const conflict = dialog.getByRole('alert')
-  await expect(conflict.getByText('Second window name', { exact: true })).toBeVisible()
-  await expect(local).toHaveValue(draft)
-  await expect(save(page)).toBeDisabled()
-  expect(await record()).toMatchObject({ revision: 2, name: 'Second window name' })
-  await conflict.getByRole('button', { name: 'Keep my edits', exact: true }).click()
-  await expect(save(page)).toBeEnabled()
-  await save(page).click()
-  await expect(remote).toHaveValue(draft)
-  expect(await record()).toMatchObject({ revision: 3, name: draft, state: 'active' })
-  await dialog.getByRole('button', { name: 'Pause', exact: true }).click()
-  await expect(settings(other).getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
-  await settings(other).getByRole('button', { name: 'Resume' }).click()
-  await expect(dialog.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled()
-  expect(await record()).toMatchObject({ revision: 5, name: draft, state: 'active' })
-  expect(projectSessions(workspaceId)).toEqual([])
-  expect(await ordinarySessions(page, [ordinaryId])).toEqual([{ id: ordinaryId }])
-  expect(desktop.model.unexpectedRequests()).toBe(0)
-})
-
-test('recovers the queued follow-up in its project while the global assistant is open', async ({ desktop }) => {
-  const { first, model } = desktop
-  const { page } = first
-  await openAssistant(page)
-  await setupProjectsShortcut(page)
-  const project = await createProject(page, 'Recovery')
-  await openProject(page, project)
-  const { mainSessionId: sessionId } = savedBinding(project.workspaceId)
-  if (!sessionId) throw new Error('Missing project conversation')
-  const steps = [
-    { prompt: 'Review the release notes.', answer: 'Release notes reviewed.' },
-    { prompt: 'Check the sample invoice separately.', answer: 'Invoice checked.' }
-  ]
-  const inputs = async (view: Page) =>
-    (await scopedConversation(view, project.workspaceId)).entries.filter((entry) => entry.kind === 'input')
-  await sendFrom(projectsView(page), steps[0].prompt)
-  const held = await model.user('hold the first project turn open', steps[0].prompt)
-  await sendFrom(projectsView(page), steps[1].prompt, 'next')
-  const before = await inputs(page)
-  expect(before.map((row) => row.text)).toEqual(steps.map((step) => step.prompt))
-  expect(
-    profileRows(
-      'SELECT reply_id AS reply FROM agent_session_message WHERE session_id = ? AND id = ?',
-      sessionId,
-      before[1].id
-    )
-  ).toEqual([{ reply: null }])
-
-  const reopened = await desktop.restart(held)
-  for (const [index, { prompt, answer }] of steps.entries()) {
-    const current = await model.user('resume the ordered project input', prompt)
-    const inspected = inspectRequest(current)
-    if (index === 0) expect(inspected.containsText(steps[1].prompt)).toBe(false)
-    const sent = await callTool(model, current, 'answer the recovered project input', paTools.publish, {
-      input_id: modelInputId(inspected.currentUserText),
-      message: answer
-    })
-    toolJson(sent.request, sent.call, publicationShape)
-    model.answer(sent.request, 'settle the recovered turn', privateText)
-  }
-  const turns = new Set<string>()
-  for (const { id } of before) {
-    const { binding } = await expectWorkerInput({ sessionId, deliveryId: id }, 'done')
-    turns.add(binding.replyId)
-  }
-  expect(turns.size).toBe(steps.length)
-  expect((await inputs(reopened)).map((row) => row.id)).toEqual(before.map((row) => row.id))
-  expect((await conversation(reopened)).entries).toEqual([])
-  await openProjects(reopened)
-  await openProject(reopened, project)
-  expect(savedBinding(project.workspaceId).mainSessionId).toBe(sessionId)
-  const history = await scopedConversation(reopened, project.workspaceId)
-  expect(history.entries.filter((entry) => entry.kind === 'answer').map((entry) => entry.text)).toEqual(
-    steps.map((step) => step.answer)
-  )
-  expect(model.unexpectedRequests()).toBe(0)
-})
-
-const workView = z.object({
-  workRef: z.string(),
-  title: z.string(),
-  revision: z.number(),
-  continuation: z.object({ coordinatorWorkspaceId: z.string().optional() }).optional(),
-  artifacts: z.array(z.object({ name: z.string() }))
-})
-
-async function projectWork(page: Page, workspaceId: string) {
-  const result = await page.evaluate(
-    (workspaceId) =>
-      window.api.dataApi.request({
-        id: 'smoke-project-work',
-        method: 'GET',
-        path: '/pa/works',
-        params: { workspaceId }
-      }),
-    workspaceId
-  )
-  expect(result.status).toBe(200)
-  return z.array(workView).parse(result.data)
-}
-
-async function previewDuringRevision(page: Page, view: Locator) {
-  const draft = 'Keep these edits with the selected report.'
-  const reference = view.getByRole('button', { name: 'Remove work reference', exact: true })
-  await expect(reference).toBeVisible()
-  await input(view).fill(draft)
-  await timeline(view).getByRole('button', { name: title }).click()
-  const preview = page.getByRole('complementary', { name: title, exact: true })
-  await preview.getByRole('button', { name: 'Close sidebar', exact: true }).click()
-  await expect(reference).toBeVisible()
-  await expect(input(view)).toHaveText(draft)
-}
-
-async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt: string, revise = false) {
-  await sendFrom(view, prompt)
-  const turn = await model.user('receive the work input', prompt)
-  const current = inspectRequest(turn).currentUserText
-  const request = modelInputId(current)
-  let next = turn
-  if (!revise) {
-    const list = await callTool(model, turn, 'read work in this project conversation', paTools.list, {
-      input_id: request
-    })
-    expect(toolJson(list.request, list.call, workListShape).work).toEqual([])
-    next = list.request
-  }
-  const dispatch = model.call(next, 'dispatch in the fixed project', paTools.dispatch, {
-    input_id: request,
-    title,
-    message: prompt,
-    ...(revise && modelWorkDelivery(current))
-  })
-  const worker = await workerRequest(model, prompt)
-  const card = timeline(view).getByRole('article', { name: title })
-  await expect(card).toBeVisible()
-  const workRef = await card.getAttribute('data-work-ref')
-  if (!workRef) throw new Error('The assigned work has no reference in the source conversation')
-  await expectDelegationSettled(view, model, { workRef, revision: revise ? 2 : 1 }, dispatch)
-  return worker
-}
-
-async function publishResult(view: Locator, model: PersonalAssistantModel, result: ScriptFile, message: string) {
-  const receipt = await receiptResult(model, result.name, message)
-  const published = await reportFiles(
-    model,
-    receipt.request,
-    'publish to the original accepted work outlet',
-    receipt.args
-  )
-  const { message_id, delivered } = toolJson(published.request, published.call, artifactShape)
-  expect(delivered).toBe(receipt.args.artifacts.length)
-  model.answer(published.request, 'complete the work receipt', privateText)
-  await expect(timeline(view).getByText(message, { exact: true })).toHaveCount(1)
-  return message_id
-}
-
-async function selectGlobalProject(page: Page, owner: ProjectScope) {
-  await openAssistant(page)
-  const picker = surface(page).getByRole('combobox', { name: 'Project scope', exact: true })
-  await picker.click()
-  await page.getByRole('option', { name: owner.name, exact: true }).click()
-  await expect(picker).toHaveText(owner.name)
-}
-
 async function createProjectReminder(
   page: Page,
   model: PersonalAssistantModel,
+  project: Pick<ProjectScope, 'name'>,
   instruction: string,
   awareness: 'lookup' | 'next_turn' | 'wake' = 'lookup'
 ) {
-  const prompt = `Create a reminder for tomorrow in the selected project. ${instruction}`
+  const prompt = `Create a reminder for tomorrow in ${project.name}. ${instruction}`
   await send(page, prompt)
   const turn = await model.user('receive a future project reminder request', prompt)
-  const request = modelInputId(inspectRequest(turn).currentUserText)
-  const plan = await callTool(model, turn, 'save a scoped plan alongside the work', paTools.cron, {
+  const { request, input_id, workspace_id } = await discoverProject(model, turn, project.name)
+  const plan = await callTool(model, request, 'save a scoped plan alongside the work', paTools.cron, {
     action: 'add',
-    input_id: request,
+    input_id,
+    workspace_id,
     owner: 'project',
     execution: 'remind',
     instruction,
@@ -628,7 +206,7 @@ async function createProjectReminder(
   })
   expect(toolJson(plan.request, plan.call, z.object({ instruction: z.string() })).instruction).toBe(instruction)
   const result = await callTool(model, plan.request, 'confirm that the project reminder was saved', paTools.publish, {
-    input_id: request,
+    input_id,
     message: planReply
   })
   toolJson(result.request, result.call, publicationShape)
@@ -651,27 +229,313 @@ async function ordinarySessions(page: Page, ids: string[]) {
   return z.object({ items: z.array(z.object({ id: z.string() })) }).parse(response.data).items
 }
 
-test('cancels running work from the project conversation that assigned it', async ({ desktop }) => {
+async function updateProject(page: Page, workspaceId: string, body: UpdateProject) {
+  return page.evaluate(
+    ({ workspaceId, body }) =>
+      window.api.dataApi.request({
+        id: 'smoke-project-change',
+        method: 'PUT',
+        path: `/pa/projects/${workspaceId}`,
+        body
+      }),
+    { workspaceId, body }
+  )
+}
+
+async function ensureProject(page: Page, workspaceId: string) {
+  return page.evaluate(
+    (workspaceId) =>
+      window.api.dataApi.request({
+        id: 'smoke-project-ensure',
+        method: 'POST',
+        path: '/pa/scopes/ensure',
+        body: { workspaceId }
+      }),
+    workspaceId
+  )
+}
+
+test.use({ trace: 'off' })
+test.describe.configure({ retries: 0, timeout: 240_000 })
+
+test('keeps one project coordinator across windows, archive and restart', async ({ desktop }) => {
+  const { first, model, restart, evidence } = desktop
+  const page = first.page
+  const other = await openSecond(first)
+  const global = await assistantBinding(page)
+  expect(await assistantBinding(other)).toEqual(global)
+  const north = await createProject(page, 'North continuity')
+  const south = await createProject(page, 'South continuity')
+  const retainedFile = await projectFixtureFile(page, north)
+  const ordinary = await createOrdinarySession(page, north.workspaceId)
+  expect(projectSessions(north.workspaceId)).toEqual([])
+  expect(projectSessions(south.workspaceId)).toEqual([])
+  const results = await Promise.all([ensureProject(page, north.workspaceId), ensureProject(other, north.workspaceId)])
+  const northBinding = savedBinding(north.workspaceId)
+  if (!northBinding.mainSessionId || !northBinding.agentId) throw new Error('North did not receive a fixed binding')
+  for (const result of results) expect(result).toMatchObject({ status: 201, data: northBinding })
+  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
+  expect(await ensureProject(other, south.workspaceId)).toMatchObject({ status: 201 })
+  const southBinding = savedBinding(south.workspaceId)
+  expect(southBinding.mainSessionId).not.toBeNull()
+  expect(new Set([northBinding.mainSessionId, southBinding.mainSessionId, global.mainSessionId]).size).toBe(3)
+
+  const reminder = 'Review the North timeline.'
+  await createProjectReminder(other, model, north, reminder)
+  await expect(timeline(surface(page)).getByText(planReply, { exact: true })).toHaveCount(1)
+  const [plan] = await projectPlans(page, north.workspaceId)
+  expect(plan).toMatchObject({ instruction: reminder, state: 'active' })
+  expect(await projectPlans(page, south.workspaceId)).toEqual([])
+  await openPlans(other)
+  const reminderCard = planCard(other, reminder)
+  await expect(reminderCard.getByText(north.name, { exact: true })).toBeVisible()
+  expect(await updateProject(page, north.workspaceId, { expectedRevision: 1, state: 'archived' })).toMatchObject({
+    status: 200,
+    data: { revision: 2, state: 'archived', binding: 'bound' }
+  })
+  await expect(reminderCard.getByText('Paused', { exact: true })).toBeVisible()
+  expect(await ensureProject(other, north.workspaceId)).toMatchObject({ status: 201, data: northBinding })
+  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
+  expect(await projectPlans(page, north.workspaceId)).toEqual([{ ...plan, state: 'paused' }])
+  expect(await ordinarySessions(page, [ordinary, northBinding.mainSessionId])).toEqual([{ id: ordinary }])
+  expect(await readFile(retainedFile, 'utf8')).toBe('Owned fixture file survives archiving.\n')
+
+  expect(await updateProject(page, north.workspaceId, { expectedRevision: 2, state: 'active' })).toMatchObject({
+    status: 200,
+    data: { revision: 3, state: 'active', binding: 'bound' }
+  })
+  await expect(reminderCard.getByRole('button', { name: 'Run now', exact: true })).toBeEnabled()
+  await other.close()
+  const reopened = await restart()
+  await expect(timeline(surface(reopened)).getByText(planReply, { exact: true })).toHaveCount(1)
+  expect(await assistantBinding(reopened)).toEqual(global)
+  expect(await ensureProject(reopened, north.workspaceId)).toMatchObject({ status: 201, data: northBinding })
+  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
+  expect(savedBinding(south.workspaceId)).toEqual(southBinding)
+  expect(await projectPlans(reopened, north.workspaceId)).toEqual([plan])
+  expect(await ordinarySessions(reopened, [ordinary, northBinding.mainSessionId])).toEqual([{ id: ordinary }])
+
+  breakFixtureBinding(north.workspaceId, northBinding.mainSessionId)
+  expect(await ensureProject(reopened, north.workspaceId)).toMatchObject({ status: 409, error: { code: 'CONFLICT' } })
+  expect((await scopes(reopened)).find(({ workspaceId }) => workspaceId === north.workspaceId)?.binding).toBe(
+    'needs_repair'
+  )
+  expect(projectSessions(north.workspaceId)).toEqual([northBinding.mainSessionId])
+  expect(savedBinding(north.workspaceId)).toEqual(northBinding)
+  expect(await ensureProject(reopened, south.workspaceId)).toMatchObject({ status: 201, data: southBinding })
+  expect(model.unexpectedRequests()).toBe(0)
+  evidence.fixedProjectBindings = { northBinding, southBinding, global }
+})
+
+test('a Work project rename invalidates stale PA edits without replacing the workspace', async ({ desktop }) => {
+  const { app, page } = desktop.first
+  const name = 'Weekly meetings'
+  const folder = join(ownedProfile(), name)
+  await mkdir(folder)
+  await page.evaluate(() => window.api.preference.set('menu.presentation_mode', 'cherry'))
+  await selectSidebarApp(page, 'Work')
+  const view = uiLocator(page, 'agent.view').filter({ visible: true }).first()
+  await selectConversationListOption(view, 'Group by', 'Project')
+  await view.getByRole('button', { name: 'Project', exact: true }).hover()
+  await view.getByRole('button', { name: 'Create project', exact: true }).click()
+  const create = page.getByRole('dialog', { name: 'Create project', exact: true })
+  const original = await app.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, folder)
+    await create.getByRole('button', { name: 'Select Folder', exact: true }).click()
+    await expect(create.getByRole('textbox', { name: 'Project name', exact: true })).toHaveValue(name)
+  } finally {
+    await app.evaluate(({ dialog }, handler) => {
+      dialog.showOpenDialog = handler
+    }, original)
+    await original.dispose()
+  }
+  await create.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(create).toBeHidden()
+  const group = view.getByRole('listbox').getByRole('button', { name, exact: true })
+  await expect(group).toBeVisible()
+  const current = await page.evaluate(() =>
+    window.api.dataApi.request({ id: 'workspace-control', method: 'GET', path: '/agent-workspaces' })
+  )
+  expect(current.status).toBe(200)
+  const workspace = z
+    .array(z.object({ id: z.string(), name: z.string(), type: z.string() }))
+    .parse(current.data)
+    .find((row) => row.type === 'user' && row.name === name)
+  if (!workspace) throw new Error('The project created in Work has no user workspace')
+  const workspaceId = workspace.id
+  const ordinaryId = await createOrdinarySession(page, workspaceId)
+  expect(await scopes(page)).toEqual([])
+  const other = await openSecond(desktop.first)
+
+  const enabled = await page.evaluate(
+    (workspaceId) =>
+      window.api.dataApi.request({
+        id: 'smoke-enable-project',
+        method: 'POST',
+        path: '/pa/projects',
+        body: { workspaceId }
+      }),
+    workspaceId
+  )
+  expect(enabled).toMatchObject({
+    status: 201,
+    data: { workspaceId, name, revision: 1, binding: 'unbound', managed: false }
+  })
+  expect(await scopes(other)).toMatchObject([{ workspaceId, revision: 1 }])
+  await selectSidebarApp(page, 'Work')
+  await group.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Project settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Project settings', exact: true })
+  const field = settings.getByRole('textbox', { name: 'Project name', exact: true })
+  const renamed = 'Editorial meetings'
+  await field.fill(renamed)
+  await field.press('Enter')
+  await expect(settings).toBeHidden()
+
+  const draft = 'Second window name'
+  expect(await updateProject(other, workspaceId, { expectedRevision: 1, name: draft })).toMatchObject({
+    status: 409,
+    error: { code: 'CONFLICT' }
+  })
+  expect(await scopes(other)).toMatchObject([{ workspaceId, revision: 2, name: renamed }])
+  expect(await updateProject(other, workspaceId, { expectedRevision: 2, name: draft })).toMatchObject({
+    status: 200,
+    data: { revision: 3, name: draft }
+  })
+  await expect(view.getByRole('listbox').getByRole('button', { name: draft, exact: true })).toBeVisible()
+  expect(await updateProject(page, workspaceId, { expectedRevision: 3, state: 'paused' })).toMatchObject({
+    status: 200,
+    data: { revision: 4, state: 'paused' }
+  })
+  expect(await ensureProject(other, workspaceId)).toMatchObject({ status: 423, error: { code: 'RESOURCE_LOCKED' } })
+  expect(await updateProject(other, workspaceId, { expectedRevision: 4, state: 'active' })).toMatchObject({
+    status: 200
+  })
+  expect(await scopes(page)).toMatchObject([{ revision: 5, name: draft, state: 'active' }])
+  expect(projectSessions(workspaceId)).toEqual([])
+  expect(await ordinarySessions(page, [ordinaryId])).toEqual([{ id: ordinaryId }])
+  expect(desktop.model.unexpectedRequests()).toBe(0)
+})
+
+test('recovers queued project requests in order after a PA crash', async ({ desktop }) => {
+  const { first, model } = desktop
+  const { page } = first
+  await openAssistant(page)
+  const { mainSessionId: sessionId } = await assistantBinding(page)
+  const project = await createProject(page, 'Recovery')
+  const steps = [
+    { prompt: 'Review the release notes.', answer: 'Release notes reviewed.' },
+    { prompt: 'Separately check the Recovery project status.', answer: 'Recovery is active.' }
+  ]
+  const inputs = async (view: Page) => (await conversation(view)).entries.filter((entry) => entry.kind === 'input')
+  await send(page, steps[0].prompt)
+  const held = await model.user('hold the first PA turn open', steps[0].prompt)
+  await send(page, steps[1].prompt, [], 'next')
+  const before = await inputs(page)
+  expect(before.map((row) => row.text)).toEqual(steps.map((step) => step.prompt))
+  expect(
+    profileRows(
+      'SELECT reply_id AS reply FROM agent_session_message WHERE session_id = ? AND id = ?',
+      sessionId,
+      before[1].id
+    )
+  ).toEqual([{ reply: null }])
+
+  const reopened = await desktop.restart(held)
+  for (const [index, { prompt, answer }] of steps.entries()) {
+    const current = await model.user('resume the ordered PA input', prompt)
+    const inspected = inspectRequest(current)
+    if (index === 0) expect(inspected.containsText(steps[1].prompt)).toBe(false)
+    const request = index === 0 ? current : (await discoverProject(model, current, project.name)).request
+    const sent = await callTool(model, request, 'answer the recovered PA input', paTools.publish, {
+      input_id: modelInputId(inspected.currentUserText),
+      message: answer
+    })
+    expect(toolJson(sent.request, sent.call, publicationShape).pa.sourceId).toBe(before[index].id)
+    model.answer(sent.request, 'settle the recovered turn', privateText)
+  }
+  const turns = new Set<string>()
+  for (const { id } of before) {
+    const { binding } = await expectWorkerInput({ sessionId, deliveryId: id }, 'done')
+    turns.add(binding.replyId)
+  }
+  expect(turns.size).toBe(steps.length)
+  expect((await inputs(reopened)).map((row) => row.id)).toEqual(before.map((row) => row.id))
+  expect((await assistantBinding(reopened)).mainSessionId).toBe(sessionId)
+  const history = await conversation(reopened)
+  expect(history.entries.filter((entry) => entry.kind === 'answer').map((entry) => entry.text)).toEqual(
+    steps.map((step) => step.answer)
+  )
+  for (const { answer } of steps)
+    await expect(timeline(surface(reopened)).getByText(answer, { exact: true })).toHaveCount(1)
+  expect(model.unexpectedRequests()).toBe(0)
+})
+
+const workView = z.object({
+  workRef: z.string(),
+  title: z.string(),
+  revision: z.number(),
+  continuation: z.looseObject({ coordinatorWorkspaceId: z.string().optional() }).optional(),
+  artifacts: z.array(z.object({ name: z.string() }))
+})
+
+async function projectWork(page: Page, workspaceId: string) {
+  const result = await page.evaluate(
+    (workspaceId) =>
+      window.api.dataApi.request({
+        id: 'smoke-project-work',
+        method: 'GET',
+        path: '/pa/works',
+        params: { workspaceId }
+      }),
+    workspaceId
+  )
+  expect(result.status).toBe(200)
+  return z.array(workView).parse(result.data)
+}
+
+async function previewDuringRevision(page: Page, workRef: string) {
+  const view = surface(page)
+  const draft = 'Keep these edits with the selected report.'
+  const reference = view.getByRole('button', { name: 'Remove work reference', exact: true })
+  await expect(reference).toBeVisible()
+  await input(view).fill(draft)
+  await card(page, workRef).getByRole('button', { name: title }).click()
+  const preview = page.getByRole('complementary', { name: title, exact: true })
+  await preview.getByRole('button', { name: 'Close sidebar', exact: true }).click()
+  await expect(reference).toBeVisible()
+  await expect(input(view)).toHaveText(draft)
+}
+
+test('cancels running project work from the global assistant', async ({ desktop }) => {
   const {
     first: { page },
     model
   } = desktop
   await openAssistant(page)
-  await setupProjectsShortcut(page)
   const project = await createProject(page, 'Editorial')
-  await openProject(page, project)
-  const view = projectsView(page)
-  const worker = await dispatchWork(view, model, 'Prepare the weekly report for this project.')
-  const card = timeline(view).getByRole('article', { name: title })
-  await expect(card.getByText('In progress', { exact: true })).toBeVisible()
+  const view = surface(page)
+  const { worker, work: assigned } = await delegateProject(
+    page,
+    model,
+    project,
+    'Prepare the weekly report for Editorial.',
+    'worker'
+  )
+  const active = card(page, assigned.workRef)
+  await expect(active.getByText('In progress', { exact: true })).toBeVisible()
   const prompt = 'Cancel this weekly report.'
-  await sendFrom(view, prompt)
+  await send(page, prompt)
   const turn = await model.user('receive a cancellation while the worker is still running', prompt)
   const input_id = modelInputId(inspectRequest(turn).currentUserText)
   const listed = await callTool(model, turn, 'identify the active delivery', paTools.list, { input_id })
   const { work } = toolJson(listed.request, listed.call, workListShape)
   expect(work).toHaveLength(1)
   const { delivery_id } = work[0]
+  expect(work[0].work_id).toBe(assigned.workRef)
   const cancel = paTools.cancel
   expect(listed.request.body.tools).toEqual(
     expect.arrayContaining([expect.objectContaining({ function: expect.objectContaining({ name: cancel }) })])
@@ -684,7 +548,7 @@ test('cancels running work from the project conversation that assigned it', asyn
     toolJson(result.request, result.call, z.object({ requested: z.literal(true), delivery_id: z.string() }))
   ).toEqual({ requested: true, delivery_id })
   await worker.closed
-  await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
+  await expect(active.getByText('Cancelled', { exact: true })).toBeVisible()
   const ack = await callTool(model, result.request, 'acknowledge the request', paTools.publish, {
     input_id,
     message: 'I requested cancellation.'
@@ -703,175 +567,143 @@ test('cancels running work from the project conversation that assigned it', asyn
   await expect.poll(() => receiptRows(delivery_id).map((row) => row.status)).toEqual(['consumed'])
   await expect(timeline(view).getByText(confirmation, { exact: true })).toBeVisible()
   await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
-  expect((await conversation(page)).work).toHaveLength(0)
+  expect((await conversation(page)).work).toMatchObject([
+    { workRef: assigned.workRef, workspaceId: project.workspaceId, status: 'cancelled' }
+  ])
+  expect(await projectWork(page, project.workspaceId)).toMatchObject([{ workRef: assigned.workRef }])
+  expect(model.unexpectedRequests()).toBe(0)
 })
 
-test('keeps same-name project and global work on their original authorized paths', async ({ desktop }) => {
+test('keeps same-name reports on their authorized project paths in the global assistant', async ({ desktop }) => {
   const { first, model, evidence } = desktop
   const { page, app } = first
+  const owner = await createProject(page, 'North Figures')
+  const stranger = await createProject(page, 'South Figures')
+  // Keep an ordinary conversation in South to verify that both delegated workers stay out of Work.
+  const ordinary = await createOrdinarySession(page, stranger.workspaceId)
+  // Seeded IPC writes bypass the renderer's workspace cache invalidation.
+  await page.reload()
   await openAssistant(page)
-  await setupProjectsShortcut(page)
-  const owner = await createProject(page, 'Figures')
-  const stranger = await createProject(page, 'Unrelated project')
-  const initialProject = { name: 'figures-project.md', visible: 'Project outlet figures are 17.' }
-  const globalResult = { name: 'figures-global.md', visible: 'Global outlet figures are 91.' }
-  const revisedProject = { name: initialProject.name, visible: 'Project outlet revised to 18.' }
-  const localMessage = 'The project figures are ready.'
-  const globalMessage = 'The global figures are ready.'
-  const revisedMessage = 'The project figures were revised.'
-
-  await openProject(page, owner)
-  const localPrompt = `Prepare the ${title} directly for this project conversation.`
-  const localWorker = await dispatchWork(projectsView(page), model, localPrompt)
-  await writeResult(model, localWorker, initialProject)
-  const localId = await publishResult(projectsView(page), model, initialProject, localMessage)
-  const [local] = (await scopedConversation(page, owner.workspaceId)).work
-  expect(local.title).toBe(title)
+  const initial = { name: 'figures-north.md', visible: 'North figures are 17.' }
+  const independent = { name: 'figures-south.md', visible: 'South figures are 91.' }
+  const revised = { name: initial.name, visible: 'North figures revised to 18.' }
+  const localPrompt = `Prepare the ${title} for North Figures.`
+  const otherPrompt = `Prepare the ${title} for South Figures.`
+  const { worker, work: local } = await delegateProject(page, model, owner, localPrompt, 'worker')
+  await writeResult(model, worker, initial)
+  const localId = await publish(page, model, await receiptResult(model, initial.name, 'The North figures are ready.'))
+  const { worker: otherWorker, work: other } = await delegateProject(page, model, stranger, otherPrompt, 'worker')
+  await writeResult(model, otherWorker, independent)
+  const otherId = await publish(
+    page,
+    model,
+    await receiptResult(model, independent.name, 'The South figures are ready.')
+  )
   const [original] = revisions(local.workRef)
-  expect(original.ownerSessionId).toBe(savedBinding(owner.workspaceId).mainSessionId)
+  const [untouched] = revisions(other.workRef)
+  const global = await assistantBinding(page)
+  expect(original.ownerSessionId).toBe(global.mainSessionId)
+  expect(untouched.ownerSessionId).toBe(global.mainSessionId)
+  expect(untouched.sessionId).not.toBe(original.sessionId)
+  expect(await ordinarySessions(page, [original.sessionId, untouched.sessionId, ordinary])).toEqual([{ id: ordinary }])
+  // Until a workspace name resolves, the card can identify the same project by its short ID.
+  await expect(card(page, local.workRef)).toHaveAccessibleName(
+    new RegExp(`^${title} · (?:${owner.name}|#${owner.workspaceId.slice(-8)})$`)
+  )
+  await expect(card(page, other.workRef)).toHaveAccessibleName(`${title} · ${stranger.name}`)
+  for (const [project, work] of [
+    [owner, local],
+    [stranger, other]
+  ] as const) {
+    const offers = await projectWork(page, project.workspaceId)
+    expect(offers).toMatchObject([{ workRef: work.workRef }])
+    expect(offers[0].continuation).toEqual({})
+  }
 
-  await selectGlobalProject(page, owner)
-  const globalPrompt = `Prepare the ${title} for my global Personal Assistant, using this project.`
-  const globalWorker = await dispatchWork(surface(page), model, globalPrompt)
-  await writeResult(model, globalWorker, globalResult)
-  const globalId = await publishResult(surface(page), model, globalResult, globalMessage)
-  const [global] = (await conversation(page)).work
-  expect(global.title).toBe(local.title)
-  const [globalOriginal] = revisions(global.workRef)
-  expect(globalOriginal.ownerSessionId).not.toBe(original.ownerSessionId)
-  expect(globalOriginal.sessionId).not.toBe(original.sessionId)
-  expect(await ordinarySessions(page, [original.sessionId, globalOriginal.sessionId])).toEqual([])
-
-  const reminder = 'Remind me to review the Figures project archive.'
-  await createProjectReminder(page, model, reminder)
-  const before = { local: revisions(local.workRef), global: revisions(global.workRef) }
-  await deliverDeepLink(app, projectUrl(owner.workspaceId))
-  const work = projectsView(page).getByRole('region', { name: 'Project work', exact: true })
-  await expect(work.getByRole('article', { name: title, exact: true })).toHaveCount(2)
-  await expect(work).not.toContainText(/#|Version/)
-  await expect(
-    projectsView(page).getByRole('region', { name: 'Plans', exact: true }).getByText(reminder, { exact: true })
-  ).toBeVisible()
-  await captureProjects(page, 'project-overview')
-  const offers = await projectWork(page, owner.workspaceId)
-  expect(offers.map(({ workRef }) => workRef).sort()).toEqual([local.workRef, global.workRef].sort())
-  expect(offers.find(({ workRef }) => workRef === local.workRef)?.continuation).toEqual({
-    coordinatorWorkspaceId: owner.workspaceId
-  })
-  expect(offers.find(({ workRef }) => workRef === global.workRef)?.continuation).toEqual({})
-
-  await deliverDeepLink(app, projectUrl(stranger.workspaceId, { workRef: local.workRef }))
-  const rejected = page.getByRole('complementary', { name: 'Work details', exact: true })
-  await expect(rejected.getByText(unavailableWork, { exact: true })).toBeVisible()
-  await expect(rejected.getByRole('button', { name: 'Continue Editing', exact: true })).toHaveCount(0)
-  await expect(rejected.getByRole('button', { name: initialProject.name, exact: true })).toHaveCount(0)
-  await rejected.getByRole('button', { name: 'Close sidebar', exact: true }).click()
-  await expect(projectsView(page).getByText('This project has no work yet.', { exact: true })).toBeVisible()
-  await expect(projectsView(page).getByText('This project has no plans.', { exact: true })).toBeVisible()
-
-  await deliverDeepLink(
-    app,
-    projectUrl(stranger.workspaceId, {
-      view: 'conversation',
+  const continuation = (workWorkspaceId: string) =>
+    '/app/personal-assistant?' +
+    new URLSearchParams({
       continueWorkRef: local.workRef,
-      workWorkspaceId: owner.workspaceId,
+      workWorkspaceId,
       expectedRevision: '1'
     })
-  )
-  await expect(projectsView(page).getByText(unavailableWork, { exact: true })).toBeVisible()
-  await expect(input(projectsView(page))).toHaveCount(0)
-  expect(projectSessions(stranger.workspaceId)).toEqual([])
-  expect(revisions(local.workRef)).toEqual(before.local)
-  expect(revisions(global.workRef)).toEqual(before.global)
+  const view = surface(page)
+  await deliverDeepLink(app, continuation(stranger.workspaceId))
+  await expect(view.getByText(unavailableWork, { exact: true })).toBeVisible()
+  await expect(input(view)).toHaveCount(0)
+  await expect(view.getByRole('button', { name: initial.name, exact: true })).toHaveCount(0)
+  expect(revisions(local.workRef)).toEqual([original])
+  expect(revisions(other.workRef)).toEqual([untouched])
 
-  await deliverDeepLink(app, projectUrl(owner.workspaceId, { workRef: local.workRef }))
-  const details = page.getByRole('complementary', { name: title, exact: true })
-  await expect(details.getByRole('button', { name: initialProject.name, exact: true })).toBeVisible()
-  await expect(details.getByRole('button', { name: globalResult.name, exact: true })).toHaveCount(0)
-  await details.getByRole('button', { name: 'Continue Editing', exact: true }).click()
-  await previewDuringRevision(page, projectsView(page))
-  expect(revisions(local.workRef)).toEqual(before.local)
-  const revisionPrompt = `Revise the selected ${title} for the project conversation.`
-  const revision = await dispatchWork(projectsView(page), model, revisionPrompt, true)
+  await deliverDeepLink(app, continuation(owner.workspaceId))
+  await previewDuringRevision(page, local.workRef)
+  const revisionPrompt = `Revise the selected ${title} for North Figures.`
+  await send(page, revisionPrompt)
+  const turn = await model.user('revise the selected North report', revisionPrompt)
+  const text = inspectRequest(turn).currentUserText
+  const delivery = modelWorkDelivery(text)
+  expect(delivery.delivery_id).toBe(original.deliveryId)
+  const dispatch = model.call(turn, 'continue the selected project work', paTools.dispatch, {
+    input_id: modelInputId(text),
+    title,
+    message: revisionPrompt,
+    ...delivery
+  })
+  const revision = await workerRequest(model, revisionPrompt)
+  await expectDelegationSettled(view, model, { workRef: local.workRef, revision: 2 }, dispatch)
   expect(inspectRequest(revision).containsUserText(localPrompt)).toBe(true)
-  expect(inspectRequest(revision).containsUserText(globalPrompt)).toBe(false)
-  await writeResult(model, revision, revisedProject, undefined, undefined, initialProject)
-  const revisedId = await publishResult(projectsView(page), model, revisedProject, revisedMessage)
-  const localHistory = (await scopedConversation(page, owner.workspaceId)).entries.filter(
-    ({ kind }) => kind === 'answer'
+  expect(inspectRequest(revision).containsUserText(otherPrompt)).toBe(false)
+  await writeResult(model, revision, revised, undefined, undefined, initial)
+  const revisedId = await publish(
+    page,
+    model,
+    await receiptResult(model, revised.name, 'The North figures were revised.')
   )
-  expect(localHistory.map(({ text }) => text)).toEqual([localMessage, revisedMessage])
-  expect(localHistory.filter(({ workRef }) => workRef === local.workRef).map(({ id }) => id)).toEqual([
-    localId,
-    revisedId
+  const answers = (await conversation(page)).entries.filter(({ kind }) => kind === 'answer')
+  expect(answers.map(({ id, workRef }) => ({ id, workRef }))).toEqual([
+    { id: localId, workRef: local.workRef },
+    { id: otherId, workRef: other.workRef },
+    { id: revisedId, workRef: local.workRef }
   ])
   const projectRevisions = revisions(local.workRef)
-  expect(
-    projectRevisions.map(({ workRef, revision, sessionId, ownerSessionId }) => ({
-      workRef,
-      revision,
-      sessionId,
-      ownerSessionId
-    }))
-  ).toEqual(
-    [1, 2].map((revision) => ({
-      workRef: original.workRef,
-      revision,
-      sessionId: original.sessionId,
-      ownerSessionId: original.ownerSessionId
-    }))
-  )
+  expect(projectRevisions).toEqual([
+    original,
+    expect.objectContaining({ ...original, revision: 2, deliveryId: expect.any(String) })
+  ])
   await assertOriginalBranch(original, projectRevisions[1])
-  expect(revisions(global.workRef)).toEqual(before.global)
+  expect(revisions(other.workRef)).toEqual([untouched])
 
-  await deliverDeepLink(app, projectUrl(owner.workspaceId, { workRef: global.workRef }))
-  await expect(details.getByRole('button', { name: globalResult.name, exact: true })).toBeVisible()
+  const details = page.getByRole('complementary', { name: title, exact: true })
+  await deliverDeepLink(app, `/app/agents?${new URLSearchParams({ sessionId: untouched.sessionId })}`)
+  await expect(details.getByRole('button', { name: independent.name, exact: true })).toBeVisible()
+  await expect(details.getByRole('button', { name: initial.name, exact: true })).toHaveCount(0)
   await details.getByRole('button', { name: 'Continue Editing', exact: true }).click()
-  await previewDuringRevision(page, surface(page))
-  expect(revisions(global.workRef)).toEqual(before.global)
-  await surface(page).getByRole('button', { name: 'Remove work reference', exact: true }).click()
-
-  await deliverDeepLink(app, `/app/agents?${new URLSearchParams({ sessionId: globalOriginal.sessionId })}`)
-  const oldEntry = page.getByRole('complementary', { name: title, exact: true })
-  await expect(oldEntry.getByRole('button', { name: globalResult.name, exact: true })).toBeVisible()
-  await expect(oldEntry.getByRole('button', { name: initialProject.name, exact: true })).toHaveCount(0)
-  const publicGlobal = (await conversation(page)).entries.filter(({ kind }) => kind === 'answer')
-  expect(publicGlobal.map(({ text }) => text)).toEqual([globalMessage, planReply])
-  expect(publicGlobal.filter(({ workRef }) => workRef === global.workRef).map(({ id }) => id)).toEqual([globalId])
-  await oldEntry.getByRole('button', { name: 'Close sidebar', exact: true }).click()
-
+  await previewDuringRevision(page, other.workRef)
+  await view.getByRole('button', { name: 'Remove work reference', exact: true }).click()
   await deliverDeepLink(app, `/app/agents?${new URLSearchParams({ sessionId: original.sessionId })}`)
-  await expect(projectsView(page)).toBeVisible()
-  await expect(details.getByRole('button', { name: revisedProject.name, exact: true })).toBeVisible()
-  await expect(details.getByRole('button', { name: globalResult.name, exact: true })).toHaveCount(0)
+  await expect(details.getByRole('button', { name: revised.name, exact: true })).toBeVisible()
+  await expect(details.getByRole('button', { name: independent.name, exact: true })).toHaveCount(0)
   await expect(details.getByText(privateText, { exact: true })).toHaveCount(0)
   expect(revisions(local.workRef)).toEqual(projectRevisions)
-  expect(await ordinarySessions(page, [original.sessionId, globalOriginal.sessionId])).toEqual([])
+  expect(await ordinarySessions(page, [original.sessionId, untouched.sessionId])).toEqual([])
   expect(model.unexpectedRequests()).toBe(0)
-  evidence.scopedPublication = { localId, globalId, revisedId, projectRevisions, globalOriginal }
+  evidence.scopedPublication = { localId, otherId, revisedId, projectRevisions, untouched }
 })
 
 for (const awareness of ['next_turn', 'wake'] as const) {
-  test(`shows a completed reminder once on the next project turn and keeps status queries local (${awareness})`, async ({
+  test(`only the owning project receives the reminder on its next PA assignment (${awareness})`, async ({
     desktop
   }) => {
-    await checkReminderAwareness(desktop.first.app, desktop.first.page, desktop.model, awareness)
+    await checkReminderAwareness(desktop.first.page, desktop.model, awareness)
   })
 }
 
-async function checkReminderAwareness(
-  app: ElectronApplication,
-  page: Page,
-  model: PersonalAssistantModel,
-  awareness: 'next_turn' | 'wake'
-) {
+async function checkReminderAwareness(page: Page, model: PersonalAssistantModel, awareness: 'next_turn' | 'wake') {
   await openAssistant(page)
-  await setupProjectsShortcut(page)
   const project = await createProject(page, 'North operations')
   const other = await createProject(page, 'South operations')
-  await selectGlobalProject(page, project)
   const reminder = 'Review the North reminders.'
-  await createProjectReminder(page, model, reminder, awareness)
+  await createProjectReminder(page, model, project, reminder, awareness)
   const [plan] = await projectPlans(page, project.workspaceId)
   expect(plan.instruction).toBe(reminder)
   const rows = () =>
@@ -879,29 +711,24 @@ async function checkReminderAwareness(
       'SELECT status, owner_awareness_input_id AS owned FROM agent_task_run WHERE task_id = ?',
       plan.id
     )
-  await deliverDeepLink(app, projectUrl(project.workspaceId))
-  const zone = projectsView(page).getByRole('region', { name: 'Plans', exact: true })
-  await zone.getByRole('button', { name: 'Run now', exact: true }).click()
+  await openPlans(page)
+  await planCard(page, reminder).getByRole('button', { name: 'Run now', exact: true }).click()
   await expect.poll(() => rows(), { timeout: 30_000 }).toEqual([{ status: 'completed', owned: null }])
+  await closePlans(page)
   const binding = savedBinding(project.workspaceId)
   if (!binding.mainSessionId) throw new Error('Expected a project-owned reminder')
-  const ownerInput = async () =>
-    (await scopedConversation(page, project.workspaceId)).entries.filter((entry) => entry.kind === 'input')
-  async function ask(scope: ProjectScope, query: string, expectReminder: boolean) {
-    await openProject(page, scope)
-    await sendFrom(projectsView(page), query)
-    const turn = await model.user('check direct project plan awareness', query)
+  async function ask(scope: Pick<ProjectScope, 'name' | 'workspaceId'>, query: string, expectReminder: boolean) {
+    const { worker: turn, work } = await delegateProject(page, model, scope, query, 'coordinator')
     const info = inspectRequest(turn)
-    const request = modelInputId(info.currentUserText)
+    const assignment_id = modelAssignmentId(info.currentUserText)
     const isOwner = scope.workspaceId === project.workspaceId
-    expect(info.currentUserText.includes('<scheduled-run ')).toBe(expectReminder)
+    expect(info.currentUserText.match(/<scheduled-run /g) ?? []).toHaveLength(expectReminder ? 1 : 0)
     if (expectReminder) {
-      expect(rows()[0].owned).toBe((await ownerInput())[0].id)
+      expect(rows()[0].owned).toBe(assignment_id)
+      expect(revisions(work.workRef)[0].sessionId).toBe(binding.mainSessionId)
     }
-    if (!isOwner) {
-      expect(rows()[0].owned).toBeNull()
-    }
-    const status = await callTool(model, turn, 'read direct project status', paTools.cron, {
+    if (!isOwner) expect(rows()[0].owned).toBeNull()
+    const status = await callTool(model, turn, 'read project status', paTools.cron, {
       action: 'runs'
     })
     const facts = toolJson(
@@ -933,7 +760,7 @@ async function checkReminderAwareness(
         paTools.cron,
         {
           action: 'pause',
-          input_id: request,
+          input_id: assignment_id,
           plan_id: plan.id,
           expected_revision: facts[0].plan_revision
         }
@@ -945,19 +772,20 @@ async function checkReminderAwareness(
       next = attempted.request
     }
     const answer = 'Checked ' + query
-    const sent = await callTool(model, next, 'reply only in the asking project', paTools.publish, {
-      input_id: request,
-      message: answer
+    const sent = await callTool(model, next, 'return the project status to the global PA', projectTools.reply, {
+      assignment_id,
+      message: answer,
+      final: true,
+      outcome: 'success'
     })
-    toolJson(sent.request, sent.call, publicationShape)
+    expect(toolJson(sent.request, sent.call, reportedShape)).toMatchObject({ assignment_id, final: true })
     model.answer(sent.request, 'finish owner lookup', privateText)
-    await expect(timeline(projectsView(page)).getByText(answer, { exact: true })).toHaveCount(1)
+    await publishCompletion(page, model, work.workRef, answer)
   }
-  await ask(other, 'What has happened in South?', false)
-  await ask(project, 'What has happened in North?', true)
+  await ask(other, 'What has happened in South operations?', false)
+  await ask(project, 'What has happened in North operations?', true)
   const firstClaim = rows()[0].owned
-  await ask(project, 'Is the previous plan still complete?', false)
-  expect(await ownerInput()).toHaveLength(2)
+  await ask(project, 'Is the previous North operations plan still complete?', false)
   expect(rows()).toEqual([{ status: 'completed', owned: firstClaim }])
   expect(model.unexpectedRequests()).toBe(0)
 }
