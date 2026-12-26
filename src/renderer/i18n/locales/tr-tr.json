@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "Kaçırıldı ({{count}})",
   "scheduledTasks.run.relayFailed": "Ajan yanıt veremedi",
   "scheduledTasks.run.silent": "Ilgilenmeniz gerekmiyor",
+  "scheduledTasks.run.timeoutReason": "Maksimum çalıştırma süresine ulaşıldı ({{minutes}} dk)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Maksimum çalıştırma süresine ulaşıldı",
   "scheduledTasks.run.undelivered": "Oturuma ulaşmadı",
   "scheduledTasks.run.unread": "Okunmadı",
   "scheduledTasks.run.viewConversation": "Oturumda görüntüle",
