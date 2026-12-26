@@ -27,6 +27,7 @@ import {
 import { createIdGenerator, type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { OpenAICompatibleRerankingModel } from './openai-compatible-reranking-model'
+import { convertOpenAICompatibleChatUsage } from './openai-compatible-usage'
 import { applyReasoningModelMaxTokensConversion } from './reasoningModelTransform'
 
 export const CHERRYIN_PROVIDER_NAME = 'cherryin' as const
@@ -166,7 +167,8 @@ class CherryInOpenAIChatLanguageModel extends OpenAICompatibleChatLanguageModel 
     super(modelId, {
       ...settings,
       fetch: createCustomFetch(settings.fetch),
-      transformRequestBody: applyReasoningModelMaxTokensConversion
+      transformRequestBody: applyReasoningModelMaxTokensConversion,
+      convertUsage: settings.convertUsage ?? convertOpenAICompatibleChatUsage
     })
   }
 }

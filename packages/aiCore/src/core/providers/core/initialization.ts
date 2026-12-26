@@ -190,15 +190,14 @@ const OpenAICompatibleExtension = ProviderExtension.create({
     if (!settings) {
       throw new Error('OpenAI Compatible provider requires settings')
     }
-    const [{ createOpenAICompatible }, { applyReasoningModelMaxTokensConversion }] = await Promise.all([
-      import('@ai-sdk/openai-compatible'),
-      import('@cherrystudio/ai-sdk-provider')
-    ])
-    const { transformRequestBody } = settings
+    const [{ createOpenAICompatible }, { applyReasoningModelMaxTokensConversion, convertOpenAICompatibleChatUsage }] =
+      await Promise.all([import('@ai-sdk/openai-compatible'), import('@cherrystudio/ai-sdk-provider')])
+    const { transformRequestBody, convertUsage } = settings
     return createOpenAICompatible({
       ...settings,
       transformRequestBody: (args) =>
-        applyReasoningModelMaxTokensConversion(transformRequestBody ? transformRequestBody(args) : args)
+        applyReasoningModelMaxTokensConversion(transformRequestBody ? transformRequestBody(args) : args),
+      convertUsage: convertUsage ?? convertOpenAICompatibleChatUsage
     })
   },
   createRerankingModel: (modelId, settings) => {

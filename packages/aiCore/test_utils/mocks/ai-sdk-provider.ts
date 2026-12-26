@@ -31,6 +31,10 @@ export const createOpenAICompatibleRerankingModel = (
   }
 ) => new OpenAICompatibleRerankingModel(modelId, { provider: `${settings.name}.rerank` })
 
+export const applyReasoningModelMaxTokensConversion = (args: Record<string, any>) => args
+
+export const convertOpenAICompatibleChatUsage = (usage: any) => usage
+
 // oxlint-disable-next-line no-unused-vars
 export const createCherryIn = (_options?: CherryInProviderSettings) => ({
   // oxlint-disable-next-line no-unused-vars

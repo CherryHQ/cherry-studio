@@ -3,6 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
+
 import { SiliconImageModel } from './SiliconImageModel'
 
 export const SILICON_PROVIDER_NAME = 'silicon' as const
@@ -42,7 +44,8 @@ export function createSiliconProvider(settings: SiliconProviderSettings = {}): S
       url,
       headers,
       fetch: customFetch,
-      includeUsage: settings.includeUsage
+      includeUsage: settings.includeUsage,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createEmbeddingModel = (modelId: string) =>

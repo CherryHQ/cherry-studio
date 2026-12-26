@@ -3,7 +3,7 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, Reran
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
+import { convertOpenAICompatibleChatUsage, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 
 import { createImageGenerationModel, type ImageGenerationTransport } from '../imageGenerationModel'
 import { createDashScopeTransport, DEFAULT_DASHSCOPE_IMAGE_BASE_URL } from './dashscopeTransport'
@@ -132,7 +132,8 @@ export function createDashScopeProvider(settings: DashScopeProviderSettings = {}
       headers: authHeaders,
       fetch: customFetch,
       includeUsage: settings.includeUsage,
-      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongMessages : undefined
+      transformRequestBody: modelId === 'qwen-long' ? serializeQwenLongMessages : undefined,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const transport = buildDashScopeTransport(settings)

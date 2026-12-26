@@ -12,6 +12,7 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3 } from
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
+import { convertOpenAICompatibleChatUsage } from '@cherrystudio/ai-sdk-provider'
 import { resolveDmxapiChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
@@ -152,7 +153,8 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
           provider: `${DMXAPI_PROVIDER_NAME}.chat`,
           url: compatUrl,
           headers: compatHeaders,
-          fetch: customFetch
+          fetch: customFetch,
+          convertUsage: convertOpenAICompatibleChatUsage
         })
     }
   }

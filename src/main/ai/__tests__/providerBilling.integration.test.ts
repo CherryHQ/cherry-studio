@@ -232,7 +232,7 @@ describe('provider billing through AiService and the real SDK', () => {
       expect(rows).toHaveLength(2)
       expect(rows[0]).toMatchObject({
         noCacheTokens: 8,
-        cacheReadTokens: 0,
+        cacheReadTokens: null,
         cacheWriteTokens: 155712,
         cost: expect.closeTo(0.389416, 12),
         costCurrency: 'USD',
@@ -316,6 +316,84 @@ describe('provider billing through AiService and the real SDK', () => {
         completedAt: Date.now()
       })
       expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual(rows)
+    }
+  )
+
+  it.each(['generate', 'stream'] as const)(
+    'distinguishes omitted cache details from explicit zero cached_tokens through %s',
+    async (mode) => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00Z'))
+      providerService.update('billing-group', {
+        providerSettings: { billing: { defaultMultiplier: 1, scheduleEnabled: false, timeZone: 'UTC', periods: [] } }
+      })
+      const service = new (AiService as unknown as new () => AiService)()
+      const runCall = async (usage: Record<string, unknown>) => {
+        transport.mockImplementationOnce(async () => cacheCompletion(usage, mode))
+        if (mode === 'generate') {
+          expect((await service.generateText(request)).text).toBe('ok')
+          return
+        }
+        const result = await service.streamText({
+          ...request,
+          trigger: 'submit-message',
+          conversation: { id: 'missing-cache-topic', topicId: 'missing-cache-topic' },
+          messages: [{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Return ok' }] }],
+          requestOptions: { maxRetries: 0, signal: new AbortController().signal }
+        })
+        if (result.kind !== 'chunks') throw new Error('Expected provider chunks')
+        const chunks: UIMessageChunk[] = []
+        for await (const chunk of result.stream) chunks.push(chunk)
+        expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'ok' }))
+      }
+
+      await runCall({ prompt_tokens: 100, completion_tokens: 10 })
+      const afterMissing = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(afterMissing).toHaveLength(1)
+      expect(afterMissing[0]).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        cost: expect.closeTo(0.00026, 12),
+        costCurrency: 'USD',
+        costSource: 'computed'
+      })
+      const missingRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(missingRates.groups).toHaveLength(1)
+      expect(missingRates.groups[0]).toMatchObject({
+        requestCount: 1,
+        availableRequestCount: 0,
+        zeroHitRequestCount: 0,
+        averageHitRate: null,
+        averageHitRateExcludingZeroHit: null,
+        requests: [
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: null, cacheReadTokens: null, hitRate: null })
+        ]
+      })
+
+      vi.setSystemTime(new Date('2026-11-16T12:00:01Z'))
+      await runCall({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } })
+      const afterZero = dbh.db.select().from(aiUsageRecordTable).all()
+      expect(afterZero).toHaveLength(2)
+      expect(afterZero[1]).toMatchObject({
+        inputTokens: 100,
+        noCacheTokens: 100,
+        cacheReadTokens: 0,
+        cacheWriteTokens: null
+      })
+      const combinedRates = aiUsageRecordService.cacheRates({ groupLimit: 8, limitPerGroup: 10 })
+      expect(combinedRates.groups).toHaveLength(1)
+      expect(combinedRates.groups[0]).toMatchObject({
+        requestCount: 2,
+        availableRequestCount: 1,
+        zeroHitRequestCount: 1,
+        averageHitRate: 0,
+        averageHitRateExcludingZeroHit: null,
+        requests: [
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: 100, cacheReadTokens: 0, hitRate: 0 }),
+          expect.objectContaining({ inputTokens: 100, noCacheTokens: null, cacheReadTokens: null, hitRate: null })
+        ]
+      })
     }
   )
 

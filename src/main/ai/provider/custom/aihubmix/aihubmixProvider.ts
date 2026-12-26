@@ -23,7 +23,7 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
+import { convertOpenAICompatibleChatUsage, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 import { resolveAihubmixChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -135,7 +135,8 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.chat`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: customFetch,
+      convertUsage: convertOpenAICompatibleChatUsage
     })
 
   const createOpenAIChatModel = (modelId: string): LanguageModelV3 =>
