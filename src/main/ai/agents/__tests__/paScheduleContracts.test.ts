@@ -550,6 +550,67 @@ describe('PA schedule contracts', () => {
     expect(jobScheduleService.listAll()).toHaveLength(1)
   })
 
+  it.each([
+    { execution: 'coordinate', target: undefined, executor: 'project' },
+    { execution: 'coordinate', target: { kind: 'coordinator' }, executor: 'global' },
+    { execution: 'remind', target: undefined, executor: 'none' }
+  ] as const)(
+    'binds a discovered project once for $execution (executor: $executor)',
+    async ({ execution, target, executor }) => {
+      const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-discovered')
+      personalAssistantService.enableProject({ workspaceId: workspace.id })
+      const origin = seedCoordinatorTurn(fixture.db).next('discover-project', instruction)
+      const listed = await scheduleTool('list_work').execute(origin, {}, signal)
+      const { workspaces } = JSON.parse(listed.output)
+      const [{ workspace_id }] = workspaces.filter(({ project }: { project?: string }) => project === 'active')
+      expect(workspace_id).toBe(workspace.id)
+      expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+
+      const request = { ...input, owner: 'project', workspace_id, execution, target }
+      const result = await create(origin, request)
+      expect(result.isError, result.output).toBeFalsy()
+      const binding = personalAssistantService.getScopeBindingTx(fixture.db, workspace.id)!
+      expect(binding.mainSessionId).not.toBe(origin.sessionId)
+      const { plan_id } = JSON.parse(result.output)
+      const plan = readPaPlan(jobScheduleService.getById(plan_id)!.metadata)!
+      expect(plan).toMatchObject({
+        owner: 'project',
+        workspaceId: workspace.id,
+        ownerSessionId: binding.mainSessionId,
+        reportSessionId: origin.sessionId,
+        execution
+      })
+      expect(plan.targetSessionId).toBe(
+        { project: binding.mainSessionId, global: origin.sessionId, none: undefined }[executor]
+      )
+      expect(plan.targetWorkspaceId).toBe(executor === 'project' ? workspace.id : undefined)
+      expect(await create(origin, request)).toEqual(result)
+      expect(personalAssistantService.getScopeBindingTx(fixture.db, workspace.id)).toEqual(binding)
+      expect(jobScheduleService.listAll()).toHaveLength(1)
+    }
+  )
+
+  it('requires a pre-existing fixed coordinator and rolls back a rejected project plan', async () => {
+    const { id: workspace_id } = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-fixed-project')
+    personalAssistantService.enableProject({ workspaceId: workspace_id })
+    const origin = seedCoordinatorTurn(fixture.db).next('fixed-project', instruction)
+    const request = { ...input, owner: 'project', workspace_id, execution: 'coordinate' }
+    const fixed = { ...request, target: { kind: 'coordinator', workspace_id } }
+
+    await expect(create(origin, fixed)).resolves.toMatchObject({ isError: true })
+    await expect(create(origin, { ...request, observeOnCreate: true })).resolves.toMatchObject({ isError: true })
+    expect(personalAssistantService.resolveProject(workspace_id).binding).toBe('unbound')
+    expect(jobScheduleService.listAll()).toEqual([])
+
+    const { mainSessionId } = personalAssistantService.ensureProjectCoordinator(workspace_id)
+    const result = await create(origin, fixed)
+    expect(result.isError, result.output).toBeFalsy()
+    await expect(create(origin, request)).resolves.toMatchObject({ isError: true })
+    const [saved] = jobScheduleService.listAll()
+    expect(readPaPlan(saved.metadata)).toMatchObject({ ownerSessionId: mainSessionId, targetSessionId: mainSessionId })
+    expect(jobScheduleService.listAll()).toHaveLength(1)
+  })
+
   it('creates the selected project identity only when its authorized plan commits', async () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-project')
     const scope = personalAssistantService.enableProject({ workspaceId: workspace.id })

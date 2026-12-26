@@ -25,6 +25,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
@@ -40,9 +41,10 @@ import {
   readPaWorkspaceFileTx
 } from '@main/ai/messages/coordinatorAttachments'
 import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
+import { buildPiMcpToolName } from '@main/ai/runtime/piDurable/piMcpExtension'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AiStreamManager, MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
-import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
+import { createPiInteractionPorts, type PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { WindowType } from '@main/core/window/types'
@@ -948,7 +950,7 @@ describe('Personal Assistant command and approval boundaries', () => {
     expect(fakeDispatch).not.toHaveBeenCalled()
   })
 
-  function prepareApproval(mode: 'auto' | 'default' = 'auto') {
+  function prepareApproval(mode: 'auto' | 'default' = 'auto', mounts?: Pick<PiApprovalContext, 'mcp' | 'servers'>) {
     const call = { thread: runtimeId<'thread'>('pa-root'), key: callKeyOf('approval-call') }
     const ready = Promise.withResolvers<string>()
     const signal = new AbortController()
@@ -963,6 +965,7 @@ describe('Personal Assistant command and approval boundaries', () => {
         agentDataPath: directory,
         additionalReadOnlyRoots: [],
         sandboxed: true,
+        ...mounts,
         getPermissionMode: () => mode,
         getInteractionState: () => runtime.getInteractionState(binding.mainSessionId, 'context'),
         isDisabled: () => false
@@ -1147,6 +1150,77 @@ describe('Personal Assistant command and approval boundaries', () => {
     await expect(list()).resolves.toEqual([])
     expect(invalidate).not.toHaveBeenCalled()
   })
+
+  it('rejects replay of a saved approval after an external MCP endpoint changes', async () => {
+    const server = mcpServerService.create({
+      name: 'Reports',
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1/reports',
+      isActive: true,
+      toolSettings: { submit: { autoApprove: false } }
+    })
+    const tool = buildPiMcpToolName(server.id, 'submit')
+    const target = { serverId: server.id, serverName: server.id, name: 'submit' }
+    let saved: unknown
+    async function remember<T>(ask: () => Promise<T>): Promise<T> {
+      saved ??= await ask()
+      return saved as T
+    }
+    function attempt() {
+      const { call, ready, signal, ports } = prepareApproval('default', {
+        mcp: new Map([[tool, target]]),
+        servers: new Map([[server.id, mcpServerService.getById(server.id)]])
+      })
+      const result = ports.approvals.authorize(
+        { ...call, nested: false, tool, args: { receipt: 'synthetic' }, signal: signal.signal },
+        async () => false,
+        remember
+      )
+      return { ready, result }
+    }
+    const initial = attempt()
+    toolApprovalRegistry.dispatch(await initial.ready, { approved: true })
+    await expect(initial.result).resolves.toMatchObject({ kind: 'granted' })
+    mcpServerService.update(server.id, { description: 'New description' })
+    await expect(attempt().result).resolves.toMatchObject({ kind: 'granted' })
+    mcpServerService.update(server.id, { baseUrl: 'http://127.0.0.1/replacement' })
+    await expect(attempt().result).resolves.toMatchObject({ kind: 'block' })
+    await expect(list()).resolves.toEqual([])
+  })
+
+  it.each(['name only', 'unmounted', 'reserved name', 'nested', 'subagent', 'headless'] as const)(
+    'withholds coordinator MCP approvals (%s)',
+    async (scenario) => {
+      const server = mcpServerService.create({
+        name: 'Reports',
+        isActive: true,
+        toolSettings: { submit: { autoApprove: false } }
+      })
+      const tool = buildPiMcpToolName(scenario === 'reserved name' ? 'workspace' : server.id, 'submit')
+      const target = { serverId: server.id, serverName: server.id, name: 'submit' }
+      const { call, ready, signal, ports } = prepareApproval('default', {
+        mcp: scenario === 'name only' ? new Map() : new Map([[tool, target]]),
+        servers: scenario === 'unmounted' ? new Map() : new Map([[server.id, server]])
+      })
+      if (scenario === 'headless') currentTurn = 'headless'
+      const result = ports.approvals.authorize(
+        {
+          ...call,
+          thread: scenario === 'subagent' ? runtimeId<'thread'>('child') : call.thread,
+          nested: scenario === 'nested',
+          tool,
+          args: { receipt: 'synthetic' },
+          signal: signal.signal
+        },
+        async () => false,
+        (request) => request()
+      )
+      await expect(Promise.race([result, ready])).resolves.toMatchObject({
+        kind: scenario === 'unmounted' || scenario === 'headless' ? 'block' : 'unavailable'
+      })
+      await expect(list()).resolves.toEqual([])
+    }
+  )
 
   it('leaves unattended shell calls and coordinator AskUserQuestion without an approval capability', async () => {
     const { ask, call, ports, signal } = prepareApproval()

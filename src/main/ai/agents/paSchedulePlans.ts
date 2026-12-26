@@ -208,15 +208,16 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
   const result = application.get('DbService').withWriteTx((tx) => {
     const selected = selectedProjectTx(tx, origin)
     const existing = schedules.getByTypeAndNameTx(tx, AGENT_TASK, scheduleName)
+    const project = selected ?? (input.owner === 'project' ? input.workspaceId : undefined)
+    // A named coordinator must already exist. Only the owner or implicit target can be provisioned.
+    const fixedCoordinator = input.target?.kind === 'coordinator' && input.target.workspaceId !== undefined
     const notifyCoordinatorCreated =
       !existing &&
-      selected !== undefined &&
-      ((input.owner === 'project' &&
-        input.workspaceId === selected &&
-        !(input.target?.kind === 'coordinator' && input.target.workspaceId !== undefined)) ||
-        (input.execution === 'coordinate' && !input.target && input.workspaceId === selected)) &&
-      readProjectTx(tx, selected).scope.binding === 'unbound'
-        ? pa.ensureProjectCoordinatorTx(tx, selected)
+      project !== undefined &&
+      input.workspaceId === project &&
+      ((input.owner === 'project' && !fixedCoordinator) || (input.execution === 'coordinate' && !input.target)) &&
+      readProjectTx(tx, project).scope.binding === 'unbound'
+        ? pa.ensureProjectCoordinatorTx(tx, project)
         : undefined
     const { ownerWorkRevision, ...owners } = resolveOwnersTx(tx, origin, input, selected)
     if (existing) {
