@@ -66,6 +66,16 @@ describe('streamRipgrep', () => {
     expect(result.stderr).toBe('e'.repeat(8 * 1024))
   })
 
+  it('keeps surrogate pairs intact when truncating stderr', async () => {
+    const rg = await streamRipgrep(['-e', `process.stderr.write('a' + '😀'.repeat(5000)); process.exitCode = 2`], {
+      timeoutMs: 10_000
+    })
+    await collect(rg.lines)
+
+    const result = await rg.result
+    expect(result.stderr).toBe('a' + '😀'.repeat(4095))
+  })
+
   it('reports a binary that cannot be started', async () => {
     binaryPath.current = path.join(process.cwd(), 'no-such-ripgrep-binary')
     const rg = await streamRipgrep(['--version'], { timeoutMs: 10_000 })

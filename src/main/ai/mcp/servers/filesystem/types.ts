@@ -7,6 +7,7 @@ import { getBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
 import { canonicalizePathForContainment, isOutsidePath } from '@main/utils/file'
 import { MB } from '@shared/utils/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 export const logger = loggerService.withContext('Mcp:FileSystemServer')
 
@@ -622,7 +623,7 @@ export async function streamRipgrep(
   child.stderr.setEncoding('utf-8')
   child.stderr.on('data', (chunk: string) => {
     if (stderr.length < RIPGREP_STDERR_LIMIT) {
-      stderr += chunk.slice(0, RIPGREP_STDERR_LIMIT - stderr.length)
+      stderr += chunk.slice(0, clampSurrogateBoundary(chunk, RIPGREP_STDERR_LIMIT - stderr.length))
     }
   })
 
