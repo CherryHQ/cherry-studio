@@ -29,7 +29,8 @@ export function validateArchiveUploadPayload(
   if (trimmedFileName.includes('\0') || /[/\\]/.test(trimmedFileName)) {
     throw new Error('Invalid package upload: file name cannot contain path separators')
   }
-  if (!/^[A-Za-z0-9._ ()@+-]+$/.test(trimmedFileName)) {
+  // oxlint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f<>:"|?*]/.test(trimmedFileName)) {
     throw new Error('Invalid package upload: file name contains unsupported characters')
   }
 
