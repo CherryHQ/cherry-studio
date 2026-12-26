@@ -6,7 +6,12 @@ const state = readFileSync(new URL('./state', import.meta.url), 'utf8').trim()
 const changed = state === 'advanced'
 const check = (name, conclusion) => ({ name, conclusion, status: 'COMPLETED' })
 const rollup = {
-  contexts: { nodes: changed ? [check('tests', 'SUCCESS')] : [check('tests', 'FAILURE'), check('build', 'FAILURE')] }
+  contexts: {
+    nodes:
+      changed || state === 'green'
+        ? [check('tests', 'SUCCESS')]
+        : [check('tests', 'FAILURE'), check('build', 'FAILURE')]
+  }
 }
 
 const args = process.argv.slice(2)
