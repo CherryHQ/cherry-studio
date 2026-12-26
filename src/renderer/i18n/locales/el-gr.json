@@ -7545,6 +7545,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Εκτελείται πλήρως στη συσκευή σας",
   "settings.tool.file_processing.processors.mineru.description": "Το εργαλείο εξαγωγής PDF υψηλής ποιότητας ανοικτού κώδικα του OpenDataLab.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Οι εικόνες αποστέλλονται στον διακομιστή MiniCPM-OCR που ορίσατε. Το κλειδί API είναι προαιρετικό.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Υπηρεσία ανάλυσης και κατανόησης αρχείων.",
   "settings.tool.file_processing.processors.mistral.name": "Μίστραλ",
   "settings.tool.file_processing.processors.open_mineru.description": "Αυτο-φιλοξενούμενη υπηρεσία MinerU για ομάδες που θέλουν μεγαλύτερο έλεγχο πάνω στη διαδικασία επεξεργασίας.",

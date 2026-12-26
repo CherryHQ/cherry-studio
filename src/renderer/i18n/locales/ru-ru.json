@@ -7653,6 +7653,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Работает полностью на вашем устройстве",
   "settings.tool.file_processing.processors.mineru.description": "Открытый высококачественный инструмент извлечения PDF от OpenDataLab.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Изображения отправляются на ваш сервер MiniCPM-OCR. Ключ API необязателен.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Служба разбора и понимания файлов.",
   "settings.tool.file_processing.processors.mistral.name": "Мистраль",
   "settings.tool.file_processing.processors.open_mineru.description": "Самостоятельно размещаемый сервис MinerU для команд, которым нужен больший контроль над конвейером обработки.",

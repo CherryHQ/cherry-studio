@@ -7551,6 +7551,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Běží zcela na vašem zařízení",
   "settings.tool.file_processing.processors.mineru.description": "Open source nástroj OpenDataLab pro kvalitní extrakci z PDF.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Obrázky se odesílají na váš server MiniCPM-OCR. Klíč API je volitelný.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Služba pro analýzu a porozumění souborům.",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "Službu MinerU lze provozovat vlastním serverem; vhodné pro týmy, které chtějí mít větší kontrolu nad zpracovatelským řetězcem.",

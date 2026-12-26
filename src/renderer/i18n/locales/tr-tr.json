@@ -7545,6 +7545,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Tamamen cihazda çalışır",
   "settings.tool.file_processing.processors.mineru.description": "OpenDataLab'in açık kaynaklı, yüksek kaliteli PDF çıkarma aracı.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Görüntüler yapılandırdığınız MiniCPM-OCR sunucusuna gönderilir. API anahtarı isteğe bağlıdır.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Dosya ayrıştırma ve anlama hizmeti.",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "İşleme hattı üzerinde daha fazla denetim isteyen ekipler için kendi sunucunuzda barındırılabilen MinerU hizmeti.",

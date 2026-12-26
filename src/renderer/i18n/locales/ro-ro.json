@@ -7551,6 +7551,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "Rulează complet pe dispozitivul tău",
   "settings.tool.file_processing.processors.mineru.description": "Instrumentul open-source de extracție PDF de înaltă calitate al OpenDataLab.",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "Imaginile sunt trimise la serverul MiniCPM-OCR configurat. Cheia API este opțională.",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "Serviciu de analiză și înțelegere a fișierelor.",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "Serviciu MinerU auto-găzduit pentru echipele care doresc un control mai mare asupra pipeline-ului de procesare.",
