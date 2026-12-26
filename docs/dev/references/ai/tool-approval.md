@@ -674,7 +674,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Manual MCP tool | Uses the shared [MCP approval contract](#mcp-approval-contract). |
 | Full Access | Skips ordinary prompts. PreToolUse still enforces disabled tools and interaction requirements when the SDK skips the callback. |
 | Accept Edits | Native edits escalated by the SDK require a response. MCP tools retain their saved choice. |
-| No interactive responder | Manual calls that require a response are denied even for background agents. |
+| No interactive responder | An approval is denied when no responder is available (`userResponse === 'unavailable'`), when an ordinary main-agent request arrives after its turn ended, or when no approval emitter is bound. Only ordinary headless-turn requests auto-allow through the attendance shortcut. Subagent calls that reach the callback follow the root session's permission mode. When a subagent call needs approval and an interactive responder is available, the prompt appears as an independent message. |
 | `disabledTools` | Applies to discovery and warm calls, including aliases and wildcards. |
 | Explicit `updatedInput` | A changed MCP argument invalidates the grant. Other tool types have their own validation. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
