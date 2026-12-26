@@ -19,6 +19,7 @@ import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
+import { mcpEventPauseReasonLocalization } from '../scenarios/mcpEventPauseReasonLocalization'
 import { mcpImportAtomicBatch } from '../scenarios/mcpImportAtomicBatch'
 import { mcpImportDialogLongErrors } from '../scenarios/mcpImportDialogLongErrors'
 import { mcpImportTrustWorkingDirectory } from '../scenarios/mcpImportTrustWorkingDirectory'
@@ -353,4 +354,8 @@ test(...caseDefinition('MP-190'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-192'), async ({ app, mainWindow: page }, testInfo) => {
   await mcpImportAtomicBatch(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-206'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpEventPauseReasonLocalization(app, page, testInfo)
 })
