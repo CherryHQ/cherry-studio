@@ -1,7 +1,6 @@
 import { ArrowLeftRight } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useEffectEvent, useState, useRef } from 'react'
-import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 
 import { ScrollArea } from '@cherrystudio/ui'
@@ -11,14 +10,16 @@ import { translation, StreamFollow, StreamText, StreamWait } from '@renderer/com
 import { useTranslate } from '@renderer/hooks/translate'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
-import { toast } from '@renderer/services/toast'
 
 interface Props {
   text: string
+  onCopyableResultChange?: (result: string) => void
 }
 
-const Translate: FC<Props> = ({ text }) => {
+const Translate: FC<Props> = ({ text, onCopyableResultChange }) => {
   const viewport = useRef<HTMLDivElement>(null)
+  const requestIdRef = useRef(0)
+  const [hasCompletedResult, setHasCompletedResult] = useState(false)
   const [result, setResult] = useState('')
   const [targetLanguage, setTargetLanguage] = usePreference('feature.translate.mini_window.target_lang')
   const { translateModel } = useDefaultModel()
@@ -42,23 +43,32 @@ const Translate: FC<Props> = ({ text }) => {
   })
 
   const translateCurrentText = useEffectEvent(() => {
+    const requestId = ++requestIdRef.current
+    setHasCompletedResult(false)
     resetSmoothStream('')
     if (!text.trim() || !translateModel) {
       cancel()
       return
     }
-    void runTranslate(text, targetLanguage)
+    void runTranslate(text, targetLanguage).then((translated) => {
+      if (requestId !== requestIdRef.current) return
+      if (translated !== undefined) setHasCompletedResult(true)
+    })
   })
 
   useEffect(() => {
     translateCurrentText()
+    return () => {
+      requestIdRef.current += 1
+    }
   }, [text, targetLanguage, translateModel?.id])
 
-  useHotkeys('c', () => {
-    if (isTranslating || pending) return
-    void navigator.clipboard.writeText(result)
-    toast.success(t('message.copy.success'))
-  })
+  const copyableResult = hasCompletedResult && !isTranslating && !pending && result.trim() ? result : ''
+
+  useEffect(() => {
+    onCopyableResultChange?.(copyableResult)
+    return () => onCopyableResultChange?.('')
+  }, [copyableResult, onCopyableResultChange])
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden p-3 [-webkit-app-region:no-drag]">

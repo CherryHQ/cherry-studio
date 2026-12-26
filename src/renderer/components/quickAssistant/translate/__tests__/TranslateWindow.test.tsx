@@ -3,6 +3,8 @@ import '@testing-library/jest-dom/vitest'
 import { act, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const resizeObserver = ResizeObserver
+
 const state = vi.hoisted(() => ({
   targetLanguage: 'en-us',
   translateModel: { id: 'openai::gpt-4o' } as { id: string } | undefined,
@@ -39,10 +41,6 @@ vi.mock('@renderer/utils/translate', () => ({
   translateText: (...args: Parameters<typeof state.translateText>) => state.translateText(...args)
 }))
 
-vi.mock('react-hotkeys-hook', () => ({
-  useHotkeys: vi.fn()
-}))
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: state.t })
 }))
@@ -59,6 +57,7 @@ function createDeferred<T>() {
 
 describe('TranslateWindow', () => {
   beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', resizeObserver)
     state.targetLanguage = 'en-us'
     state.translateModel = { id: 'openai::gpt-4o' }
     state.setTargetLanguage.mockReset()
@@ -69,6 +68,101 @@ describe('TranslateWindow', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('reports only drained, nonblank output and clears it on restart and unmount', async () => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    const request = createDeferred<string>()
+    state.translateText.mockImplementationOnce((_text, _target, respond) => {
+      respond?.('First!', false)
+      return request.promise
+    })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText('First!')).toBeInTheDocument()
+    expect(report).toHaveBeenLastCalledWith('')
+    await act(async () => {
+      state.translateText.mock.calls[0][2]?.('First! Second!', true)
+      request.resolve('First! Second!')
+      await request.promise
+    })
+    expect(report).toHaveBeenLastCalledWith('')
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(report).toHaveBeenLastCalledWith('First! Second!')
+
+    state.targetLanguage = 'zh-cn'
+    state.translateText.mockImplementationOnce(async (_text, _target, respond) => {
+      respond?.('你好', true)
+      return '你好'
+    })
+    view.rerender(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    expect(report).toHaveBeenLastCalledWith('')
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(report).toHaveBeenLastCalledWith('你好')
+    view.unmount()
+    expect(report).toHaveBeenLastCalledWith('')
+  })
+
+  it.each(['Partial!', 'Partial'])('never offers a failed stream fragment "%s" for copy', async (partial) => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    state.translateText.mockImplementationOnce(async (_text, _target, respond) => {
+      respond?.(partial, false)
+      throw new Error('Stream interrupted')
+    })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText(partial)).toBeInTheDocument()
+    expect(report).toHaveBeenLastCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
+  })
+
+  it('clears a successful result when the next language stream fails', async () => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    state.translateText
+      .mockImplementationOnce(async (_text, _target, respond) => {
+        respond?.('Hello!', true)
+        return 'Hello!'
+      })
+      .mockImplementationOnce(async (_text, _target, respond) => {
+        respond?.('Partial', false)
+        throw new Error('Stream interrupted')
+      })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(report).toHaveBeenLastCalledWith('Hello!')
+    report.mockClear()
+    state.targetLanguage = 'zh-cn'
+    view.rerender(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    expect(report).toHaveBeenLastCalledWith('')
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(view.getByText('Partial')).toBeInTheDocument()
+    expect(report).toHaveBeenLastCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
+  })
+
+  it('keeps whitespace and missing-model results unavailable', async () => {
+    vi.useFakeTimers()
+    const report = vi.fn()
+    state.translateText.mockImplementationOnce(async (_text, _target, respond) => {
+      respond?.('   ', true)
+      return '   '
+    })
+    const view = render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    await act(() => vi.advanceTimersByTimeAsync(700))
+    expect(report).toHaveBeenCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
+    view.unmount()
+
+    report.mockClear()
+    state.translateModel = undefined
+    render(<TranslateWindow text="hello" onCopyableResultChange={report} />)
+    expect(report).toHaveBeenCalledWith('')
+    expect(report).not.toHaveBeenCalledWith(expect.stringMatching(/.+/))
   })
 
   it('keeps Thinking for a leading newline and preserves it when the first phrase arrives', async () => {

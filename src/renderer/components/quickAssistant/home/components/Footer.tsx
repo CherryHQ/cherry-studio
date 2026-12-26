@@ -37,12 +37,15 @@ const Footer: FC<FooterProps> = ({
       }
     : undefined
 
+  const canCopy = route !== 'home' && !loading && Boolean(onCopy)
+  const copyShortcuts = { enabled: canCopy && (shortcuts?.enabled ?? true) }
+
   useHotkeys('esc', onEsc, shortcuts)
-  useHotkeys('c', () => handleCopy(), shortcuts)
+  useHotkeys('c', () => handleCopy(), copyShortcuts)
 
   const handleCopy = () => {
-    if (loading || !onCopy) return
-    onCopy()
+    if (!canCopy) return
+    onCopy?.()
   }
 
   return (
@@ -68,19 +71,17 @@ const Footer: FC<FooterProps> = ({
             {t('quickAssistant.footer.backspace_clear')}
           </FooterAction>
         )}
-        {route !== 'home' && !loading && (
-          <>
-            <FooterAction onClick={handleCopy}>
-              <Copy size={14} className="text-foreground" />
-              {t('quickAssistant.footer.copy_last_message')}
-            </FooterAction>
-            {onReadAloud && (
-              <FooterAction onClick={onReadAloud}>
-                <Volume2 size={14} className="text-foreground" />
-                {t('chat.message.read_aloud.label')}
-              </FooterAction>
-            )}
-          </>
+        {canCopy && (
+          <FooterAction onClick={handleCopy}>
+            <Copy size={14} className="text-foreground" />
+            {t('quickAssistant.footer.copy_last_message')}
+          </FooterAction>
+        )}
+        {route !== 'home' && !loading && onReadAloud && (
+          <FooterAction onClick={onReadAloud}>
+            <Volume2 size={14} className="text-foreground" />
+            {t('chat.message.read_aloud.label')}
+          </FooterAction>
         )}
       </div>
       <button

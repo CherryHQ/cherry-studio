@@ -94,6 +94,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const [route, setRoute] = useState<MiniRoute>('home')
   const [isFirstMessage, setIsFirstMessage] = useState(true)
   const [userInputText, setUserInputText] = useState('')
+  const [translateResult, setTranslateResult] = useState('')
   const [clipboardText, setClipboardText] = useState('')
   const [isPinned, setIsPinnedState] = useState(false)
 
@@ -353,6 +354,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     }
   }, [route, clear])
 
+  useEffect(() => {
+    if (route !== 'translate') setTranslateResult('')
+  }, [route])
+
   const focusInput = useCallback(() => {
     inputRef.current?.focus()
   }, [])
@@ -459,6 +464,18 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     void navigator.clipboard.writeText(content)
     toast.success(t('message.copy.success'))
   }, [content, t])
+
+  const handleCopyTranslate = useCallback(() => {
+    if (!translateResult.trim()) return
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(translateResult)
+        toast.success(t('message.copy.success'))
+      } catch {
+        toast.error(t('message.copy.failed'))
+      }
+    })()
+  }, [t, translateResult])
 
   const handleReadAloud = useCallback(() => {
     if (isLoading || !lastCompletedVoiceMessage?.parts) return
@@ -612,10 +629,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           className={containerClassName(draggable)}
           style={{ backgroundColor }}>
           <Suspense fallback={<LazyBranchFallback />}>
-            <TranslateWindow text={requestText} />
+            <TranslateWindow text={requestText} onCopyableResultChange={setTranslateResult} />
           </Suspense>
           <Separator className="my-2.5" />
-          <Footer key="footer" {...baseFooterProps} />
+          <Footer key="footer" {...baseFooterProps} onCopy={translateResult.trim() ? handleCopyTranslate : undefined} />
         </div>
       )
 
