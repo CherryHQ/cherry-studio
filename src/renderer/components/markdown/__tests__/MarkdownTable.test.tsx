@@ -120,6 +120,30 @@ it('preserves body headers, line breaks and labelled links in exported table dat
   ])
 })
 
+it('keeps grouped headers, line items and the footer in their displayed Excel columns', async () => {
+  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+  render(
+    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+      <AppMarkdown>
+        {'<table><thead><tr><th rowspan="2">Order</th><th colspan="2">Invoice</th></tr>' +
+          '<tr><th>Item</th><th>USD</th></tr></thead>' +
+          '<tbody><tr><th rowspan="0">A-01</th><td>Tea</td><td>12</td></tr>' +
+          '<tr><td>Coffee</td><td>8</td></tr></tbody>' +
+          '<tfoot><tr><th colspan="2">Total</th><td>20</td></tr></tfoot></table>'}
+      </AppMarkdown>
+    </MarkdownHostProvider>
+  )
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'common.export.excel' }))
+  expect(exportTableAsExcel).toHaveBeenCalledWith([
+    ['Order', 'Invoice', ''],
+    ['', 'Item', 'USD'],
+    ['A-01', 'Tea', '12'],
+    ['', 'Coffee', '8'],
+    ['Total', '', '20']
+  ])
+})
+
 it('preserves labelled links whose label matches the URL path segment', async () => {
   const user = userEvent.setup()
   const exportTableAsExcel = vi.fn().mockResolvedValue(true)
