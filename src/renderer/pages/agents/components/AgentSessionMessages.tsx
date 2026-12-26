@@ -159,23 +159,13 @@ const AgentSessionMessages = ({
   )
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
-  const settledMessageCount = useMemo(
-    () => messages.reduce((count, message) => (message.metadata?.status !== 'pending' ? count + 1 : count), 0),
-    [messages]
-  )
-  const handoffPartCount = useMemo(
-    () =>
-      messages.reduce(
-        (count, message) =>
-          getContextHandoffPart(messagePartsAt(partsByMessageId, message.id) ?? message.parts) ? count + 1 : count,
-        0
-      ),
-    [messages, partsByMessageId]
-  )
   const lastMessage = messages.at(-1)
   const lastMessageId = lastMessage?.id
   const lastMessageStatus = lastMessage?.metadata?.status
-  const previewRevisionKey = `${settledMessageCount}:${handoffPartCount}:${lastMessageId ?? ''}:${lastMessageStatus ?? ''}`
+  const lastMessageHasHandoff = Boolean(
+    lastMessage && getContextHandoffPart(messagePartsAt(partsByMessageId, lastMessage.id) ?? lastMessage.parts)
+  )
+  const previewRevisionKey = `${lastMessageId ?? ''}:${lastMessageStatus ?? ''}:${lastMessageHasHandoff ? 1 : 0}`
   const { preview: transitionPreview } = useSessionTransitionPreview({
     sessionId,
     agentId: sessionAssistantId,

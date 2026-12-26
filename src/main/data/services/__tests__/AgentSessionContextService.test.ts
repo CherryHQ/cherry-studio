@@ -411,6 +411,73 @@ describe('native association transactions', () => {
     })
   })
 
+  it('resolves deep linear branches via bounded early stop and detects non-leaf or sibling divergence', () => {
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const h = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'claude-code',
+        runtimeMeta: { configDir: '/tmp/claude' }
+      }).id,
+      'cc-deep-linear'
+    ).activated
+    const snap = { id: 'agent-a', name: 'Agent A', emoji: 'A' }
+
+    let parentId = rootId
+    let ancestorId = rootId
+    for (let i = 0; i < 200; i += 1) {
+      const role = i % 2 === 0 ? 'user' : 'assistant'
+      const saved = messages.saveMessage({
+        sessionId: 'session',
+        parentId,
+        contextId: h.id,
+        message: {
+          role,
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: [{ type: 'text', text: `msg-${i}` }] }
+        }
+      })
+      parentId = saved.id
+      if (i === 100) ancestorId = saved.id
+    }
+
+    // Leaf head on a 200-row linear chain -> early stop + linear-chain proof.
+    const leafResolved = contexts.resolveBranchContextsTx(dbh.db, 'session', parentId, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(leafResolved.deltaMessageCount).toBe(0)
+    expect(leafResolved.hasDivergedOutsideBranch).toBe(false)
+    expect(leafResolved.hasVisibleHistory).toBe(true)
+    expect(leafResolved.lastCommittedAgent).toEqual(snap)
+
+    // Non-leaf ancestor where later rows belong to the same context -> diverged.
+    const ancestorResolved = contexts.resolveBranchContextsTx(dbh.db, 'session', ancestorId, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(ancestorResolved.hasDivergedOutsideBranch).toBe(true)
+
+    // Sibling branch belonging to the same context -> diverged.
+    messages.saveMessage({
+      sessionId: 'session',
+      parentId: ancestorId,
+      contextId: h.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text: 'sibling' }] }
+      }
+    })
+    const siblingResolved = contexts.resolveBranchContextsTx(dbh.db, 'session', parentId, {
+      runtimeKind: 'claude-code',
+      configDir: '/tmp/claude'
+    })
+    expect(siblingResolved.hasDivergedOutsideBranch).toBe(true)
+  })
+
   it('attaches data-handoff idempotently onto bound user messages without indexing it in searchableText or FTS', () => {
     const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
     const h = contexts.activateContext(

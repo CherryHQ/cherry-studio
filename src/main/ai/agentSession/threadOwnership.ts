@@ -431,15 +431,6 @@ export function planSessionTransitionTx(
   const rawHead = branchHeadId ?? getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
   const view = inspectTurnBranchTx(tx, sessionId, rawHead, target.kind)
   const preTurnBranchHead = view.settledHead
-  const resolution = agentSessionContextService.resolveBranchContextsTx(tx, sessionId, preTurnBranchHead, {
-    runtimeKind: target.kind,
-    localProviderId: target.localProviderId ?? null,
-    configDir: target.claudeConfigDir ?? null
-  })
-  const latestContext = toResolvedBranchContext(resolution.latestContext)
-  const matchingActive = toResolvedBranchContext(resolution.matchingActiveContext)
-  const activeMatch = matchingActive?.context.status === 'active' ? matchingActive.context : undefined
-
   if (
     view.kind === 'reserved_pending' &&
     view.branchContext.context.status === 'active' &&
@@ -450,10 +441,18 @@ export function planSessionTransitionTx(
       plan: { [executionPlanProof]: true, kind: 'reuse', target, context: view.branchContext.context },
       latestContext: view.branchContext,
       hasVisibleHistory: view.hasVisibleHistory,
-      lastCommittedAgent: resolution.lastCommittedAgent,
+      lastCommittedAgent: agentSessionContextService.findLastCommittedAgentTx(tx, sessionId, preTurnBranchHead),
       preTurnBranchHead
     }
   }
+  const resolution = agentSessionContextService.resolveBranchContextsTx(tx, sessionId, preTurnBranchHead, {
+    runtimeKind: target.kind,
+    localProviderId: target.localProviderId ?? null,
+    configDir: target.claudeConfigDir ?? null
+  })
+  const latestContext = toResolvedBranchContext(resolution.latestContext)
+  const matchingActive = toResolvedBranchContext(resolution.matchingActiveContext)
+  const activeMatch = matchingActive?.context.status === 'active' ? matchingActive.context : undefined
 
   let plan: ExecutionPlan
   if (!resolution.hasVisibleHistory) {

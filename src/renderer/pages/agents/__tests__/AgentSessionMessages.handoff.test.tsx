@@ -135,4 +135,46 @@ describe('AgentSessionMessages pending handoff divider', () => {
     )
     expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
   })
+
+  it('does not refetch transition preview when older paginated messages are prepended', async () => {
+    requestSpy.mockResolvedValue({ kind: 'none' })
+
+    const tail = {
+      id: 'msg-2',
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text: 'latest' }],
+      metadata: { status: 'success' as const }
+    }
+    const { rerender } = render(
+      <AgentSessionMessages
+        agentId="agent-a"
+        sessionId="session-1"
+        messages={[tail]}
+        partsByMessageId={{ 'msg-2': [{ type: 'text', text: 'latest' }] }}
+        isLoading={false}
+        hasOlder
+      />
+    )
+
+    await waitFor(() => expect(requestSpy).toHaveBeenCalledTimes(1))
+
+    const older = {
+      id: 'msg-1',
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'older' }],
+      metadata: { status: 'success' as const }
+    }
+    rerender(
+      <AgentSessionMessages
+        agentId="agent-a"
+        sessionId="session-1"
+        messages={[older, tail]}
+        partsByMessageId={{ 'msg-1': [{ type: 'text', text: 'older' }], 'msg-2': [{ type: 'text', text: 'latest' }] }}
+        isLoading={false}
+        hasOlder={false}
+      />
+    )
+
+    expect(requestSpy).toHaveBeenCalledTimes(1)
+  })
 })
