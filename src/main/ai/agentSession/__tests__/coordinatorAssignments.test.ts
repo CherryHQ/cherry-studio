@@ -201,6 +201,63 @@ describe('project assignment admission', () => {
     }
   )
 
+  it.each(['dispatch_work', 'coordinate_project'])(
+    'corrects unavailable attachments consistently before a %s delivery',
+    async (name) => {
+      const origin = host.next('missing-material', text)
+      const tool = createCoordinatorTools().find((entry) => entry.name === name)!
+      const signal = new AbortController().signal
+      const fields =
+        name === 'coordinate_project' ? { workspace_id: project, acceptance: reserve().acceptance } : { message: text }
+      const handle = 'file_0123456789abcdef'
+      const bad = { title: 'Report', ...fields, attachments: [handle] }
+      const failed = await tool.execute(origin, bad, signal)
+      expect(failed.isError).toBe(true)
+      expect(failed.output).toContain('attachments')
+      expect(failed.output).toContain('list_work')
+      expect(failed.output).not.toContain(handle)
+      expect(() => tool.describeApproval!(origin, bad)).toThrow(failed.output)
+      expect(all()).toEqual([])
+      expect(host.kick).not.toHaveBeenCalled()
+
+      const other = { title: 'Independent', ...fields }
+      const batch = await tool.execute(origin, { items: [other, bad] }, signal)
+      const [accepted, rejected] = JSON.parse(batch.output).items
+      expect(accepted).toMatchObject({ accepted: true })
+      expect(rejected).toMatchObject({ accepted: false, error: failed.output })
+      expect(all()).toHaveLength(1)
+      const corrected = await tool.execute(origin, { items: [other, { title: bad.title, ...fields }] }, signal)
+      expect(JSON.parse(corrected.output).items).toEqual([accepted, expect.objectContaining({ accepted: true })])
+      expect(all()).toHaveLength(2)
+      expect(host.kick).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('corrects a revision with no new attachments using the original delivery_id', async () => {
+    const draft = await dispatchWork(host.next('draft', text), { message: text })
+    finish(draft)
+    const origin = host.next('revise', 'Revise the report.')
+    const tool = createCoordinatorTools().find((entry) => entry.name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const edit = { delivery_id: draft.deliveryId, title: 'Report', message: 'Revise the report.' }
+    const bad = { ...edit, attachments: ['file_0123456789abcdef'] }
+    const failed = await tool.execute(origin, bad, signal)
+    expect(failed.isError).toBe(true)
+    expect(failed.output).toContain('delivery_id')
+    expect(failed.output).toMatch(/omit attachments/i)
+    expect(() => tool.describeApproval!(origin, bad)).toThrow(failed.output)
+    expect(all()).toHaveLength(1)
+    expect(messages.listAcceptedSessionDeliveries(draft.sessionId)).toEqual([])
+    const revised = await tool.execute(origin, edit, signal)
+    expect(JSON.parse(revised.output)).toMatchObject({
+      accepted: true,
+      work_id: draft.workRef,
+      session_id: draft.sessionId,
+      revision: 2
+    })
+    expect(all()).toHaveLength(2)
+  })
+
   it('returns project receipts in request order and replays their assigned numbers after reordering', async () => {
     const origin = host.next('separate', text)
     const tool = createCoordinatorTools().find((t) => t.name === 'coordinate_project')!

@@ -5,6 +5,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { listOwnerScheduleRunStatus } from '@main/ai/agents/paScheduleAwareness'
 import { applyPaPlanChange, listPaPlansTx } from '@main/ai/agents/paScheduleManagement'
+import { InvalidPlanInputError } from '@main/ai/agents/paSchedulePlans'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import {
   type PlanCardData,
@@ -72,9 +73,10 @@ export function listCoordinatorPlans(origin: TrustedTurn) {
 export function createCoordinatorPlan(origin: TrustedTurn, input: ModelPlanCreate) {
   const { workspaceId } = globalPlanTurn(origin)
   const { workspace_id: project, owner_work_id: ownerWork, owner_work_revision: revision, target, ...rest } = input
-  if ((ownerWork === undefined) !== (revision === undefined)) throw DataApiErrorFactory.notFound('Plan owner')
+  if ((ownerWork === undefined) !== (revision === undefined)) throw new InvalidPlanInputError(['ownerWorkRevision'])
   const choices = project || ownerWork || target ? listWorkTargets(origin) : undefined
-  const ownerWorkspace = choices?.workspace(project) ?? (rest.owner !== 'global' ? workspaceId : undefined)
+  // Preserve the selected project so PlanInputSchema can diagnose an incompatible global owner.
+  const ownerWorkspace = choices?.workspace(project) ?? workspaceId
   const fixed =
     target?.kind === 'work'
       ? {

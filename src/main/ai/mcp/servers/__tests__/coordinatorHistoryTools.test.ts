@@ -38,6 +38,22 @@ describe('PA history on an interactive coordinator root', () => {
     runtimeDriverRegistry.clearForTest()
   })
 
+  it('distinguishes invalid history argument combinations without revealing private sessions', async () => {
+    const turn = seedCoordinatorTurn(fixture.db).next('history-combinations')
+    const read = (session_id: string, args = {}) => call(turn, 'session_read', { session_id, ...args })
+    const missing = '/private/unknown'
+    for (const args of [{ tool_call_id: 'tool' }, { message_id: 'message', cursor: 'cursor' }]) {
+      const result = await read(missing, args)
+      expect(result.isError).toBe(true)
+      expect(result.output).toContain('message_id')
+      expect(result.output).not.toContain(missing)
+      expect(await read(turn.sessionId, args)).toEqual(result)
+    }
+    const denied = await read(turn.sessionId)
+    expect(denied.isError).toBe(true)
+    expect(await read(missing)).toEqual(denied)
+  })
+
   it('finds and reads an ordinary target before dispatch and does not reveal a private PA handoff', async () => {
     const host = seedCoordinatorTurn(fixture.db)
     const turn = host.next('ordinary', 'Find the database discussion')

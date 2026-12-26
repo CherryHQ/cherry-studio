@@ -34,6 +34,8 @@ const read = z.strictObject({
   limit
 })
 
+export class HistoryInputCorrection extends Error {}
+
 function unavailable(): never {
   throw DataApiErrorFactory.notFound('Conversation')
 }
@@ -97,7 +99,8 @@ async function readHistory(origin: TrustedTurn, args: z.output<typeof read>) {
     cursor,
     limit
   } = args
-  if ((toolCallId && !messageId) || (messageId && (cursor || limit))) unavailable()
+  if (toolCallId && !messageId) throw new HistoryInputCorrection('Provide message_id with tool_call_id.')
+  if (messageId && (cursor || limit)) throw new HistoryInputCorrection('Omit cursor and limit when using message_id.')
   const { target, head } = historyTarget(origin, sessionId, workId)
   const source = { source: 'agent' as const, sessionId, sessionName: target.name.trim() }
   const visibility = target.purpose === 'ordinary' ? 'external' : undefined

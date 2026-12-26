@@ -502,6 +502,54 @@ describe('PA schedule contracts', () => {
     expect(personalAssistantService.getGlobalBinding()).toBeUndefined()
   })
 
+  it('corrects the selected project owner and missing work target together before saving', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-plan-correction')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const origin = seedCoordinatorTurn(fixture.db).next('project-correction', instruction)
+    assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    const failed = await create(origin, { ...input, execution: 'work' })
+    expect(failed.isError).toBe(true)
+    for (const field of ['owner', 'project', 'target', 'work_id', 'session_id']) expect(failed.output).toContain(field)
+    expect(failed.output).not.toContain(workspace.id)
+    expect(jobScheduleService.listAll()).toEqual([])
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    const corrected = await create(origin, { ...input, owner: 'project', execution: 'coordinate' })
+    expect(corrected.isError, corrected.output).toBeFalsy()
+    expect(listPaPlans()).toMatchObject([{ workspaceId: workspace.id, owner: 'project' }])
+  })
+
+  it('identifies invalid plan fields without disclosing input values or target availability', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('plan-correction', instruction)
+    const unknown = '/private/unknown'
+    const cases: [Record<string, unknown>, string][] = [
+      [{ execution: 'work' }, 'expected_revision'],
+      [{ owner: 'project' }, 'workspace_id'],
+      [{ owner: 'work', owner_work_id: unknown }, 'owner_work_revision'],
+      [{ delivery: 'conditional' }, 'condition'],
+      [{ deadline: true }, 'awareness'],
+      [{ timezone: unknown }, 'timezone'],
+      [{ trigger: { kind: 'cron', expr: '0 9 * * 1', timezone: 'UTC' } }, 'timezone'],
+      [{ execution: 'coordinate', attachments: ['f1'] }, 'attachments'],
+      [{ execution: 'work', target: { kind: 'session' } }, 'session_id']
+    ]
+    for (const [args, field] of cases) {
+      const failed = await create(origin, { ...input, ...args })
+      expect(failed.isError).toBe(true)
+      expect(failed.output).toContain(field)
+      expect(failed.output).not.toContain(unknown)
+      expect(failed.output).not.toContain('delivery_id')
+    }
+    const bySession = (session_id: string) =>
+      create(origin, { ...input, execution: 'work', target: { kind: 'session', session_id } })
+    const unavailable = await bySession(unknown)
+    expect(unavailable.isError).toBe(true)
+    expect(unavailable.output).not.toContain(unknown)
+    expect(await bySession(origin.sessionId)).toEqual(unavailable)
+    expect(jobScheduleService.listAll()).toEqual([])
+    expect((await create(origin, input)).isError).toBeFalsy()
+    expect(jobScheduleService.listAll()).toHaveLength(1)
+  })
+
   it('creates the selected project identity only when its authorized plan commits', async () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-project')
     const scope = personalAssistantService.enableProject({ workspaceId: workspace.id })

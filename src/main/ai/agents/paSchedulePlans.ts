@@ -169,9 +169,17 @@ export function rearmPaPlanTx(tx: DbOrTx, schedule: JobScheduleSnapshot, now: nu
   schedules.setNextRunTx(tx, schedule.id, next)
 }
 
+export class InvalidPlanInputError extends Error {
+  constructor(readonly fields: readonly PropertyKey[]) {
+    super('Invalid plan input')
+  }
+}
+
 export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardData {
   assertCoordinatorTurn(origin, { interactiveOnly: true })
-  const input = PlanInputSchema.parse(request)
+  const parsed = PlanInputSchema.safeParse(request)
+  if (!parsed.success) throw new InvalidPlanInputError(parsed.error.issues.map(({ path }) => path[0]))
+  const input = parsed.data
   const attachments = resolveMaterialSelections(origin, input.attachments)
   const trigger = scheduleTrigger(input)
   const operationKey = hash([origin.sessionId, origin.sourceRef, input.item ?? 1])

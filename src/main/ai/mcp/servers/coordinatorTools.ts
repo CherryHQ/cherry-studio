@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
+import { InvalidPlanInputError } from '@main/ai/agents/paSchedulePlans'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
@@ -27,7 +28,7 @@ import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachmen
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
-import { createCoordinatorHistoryTools } from './coordinatorHistoryTools'
+import { createCoordinatorHistoryTools, HistoryInputCorrection } from './coordinatorHistoryTools'
 import { CRON_ACTIONS } from './schedules'
 
 export class DispatchInputCorrection extends Error {}
@@ -70,8 +71,7 @@ export function tool<S extends z.ZodType>(
     async execute(origin, args, signal, approvedIdentity) {
       signal.throwIfAborted()
       const parsed = input.safeParse(args)
-      if (!parsed.success)
-        return { isError: true, output: 'Invalid arguments. Use only the listed fields and valid IDs.' }
+      if (!parsed.success) return { isError: true, output: invalidArguments(parsed.error) }
       try {
         return { output: JSON.stringify(await execute(origin, parsed.data, signal, approvedIdentity)) }
       } catch (error) {
@@ -82,8 +82,51 @@ export function tool<S extends z.ZodType>(
   }
 }
 
-function toolFailure(error: unknown) {
-  if (error instanceof DispatchInputCorrection) return { isError: true, output: error.message }
+// Strict object schemas contribute field names and array indices. Never echo raw values or extra keys.
+function invalidArguments(error: z.ZodError) {
+  const fields = [...new Set(error.issues.map(({ path }) => path.join('.')).filter(Boolean))]
+  return fields.length
+    ? 'Invalid arguments. Check the required fields and allowed values for ' + fields.slice(0, 8).join(', ') + '.'
+    : 'Invalid arguments. Use only the listed fields and valid IDs.'
+}
+
+const workOwnerHint = 'Provide owner_work_id and owner_work_revision together only for owner=work.'
+const planHints = new Map<PropertyKey, string>([
+  [
+    'workspaceId',
+    'Use owner=project with the selected project or specify workspace_id for a project plan. Use owner=global only outside projects.'
+  ],
+  ['ownerWorkRef', workOwnerHint],
+  ['ownerWorkRevision', workOwnerHint],
+  [
+    'target',
+    'For execution=work supply target with kind work (work_id and expected_revision) or session (session_id). For coordinate omit target or use kind coordinator. For remind omit target.'
+  ],
+  ['condition', 'Provide condition exactly when delivery=conditional.'],
+  ['awareness', 'Set awareness=wake for hasDependencies or deadline.'],
+  ['execution', 'Conditional delivery requires execution=work or coordinate.'],
+  ['observeOnCreate', 'Omit observeOnCreate for reminders.'],
+  ['timezone', 'Use a valid timezone and match trigger.timezone if set.']
+])
+
+type MaterialRequest = { delivery_id?: string; transfer?: boolean }
+
+function attachmentCorrection(input?: MaterialRequest) {
+  const hint =
+    'Selected attachments are unavailable for this input. Use list_work to choose current file_ handles or local positions such as f1.'
+  return input?.delivery_id && !input.transfer
+    ? hint + ' To revise the same work without new materials, keep delivery_id and omit attachments.'
+    : hint
+}
+
+function toolFailure(error: unknown, input?: MaterialRequest) {
+  if (error instanceof InvalidWorkMaterialError) return { isError: true, output: attachmentCorrection(input) }
+  if (error instanceof InvalidPlanInputError) {
+    const hints = new Set(error.fields.map((field) => planHints.get(field)).filter(Boolean))
+    return { isError: true, output: [...hints].join(' ') || 'Check the plan fields and their allowed combinations.' }
+  }
+  if (error instanceof DispatchInputCorrection || error instanceof HistoryInputCorrection)
+    return { isError: true, output: error.message }
   if (error instanceof AssignmentChoiceRequired)
     return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
   if (error instanceof AssignmentNotReady)
@@ -221,8 +264,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
   })
   function parse(row: Record<string, unknown>): z.output<S> {
     const parsed = schema.safeParse(row)
-    if (!parsed.success)
-      throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
+    if (!parsed.success) throw new DispatchInputCorrection(invalidArguments(parsed.error))
     const input = parsed.data as z.output<S>
     if ('transfer' in input && input.transfer && (!input.delivery_id || !input.session_id))
       throw new DispatchInputCorrection('A transfer requires delivery_id and session_id.')
@@ -233,13 +275,13 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     const parsed = batch.safeParse(args)
     if (!parsed.success)
       throw new DispatchInputCorrection(
-        'Invalid batch. Give each item its own fields and submit new worktrees separately.'
+        invalidArguments(parsed.error) + ' Give each item its own fields and submit new worktrees separately.'
       )
     const { input_id, items } = parsed.data
     return items.map((row) => parse({ ...row, input_id }))
   }
 
-  function preview(origin: TrustedTurn, input: Input) {
+  function preview(origin: TrustedTurn, input: Input, args: z.output<S>) {
     try {
       const view = describe(origin, input)
       if (view.preview.kind === 'dispatch-work' && view.preview.effect === 'new-worktree') {
@@ -256,9 +298,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       return view
     } catch (error) {
       if (!(error instanceof InvalidWorkMaterialError)) throw error
-      throw new DispatchInputCorrection(
-        'Attachment selection is unavailable. Use list_work for this input and pass its file_ handles or local positions such as f1.'
-      )
+      throw new DispatchInputCorrection(attachmentCorrection(args))
     }
   }
 
@@ -271,7 +311,11 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       ' Use items for multiple deliverables. Identical requests for the same input return the same receipt. Use distinct titles for independent copies. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
     parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     describeApproval(origin, args) {
-      if (!('items' in args)) return preview(origin, resolve(listWorkTargets(origin), parse(args)))
+      if (!('items' in args)) {
+        const targets = listWorkTargets(origin)
+        const input = parse(args)
+        return preview(origin, resolve(targets, input), input)
+      }
       // The batch schema disallows checkouts. Each recipient is verified immediately before admission.
       parseBatch(args)
       return { preview: { kind: 'internal-batch' } }
@@ -292,7 +336,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
             const target = resolve(listWorkTargets(origin), input)
             const identity =
               many || (!approvedIdentity && args.new_worktree === true)
-                ? preview(origin, target).identity
+                ? preview(origin, target, input).identity
                 : approvedIdentity
             const row = await submit(origin, target, signal, identity)
             items.push({
@@ -305,8 +349,9 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
             })
           } catch (error) {
             signal.throwIfAborted()
-            if (!many) throw error
-            items.push({ title: input.title, accepted: false, error: toolFailure(error).output })
+            const failure = toolFailure(error, input)
+            if (!many) return failure
+            items.push({ title: input.title, accepted: false, error: failure.output })
           }
         }
         const isError = items.some((row) => !row.accepted)
