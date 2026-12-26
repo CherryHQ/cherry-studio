@@ -2,7 +2,7 @@ import { lazy, Suspense, useInsertionEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
+import { Button, Dialog, DialogContent, DialogTitle, ScrollArea } from '@cherrystudio/ui'
 
 import type { ResourceCreateWizardFormValues } from './types'
 
@@ -39,13 +39,13 @@ export function usePresetMcpReview() {
       }}>
       <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden">
         <DialogTitle>{t('settings.mcp.title')}</DialogTitle>
-        <div className="min-h-0 overflow-y-auto">
+        <ScrollArea className="min-h-0">
           {open ? (
             <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
               <AssistantMcpReviewStep key="preset-review" form={form} active disabled={false} portalContainer={null} />
             </Suspense>
           ) : null}
-        </div>
+        </ScrollArea>
         <div className="flex shrink-0 justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => finish(null)}>
             {t('common.cancel')}
