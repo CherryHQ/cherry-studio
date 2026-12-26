@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "Saltata ({{count}})",
   "scheduledTasks.run.relayFailed": "L'agente non ha potuto rispondere",
   "scheduledTasks.run.silent": "Nessuna azione richiesta",
+  "scheduledTasks.run.timeoutReason": "Tempo massimo di esecuzione raggiunto ({{minutes}} min)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Tempo massimo di esecuzione raggiunto",
   "scheduledTasks.run.undelivered": "Non arrivata alla sessione",
   "scheduledTasks.run.unread": "Non letto",
   "scheduledTasks.run.viewConversation": "Vedi nella sessione",
