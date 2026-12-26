@@ -117,7 +117,7 @@ export const useMcpServerMutations = (id: string) => {
   const path = `/mcp-servers/${id}` as const
 
   const { trigger: updateMcpServer } = useMutation('PATCH', path, {
-    refresh: ['/mcp-servers']
+    refresh: ['/mcp-servers', '/mcp-event-subscriptions']
   })
 
   const invalidateCache = useInvalidateCache()
@@ -126,9 +126,18 @@ export const useMcpServerMutations = (id: string) => {
     await ipcApi.request('mcp.server.remove', { serverId: id })
     // The delete is committed once the IPC call returns — a failed cache
     // refresh must not surface as a delete failure.
-    await invalidateCache('/mcp-servers').catch((error) =>
-      loggerService.withContext('useMcpServer').warn('Failed to refresh MCP server cache after delete', error as Error)
-    )
+    await Promise.all([
+      invalidateCache('/mcp-servers').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP server cache after delete', error as Error)
+      ),
+      invalidateCache('/mcp-event-subscriptions').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP event subscription cache after delete', error as Error)
+      )
+    ])
   }, [id, invalidateCache])
 
   return { updateMcpServer, removeMcpServer }

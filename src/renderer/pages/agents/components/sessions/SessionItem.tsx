@@ -18,11 +18,11 @@ import {
   sessionCommandIds
 } from '@renderer/components/chat/actions/sessionItemActions'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
-import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   ConversationRowStatus,
   renderAgentEntityIcon,
   ResourceList,
+  supportsAgentAvatarState,
   useResourceListActions,
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
@@ -155,8 +155,6 @@ const SessionItem = ({
   taskConversations
 }: SessionItemProps) => {
   const { i18n, t } = useTranslation()
-  const rightPanelState = useOptionalRightPanelState()
-  const rightPanelActions = useOptionalRightPanelActions()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(session.id)
   const topicId = useMemo(() => buildAgentSessionTopicId(session.id), [session.id])
@@ -228,10 +226,63 @@ const SessionItem = ({
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
   const showStreamIndicator = !shortcutHint && !showTaskStatus && conversationRowStatus !== null && !showAttention
   const showPinAction = !rowState.renaming && !!onTogglePin
+  const showInlineStatus = showStreamIndicator || showAttention
+  const showStatusCluster = showInlineStatus || showBackgroundClock
+  const canAnimateAvatar =
+    showAgentAvatar &&
+    !!agent &&
+    !!agentIconType &&
+    agentIconType !== 'none' &&
+    supportsAgentAvatarState(agentIconType, agent, defaultModelId)
+  const showAvatarStatus = canAnimateAvatar && showStatusCluster
+  const avatarCherryState = showAvatarStatus
+    ? conversationRowStatus === 'approval' || conversationRowStatus === 'attention'
+      ? 'paused'
+      : conversationRowStatus === 'pending'
+        ? 'running'
+        : conversationRowStatus === 'error'
+          ? 'error'
+          : conversationRowStatus === 'done'
+            ? 'success'
+            : showBackgroundClock
+              ? 'thinking'
+              : undefined
+    : undefined
+  const avatarStatusLabel = showAvatarStatus
+    ? conversationRowStatus === 'approval'
+      ? t('agent.toolPermission.pendingBadge')
+      : conversationRowStatus === 'attention'
+        ? t('agent.session.group.status.needs_you')
+        : conversationRowStatus === 'pending'
+          ? t('message.tools.status.running')
+          : conversationRowStatus === 'error'
+            ? t('message.tools.status.error')
+            : conversationRowStatus === 'done'
+              ? t('message.tools.status.done')
+              : t('agent.composer.background_running', { count: backgroundTasks.length })
+    : undefined
+  const avatarStatusTestId =
+    conversationRowStatus === 'approval'
+      ? 'agent-session-awaiting-approval-badge'
+      : conversationRowStatus !== null
+        ? 'agent-session-stream-indicator'
+        : undefined
   const agentIcon =
     showAgentAvatar && agent && agentIconType && agentIconType !== 'none'
-      ? renderAgentEntityIcon(agentIconType, agent, defaultModelId, SESSION_AGENT_ICON_SIZE)
+      ? renderAgentEntityIcon(agentIconType, agent, defaultModelId, SESSION_AGENT_ICON_SIZE, {
+          cherryState: avatarCherryState,
+          animated: Boolean(avatarCherryState)
+        })
       : undefined
+  const showSlotStreamStatus =
+    !agentIcon &&
+    !showBackgroundClock &&
+    showStreamIndicator &&
+    conversationRowStatus !== null &&
+    conversationRowStatus !== 'error'
+  const showSlotBackgroundClock = !agentIcon && showBackgroundClock && !showInlineStatus
+  const showInlineStatusFallback =
+    !showAvatarStatus && showStatusCluster && !showSlotStreamStatus && !showSlotBackgroundClock
   const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
   const isSystemSession = isSystemWorkspaceSession(session)
   const showProjectChip = showProject && !isSystemSession && Boolean(session.workspace?.path)
@@ -360,10 +411,9 @@ const SessionItem = ({
         handleOpenInNewTab()
         return
       }
-      if (rightPanelState?.maximized) rightPanelActions?.minimize()
       onPress(session.id)
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
+    [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
@@ -406,6 +456,41 @@ const SessionItem = ({
     if (!isActive || !isStreamFulfilled) return
     markSeen()
   }, [isActive, isStreamFulfilled, markSeen])
+
+  const slotBase = showAvatarStatus ? (
+    <Tooltip content={avatarStatusLabel} asChild>
+      <span data-testid="agent-session-avatar-slot" className="relative inline-flex size-4 items-center justify-center">
+        <span
+          data-testid="agent-session-agent-icon"
+          aria-hidden="true"
+          className="pointer-events-none inline-flex size-4 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
+          {agentIcon}
+        </span>
+        {avatarStatusLabel && (
+          <span data-testid={avatarStatusTestId} role="img" aria-label={avatarStatusLabel} className="sr-only">
+            {avatarStatusLabel}
+          </span>
+        )}
+      </span>
+    </Tooltip>
+  ) : agentIcon ? (
+    <span
+      data-testid="agent-session-agent-icon"
+      aria-hidden="true"
+      className="pointer-events-none inline-flex size-4 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
+      {agentIcon}
+    </span>
+  ) : showSlotBackgroundClock ? (
+    <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
+      <Clock3
+        role="img"
+        aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
+        className="size-3.5 shrink-0 text-foreground-tertiary"
+      />
+    </Tooltip>
+  ) : showSlotStreamStatus ? (
+    <ConversationRowStatus inline status={conversationRowStatus} testId="agent-session-stream-indicator" />
+  ) : null
 
   const row = (
     <ResourceList.Item
@@ -470,26 +555,10 @@ const SessionItem = ({
             <TaskConversationStatus bindings={taskConversations} unread={conversationRowStatus === 'done'} />
           )}
 
-          {!rowState.renaming && shortcutHint && (
-            <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
-          )}
-
-          {!rowState.renaming && agentIcon && (
-            <span
-              data-testid="agent-session-agent-icon"
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
-                showPinAction && HIDE_FOR_ROW_ACTIONS_CLASS
-              )}>
-              {agentIcon}
-            </span>
-          )}
-
-          {!rowState.renaming && (showStreamIndicator || showAttention || showBackgroundClock) && (
+          {!rowState.renaming && showInlineStatusFallback && (
             <span
               className={cn(
-                'flex min-w-11 shrink-0 items-center justify-center gap-1',
+                'flex shrink-0 items-center justify-end gap-1',
                 !showBackgroundClock && HIDE_FOR_ROW_ACTIONS_CLASS
               )}>
               {showBackgroundClock && (
@@ -501,8 +570,7 @@ const SessionItem = ({
                   />
                 </Tooltip>
               )}
-
-              {(showStreamIndicator || showAttention) && (
+              {showInlineStatus && (
                 <ConversationRowStatus
                   inline
                   status={conversationRowStatus}
@@ -516,17 +584,28 @@ const SessionItem = ({
             </span>
           )}
 
-          <ResourceList.ItemActions>
-            {showPinAction && (
-              <ResourceList.ItemAction
-                aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
-                aria-pressed={pinned}
-                className={cn(pinned && 'text-foreground')}
-                onClick={handleTogglePinClick}>
-                <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
-              </ResourceList.ItemAction>
-            )}
-          </ResourceList.ItemActions>
+          {!rowState.renaming && (
+            <ResourceList.ItemTrailingSlot
+              baseHoverPriority={Boolean(agentIcon || showSlotBackgroundClock)}
+              hint={
+                shortcutHint ? (
+                  <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
+                ) : undefined
+              }
+              actions={
+                showPinAction ? (
+                  <ResourceList.ItemAction
+                    aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
+                    aria-pressed={pinned}
+                    className={cn(pinned && 'text-foreground')}
+                    onClick={handleTogglePinClick}>
+                    <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
+                  </ResourceList.ItemAction>
+                ) : undefined
+              }>
+              {slotBase}
+            </ResourceList.ItemTrailingSlot>
+          )}
         </div>
 
         {shouldRenderMetaRow && (

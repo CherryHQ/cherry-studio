@@ -77,9 +77,83 @@ describe('classifyErrorCategory unusable API responses', () => {
   })
 })
 
+describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
+  it.each([
+    'Failed to authenticate. API Error: 403 用户额度不足, 剩余额度: ＄0.000000',
+    '403 {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000"}}',
+    'API Error: 403 预扣费额度失败'
+  ])('diagnoses reported HTTP 403 exhaustion as quota: %s', (text) => {
+    expect(classifyErrorCategory({ status: 403, text })).toBe('quota')
+  })
+
+  it.each(['额度不足', '预扣费额度失败'])('recognizes %s independently of status', (text) => {
+    for (const status of [200, 400, 403, 429, undefined]) {
+      expect(classifyErrorCategory({ status, text })).toBe('quota')
+    }
+  })
+
+  it('recognizes insufficient quota even when the remaining balance is positive', () => {
+    expect(classifyErrorCategory({ status: 403, text: '用户额度不足, 剩余额度: ＄12.340000' })).toBe('quota')
+  })
+
+  it.each([
+    [403, 'permission'],
+    [400, 'bad_request'],
+    [undefined, 'unknown']
+  ] as const)('does not treat sufficient balance at %s as exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '余额充足' })).toBe(category)
+  })
+
+  it.each(['剩余额度: ＄0.000000', '剩余额度: ＄12.340000'])(
+    'does not infer exhaustion from a remaining-balance label: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+      expect(classifyErrorCategory({ text })).toBe('unknown')
+    }
+  )
+
+  it.each(['无权访问此资源，请联系管理员开通访问权限', '无权查询余额', '额度查询接口无访问权限'])(
+    'keeps Chinese access refusals in permission: %s',
+    (text) => {
+      expect(classifyErrorCategory({ status: 403, text })).toBe('permission')
+    }
+  )
+
+  it.each([
+    [401, 'auth'],
+    [404, 'model'],
+    [503, 'server']
+  ] as const)('keeps HTTP %i ahead of Chinese exhaustion', (status, category) => {
+    expect(classifyErrorCategory({ status, text: '用户额度不足' })).toBe(category)
+  })
+
+  it.each([
+    ['unsupported_country unauthorized 用户额度不足', 403, 'region'],
+    ['authentication failed 用户额度不足', 403, 'auth'],
+    ['model_not_found 用户额度不足', 403, 'model'],
+    ['unauthorized client 用户额度不足', 401, 'permission'],
+    ['unauthorized client 用户额度不足 invalid_api_key', 401, 'auth']
+  ] as const)('keeps higher-priority signals in %s ahead of exhaustion', (text, status, category) => {
+    expect(classifyErrorCategory({ status, text })).toBe(category)
+  })
+
+  it('keeps a safety finish reason ahead of HTTP 503 and Chinese exhaustion', () => {
+    expect(classifyErrorCategory({ status: 503, finishReason: 'safety', text: '用户额度不足' })).toBe('content')
+  })
+})
+
 describe('classifyErrorCategory HTTP 400', () => {
   it('identifies a provider request failure without guessing its cause', () => {
     expect(classifyErrorCategory({ status: 400, text: 'API Error: 400 Provider returned error' })).toBe('bad_request')
+  })
+
+  it('classifies an upstream invalid JSON response as a response parse error', () => {
+    expect(
+      classifyErrorCategory({
+        status: 400,
+        text: 'Invalid JSON response: Invalid JSON payload received from upstream model server'
+      })
+    ).toBe('parse')
   })
 
   it.each([
@@ -529,6 +603,14 @@ describe('classifyErrorCategory transport failures', () => {
 })
 
 describe('classifyErrorCategory server failures', () => {
+  it.each([
+    ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
+    ['The requested model is unavailable.', 'model'],
+    ['model_not_found: upstream model provider is temporarily unavailable', 'model']
+  ])('classifies a provider message without an HTTP status: %s', (text, category) => {
+    expect(classifyErrorCategory({ text })).toBe(category)
+  })
+
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
   })
@@ -817,6 +899,24 @@ describe('request body buffer limit', () => {
     'Failed to buffer the request body: connection closed'
   ])('does not infer a request size rejection from %s', (text) => {
     expect(classifyErrorCategory({ text })).not.toBe('payload')
+  })
+})
+
+describe('classifyErrorCategory local VRAM and memory exhaustion', () => {
+  it.each([
+    'A context size of 24 is too large for the available VRAM',
+    'A context size of 24 is too large for the available VRAM and RAM (including swap)',
+    'Not enough VRAM to fit the model with the specified settings',
+    'CUDA out of memory',
+    'Vulkan out of memory',
+    'ggml_backend_cuda: failed to allocate CUDA buffer'
+  ])('classifies %s as prefill_memory for status-less and 400 errors', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('prefill_memory')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('prefill_memory')
+  })
+
+  it('preserves structured server failure status ahead of memory exhaustion wording', () => {
+    expect(classifyErrorCategory({ text: 'CUDA out of memory', status: 503 })).toBe('server')
   })
 })
 

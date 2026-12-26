@@ -11,8 +11,8 @@ import {
   useState
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Components, ExtraProps } from 'streamdown'
 
+import type { Components, ExtraProps } from '@cherrystudio/ui'
 import { CodeBlockView } from '@renderer/components/CodeBlockView/CodeBlockView'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import ImageViewer, { type ImageViewerProps } from '@renderer/components/ImageViewer'
@@ -24,10 +24,9 @@ import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import MarkdownHyperlink from './MarkdownHyperlink'
 import MarkdownSvgRenderer from './MarkdownSvgRenderer'
 import MarkdownTable from './MarkdownTable'
-import { StreamingTableBody } from './StreamingBlock'
 import { INLINE_CODE_CLASS, useMarkdownCode } from './useMarkdownCode'
 import { useMarkdownHost, type MarkdownHost } from './useMarkdownHost'
-import { useBlockTail, useMarkdownStreaming } from './useMarkdownStreaming'
+import { useMarkdownStreaming } from './useMarkdownStreaming'
 
 type MarkdownRendererProps<Tag extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[Tag] & ExtraProps
 
@@ -64,12 +63,8 @@ function isSameBareUrl(label: string, href: string): boolean {
 }
 
 /**
- * Reads the text of a bare-URL link label. During animated streaming Streamdown splits the
- * label into `data-sd-animate` spans, so plain `typeof children === 'string'` misses them.
- * The attribute is the marker (surfaces may map `span` to their own component, e.g. chat's
- * ChatSpanRenderer); sanitize strips it from author-supplied markup, so only Streamdown's
- * animation output carries it. Any other element keeps the labelled-link boundary by
- * returning null.
+ * Reads the text of a bare-URL link label. Any element keeps the labelled-link boundary
+ * by returning null.
  */
 function extractBareUrlText(node: ReactNode): string | null {
   if (typeof node === 'string') return node
@@ -82,12 +77,6 @@ function extractBareUrlText(node: ReactNode): string | null {
       text += part
     }
     return text
-  }
-  if (isValidElement(node)) {
-    const props = node.props as { children?: ReactNode; 'data-sd-animate'?: unknown }
-    if (props['data-sd-animate'] !== undefined) {
-      return extractBareUrlText(props.children)
-    }
   }
   return null
 }
@@ -264,8 +253,7 @@ export function MarkdownLinkRenderer({
   )
 }
 
-function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }: MarkdownRendererProps<'code'>) {
-  void _node
+function MarkdownCodeRenderer({ children: rawChildren, className }: MarkdownRendererProps<'code'>) {
   const { text, language, isIncomplete } = useMarkdownCode(rawChildren, className)
   const isStreaming = useMarkdownStreaming()
 
@@ -288,7 +276,6 @@ export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
   const { alt, node: _node, onError, src, style, ...imageProps } = props
   const { resolveImageSrc } = useMarkdownHost()
   const [failedSource, setFailedSource] = useState<string | null>(null)
-  void _node
 
   if (!src) return null
 
@@ -326,27 +313,24 @@ export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
 }
 
 function MarkdownPreRenderer({ node: _node, ...props }: MarkdownRendererProps<'pre'>) {
-  void _node
   return <pre style={PRE_STYLE} {...props} />
 }
 
 function MarkdownParagraphRenderer({ node, children, ...props }: MarkdownRendererProps<'p'>) {
   const hasImage = node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-  const { text } = useBlockTail()
   const Tag = hasImage ? 'div' : 'p'
-  return (
-    <Tag {...props}>
-      {children}
-      {text}
-    </Tag>
-  )
+  return <Tag {...props}>{children}</Tag>
+}
+
+function MarkdownTableBody({ children, node: _node, ...props }: MarkdownRendererProps<'tbody'>) {
+  return <tbody {...props}>{children}</tbody>
 }
 
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLinkRenderer,
   code: MarkdownCodeRenderer,
   table: MarkdownTable,
-  tbody: StreamingTableBody,
+  tbody: MarkdownTableBody,
   img: MarkdownImageRenderer,
   pre: MarkdownPreRenderer,
   p: MarkdownParagraphRenderer,

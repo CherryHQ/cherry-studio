@@ -106,7 +106,8 @@ export function getGatewayProviderSlug(provider: {
  * swapped the two saved addresses.) The renamed owner's previously
  * advertised suffixed variant is allocated to nobody in the new snapshot;
  * resolvers recover it through the owner-suffix fallback after stripping
- * the allocation counter (see
+ * the allocation counter, which is permitted only while the unsuffixed
+ * base remains a current raw id (see
  * {@link findGatewayProviderIdByReadableSegmentOwner}). Suffix candidates
  * likewise skip every raw id, so an allocated slug can never be a
  * later-sorting provider's exact raw address either.
@@ -158,9 +159,16 @@ export function buildGatewayProviderSlugMap(
  * counter after the owner suffix; stripping it recovers the owner of the
  * suffixed variant a provider advertised before a rename freed it — while a
  * provider whose raw id is that suffixed variant still wins through its
- * allocation, which callers check first. Returns `undefined` rather than
- * guessing when the segment does not carry a plausible slugified prefix
- * plus a full dashless-UUID suffix matching exactly one stored id spelling.
+ * allocation, which callers check first. Stripping is allowed only while
+ * the unsuffixed base segment is still some current provider's raw id:
+ * allocation only ever produces a counter variant when the base collides
+ * with a raw id (natural slugs are unique per owner), so a suffixed segment
+ * whose base no current provider owns as a raw id was never this owner's
+ * allocation — it may have been a since-deleted provider's own raw address,
+ * and handing it to the suffix owner would silently switch endpoints.
+ * Returns `undefined` rather than guessing when the segment does not carry
+ * a plausible slugified prefix plus a full dashless-UUID suffix matching
+ * exactly one stored id spelling.
  */
 export function findGatewayProviderIdByReadableSegmentOwner(
   segment: string,
@@ -170,11 +178,20 @@ export function findGatewayProviderIdByReadableSegmentOwner(
   if (sepIdx <= 0) return undefined
   const prefix = segment.slice(0, sepIdx)
   if (prefix !== slugifyGatewayProviderSegment(prefix).slice(0, 31).replace(/-+$/g, '')) return undefined
+  const ids = [...providerIds]
   const rawSuffix = segment.slice(sepIdx + 1)
-  const suffixed = rawSuffix.match(/^([0-9a-fA-F]{32})-\d+$/)
-  const ownerSuffix = suffixed ? suffixed[1] : rawSuffix
+  const suffixed = rawSuffix.match(/^([0-9a-fA-F]{32})-(\d+)$/)
+  let ownerSuffix = rawSuffix
+  if (suffixed) {
+    // Allocation counters start at 2, and the unsuffixed base must still be
+    // a current raw id (see above) for this segment to have ever been the
+    // suffix owner's allocated variant.
+    if (Number(suffixed[2]) < 2) return undefined
+    if (!ids.includes(`${prefix}${GATEWAY_PROVIDER_SLUG_SEPARATOR}${suffixed[1]}`)) return undefined
+    ownerSuffix = suffixed[1]
+  }
   if (!/^[0-9a-fA-F]{32}$/.test(ownerSuffix)) return undefined
-  for (const providerId of providerIds) {
+  for (const providerId of ids) {
     if (isUuidLikeProviderId(providerId) && providerId.replace(/-/g, '') === ownerSuffix) {
       return providerId
     }

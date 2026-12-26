@@ -1,16 +1,21 @@
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer } from '@tiptap/react'
 import dayjs from 'dayjs'
-import { Scan } from 'lucide-react'
 import type { FC } from 'react'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Combobox } from '@cherrystudio/ui'
 import { CODE_LANGUAGES } from '@cherrystudio/ui/code-highlight'
-import { type ActionTool, TOOL_SPECS, useToolManager } from '@renderer/components/ActionTools'
+import type { ActionTool } from '@renderer/components/ActionTools'
 import { SPECIAL_VIEW_COMPONENTS, SPECIAL_VIEWS } from '@renderer/components/CodeBlockView/constants'
 import type { ViewMode } from '@renderer/components/CodeBlockView/types'
-import { CodeToolButton, useCopyTool, useDownloadTool, useViewSourceTool } from '@renderer/components/CodeToolbar'
+import {
+  CodeToolButton,
+  useCopyTool,
+  useDialogTool,
+  useDownloadTool,
+  useViewSourceTool
+} from '@renderer/components/CodeToolbar'
 import type { BasicPreviewHandles } from '@renderer/components/Preview/types'
 import { usePreviewImageReady } from '@renderer/components/Preview/usePreviewImageReady'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
@@ -45,7 +50,6 @@ const CodeBlockNodeView: FC<ReactNodeViewProps> = (props) => {
     language === 'plantuml'
   )
   const [tools, setTools] = useState<ActionTool[]>([])
-  const { registerTool, removeTool } = useToolManager(setTools)
 
   // Handle language change
   const handleLanguageChange = useCallback(
@@ -92,16 +96,7 @@ const CodeBlockNodeView: FC<ReactNodeViewProps> = (props) => {
   })
 
   // Zoom and pan live in the full-size viewer; an inline diagram scrolls with the note.
-  useEffect(() => {
-    if (!showImageTools) return
-    registerTool({
-      ...TOOL_SPECS.dialog,
-      icon: <Scan className="tool-icon" />,
-      tooltip: t('preview.dialog'),
-      onClick: () => void previewRef.current?.dialog()
-    })
-    return () => removeTool(TOOL_SPECS.dialog.id)
-  }, [registerTool, removeTool, showImageTools, t])
+  useDialogTool({ showPreviewTools: showImageTools, previewRef, previewImageReady, setTools })
 
   const toolbar = (
     <div className="flex items-center gap-0.5">

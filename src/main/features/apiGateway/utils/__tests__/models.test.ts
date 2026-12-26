@@ -717,6 +717,64 @@ describe('api gateway model listing', () => {
       expect(claimantEntry?.legacyId).toBe(`${claimantSegment}:Qwen3-32B`)
     })
 
+    // Fault evidence: a restored claimant whose raw id is the suffixed
+    // variant of another provider's would-be slug advertises that segment
+    // itself. Deleting the claimant must make its saved address fail —
+    // counter-stripped suffix fallback may not hand it to the suffix owner
+    // (Studio), which never allocated that variant.
+    it('rejects a deleted claimant suffixed address instead of switching to the suffix owner', async () => {
+      const claimantId = 'work~fae1d7524c88412092424968c74847b2-2'
+      const claimantModel = {
+        id: `${claimantId}::Qwen3-32B`,
+        providerId: claimantId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Claimant Qwen',
+        ownedBy: 'Claimant',
+        capabilities: []
+      }
+      const providers = [
+        { id: uuidProviderId, name: 'Studio', isEnabled: true },
+        { id: claimantId, name: 'Claimant', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === claimantId) return [claimantModel]
+        return []
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const beforeCatalog = await getGatewayModelCatalog()
+      const savedClaimantAddress = beforeCatalog.find(({ model }) => model.providerId === claimantId)?.apiModel.id
+      expect(savedClaimantAddress).toBe(`${claimantId}:Qwen3-32B`)
+      await expect(resolveGatewayModelAddress(savedClaimantAddress as string)).resolves.toMatchObject({
+        providerId: claimantId,
+        uniqueModelId: claimantModel.id
+      })
+
+      providers.splice(
+        providers.findIndex((provider) => provider.id === claimantId),
+        1
+      )
+
+      await expect(resolveGatewayModelAddress(savedClaimantAddress as string)).rejects.toMatchObject({ status: 400 })
+      // The suffix owner's own readable address is unaffected.
+      await expect(
+        resolveGatewayModelAddress('studio~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({
+        providerId: uuidProviderId,
+        uniqueModelId: uuidModel.id
+      })
+    })
+
     // Fault evidence: a restored raw id whose suffix matches a UUID owner
     // but whose prefix slug generation could never emit (`qa_team`, where
     // slugification yields `qa-team`) must keep resolving to itself exactly

@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-muse-code-acp",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "description": "Muse Code ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

@@ -726,6 +726,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
         'agent.session.workdir.rename.title': 'Project settings',
         'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.title': 'Create project',
         'agent.workspace.create.icon_aria': 'Select project icon',
         'agent.workspace.create.icon_reset': 'Reset icon',
         'agent.workspace.create.icon_tab_emoji': 'Emoji',
@@ -1506,6 +1507,54 @@ describe('Sessions', () => {
     })
   })
 
+  it.each(['empty', 'tasks-only', 'existing-project'] as const)(
+    'opens project creation from the workdir section with %s data',
+    async (scenario) => {
+      const workspace = makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
+      const systemWorkspace = makeWorkspace('/Users/jd/Data/Agents/system/2026-05-25/120000-session', {
+        id: 'system-ws',
+        name: 'System Workspace',
+        type: 'system'
+      })
+      dataApiMocks.workspaces = scenario === 'existing-project' ? [workspace] : []
+      setupSessions({
+        sessions:
+          scenario === 'empty'
+            ? []
+            : [
+                ...(scenario === 'existing-project'
+                  ? [
+                      createSession({
+                        id: 'session-a',
+                        name: 'Alpha session',
+                        orderKey: 'a',
+                        workspaceId: workspace.id,
+                        workspace
+                      })
+                    ]
+                  : []),
+                createSession({
+                  id: 'session-system',
+                  name: 'System session',
+                  orderKey: 'b',
+                  workspaceId: systemWorkspace.id,
+                  workspace: systemWorkspace
+                })
+              ]
+      })
+      render(<SessionsForTest />)
+
+      const sectionToggle = screen.getByRole('button', { name: 'Work directory' })
+      const sectionHeader = sectionToggle.closest('[class*="group/resource-list-section"]')
+      expect(sectionHeader).not.toBeNull()
+
+      fireEvent.click(within(sectionHeader as HTMLElement).getByRole('button', { name: 'Create project' }))
+
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('Create project')
+    }
+  )
+
   it('orders workspace groups by workspace DataApi order', () => {
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-b', { id: 'ws-b', name: 'DB Project B', orderKey: 'a' }),
@@ -1863,7 +1912,7 @@ describe('Sessions', () => {
     await vi.waitFor(() =>
       expect(onCreateSession).toHaveBeenCalledWith({
         agentId: 'agent-b',
-        workspace: { type: 'user', workspaceId: 'ws-c' }
+        workspace: { type: 'system' }
       })
     )
   })
@@ -2028,7 +2077,7 @@ describe('Sessions', () => {
     expect(sessionDataMocks.createSession).not.toHaveBeenCalled()
     expect(onCreateSession).toHaveBeenCalledWith({
       agentId: 'agent-b',
-      workspace: { type: 'user', workspaceId: 'ws-b' }
+      workspace: { type: 'system' }
     })
   })
 

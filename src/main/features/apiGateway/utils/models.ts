@@ -125,6 +125,18 @@ async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> 
   }
 }
 
+/** The gateway address that selects a catalog model, honoring its `apiModelId`. */
+export function gatewayAddressForUniqueModelId(uniqueModelId: UniqueModelId): string {
+  const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+  let apiModelId = modelId
+  try {
+    apiModelId = modelService.getByKey(providerId, modelId).apiModelId ?? modelId
+  } catch {
+    // A model outside the catalog falls back to its internal id.
+  }
+  return formatGatewayModelId(providerId, apiModelId)
+}
+
 /**
  * Project a data-layer `Model` into the OpenAI `/v1/models` entry shape. The `id` is
  * the human-readable gateway address `"providerSlug:apiModelId"` — the slug is the
@@ -164,9 +176,11 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
  * segment does the owner-suffix fallback apply — a spelling saved before
  * its owner was renamed, whose name prefix is now stale, including a
  * collision-suffixed variant (`<base>-2`) the owner advertised before the
- * rename freed it (see `findGatewayProviderIdByReadableSegmentOwner`, which
- * refuses prefixes slug generation could never emit and matches suffixes
- * case-exactly).
+ * rename freed it, while the base is still a current raw id (see
+ * `findGatewayProviderIdByReadableSegmentOwner`, which refuses prefixes
+ * slug generation could never emit, matches suffixes case-exactly, and
+ * never hands a suffixed segment whose base no current provider owns to
+ * the suffix owner — a deleted claimant's address must fail, not switch).
  */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>

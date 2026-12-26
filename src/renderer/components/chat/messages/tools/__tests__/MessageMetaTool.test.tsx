@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import MessageMetaTool from '../meta/MessageMetaTool'
 import type { ToolCallView } from '../model/toolCallView'
 
@@ -134,5 +135,27 @@ describe('MessageMetaTool', () => {
     expect(await screen.findByText(/const n = 42/)).toBeTruthy()
     expect(screen.getByText('scanned')).toBeTruthy()
     expect(screen.getByText(/"count": 42/)).toBeTruthy()
+  })
+
+  it('stays single-line while in flight inside CompactLivePreviewContext and opens on click', async () => {
+    const view: ToolCallView = {
+      ...createMetaToolView({
+        name: 'codemode',
+        input: { code: 'console.log("running")' }
+      }),
+      execution: { phase: 'running' }
+    }
+    render(
+      <CompactLivePreviewContext value={true}>
+        <MessageMetaTool view={view} />
+      </CompactLivePreviewContext>
+    )
+    const trigger = screen.getByRole('button', { name: /codemode/ })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/console\.log/)).toBeNull()
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText(/console\.log/)).toBeTruthy()
   })
 })

@@ -664,10 +664,8 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
     values
       .map((value) => {
         const normalized = value.trim().toLowerCase()
-        return (
-          ENDPOINT_TYPE_ALIASES[normalized] ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
-        )
+        const alias = Object.hasOwn(ENDPOINT_TYPE_ALIASES, normalized) ? ENDPOINT_TYPE_ALIASES[normalized] : undefined
+        return alias ?? (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
       })
       .filter((value): value is EndpointType => Boolean(value)),
     (value) => value
@@ -1037,7 +1035,8 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }

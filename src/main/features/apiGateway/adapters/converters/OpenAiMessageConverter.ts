@@ -230,7 +230,9 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
     }
 
     for (const toolCall of msg.tool_calls ?? []) {
-      if (toolCall.type !== 'function') continue
+      // Tolerate OpenAI-compatible clients that omit `type: 'function'` on replayed tool calls.
+      if (toolCall.type != null && toolCall.type !== 'function') continue
+      if (!toolCall.function || isBlankToolName(toolCall.function.name)) continue
       let input: unknown
       try {
         input = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {}
@@ -238,7 +240,11 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
         input = { raw: toolCall.function.arguments }
       }
       const hasResult = toolResultOutputs.has(toolCall.id)
-      const base = { type: 'dynamic-tool' as const, toolName: toolCall.function.name, toolCallId: toolCall.id }
+      const base = {
+        type: 'dynamic-tool' as const,
+        toolName: toolCall.function.name.trim(),
+        toolCallId: toolCall.id
+      }
       const part: DynamicToolUIPart = hasResult
         ? { ...base, state: 'output-available', input, output: toolResultOutputs.get(toolCall.id) }
         : { ...base, state: 'input-available', input }
@@ -321,7 +327,10 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       }),
       ...(choice === 'auto' || choice === 'none' || choice === 'required'
         ? { toolChoice: choice }
-        : typeof choice === 'object' && choice?.type === 'function' && typeof choice.function?.name === 'string'
+        : typeof choice === 'object' &&
+            choice?.type === 'function' &&
+            typeof choice.function?.name === 'string' &&
+            !isBlankToolName(choice.function.name)
           ? { toolChoice: { type: 'tool', toolName: choice.function.name } }
           : {})
     }

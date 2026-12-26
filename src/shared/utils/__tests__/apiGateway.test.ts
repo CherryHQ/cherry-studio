@@ -163,8 +163,25 @@ describe('gateway provider slugs (#27432)', () => {
     expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
     expect(findGatewayProviderIdByReadableSegmentOwner('studio~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
     // A collision-suffixed variant carries the allocation counter after the
-    // owner suffix; stripping it still identifies the owner.
-    expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2-2', ids)).toBe(ownerId)
+    // owner suffix; stripping it identifies the owner only while the
+    // unsuffixed base is still a current provider's raw id — the condition
+    // under which allocation could ever have produced the variant for this
+    // owner. Without that claimant the segment may have been a deleted
+    // provider's own raw address, so it must not resolve to the suffix owner.
+    expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2-2', ids)).toBeUndefined()
+    expect(
+      findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2-2', [
+        ...ids,
+        'work~fae1d7524c88412092424968c74847b2'
+      ])
+    ).toBe(ownerId)
+    // Counters allocation never emits (`-1`) never strip.
+    expect(
+      findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2-1', [
+        ...ids,
+        'work~fae1d7524c88412092424968c74847b2'
+      ])
+    ).toBeUndefined()
     // No separator, a short/non-UUID suffix, or an unknown owner never resolve.
     expect(findGatewayProviderIdByReadableSegmentOwner('openai', ids)).toBeUndefined()
     expect(findGatewayProviderIdByReadableSegmentOwner('claimant~deadbeef', ids)).toBeUndefined()
@@ -249,6 +266,28 @@ describe('gateway provider slugs (#27432)', () => {
     expect(findGatewayProviderIdByReadableSegmentOwner(`${base}-3`, after.keys())).toBe(ownerId)
     expect(getGatewayLegacyProviderSegment(`${base}-2`, after)).toBe(`${base}-2`)
     expect(getGatewayLegacyProviderSegment(base, after)).toBe(base)
+  })
+
+  // Fault evidence: a restored claimant whose raw id is the suffixed variant
+  // (`work~<studio's full id>-2`) advertises that segment itself. Deleting
+  // the claimant must make its saved address fail, not silently switch to
+  // the suffix owner (Studio), which never allocated that variant: Studio's
+  // own slug carries its current name, and counter stripping is refused
+  // because the unsuffixed base is no current provider's raw id.
+  it('does not hand a deleted claimant suffixed address to the suffix owner', () => {
+    const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const claimantId = 'work~fae1d7524c88412092424968c74847b2-2'
+    const before = buildGatewayProviderSlugMap([
+      { id: ownerId, name: 'Studio' },
+      { id: claimantId, name: 'Claimant' }
+    ])
+    expect(before.get(claimantId)).toBe(claimantId)
+    const savedClaimantSegment = before.get(claimantId) as string
+
+    const after = buildGatewayProviderSlugMap([{ id: ownerId, name: 'Studio' }])
+    expect(after.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
+    expect([...after].find(([, slug]) => slug === savedClaimantSegment)).toBeUndefined()
+    expect(findGatewayProviderIdByReadableSegmentOwner(savedClaimantSegment, after.keys())).toBeUndefined()
   })
 
   // Provider ids are case-sensitive distinct records, so allocation and

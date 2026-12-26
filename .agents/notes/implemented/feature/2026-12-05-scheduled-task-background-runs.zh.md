@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-05-scheduled-task-background-runs.md) | 中文
 
-列表与导航规则的调整见[定时任务会话的可见性](./2026-12-21-scheduled-conversation-visibility.md).
+列表与导航规则的调整见[定时任务会话的可见性](../../archived/feature/2026-12-21-scheduled-conversation-visibility.md).
 
 ## Problem
 
@@ -16,7 +16,7 @@ Status: implemented
 4. **运行不可审计。** 运行历史由 `job` 行派生，终态 GC 会在七天后删除它们（[JobManager.ts](../../../../src/main/core/job/JobManager.ts) 的 `GC_TERMINAL_TTL_MS`）。智能体任务使用 `skip-missed` 补跑策略（[AgentJobsService.ts](../../../../src/main/ai/agents/AgentJobsService.ts)），且 `agent.task` handler 没有实现 `onMissed`，所以 Cherry Studio 未运行期间错过的触发不留任何记录。熔断暂停只存在于调度元数据里。
 5. **智能体读不到运行历史。** `cron` 工具只提供 `add`、`update`、`list` 和 `remove`（[cherryAutonomyTools.ts](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts)），被问到任务为何没有运行时，智能体无处可查。
 6. **心跳是一个隐藏的定时任务，结果无处可去。** 智能体的心跳是一个 `agent.task` 计划，由 `heartbeatSchedule.ts` 根据智能体的 `heartbeat_*` 设置生成，并以一个保留 prompt 识别。每次触发都从智能体数据目录读取 `heartbeat.md`，在隔离的后台会话中运行。这个计划没有频道收件人，而 `notify` 只在有收件人时挂载，所以心跳框定语要求使用的 `notify` 并不存在。用户唯一能看到的痕迹是一条以内部计划名为标题的任务结果通知，任务页还打不开它的目标。任务列表、远程 Task API、智能体统计和运行审计都各自为它开了例外。这个概念随 CherryClaw（#13359）从 OpenClaw 引入；在 OpenClaw 中，心跳在主会话中运行，并提醒最近使用的频道，而 OpenClaw 2026.11.13 已把它退役为普通的自动化任务。
-7. **任务不能向用户已有的对话报告。** 使用已有会话的任务只能沿用第一次触发创建的对话。想更换只能关掉再打开该选项，而且仍然选不了目标（#21190，[会话选择器](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md)）。
+7. **任务不能向用户已有的对话报告。** 使用已有会话的任务只能沿用第一次触发创建的对话。想更换只能关掉再打开该选项，而且仍然选不了目标（#21190，[会话选择器](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md)）。
 
 ## Decision
 
@@ -133,7 +133,7 @@ Status: implemented
 
 ### 10. 绑定用户选择的对话
 
-- 在“使用已有会话”选项下，任务表单列出该智能体仍存在的对话，包括其他任务绑定的对话，默认由第一次运行创建对话。这实现了 #21190 的[会话选择器](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md)。
+- 在“使用已有会话”选项下，任务表单列出该智能体仍存在的对话，包括其他任务绑定的对话，默认由第一次运行创建对话。这实现了 #21190 的[会话选择器](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md)。
 - 任务命令接受 `reuseSessionId`。所选对话必须是该任务所属智能体仍存在的对话；否则命令失败。是否有其他任务绑定它不影响结果。绑定在一个写事务中把任务的绑定标记从当前对话移到所选对话，原对话保留关联，任务改用该对话的工作区。传 `null` 解除绑定，下一次运行会创建对话；更新时不带 `reuseSessionId` 则保持绑定不变。关闭“使用已有会话”或更换任务的工作区也会解除绑定，该对话保留关联。
 - `cron` 工具也能绑定对话。`add` 默认绑定调用方所在的对话，除非 `reuse_session` 为 false；`update` 带 `reuse_session: true` 时绑定调用方所在的对话；两个动作都可以用 `session_id` 指定同一智能体的另一个对话。其他任务绑定的对话同样会被绑定。调用方会话不能绑定时（例如运行会话），工具结果会说明任务的结果去往哪里，智能体就不会承诺把结果发到当前对话。
 - 绑定丢失从不会让触发失败（§1）。任务照常报告，新对话出现在智能体的列表里。
@@ -177,7 +177,7 @@ Status: implemented
 - 部分取代[定时任务页面](../../proposed/feature/2026-10-31-scheduled-tasks-page.md)：其“任务对话不出现在普通智能体列表中”的规则不再适用，因为列表只按类型区分对话，其心跳排除规则随心跳一同终止，该页面成为不嵌入对话的管理页（§11）。
 - 部分取代[远程 Task API](../../proposed/feature/2026-11-12-remote-task-api.md)：运行列表读取运行审计，已完成运行指向其报告对话，已取消运行的 `finishedAt` 是请求停止的时间，心跳排除规则随心跳一同终止。
 - 跟随 OpenClaw：它在 2026.11.13 中把心跳退役为普通的自动化任务。Cherry 的心跳随 CherryClaw（#13359）源自这一设计。
-- 实现[会话选择器](../../proposed/feature/2026-11-13-scheduled-task-session-picker.md)（§10）并部分取代它：绑定丢失时由下一次运行替换，而不是让触发失败（其 AC3）；其上下文增长警告（其 AC5）随之去掉，因为运行不再把过程写进对话；一个对话也可以被多个任务绑定（其 AC2）。
+- 实现[会话选择器](../../rejected/feature/2026-11-13-scheduled-task-session-picker.md)（§10）并部分取代它：绑定丢失时由下一次运行替换，而不是让触发失败（其 AC3）；其上下文增长警告（其 AC5）随之去掉，因为运行不再把过程写进对话；一个对话也可以被多个任务绑定（其 AC2）。
 - 建立在[智能体历史操作边界](../../proposed/architecture/2026-11-08-agent-history-operation-boundaries.md)的 fork 边界之上，并新增一种共享而非复制源工作区的 fork 目标。
 - 使 PR #19747（为逐次运行会话分组）的现有形态失去意义。
 - 运行会话是没有对话成员身份的纯执行会话，与 #20635 的方向一致。

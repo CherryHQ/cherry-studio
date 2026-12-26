@@ -227,7 +227,7 @@ function addLiteralBreaks(
 function findCodeFences(text: string): CodeFenceRegion[] {
   const regions: CodeFenceRegion[] = []
   let open: number | null = null
-  for (const match of text.matchAll(/\n```/g)) {
+  for (const match of text.matchAll(/(?:^|\n)```/g)) {
     if (open === null) {
       open = match.index
     } else {

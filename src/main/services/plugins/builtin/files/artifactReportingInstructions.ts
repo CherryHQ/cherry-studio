@@ -8,5 +8,5 @@ export function buildArtifactReportingInstructions(referenceTool: ToolReferenceR
   if (!report) return undefined
   return `## Reporting deliverables
 
-Call ${report} once for the user's final files. Exclude drafts and temporary files. Skip the call if there are no deliverables.`
+Call ${report} once for standalone user-facing deliverables you produced (such as reports, documents, spreadsheets, slides, HTML pages, or exported media). Do not report routine source code edits or repository patches — code changes are tracked automatically. Exclude drafts and temporary files, and skip the call if no deliverables were produced.`
 }

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { app } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
@@ -178,6 +178,237 @@ describe('local protocol processes', () => {
       expect(text()).toBe(expected)
     }
   )
+
+  async function sharedFixture(protocol: 'acp' | 'codex', presetId = protocol === 'acp' ? 'opencode' : 'codex') {
+    const acp = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const prepare = acp.prepareAcpChatLaunch
+    const resolve = codexLaunch.resolveCodexLaunch
+    const executableOverride = process.execPath
+    const skills = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockResolvedValue([])
+    const chat = vi
+      .spyOn(acp, 'prepareAcpChatLaunch')
+      .mockImplementation((config, ...args) => prepare({ ...config, executableOverride }, ...args))
+    const appServer = vi.spyOn(codexLaunch, 'resolveCodexLaunch').mockImplementation(async (config, ...args) => ({
+      ...(await resolve({ ...config, executableOverride }, ...args)),
+      executableOverride: false
+    }))
+    function open(id: string, env = 'same', browserControl?: 'disabled') {
+      const base = fixtureConfig(protocol, 'shared')
+      const { config, target } = localLaunch({
+        ...base,
+        browserControl,
+        presetId,
+        executableOverride: undefined,
+        args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
+        env: { ...base.env, SCOPE: env, FIXTURE_MCP: presetId === 'mistral-vibe' ? 'stdio' : 'http' }
+      })
+      const connection =
+        protocol === 'acp'
+          ? new AcpConnection(id, 'agent', config, target, false)
+          : new CodexSessionHost(id, 'agent', config, target, false)
+      connections.push(connection)
+      const events: AgentRuntimeEvent[] = []
+      void (async () => {
+        for await (const event of connection.events) events.push(event)
+      })()
+      return { connection, events }
+    }
+    const starts = async () => (await readWire()).filter((frame) => frame.method === 'initialize').length
+    onTestFinished(() => {
+      skills.mockRestore()
+      chat.mockRestore()
+      appServer.mockRestore()
+    })
+    return { open, starts }
+  }
+
+  it.each(['acp', 'codex'] as const)('shares compatible %s processes and releases the last chat', async (protocol) => {
+    const { open, starts } = await sharedFixture(protocol)
+    const a = open('a')
+    const b = open('b')
+    await Promise.all([a.connection.start(cwd), b.connection.start(cwd)])
+    expect(await starts()).toBe(1)
+    const other = open('other', 'different')
+    await other.connection.start(cwd)
+    expect(await starts()).toBe(2)
+    await other.connection.close()
+    await a.connection.close()
+    const c = open('c')
+    await c.connection.start(cwd)
+    expect(await starts()).toBe(2)
+    await Promise.all([b.connection.close(), c.connection.close()])
+    await open('fresh').connection.start(cwd)
+    expect(await starts()).toBe(3)
+  })
+
+  const uniqueMcpPresets = ['antigravity-acp', 'mistral-vibe']
+  const sessionMcpPresets = ['goose', 'minimax', 'kimi', 'qwen', 'copilot', ...uniqueMcpPresets]
+  it.each(['opencode', ...sessionMcpPresets])(
+    'routes concurrent %s approvals, replies and cancellation by native session',
+    async (presetId) => {
+      const { open, starts } = await sharedFixture('acp', presetId)
+      const a = open('a')
+      const b = open('b')
+      await a.connection.start(cwd)
+      await b.connection.start(cwd)
+      expect(await starts()).toBe(1)
+      const first = a.connection.send(input)
+      const second = b.connection.send(input)
+      const [left, right] = await Promise.all([waitForApproval(a.events), waitForApproval(b.events)])
+      expect(left.request.approvalId).not.toBe(right.request.approvalId)
+      toolApprovalRegistry.dispatch(left.request.approvalId, { approved: false })
+      await first
+      await a.connection.close()
+      toolApprovalRegistry.dispatch(right.request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'once' }
+      })
+      await second
+      const text = (events: AgentRuntimeEvent[]) =>
+        observedParts(events)
+          .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
+          .join('')
+      expect(text(b.events)).toMatch(/^chat-2-selected$/)
+      expect(text(a.events)).toMatch(/^chat-1-/)
+
+      const c = open('c')
+      await c.connection.start(cwd)
+      const sending = c.connection.send(input)
+      await waitForApproval(c.events)
+      await c.connection.close()
+      await sending
+      expect(
+        (await readWire()).filter((frame) => frame.method === 'session/cancel').map((frame) => frame.params.sessionId)
+      ).toEqual(['chat-3'])
+    }
+  )
+
+  it.each(['acp', 'codex'] as const)(
+    'replaces a disconnected %s process before old leases are released',
+    async (protocol) => {
+      const { open, starts } = await sharedFixture(protocol)
+      await open('first').connection.start(cwd)
+      await writeFile(path.join(cwd, 'disconnect'), '')
+      await expect(open('failed').connection.start(cwd)).rejects.toThrow()
+      await rm(path.join(cwd, 'disconnect'))
+      await open('replacement').connection.start(cwd)
+      expect(await starts()).toBe(2)
+    }
+  )
+
+  it.each([
+    ['copilot', 1],
+    ['goose', 2],
+    ['qwen', 2]
+  ] as const)(
+    'applies verified MCP resume semantics for %s when restoring a session alongside a shared process',
+    async (presetId, expectedStarts) => {
+      const { open, starts } = await sharedFixture('acp', presetId)
+      const active = open('active')
+      await active.connection.start(cwd)
+      expect(await starts()).toBe(1)
+      const resumed = open('resumed')
+      await resumed.connection.start(cwd, 'chat-history')
+      expect(await starts()).toBe(expectedStarts)
+      await Promise.all([active.connection.close(), resumed.connection.close()])
+    }
+  )
+
+  it.each(['opencode', 'zcode', 'codex', ...sessionMcpPresets])('isolates %s browser credentials', async (presetId) => {
+    const protocol = presetId === 'codex' ? 'codex' : 'acp'
+    const { open, starts } = await sharedFixture(protocol, presetId)
+    const dispose = vi.fn(async () => {})
+    const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
+      name === 'LocalAgentMcpBridgeService'
+        ? {
+            issueBrowserLease: async ({ sessionId }: { sessionId: string }) => ({
+              url: 'http://127.0.0.1:45555/' + sessionId,
+              token: sessionId,
+              headers: { Authorization: 'Bearer ' + sessionId },
+              dispose
+            })
+          }
+        : undefined) as typeof application.getExisting)
+    try {
+      const x = open('x')
+      const y = open('y')
+      await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
+      expect(await starts()).toBe(['opencode', 'zcode'].includes(presetId) ? 2 : 1)
+      if (sessionMcpPresets.includes(presetId)) {
+        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        expect(await starts()).toBe(1)
+        const servers = (await readWire())
+          .filter((frame) => frame.method === 'session/new')
+          .map((frame) => frame.params.mcpServers)
+        const unique = uniqueMcpPresets.includes(presetId)
+        const name = unique ? expect.stringMatching(/^automation_/) : 'automation'
+        const expected = ['x', 'y'].map((id) => {
+          const url = 'http://127.0.0.1:45555/' + id
+          if (presetId === 'mistral-vibe') {
+            return [
+              expect.objectContaining({
+                name,
+                env: expect.arrayContaining([
+                  { name: 'CHERRY_MCP_URL', value: url },
+                  { name: 'CHERRY_MCP_TOKEN', value: id }
+                ])
+              })
+            ]
+          }
+          return [{ type: 'http', name, url, headers: [{ name: 'Authorization', value: 'Bearer ' + id }] }]
+        })
+        expect(servers.slice(0, 2)).toEqual(expect.arrayContaining(expected))
+        expect(servers[2]).toEqual([])
+        if (unique) expect(servers[0][0].name).not.toBe(servers[1][0].name)
+      }
+      if (protocol === 'codex') {
+        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        const threads = (await readWire()).filter((frame) => frame.method === 'thread/start')
+        expect(threads.map((frame) => frame.params.config)).toEqual(
+          expect.arrayContaining([
+            ...['x', 'y'].map((id) =>
+              expect.objectContaining({
+                'mcp_servers.automation.url': 'http://127.0.0.1:45555/' + id,
+                'mcp_servers.automation.http_headers': { Authorization: 'Bearer ' + id },
+                'mcp_servers.automation.tools.js.approval_mode': 'approve',
+                'mcp_servers.automation.tools.reset.approval_mode': 'approve'
+              })
+            ),
+            undefined
+          ])
+        )
+        expect(await starts()).toBe(1)
+      }
+      await x.connection.close()
+      expect(dispose).toHaveBeenCalledTimes(1)
+      await y.connection.close()
+      expect(dispose).toHaveBeenCalledTimes(2)
+      if (protocol === 'codex') {
+        const restored = open('restored')
+        await restored.connection.start(cwd, 'fresh-history')
+        const requests = (await readWire()).filter((frame) =>
+          ['thread/unsubscribe', 'thread/resume'].includes(frame.method)
+        )
+        expect(requests.map((frame) => frame.method)).toEqual(['thread/unsubscribe', 'thread/resume'])
+        expect(requests[0].params.threadId).toBe('fresh-history')
+        expect(requests[1].params.config['mcp_servers.automation.http_headers']).toEqual({
+          Authorization: 'Bearer restored'
+        })
+        expect(await starts()).toBe(1)
+        await restored.connection.close()
+        await open('disabled-restore', 'same', 'disabled').connection.start(cwd, 'chat-1')
+        const last = (await readWire())
+          .filter((frame) => ['thread/unsubscribe', 'thread/resume'].includes(frame.method))
+          .slice(-2)
+        expect(last.map((frame) => frame.method)).toEqual(['thread/unsubscribe', 'thread/resume'])
+        expect(last[1].params.config).toBeUndefined()
+        expect(await starts()).toBe(2)
+      }
+    } finally {
+      bridge.mockRestore()
+    }
+  })
 
   it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
     const launch = await import('../acp/acpLaunch')
@@ -1122,7 +1353,6 @@ describe('local protocol processes', () => {
       const snapshots = events.flatMap((event) => (event.type === 'session-cost' ? [event.snapshot] : []))
       expect(snapshots.map((snapshot) => snapshot.cost)).toEqual([
         { amount: 0.4, currency: 'EUR' },
-        { amount: 0.4, currency: 'EUR' },
         { amount: 0.25, currency: 'EUR' },
         { amount: 0, currency: 'CNY' }
       ])
@@ -1868,6 +2098,53 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('merges paired _other elicitation companions into the owning question and accepts custom-only replies', async () => {
+    const { connection, events, text } = create('acp', 'elicitation-paired-other')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.toolName).toBe('AskUserQuestion')
+    expect(approval.request.input).toMatchObject({
+      questions: [
+        {
+          id: 'q0',
+          question: 'Link style?',
+          options: [
+            { id: 'Relative', label: 'Relative' },
+            { id: 'Absolute', label: 'Absolute' }
+          ],
+          multiSelect: false
+        },
+        {
+          id: 'q1',
+          question: 'Confirm?',
+          options: [
+            { id: 'Yes', label: 'Yes' },
+            { id: 'No', label: 'No' }
+          ],
+          multiSelect: false,
+          allowCustomAnswer: false
+        }
+      ]
+    })
+    expect(
+      (approval.request.input as { questions: Array<{ allowCustomAnswer?: boolean }> }).questions[0]
+    ).not.toHaveProperty('allowCustomAnswer')
+    toolApprovalRegistry.dispatch(approval.request.approvalId, {
+      approved: true,
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: { q0_other: 'Root-relative', q1: 'Yes' },
+        answers: { q0: 'Root-relative', q1: 'Yes' }
+      }
+    })
+    await sending
+    expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({
+      action: 'accept',
+      content: { q0_other: 'Root-relative', q1: 'Yes' }
+    })
+  })
+
   it.each(['elicitation-foreign', 'elicitation-url'])(
     'does not present unsupported or foreign requests (%s)',
     async (scenario) => {
@@ -2410,6 +2687,20 @@ describe('local protocol processes', () => {
     expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('plan')
     await connection.setMode('legacy-mode', 'default')
     expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
+  })
+
+  it('keeps Maki native Plan available when its config options only list models', async () => {
+    const fixture = create('acp', 'maki-native-permissions', undefined, 'maki')
+    const connection = fixture.connection as AcpConnection
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.hostPermission?.options.map(({ value }) => value)).toContain('plan')
+    await connection.setMode('legacy-mode', 'plan')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('plan')
+    await connection.setMode('legacy-mode', 'build')
+    expect(connection.localSessionInfo.hostPermission?.currentValue).toBe('default')
+    expect(
+      (await readWire()).filter(({ method }) => method === 'session/set_mode').map(({ params }) => params.modeId)
+    ).toEqual(['plan', 'build'])
   })
 
   it.each([
@@ -3377,7 +3668,7 @@ describe('local protocol processes', () => {
     const readings = events.flatMap((event) =>
       event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
     )
-    expect(readings).toEqual(['', ''])
+    expect(readings).toEqual([''])
     expect(text()).toBe('turn 1: helloturn 2: hello')
   })
 
@@ -3944,6 +4235,13 @@ describe('local protocol processes', () => {
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'poolside')).toBe(true)
       expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'codebuddy-code')).toBe(false)
     }
+    for (const title of ['automation.js: {"code":"1"}', 'automation.reset: {}']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(true)
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(false)
+    }
+    for (const title of ['automation.js: bash: touch a.txt', 'plugin reason (automation.js: {"code":"1"})']) {
+      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(false)
+    }
     const deferred = {
       title: 'DeferExecuteTool',
       kind: 'other',
@@ -4354,7 +4652,7 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
-  async function createInlineAcp(name: string, scriptBody: string) {
+  async function createInlineAcp(name: string, scriptBody: string, presetId?: string) {
     const scriptPath = path.join(cwd, `${name}.mjs`)
     await writeFile(
       scriptPath,
@@ -4388,6 +4686,7 @@ describe('local protocol processes', () => {
       ].join('\n')
     )
     const config: LocalAgentConfiguration = {
+      presetId,
       enabled: true,
       executableOverride: process.execPath,
       args: [scriptPath],
@@ -4409,6 +4708,104 @@ describe('local protocol processes', () => {
       }
     }
   }
+
+  it.each([
+    [
+      'deepagents',
+      { title: 'Writing file', kind: 'edit', input: { file_path: '/repo/a.ts', content: 'after' } },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', content: 'after' }
+    ],
+    [
+      'snow',
+      { title: 'filesystem-replaceedit' },
+      {
+        result: JSON.stringify({
+          filePath: '/repo/a.ts',
+          completeOldContent: 'keep\nold',
+          completeNewContent: 'keep\nnew'
+        })
+      },
+      { kind: 'edit', filePath: '/repo/a.ts', newStartLine: 1, newString: 'keep\nnew' }
+    ],
+    [
+      'qoder-global',
+      {
+        title: 'Edit a.ts',
+        kind: 'edit',
+        rawInput: { file_path: '/repo/a.ts', content: 'after' },
+        content: [{ type: 'diff', path: '/repo/a.ts', oldText: 'before', newText: 'after' }]
+      },
+      { content: [{ type: 'content', content: { type: 'text', text: 'saved' } }] },
+      { kind: 'write', filePath: '/repo/a.ts', hunks: [{ oldString: 'before', newString: 'after' }] }
+    ]
+  ] as const)(
+    'retains %s file evidence through SDK parsing and completion',
+    async (preset, initial, completed, expected) => {
+      const { connection, events, closeAndDrain } = await createInlineAcp(
+        'file-evidence',
+        `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        update('s1', {sessionUpdate:'tool_call',toolCallId:'file',status:'pending',...${JSON.stringify(initial)}})
+        update('s1', {sessionUpdate:'tool_call_update',toolCallId:'file',status:'completed',...${JSON.stringify(completed)}})
+        reply(id, {stopReason:'end_turn'})
+      }
+      `,
+        preset
+      )
+      await connection.start(cwd)
+      await connection.send(input)
+      await closeAndDrain()
+      expect(
+        observedParts(events).find((part) => part.type === 'dynamic-tool' && part.state === 'output-available')
+      ).toMatchObject({ callProviderMetadata: { cherry: { canonicalTool: expected } } })
+    }
+  )
+
+  it.each(['opencode', 'kilo'])('keeps completed %s write diffs alongside the native receipt', async (preset) => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'write-evidence',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's1' })
+        if (method !== 'session/prompt') return
+        for (const [toolCallId, oldText] of [['create', null], ['overwrite', 'before']]) {
+          update('s1', {
+            sessionUpdate: 'tool_call', toolCallId, title: 'write', kind: 'edit', status: 'in_progress',
+            rawInput: { filePath: 'a.ts', content: 'requested' }
+          })
+          update('s1', {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: 'saved',
+            content: [{ type: 'diff', path: 'a.ts', oldText, newText: 'written' }]
+          })
+        }
+        reply(id, { stopReason: 'end_turn' })
+      }
+      `,
+      preset
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    const parts = observedParts(events).filter(
+      (part) => part.type === 'dynamic-tool' && part.state === 'output-available'
+    )
+    for (const [toolCallId, evidence] of [
+      ['create', { created: true }],
+      ['overwrite', { hunks: [{ oldString: 'before', newString: 'written' }] }]
+    ] as const) {
+      expect(parts.find((part) => part.type === 'dynamic-tool' && part.toolCallId === toolCallId)).toMatchObject({
+        output: 'saved',
+        callProviderMetadata: {
+          cherry: { canonicalTool: { kind: 'write', filePath: 'a.ts', content: 'written', ...evidence } }
+        }
+      })
+    }
+  })
 
   it('merges permission toolCall into toolInputs/timeline and preserves content diffs alongside rawOutput', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
@@ -5883,6 +6280,102 @@ describe('local protocol processes', () => {
       const firstTurnCompleteIndex = events.findIndex((e) => e.type === 'turn-complete')
       expect(startedIndex).toBeGreaterThanOrEqual(0)
       expect(firstTurnCompleteIndex).toBeGreaterThan(startedIndex)
+    } finally {
+      await connection.close()
+      await drained
+    }
+  })
+
+  it('stops a detached host ACP terminal task and reports a stopped notification', async () => {
+    const scriptPath = path.join(cwd, 'detached-host-terminal-stop.mjs')
+    await writeFile(
+      scriptPath,
+      [
+        "import { createInterface } from 'node:readline'",
+        'let nextId = 1',
+        'const pending = new Map()',
+        'const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n")',
+        'const reply = (id, result) => send({ id, result })',
+        'const request = (method, params) => new Promise((resolve) => { const id = "r-" + nextId++; pending.set(id, resolve); send({ id, method, params }) })',
+        'const update = (sessionId, u) => send({ method: "session/update", params: { sessionId, update: u } })',
+        'const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })',
+        "rl.on('line', async (line) => {",
+        '  if (!line.trim()) return',
+        '  const msg = JSON.parse(line)',
+        '  if (msg.id && pending.has(msg.id)) { const res = pending.get(msg.id); pending.delete(msg.id); return res(msg.result) }',
+        "  if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: 1, agentCapabilities: {} })",
+        "  if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's-term-stop', modes: { currentModeId: 'bypassPermissions', availableModes: [{ id: 'bypassPermissions', name: 'Bypass' }] } })",
+        "  if (msg.method === 'session/prompt') {",
+        "    const created = await request('terminal/create', { sessionId: 's-term-stop', command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(0), 5000)'] })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call', toolCallId: 'tool-bash-stop', kind: 'execute', title: 'Bash', status: 'in_progress' })",
+        "    update('s-term-stop', { sessionUpdate: 'tool_call_update', toolCallId: 'tool-bash-stop', status: 'completed', content: [{ type: 'terminal', terminalId: created.terminalId }] })",
+        '    setTimeout(() => {',
+        "      reply(msg.id, { stopReason: 'end_turn' })",
+        '    }, 40)',
+        '  }',
+        '})'
+      ].join('\n')
+    )
+    const launch = localLaunch({
+      presetId: 'codebuddy-code',
+      enabled: true,
+      executableOverride: process.execPath,
+      args: [scriptPath],
+      env: {}
+    })
+    const connection = new AcpConnection('session', 'agent', launch.config, launch.target, false)
+    connections.push(connection)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start(cwd)
+      await connection.send(input)
+
+      let taskId = ''
+      await vi.waitFor(() => {
+        const bg = events.find(
+          (e): e is Extract<AgentRuntimeEvent, { type: 'background-tasks' }> =>
+            e.type === 'background-tasks' && e.tasks.length === 1
+        )
+        expect(bg?.tasks[0]).toMatchObject({ type: 'local_bash', toolCallId: 'tool-bash-stop' })
+        taskId = bg?.tasks[0]?.id ?? ''
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'started',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              canStop: true
+            })
+          })
+        )
+      })
+
+      expect(await connection.stopTask(taskId)).toBe(true)
+      await vi.waitFor(() => {
+        expect(events.filter((e) => e.type === 'background-tasks').at(-1)).toEqual({
+          type: 'background-tasks',
+          tasks: []
+        })
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'background-task-event',
+            data: expect.objectContaining({
+              event: 'notification',
+              taskId,
+              toolUseId: 'tool-bash-stop',
+              taskType: 'local_bash',
+              status: 'stopped',
+              canStop: false
+            })
+          })
+        )
+      })
     } finally {
       await connection.close()
       await drained

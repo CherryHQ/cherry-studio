@@ -30,12 +30,15 @@ export interface RawHttpReply {
 
 export type RawHttpHandler = (body: Record<string, unknown>, pathname: string) => RawHttpReply
 
+type WireInterceptor = (body: Record<string, unknown>, path: string) => Response | undefined
+
 export interface AimockServerOptions extends Partial<MockServerOptions> {
   /**
-   * When true, places a transparent loopback wire-tap HTTP proxy in front of LLMock
-   * so tests can inspect exact request wire bytes, paths, statuses, and parsed JSON bodies.
+   * When enabled, places a transparent loopback wire-tap HTTP proxy in front of LLMock
+   * so tests can inspect wire requests. A callback can respond before LLMock normalizes roles.
+   * Return undefined to forward the original request.
    */
-  wireTap?: boolean
+  wireTap?: boolean | WireInterceptor
   /** Mounts registered before `mock.start()` (e.g. `{ '/mcp': mcpMock }`). */
   mounts?: Record<string, Mountable>
 }
@@ -96,7 +99,7 @@ interface WireTapHandle {
   close(): Promise<void>
 }
 
-async function startWireTapProxy(targetOrigin: string): Promise<WireTapHandle> {
+async function startWireTapProxy(targetOrigin: string, intercept?: WireInterceptor): Promise<WireTapHandle> {
   const requests: CapturedWireRequest[] = []
 
   const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
@@ -111,18 +114,20 @@ async function startWireTapProxy(targetOrigin: string): Promise<WireTapHandle> {
         forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value
       }
 
-      const upstream = await fetch(`${targetOrigin}${req.url ?? '/'}`, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: rawBody.byteLength > 0 ? rawBody : undefined
-      })
-
       let parsedBody: Record<string, unknown> = {}
       try {
         parsedBody = rawBody.byteLength > 0 ? (JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>) : {}
       } catch {
         parsedBody = {}
       }
+
+      const upstream =
+        intercept?.(parsedBody, req.url ?? '/') ??
+        (await fetch(`${targetOrigin}${req.url ?? '/'}`, {
+          method: req.method,
+          headers: forwardHeaders,
+          body: rawBody.byteLength > 0 ? rawBody : undefined
+        }))
 
       requests.push({
         method: req.method ?? 'GET',
@@ -220,7 +225,9 @@ export async function startAimockServer(options: AimockServerOptions = {}): Prom
   })
 
   await mock.start()
-  const tap = wireTap ? await startWireTapProxy(mock.url) : undefined
+  const tap = wireTap
+    ? await startWireTapProxy(mock.url, typeof wireTap === 'function' ? wireTap : undefined)
+    : undefined
   let closed = false
 
   const handle: AimockServer = {

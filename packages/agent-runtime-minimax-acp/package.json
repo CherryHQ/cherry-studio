@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-minimax-acp",
-  "version": "0.1.0",
+  "version": "0.3.1",
   "description": "minimax ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

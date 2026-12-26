@@ -10,7 +10,7 @@ ACP `session/prompt.usage` describes a prompt turn, while `ai_usage_record` desc
 
 The gateway configuration saved to a CLI is shared by terminal and chat launches. It does not establish a trustworthy connection between a particular HTTP request and a Cherry assistant message. An Agent's selected source model alone is insufficient proof of the model or credential that served a request.
 
-Native session costs have a different scope again. Their amounts are cumulative, can decrease, and may use currencies outside Cherry's invocation ledger. The existing [ACP session cost decision](../../implemented/feature/2026-10-22-acp-session-cost.md) deliberately keeps these values separate.
+Native session costs have a different scope again. Their amounts are cumulative, can decrease, and may use currencies outside Cherry's invocation ledger. The existing [ACP session cost decision](../../archived/feature/2026-10-22-acp-session-cost.md) deliberately keeps these values separate.
 
 ## Proposal
 

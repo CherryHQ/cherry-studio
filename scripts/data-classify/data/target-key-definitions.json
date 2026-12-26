@@ -272,6 +272,13 @@
       "description": "Whether the user confirmed the automatic reading disclosure"
     },
     {
+      "targetKey": "feature.local_model.chat_settings",
+      "type": "PreferenceTypes.LocalChatModelSettings",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Local chat inference settings by installed model bundle id"
+    },
+    {
       "targetKey": "feature.local_model.hardware_acceleration.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -279,11 +286,39 @@
       "description": "Enable supported hardware acceleration for local embedding and OCR inference (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.local_model.download_source",
+      "type": "PreferenceTypes.LocalModelDownloadSource",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Preferred mirror source for downloading local model weights (auto, huggingface, hf-mirror, modelscope)"
+    },
+    {
+      "targetKey": "feature.local_model.idle_unload_minutes",
+      "type": "number",
+      "defaultValue": 5,
+      "status": "classified",
+      "description": "Default idle unload timeout in minutes for local chat models when not overridden per model"
+    },
+    {
       "targetKey": "chat.message.keep_intermediate_text",
       "type": "boolean",
       "defaultValue": false,
       "status": "classified",
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.expand_live_process",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Expand active process groups to show every live step instead of collapsing to the latest single row (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "chat.web_search.default_search_keywords_provider",
@@ -333,6 +368,13 @@
       "defaultValue": [],
       "status": "classified",
       "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
+    },
+    {
+      "targetKey": "feature.code_cli.auto_update",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Automatically update enabled local agent CLIs when a newer in-app upgradeable version is available"
     },
     {
       "targetKey": "feature.code_cli.configs",
@@ -435,6 +477,13 @@
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
     },
     {
       "targetKey": "ui.tabs.connected",

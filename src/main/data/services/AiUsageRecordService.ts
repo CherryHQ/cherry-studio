@@ -649,7 +649,6 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
         ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
         : undefined,
     items: rows.slice(0, query.limit).map(({ payload, agentKey: _, hasProviderLink, ...row }) => {
-      void _
       const value: unknown = JSON.parse(payload)
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
       const cost = AgentSessionCostSnapshotSchema.safeParse(value)

@@ -1,7 +1,7 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
@@ -61,7 +61,6 @@ const agentPageMocks = vi.hoisted(() => ({
   agentsLoading: false,
   lastUsedAgentId: null as string | null,
   lastUsedSessionId: null as string | null,
-  lastUsedWorkspaceId: null as string | null,
   classicLayoutRightPaneOpenOverride: null as boolean | null,
   agentResourceListSessionsSource: undefined as unknown,
   agentSidePanelSessionsSource: undefined as unknown,
@@ -73,7 +72,6 @@ const agentPageMocks = vi.hoisted(() => ({
   fileNavigationRequest: vi.fn((transition: () => void) => transition()),
   setLastUsedAgentId: vi.fn(),
   setLastUsedSessionId: vi.fn(),
-  setLastUsedWorkspaceId: vi.fn(),
   setClassicLayoutRightPaneOpenOverride: vi.fn(),
   setShowSidebar: vi.fn(),
   closeConversationTabs: vi.fn(),
@@ -204,8 +202,6 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
             return agentPageMocks.lastUsedAgentId
           case 'ui.agent.last_used_session_id':
             return agentPageMocks.lastUsedSessionId
-          case 'ui.agent.last_used_workspace_id':
-            return agentPageMocks.lastUsedWorkspaceId
           case 'ui.agent.right_pane_open_override':
             return agentPageMocks.classicLayoutRightPaneOpenOverride
           default:
@@ -216,7 +212,6 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
       if (
         key !== 'ui.agent.last_used_agent_id' &&
         key !== 'ui.agent.last_used_session_id' &&
-        key !== 'ui.agent.last_used_workspace_id' &&
         key !== 'ui.agent.right_pane_open_override'
       ) {
         return [undefined, vi.fn()]
@@ -232,9 +227,6 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
         } else if (key === 'ui.agent.right_pane_open_override') {
           agentPageMocks.classicLayoutRightPaneOpenOverride = nextValue as boolean | null
           agentPageMocks.setClassicLayoutRightPaneOpenOverride(nextValue)
-        } else {
-          agentPageMocks.lastUsedWorkspaceId = nextValue as string | null
-          agentPageMocks.setLastUsedWorkspaceId(nextValue)
         }
         setValue(nextValue)
       })
@@ -320,11 +312,12 @@ vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   )
 }))
 
-vi.mock('@renderer/hooks/tab', () => {
+vi.mock('@renderer/hooks/tab', async (importOriginal) => {
   const updateTab = (_id: string, updates: { metadata: Record<string, unknown> }) => {
     agentPageMocks.tabMetadata = updates.metadata
   }
   return {
+    ...(await importOriginal<typeof TabHooks>()),
     useCloseConversationTabs: () => agentPageMocks.closeConversationTabs,
     useCurrentTab: () => ({
       id: 'agent-tab',
@@ -380,7 +373,6 @@ vi.mock('../AgentChat', () => {
       onCreateEmptySession,
       onMissingAgentSelectionAgentChange,
       onVisibleAgentChange,
-      onVisibleWorkspaceChange,
       onSessionWorkspaceChange,
       locateMessageId,
       pane,
@@ -401,7 +393,7 @@ vi.mock('../AgentChat', () => {
     }: {
       centerSurface?: { content?: ReactNode } | null
       conversationBootstrap: {
-        session: { id: string } | null
+        session: { id: string; agentId?: string | null; workspaceId?: string; workspace?: { type: string } } | null
         sessionLoading: boolean
       }
       missingAgentSelection?: boolean
@@ -411,7 +403,6 @@ vi.mock('../AgentChat', () => {
       }) => void | Promise<unknown>
       onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
       onVisibleAgentChange?: (agentId: string) => void
-      onVisibleWorkspaceChange?: (workspaceId: string) => void
       onSessionWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
       locateMessageId?: string
       pane?: ReactNode
@@ -475,7 +466,18 @@ vi.mock('../AgentChat', () => {
           Create session for agent
         </button>
         {onCreateEmptySession && (
-          <button type="button" onClick={() => void onCreateEmptySession()}>
+          <button
+            type="button"
+            onClick={() => {
+              const session = conversationBootstrap.session
+              void onCreateEmptySession({
+                agentId: session?.agentId,
+                workspace:
+                  session?.workspace?.type === 'user'
+                    ? { type: 'user', workspaceId: session.workspaceId }
+                    : { type: 'system' }
+              })
+            }}>
             Create empty session from composer
           </button>
         )}
@@ -484,9 +486,6 @@ vi.mock('../AgentChat', () => {
         </button>
         <button type="button" onClick={() => onVisibleAgentChange?.('agent-visible')}>
           Show visible agent
-        </button>
-        <button type="button" onClick={() => onVisibleWorkspaceChange?.('workspace-visible')}>
-          Show visible workspace
         </button>
         {onSessionPaneOpenChange && (
           <button type="button" onClick={() => onSessionPaneOpenChange(false)}>
@@ -532,6 +531,7 @@ vi.mock('../AgentSidePanel', () => ({
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
+    onCreateSessionForAgent,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -544,6 +544,9 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
+        <button type="button" onClick={() => void onCreateSessionForAgent('agent-b')}>
+          Start with agent B
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -645,7 +648,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
   }
 }))
 
-vi.mock('../components/AgentCreateDialog', () => ({
+vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
   AgentCreateDialog: ({
     open,
     onStartConversation
@@ -725,7 +728,9 @@ vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
   }
 }))
 
-import { useTabSelfVisuals } from '@renderer/hooks/tab'
+import type * as TabHooks from '@renderer/hooks/tab'
+import { TabIdContext, useTabSelfVisuals } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 
@@ -753,7 +758,6 @@ describe('AgentPage', () => {
     agentPageMocks.rightPanelSessionsSource = undefined
     agentPageMocks.lastUsedAgentId = null
     agentPageMocks.lastUsedSessionId = null
-    agentPageMocks.lastUsedWorkspaceId = null
     // AgentPage writes its write-only persist keys (session expansion, global-search
     // recents) straight through cacheService, bypassing the hook mock below.
     MockCacheUtils.resetMocks()
@@ -826,6 +830,47 @@ describe('AgentPage', () => {
     ipcMocks.request.mockReset()
     ipcMocks.request.mockResolvedValue(undefined)
   })
+
+  it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
+    const home = (visible: boolean) => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </Activity>
+      </MinimalModeContext>
+    )
+    const { rerender } = render(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+    rerender(home(false))
+    rerender(home(true))
+    expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
+  })
+
+  it.each([
+    { agentId: 'agent-a', expected: { type: AGENT_WORKSPACE_TYPE.SYSTEM } },
+    { agentId: 'agent-b', expected: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' } }
+  ])(
+    'only inherits the visible workspace for the same agent in minimal mode (from $agentId to agent-b)',
+    async ({ agentId, expected }) => {
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial', agentId }
+      activeSessionMocks.sessionSource = 'query'
+      agentPageMocks.sessionDisplayMode = 'agent'
+      render(
+        <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </MinimalModeContext>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Start with agent B' }))
+      await waitFor(() => expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-b', expected))
+      expect(screen.getByTestId('session-pane-open')).toHaveTextContent('undefined')
+    }
+  )
 
   it('uses a prepared feedback session as a transient launch and skips the normal resume path', async () => {
     // Opening must not depend on Cherry Support already being present in the renderer's stale Agent list.
@@ -1527,7 +1572,7 @@ describe('AgentPage', () => {
         }
       })
     )
-    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker')
+    await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-picker'))
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-picker')
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
   })
@@ -1535,7 +1580,6 @@ describe('AgentPage', () => {
   it('does not reuse the remembered workspace when creating an empty session for a new agent', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     agentPageMocks.routeSearch = { sessionId: 'session-existing' }
-    agentPageMocks.lastUsedWorkspaceId = 'workspace-remembered'
     agentPageMocks.agents = [
       { id: 'agent-a', model: 'model-a', name: 'Agent A' },
       { id: 'agent-b', model: 'model-b', name: 'Agent B' }
@@ -1578,7 +1622,6 @@ describe('AgentPage', () => {
       })
     )
     expect(agentPageMocks.dataApiGet).not.toHaveBeenCalled()
-    expect(agentPageMocks.setLastUsedWorkspaceId).not.toHaveBeenCalled()
   })
 
   it('reuses the agent latest empty session instead of creating another one from the classic-layout agent create dialog', async () => {
@@ -2040,7 +2083,6 @@ describe('AgentPage', () => {
         workspaceId: 'workspace-next'
       })
     )
-    expect(agentPageMocks.setLastUsedWorkspaceId).toHaveBeenCalledWith('workspace-next')
   })
 
   it('updates the active modern-layout session workspace through the composer control', async () => {
@@ -2070,7 +2112,6 @@ describe('AgentPage', () => {
         workspaceId: 'workspace-next'
       })
     )
-    expect(agentPageMocks.setLastUsedWorkspaceId).toHaveBeenCalledWith('workspace-next')
   })
 
   it('creates a new session when the agent latest session is not empty from the classic-layout agent create dialog', async () => {
@@ -2754,16 +2795,26 @@ describe('AgentPage', () => {
     )
   })
 
-  it('records the visible workspace reported by the chat body', async () => {
+  it('does not infer a project from a visible session with the same agent', async () => {
+    activeSessionMocks.session = {
+      ...agentPageMocks.persistedSession,
+      agentId: 'agent-a',
+      workspaceId: 'workspace-a',
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
     render(<AgentPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show visible workspace' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create session for agent' }))
 
-    await waitFor(() => expect(agentPageMocks.setLastUsedWorkspaceId).toHaveBeenCalledWith('workspace-visible'))
+    await waitFor(() =>
+      expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-a', {
+        type: AGENT_WORKSPACE_TYPE.SYSTEM
+      })
+    )
   })
 
-  it('reuses the remembered workspace when creating a new session for a local agent', async () => {
-    agentPageMocks.lastUsedWorkspaceId = 'workspace-a'
+  it('defaults to a system workspace when selecting an agent without a project', async () => {
     agentPageMocks.agents = [
       { id: 'agent-a', model: 'model-a', name: 'Agent A' },
       {
@@ -2774,19 +2825,12 @@ describe('AgentPage', () => {
         localRuntime: { providerId: 'claude-provider', presetId: 'claude', enabled: true, args: [], env: {} }
       } as any
     ]
-    agentPageMocks.dataApiGet.mockImplementation(async (path: string) => {
-      if (path === '/agent-workspaces/workspace-a') return agentPageMocks.workspace
-      return undefined
-    })
-
     render(<AgentPage />)
-
     fireEvent.click(screen.getByRole('button', { name: 'Select missing agent' }))
 
     await waitFor(() =>
       expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-b', {
-        type: AGENT_WORKSPACE_TYPE.USER,
-        workspaceId: 'workspace-a'
+        type: AGENT_WORKSPACE_TYPE.SYSTEM
       })
     )
   })

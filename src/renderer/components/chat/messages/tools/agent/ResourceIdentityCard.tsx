@@ -45,7 +45,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
     swrOptions: { shouldRetryOnError: false }
   })
   const avatarSrc = (result.kind === 'agent' ? agent : assistant)?.avatarSrc
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const navigateToRoute = actions?.navigateToRoute
   const openConversation =
     navigateToRoute && !result.self

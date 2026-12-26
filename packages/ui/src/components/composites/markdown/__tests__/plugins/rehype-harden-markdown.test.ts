@@ -128,6 +128,7 @@ describe('rehypeHardenMarkdown', () => {
     expect(inputs[0].position).toBeUndefined()
     expect(inputs[1].position).toEqual(pos(5, 60))
 
+    expect(collectElements(result, 'p')[0].position).toEqual(pos(1, 0))
     expect(collectElements(result, 'table')[0].position).toEqual(pos(7, 80, 9, 120))
     expect(collectElements(result, 'code')[0].position).toEqual(pos(11, 130, 13, 150))
 
@@ -152,6 +153,7 @@ describe('rehypeHardenMarkdown', () => {
     expect(inputs[0].position).toBeUndefined()
     expect(inputs[1].position).toEqual(pos(5, 60))
 
+    expect(collectElements(result, 'p')[0].position).toEqual(pos(1, 0))
     expect(collectElements(result, 'table')[0].position).toEqual(pos(7, 80, 9, 120))
     expect(collectElements(result, 'code')[0].position).toEqual(pos(11, 130, 13, 150))
 
