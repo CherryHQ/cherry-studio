@@ -8,14 +8,14 @@ import AgentSessionMessages from '../AgentSessionMessages'
 
 const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
-const ipcListenMock = vi.hoisted(() => {
-  return vi.fn<
+const ipcListenMock = vi.hoisted(() =>
+  vi.fn<
     (
       event: string,
       listener: (event: { sessionId: string; info?: { resume: boolean }; restoreUnavailable?: boolean }) => void
     ) => () => void
   >(() => () => {})
-})
+)
 
 vi.mock('@renderer/components/chat/messages/MessageList', () => ({
   default: () => <div data-testid="message-list" />
