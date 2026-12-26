@@ -603,7 +603,6 @@ interface AgentRightPaneActionsProviderProps {
   removeCommittedLineComment: (path: string, id: string) => void
   updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
   workspaceCurrent: boolean
-  pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
 }
 
@@ -631,7 +630,6 @@ function AgentRightPaneActionsProvider({
   removeCommittedLineComment,
   updateCommittedLineComments,
   workspaceCurrent,
-  pluginSessionScope,
   requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
@@ -914,28 +912,7 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
-  const pluginSessionActions = useMemo<AgentSessionActions>(
-    () => ({
-      openRightPanel: (panelId: string) => {
-        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
-          panelActions.requestOpen(panelId, { userInitiated: true })
-        }
-      },
-      openDiffReview,
-      openFileInEditor: (filePath: string, line?: number) => {
-        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
-      }
-    }),
-    [openArtifactFile, openDiffReview, panelActions]
-  )
-
-  return (
-    <AgentRightPaneActionsContext value={actions}>
-      <AgentSessionPluginProvider scope={pluginSessionScope} actions={pluginSessionActions}>
-        {children}
-      </AgentSessionPluginProvider>
-    </AgentRightPaneActionsContext>
-  )
+  return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
 }
 
 function AgentRightPaneStateProvider({
@@ -1759,7 +1736,6 @@ function AgentRightPaneStateProvider({
                       removeCommittedLineComment={removeCommittedLineComment}
                       updateCommittedLineComments={updateCommittedLineComments}
                       workspaceCurrent={fileWorkspace.key === workspaceKey}
-                      pluginSessionScope={pluginSessionScope}
                       requestDiffReviewTarget={requestDiffReviewTarget}>
                       <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                         {editableFileTabs.map((item) => (
@@ -1792,7 +1768,9 @@ function AgentRightPaneStateProvider({
                           onCloseFlowTab={closeFlowTab}
                           onBottomOpenChange={setBottomOpen}>
                           <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
-                            <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                            <AgentDetailsScope present={present} pluginSessionScope={pluginSessionScope}>
+                              {children}
+                            </AgentDetailsScope>
                           </AgentWorkbenchRenderBridge>
                         </AgentWorkbenchProvider>
                       </TerminalResourcesProvider>
@@ -2930,7 +2908,45 @@ const DesktopControlsContext = createContext<{
 } | null>(null)
 const SubagentConfigContext = createContext<(() => void) | null>(null)
 
-function AgentDetailsScope({ children, present }: { children: ReactNode; present: boolean }) {
+function AgentSessionPluginBridge({ scope, children }: { scope: AgentSessionScope | null; children: ReactNode }) {
+  const panelActions = useRightPanelActions()
+  const { openArtifactFile, openDiffReview } = useAgentRightPaneActions()
+  const { dismissPopup } = useAgentSessionDetails()
+  const pluginSessionActions = useMemo<AgentSessionActions>(
+    () => ({
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+        dismissPopup()
+      },
+      openDiffReview: (target) => {
+        openDiffReview(target)
+        dismissPopup()
+      },
+      openFileInEditor: (filePath: string, line?: number) => {
+        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
+        dismissPopup()
+      }
+    }),
+    [dismissPopup, openArtifactFile, openDiffReview, panelActions]
+  )
+  return (
+    <AgentSessionPluginProvider scope={scope} actions={pluginSessionActions}>
+      {children}
+    </AgentSessionPluginProvider>
+  )
+}
+
+function AgentDetailsScope({
+  children,
+  present,
+  pluginSessionScope
+}: {
+  children: ReactNode
+  present: boolean
+  pluginSessionScope: AgentSessionScope | null
+}) {
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
@@ -2975,20 +2991,22 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
             showProjectGuide={showProject && Boolean(meta.workspaceName)}
             indicator={automationsIndicator}>
             <AgentRunTaskStopsProvider>
-              <ProfileDetailsExclusivity />
-              <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
-              {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-              )}
-              {children}
-              {subagentConfigOpen && meta.sessionId && meta.agentId ? (
-                <SubagentConfigDialog
-                  open={subagentConfigOpen}
-                  onOpenChange={setSubagentConfigOpen}
-                  sessionId={meta.sessionId}
-                  agentId={meta.agentId}
-                />
-              ) : null}
+              <AgentSessionPluginBridge scope={pluginSessionScope}>
+                <ProfileDetailsExclusivity />
+                <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
+                {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+                  <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+                )}
+                {children}
+                {subagentConfigOpen && meta.sessionId && meta.agentId ? (
+                  <SubagentConfigDialog
+                    open={subagentConfigOpen}
+                    onOpenChange={setSubagentConfigOpen}
+                    sessionId={meta.sessionId}
+                    agentId={meta.agentId}
+                  />
+                ) : null}
+              </AgentSessionPluginBridge>
             </AgentRunTaskStopsProvider>
           </AgentSessionDetailsProvider>
         </SessionMcpActivityProvider>
