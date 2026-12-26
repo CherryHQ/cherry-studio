@@ -41,12 +41,11 @@ Status: implemented
 
 ### 2. 使用已有会话：fork 绑定的对话
 
-- 运行在绑定对话当前分支上、最近一条带有效 fork 检查点的成功助手回复处 fork 该对话。它使用现有的 fork 操作（[AgentSessionForkOperations.ts](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)）以及 Claude Code 和 Pi Durable 的原生 fork。处于 pending、streaming 或仍在投递中的行会被排除。fork 的目标是运行的后台会话，而不是一个新对话。
+- 运行在绑定对话当前分支上最近一条成功助手回复处 fork 该对话。它使用现有的 fork 操作（[AgentSessionForkOperations.ts](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)）：边界带有有效检查点时优先使用 Claude Code 和 Pi Durable 的原生 fork，否则由共享的 rebuild fork 注入参考历史。处于 pending、streaming 或仍在投递中的行会被排除。fork 的目标是运行的后台会话，而不是一个新对话。
 - fork 只复制对话历史。运行在绑定对话的工作区中进行，对话有工作区环境时也使用同一个环境，从不使用副本（§6）。面向用户的 fork 会复制系统工作区，因为那个目录只属于一个会话；但运行写出的文件必须落在对话和用户工作的地方，而且每次触发都复制，开销会随工作区大小增长，占用磁盘和时间。
 - **不 fork 的声明式降级。** 以下情况下，运行从空上下文开始、仍在同一工作区中进行，其报告仍投递到绑定的对话：
-  - 智能体的 runtime 没有桌面端 fork，例如走 `LocalRuntimeDriver` 的本地 runtime（Codex、ACP 智能体等）（`runtime-unsupported`）；
-  - 绑定的对话还没有可 fork 的回复（`no-forkable-reply`）；或
-  - fork 准备失败（`fork-failed`）。
+  - 绑定的对话还没有成功的助手回复（`no-forkable-reply`）；或
+  - 重建兜底也不可用的 fork 准备失败（`fork-failed`）。
 
   审计行记录上下文来源和原因（§7），智能体通过 `cron runs` 读取它们（§8）。面向用户的界面不显示这些信息。因运行被取消而失败的 fork 不会打开降级会话。绑定对话里的转述轮仍拥有完整上下文，因此仍能把这份报告和之前的报告联系起来。
 

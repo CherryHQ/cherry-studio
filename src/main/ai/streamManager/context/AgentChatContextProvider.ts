@@ -20,6 +20,8 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
+import { resolveTargetAgentRuntime } from '@main/ai/agentSession/sessionTransition'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -457,6 +459,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       runtime.assertSessionEditable(validated.sessionId)
       await validateEditedInput(validated.userMessageParts)
       validated.shouldAutoNameInitialTurn = false
+      const editAgent = validated.agentType === 'claude-code' ? agentService.getAgent(validated.agentId) : undefined
+      const claudeConfigDir = editAgent
+        ? ((await resolveTargetAgentRuntime(validated.sessionId, editAgent, { headless: validated.headless }))
+            ?.claudeConfigDir ?? null)
+        : undefined
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
@@ -480,7 +487,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               validated.sessionId,
               validated.userMessageId,
               nativeSessionId,
-              sourceBackendId
+              sourceBackendId,
+              claudeConfigDir
             )
           else if (validated.agentType === 'pi-durable')
             reserved = reserveDurableBranchTx(
@@ -490,6 +498,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeSessionId,
               nativeContextId
             )
+          else if (validated.agentType === 'local')
+            reserved = reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,

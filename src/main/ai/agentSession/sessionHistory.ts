@@ -143,6 +143,7 @@ export async function readSessionHistory(
     if (
       row.status === 'pending' ||
       row.status === 'streaming' ||
+      (row.role === 'user' && row.status === 'paused') ||
       (row.deliveryStatus && row.deliveryStatus !== 'consumed')
     ) {
       continue
@@ -161,19 +162,22 @@ export async function readSessionHistory(
       continue
     }
     const rowFiles: CherryMessagePart[] = []
-    const parts = stripContextHandoffPart(row.data.parts ?? []).map((part) => {
-      if (part.type === 'file') rowFiles.push(part)
-      if (!isToolUIPart(part)) return part
-      return {
-        type: part.type,
-        toolCallId: part.toolCallId,
-        toolName: getToolName(part),
-        state: part.state,
-        input: part.input,
-        output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
-        errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
-      }
-    })
+    const parts = stripContextHandoffPart(row.data.parts ?? [])
+      // UI-only markers and rendered error metadata are not conversation content.
+      .filter((part) => part.type !== 'data-error' && part.type !== 'data-agent-session-fork')
+      .map((part) => {
+        if (part.type === 'file') rowFiles.push(part)
+        if (!isToolUIPart(part)) return part
+        return {
+          type: part.type,
+          toolCallId: part.toolCallId,
+          toolName: getToolName(part),
+          state: part.state,
+          input: part.input,
+          output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
+          errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
+        }
+      })
     entries.push({
       role: row.role,
       line: JSON.stringify({ role: row.role, status: row.status, parts }),

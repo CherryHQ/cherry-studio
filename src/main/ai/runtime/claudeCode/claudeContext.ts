@@ -93,22 +93,28 @@ export function reserveClaudeBranchTx(
   sessionId: string,
   anchor: string,
   nativeId: string,
-  configDirOrContextId?: string
+  configDirOrContextId?: string,
+  fallbackConfigDir?: string | null
 ) {
   const branch = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code').branchContext?.row
   let source = branch?.runtimeKind === 'claude-code' ? branch : undefined
+  let lookedUpContext = false
   if (!source && configDirOrContextId) {
     try {
       const candidate = contexts.contextTx(tx, configDirOrContextId)
+      lookedUpContext = true
       if (candidate.runtimeKind === 'claude-code') source = candidate
     } catch {
       // Caller passed an explicit configDir path rather than a context id.
     }
   }
-  const configDir = source ? (source.runtimeMeta?.configDir ?? null) : (configDirOrContextId ?? undefined)
-  if (!source && configDir === undefined) {
-    throw new Error('Claude edit requires an existing native backend')
-  }
+  const configDir = source
+    ? (source.runtimeMeta?.configDir ?? null)
+    : fallbackConfigDir !== undefined
+      ? fallbackConfigDir
+      : configDirOrContextId && !lookedUpContext
+        ? configDirOrContextId
+        : application.getPath('feature.agents.claude.root')
   const root = ensureAgentSessionRootTx(tx, sessionId)
   const cutoff = anchor && anchor !== root ? anchor : null
   const reserved = contexts.reserveBranchTx(tx, {

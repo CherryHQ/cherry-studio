@@ -41,7 +41,7 @@ function unplacedAgentRunInputs(
           !row.data.nativePlaced &&
           !row.data.locallyHandled &&
           !row.data.importedHistory &&
-          (row.inputContextId !== null || row.nativeInputId !== null) &&
+          (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null) &&
           !legacyInputs.has(row.id) &&
           !(row.replyId && completedRuns.has(row.replyId))
       )

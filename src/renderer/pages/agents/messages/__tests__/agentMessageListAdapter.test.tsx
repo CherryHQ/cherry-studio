@@ -502,7 +502,10 @@ describe('useAgentMessageListProviderValue', () => {
         enabled: false,
         reason: 'agent_session_fork.not_turn_boundary'
       })
-      expect(capability.availability({ ...selectedMessage, role: 'user' })).toBe(false)
+      expect(capability.availability({ ...selectedMessage, role: 'user' })).toMatchObject({
+        visible: true,
+        enabled: true
+      })
       expect(ipcApiRequest).not.toHaveBeenCalled()
       const action = value!.actions.forkSession!.run('selected-message')
       if (scenario === 'unexpected') {

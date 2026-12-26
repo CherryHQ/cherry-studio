@@ -441,6 +441,13 @@ const items: ActionDescriptor<MessageMenuState>[] = [
     availability: toolbarAvailability('user-edit', (context) => context.isUserMessage && context.canEdit)
   }),
   toolbarItem({
+    id: 'user-fork-session',
+    commandId: 'message.forkSession',
+    label: ({ forkLabel }) => forkLabel ?? '',
+    icon: <Split size={15} />,
+    availability: ({ forkAvailability, isUserMessage }) => (isUserMessage ? forkAvailability : false)
+  }),
+  toolbarItem({
     id: 'copy',
     commandId: 'message.copy',
     label: ({ t }) => t('common.copy'),

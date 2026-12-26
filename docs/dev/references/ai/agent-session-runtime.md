@@ -199,12 +199,12 @@ to Main and is not a renderer-controlled visibility flag.
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
 bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
-reply with a fork checkpoint. The fork is a background session of the task that
-references the bound conversation's workspace and environment instead of copying
-them. When the runtime has no desktop fork, the conversation has no forkable reply,
-or fork preparation fails, the run starts from empty context in the same workspace.
-Its audit row records `contextSource: 'fresh'` with the reason; a forked run
-records `fork`, and other runs record no context source. A lost bound
+reply, preferring a native checkpoint and otherwise rebuilding from product history.
+The fork is a background session of the task that references the bound conversation's
+workspace and environment instead of copying them. When the conversation has no
+forkable reply or fork preparation fails, the run starts from empty context in the
+same workspace. Its audit row records `contextSource: 'fresh'` with the reason; a
+forked run records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form

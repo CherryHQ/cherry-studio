@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-26-arbitrary-message-fork-with-rebuild.md
+2026-12-26-arbitrary-message-fork-with-rebuild.md: 1304ee0689ef8f5f066b23bc793dccefddb9831c
+2026-12-26-arbitrary-message-fork-with-rebuild.zh.md: 219ade1c5d017cc492487269d33c26430fa7d682

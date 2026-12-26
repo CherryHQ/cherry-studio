@@ -17,7 +17,11 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { openDurableStorage, probeDurableStoreFile } from '@main/ai/agentSession/durableNativeContext'
+import {
+  isDurableStoreDefect,
+  openDurableStorage,
+  probeDurableStoreFile
+} from '@main/ai/agentSession/durableNativeContext'
 import { shouldSilenceFsyncDirError } from '@main/utils/file'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { SequencerByKey } from '@shared/utils/async'
@@ -167,24 +171,43 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return this.operations.queue(checkpoint.backendId, async () => {
       const slot = this.backends.get(checkpoint.backendId)
       input.signal.throwIfAborted()
-      const wasNeedingRecovery = contexts.durableStore(checkpoint.backendId).needsRecoveryCheck
+      const store = contexts.durableStore(checkpoint.backendId)
+      const wasNeedingRecovery = store.needsRecoveryCheck
       if (slot?.owner?.isStopping) throw new Error('Durable backend is still closing')
       contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, true)
       await input.recordNativePreparation?.(input.targetSessionId)
-      if (slot?.owner) return forkDurable(slot.owner.runtime.durable, input)
-      const [{ createSession }, { BACKGROUND_CONTEXT }] = await Promise.all([
-        import('@earendil-works/pi-durable'),
-        import('@earendil-works/chord/context')
-      ])
-      const session = createSession(await openDurableStorage(contexts.durableStore(checkpoint.backendId)))
-      let result
       try {
-        result = await forkDurable(session, input)
-      } finally {
-        await session.close(BACKGROUND_CONTEXT)
+        if (slot?.owner) return await forkDurable(slot.owner.runtime.durable, input)
+        const state = probeDurableStoreFile(store)
+        if (state === 'missing') throw new AgentSessionForkError('history_missing')
+        if (state === 'non-file') throw new AgentSessionForkError('history_corrupt')
+        const [{ createSession }, { BACKGROUND_CONTEXT }] = await Promise.all([
+          import('@earendil-works/pi-durable'),
+          import('@earendil-works/chord/context')
+        ])
+        const session = createSession(await openDurableStorage(store))
+        let result
+        try {
+          result = await forkDurable(session, input)
+        } finally {
+          await session.close(BACKGROUND_CONTEXT)
+        }
+        if (!wasNeedingRecovery) contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, false)
+        return result
+      } catch (error) {
+        if (input.signal.aborted || error instanceof AgentSessionForkError) throw error
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT')
+          throw new AgentSessionForkError('history_missing', error instanceof Error ? error.message : String(error))
+        if (isDurableStoreDefect(error))
+          throw new AgentSessionForkError('history_corrupt', error instanceof Error ? error.message : String(error))
+        if (
+          error instanceof Error &&
+          error.name === 'StorageRequestError' &&
+          /unknown (?:conversation|entry)|not found|missing/i.test(error.message)
+        )
+          throw new AgentSessionForkError('history_missing', error.message)
+        throw error
       }
-      if (!wasNeedingRecovery) contexts.markDurableStoreRecoveryCheck(checkpoint.backendId, false)
-      return result
     })
   }
 

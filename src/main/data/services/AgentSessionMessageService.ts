@@ -299,7 +299,7 @@ function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
     !row.data.nativePlaced &&
     !row.data.locallyHandled &&
     !row.data.importedHistory &&
-    (row.inputContextId !== null || row.nativeInputId !== null)
+    (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null)
   )
 }
 
@@ -1952,8 +1952,7 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
-    if (resolution.kind !== 'ready')
-      throw new AgentSessionEditError(resolution.kind === 'invalid' ? 'invalid_target' : 'checkpoint_unsupported')
+    if (resolution.kind !== 'ready') throw new AgentSessionEditError('invalid_target')
     const rows = readAgentSessionPath(tx, sessionId)
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
