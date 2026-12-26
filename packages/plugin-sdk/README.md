@@ -27,10 +27,10 @@ import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
 
 export function summary(label: string) {
   return genUi(
-    <ui.Stack id="summary">
-      <ui.Text id="title" text={label} />
-      <ui.Button id="details" label="Details" actionRef="open" />
-    </ui.Stack>
+    <ui.Button id="details" label={label} actionRef="open" variant="ghost" size="sm" width="fill" align="start">
+      <ui.Icon id="icon" name="info" size="sm" />
+      <ui.Text id="title" variant="label" text={label} truncate />
+    </ui.Button>
   )
 }
 ```

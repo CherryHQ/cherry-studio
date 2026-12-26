@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 
 import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
-import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
+import { createElement, genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
 
 it('produces the same serializable checks document as a model, with stable action references', () => {
   const rows = [
@@ -47,6 +47,16 @@ it('produces the same serializable checks document as a model, with stable actio
   )
   expect(doc).toEqual(tasks)
   expect(JSON.parse(JSON.stringify(doc))).toEqual(tasks)
+})
+
+it('preserves a single child without serializing spread keys or development metadata', () => {
+  const label = Object.freeze({ id: 'title', text: 'Build', key: 'label' })
+  const list = Object.freeze({ id: 'tasks', key: 'list', __self: {}, __source: { lineNumber: 1 } })
+  const doc = genUi(createElement(ui.List, list, <ui.Text {...label} />))
+  expect(doc.elements).toEqual([
+    { id: 'tasks', type: 'List', props: {}, children: ['title'] },
+    { id: 'title', type: 'Text', props: { text: 'Build' } }
+  ])
 })
 
 it('rejects duplicate ids and executable props before publishing a new document', () => {

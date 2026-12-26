@@ -9,12 +9,13 @@ import {
   genUiInputSchema
 } from '@cherrystudio/gen-ui-protocol'
 
-import type { Element } from './genUiJsx'
+import type { Element, IntrinsicAttributes } from './genUiJsx'
 
 export type * as JSX from './genUiJsx'
 
 type Child = Element | false | null | undefined
 type Children = Child | (Child | Child[])[]
+type JsxMetadata = IntrinsicAttributes & { __self?: unknown; __source?: unknown }
 type Props<T extends GenUiComponentName> = { id: string } & GenUiInputProps<T> &
   (GenUiCatalog[T]['container'] extends true ? { children?: Children } : unknown)
 
@@ -33,11 +34,26 @@ for (const type of Object.keys(genUiCatalog) as GenUiComponentName[]) components
 export const ui = Object.freeze(components)
 
 /** JSX helpers run in the producer. Only the resulting data is published. */
-export function jsx<P>(tag: (props: P) => Element, input: P): Element {
-  return tag(input)
+export function jsx<P extends object>(tag: (props: P) => Element, input: P & JsxMetadata): Element {
+  if (!('key' in input || '__self' in input || '__source' in input)) return tag(input)
+  const props = { ...input }
+  delete props.key
+  delete props.__self
+  delete props.__source
+  return tag(props)
 }
 
 export { jsx as jsxs, jsx as jsxDEV }
+
+/** A key after a spread makes the JSX transform pass children as positional arguments. */
+export function createElement<P extends object>(
+  tag: (props: P) => Element,
+  input: P & JsxMetadata,
+  ...children: (Child | Child[])[]
+): Element {
+  if (!children.length) return jsx(tag, input)
+  return jsx(tag, { ...input, children: children.length === 1 ? children[0] : children })
+}
 
 /** Flatten a TSX tree in wire order, then apply the same schema and graph checks as render_ui. */
 export function genUi(root: Element): GenUiInput {

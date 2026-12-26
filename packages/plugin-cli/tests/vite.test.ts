@@ -94,7 +94,15 @@ it('builds a TSX server producer that links and runs without React or a compiler
     entry,
     `/** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
     import {genUi, ui} from '@cherrystudio/plugin-sdk/gen-ui'
-    export default (label) => genUi(<ui.List id="tasks"><ui.Button id="action" label={label} actionRef="open"/></ui.List>)`
+    const list = { id: 'tasks' }
+    const title = { id: 'title', text: 'Build' }
+    const action = { key: 'button', id: 'action', actionRef: 'open' }
+    export default (label) => genUi(
+      <ui.List {...list} key="list">
+        <ui.Text {...title} key="heading" />
+        <ui.Button {...action} label={label} />
+      </ui.List>
+    )`
   )
   const [bundle] = [
     await build({
@@ -113,7 +121,8 @@ it('builds a TSX server producer that links and runs without React or a compiler
   ) => unknown
   expect(produce('Open')).toEqual({
     elements: [
-      { id: 'tasks', type: 'List', props: {}, children: ['action'] },
+      { id: 'tasks', type: 'List', props: {}, children: ['title', 'action'] },
+      { id: 'title', type: 'Text', props: { text: 'Build' } },
       { id: 'action', type: 'Button', props: { label: 'Open', actionRef: 'open' } }
     ]
   })
