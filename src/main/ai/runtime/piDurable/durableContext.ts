@@ -39,8 +39,7 @@ export function reserveDurableBranchTx(
       ...(hasVisibleHistory && parentId
         ? {
             handoffCutoffMessageId: parentId,
-            handoffStatus: 'pending' as const,
-            projectionState: { referenceHistory: true }
+            handoffStatus: 'pending' as const
           }
         : {})
     })
@@ -104,8 +103,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       durableStoreId: store.id,
       status: 'pending',
       handoffCutoffMessageId: cutoff,
-      handoffStatus: cutoff ? 'pending' : 'none',
-      projectionState: { referenceHistory: true }
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
   })
   if (detached) contexts.notifyReclaimable([detached])

@@ -24,7 +24,6 @@ export interface ClaudeCodeReplayState {
 export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
 export interface AgentSessionProjectionState {
-  referenceHistory?: boolean
   nativePrefixDiverged?: boolean
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {
