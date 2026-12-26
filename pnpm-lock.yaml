@@ -282,6 +282,7 @@ patchedDependencies:
   electron-updater@6.7.0: 53f7dc3250a3610f90f538a7daa71d2eea5b5efef44e0eb22deb0921a40df522
   emoji-picker-react@4.19.1: ba04440e6cf4cbf02fe55453d84c4fcf318bc83f6481fc7e5e5b3d5e29af3649
   epub@2.1.1: 538be7d53aec9e9e8ac3edf0d4daebd52f8e48df341199ecd9d84c698e4ae2a1
+  fast-formula-parser@1.0.19: 4f575c9f52d9722830ae6f02c046d12b001fb91c27717045cc5c8cbdb2337781
   file-stream-rotator@0.6.1: 40d59705d29163ef409027f9558e88101f422adb4fa6c6d991e5d8dd1bdc8b1a
   motion-dom@12.42.0: 5c9bfe486d8d0472ab803d31133ec3a7e34aa8cadde01fdd9923e2dbbc170014
   node-pty@1.1.0: 585e606b20b92e4790cb8d9b065b1c741ddd0809960346c7b1be45ee56100e7a
@@ -2781,7 +2782,7 @@ importers:
         version: 4.4.0
       fast-formula-parser:
         specifier: ^1.0.19
-        version: 1.0.19
+        version: 1.0.19(patch_hash=4f575c9f52d9722830ae6f02c046d12b001fb91c27717045cc5c8cbdb2337781)
       fast-xml-parser:
         specifier: '>=5.12.1'
         version: 5.12.1
@@ -28134,7 +28135,7 @@ snapshots:
 
   fast-fifo@1.3.2: {}
 
-  fast-formula-parser@1.0.19:
+  fast-formula-parser@1.0.19(patch_hash=4f575c9f52d9722830ae6f02c046d12b001fb91c27717045cc5c8cbdb2337781):
     dependencies:
       bahttext: 1.1.0
       bessel: 1.0.2

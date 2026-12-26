@@ -198,6 +198,8 @@ patchedDependencies:
   "@ai-sdk/openai@3.0.150": patches/@ai-sdk__openai@3.0.150.patch
   "@ai-sdk/google@3.0.156": patches/@ai-sdk__google@3.0.156.patch
   "@ai-sdk/anthropic@3.0.150": patches/@ai-sdk__anthropic@3.0.150.patch
+  # Remove when upstream aggregates handle referenced errors, AVERAGEA flags and empty PRODUCT ranges.
+  fast-formula-parser@1.0.19: patches/fast-formula-parser@1.0.19.patch
 
 allowBuilds:
   "@google/genai": false

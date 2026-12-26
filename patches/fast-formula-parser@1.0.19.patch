@@ -1,0 +1,112 @@
+diff --git a/formulas/functions/math.js b/formulas/functions/math.js
+--- a/formulas/functions/math.js
++++ b/formulas/functions/math.js
+@@ -446,13 +446,11 @@
+     PRODUCT: (...numbers) => {
+-        let product = 1;
++        let product = 1, found = false;
+         H.flattenParams(numbers, null, true, (number, info) => {
+             const parsedNumber = Number(number);
+-            if (info.isLiteral && !isNaN(parsedNumber)) {
++            if (typeof number === "number" || (info.isLiteral && !isNaN(parsedNumber))) {
+                 product *= parsedNumber;
+-            } else {
+-                if (typeof number === "number")
+-                    product *= number;
++                found = true;
+             }
+         }, 1);
+-        return product;
++        return found ? product : 0;
+     },
+@@ -620,16 +618,11 @@
+         range.forEach((row, rowNum) => {
+             row.forEach((value, colNum) => {
++                const matches = criteria.op === 'wc'
++                    ? criteria.match === criteria.value.test(value)
++                    : Infix.compareOp(value, criteria.op, criteria.value, Array.isArray(value), isCriteriaArray);
++                if (!matches) return;
+                 const valueToAdd = sumRange[rowNum][colNum];
+-                if (typeof valueToAdd !== "number")
+-                    return;
+-                // wildcard
+-                if (criteria.op === 'wc') {
+-                    if (criteria.match === criteria.value.test(value)) {
+-                        sum += valueToAdd;
+-                    }
+-
+-                } else if (Infix.compareOp(value, criteria.op, criteria.value, Array.isArray(value), isCriteriaArray)) {
+-                    sum += valueToAdd;
+-                }
++                if (valueToAdd instanceof FormulaError) throw valueToAdd;
++                if (typeof valueToAdd === "number") sum += valueToAdd;
+             })
+         });
+@@ -649,4 +642,6 @@
+             for (let i = 0; i < array1.length; i++) {
+                 for (let j = 0; j < array1[0].length; j++) {
++                    if (array1[i][j] instanceof FormulaError) throw array1[i][j];
++                    if (array[i][j] instanceof FormulaError) throw array[i][j];
+                     if (typeof array1[i][j] !== "number")
+                         array1[i][j] = 0;
+@@ -661,4 +656,5 @@
+         array1.forEach(row => {
+             row.forEach(value => {
++                if (value instanceof FormulaError) throw value;
+                 result += value;
+             })
+diff --git a/formulas/functions/statistical.js b/formulas/functions/statistical.js
+--- a/formulas/functions/statistical.js
++++ b/formulas/functions/statistical.js
+@@ -41,6 +41,6 @@
+         H.flattenParams(numbers, Types.NUMBER, true, (item, info) => {
+             const type = typeof item;
+-            if (type === "number") {
+-                sum += item;
++            if (type === "number" || type === "boolean") {
++                sum += Number(item);
+                 cnt++;
+             } else if (type === "string") {
+@@ -64,14 +64,11 @@
+         range.forEach((row, rowNum) => {
+             row.forEach((value, colNum) => {
++                const matches = criteria.op === 'wc'
++                    ? criteria.match === criteria.value.test(value)
++                    : Infix.compareOp(value, criteria.op, criteria.value, Array.isArray(value), isCriteriaArray);
++                if (!matches) return;
+                 const valueToAdd = averageRange[rowNum][colNum];
+-                if (typeof valueToAdd !== "number")
+-                    return;
+-                // wildcard
+-                if (criteria.op === 'wc') {
+-                    if (criteria.match === criteria.value.test(value)) {
+-                        sum += valueToAdd;
+-                        cnt++;
+-                    }
+-                } else if (Infix.compareOp(value, criteria.op, criteria.value, Array.isArray(value), isCriteriaArray)) {
++                if (valueToAdd instanceof FormulaError) throw valueToAdd;
++                if (typeof valueToAdd === "number") {
+                     sum += valueToAdd;
+                     cnt++;
+@@ -89,5 +86,5 @@
+     COUNT: (...ranges) => {
+         let cnt = 0;
+-        H.flattenParams(ranges, null, true,
++        H.flattenParamsIncludingErrors(ranges, null, true,
+             (item, info) => {
+                 // literal will be parsed to Type.NUMBER
+diff --git a/formulas/helpers.js b/formulas/helpers.js
+--- a/formulas/helpers.js
++++ b/formulas/helpers.js
+@@ -122,4 +122,11 @@
+      */
+     flattenParams(params, valueType, allowUnion, hook, defValue = null, minSize = 1) {
++        this.flattenParamsIncludingErrors(params, valueType, allowUnion, (item, info) => {
++            if (item instanceof FormulaError) throw item;
++            hook(item, info);
++        }, defValue, minSize);
++    }
++
++    flattenParamsIncludingErrors(params, valueType, allowUnion, hook, defValue = null, minSize = 1) {
+         if (params.length < minSize)
+             throw FormulaError.ARG_MISSING([valueType]);

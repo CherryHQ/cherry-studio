@@ -97,6 +97,54 @@ describe('parseWorkbook — sheets, values, hidden', () => {
     expect(cells['1:3'].raw).toBe(7)
   })
 
+  it('propagates aggregate errors only from included cells and distinguishes text from errors', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Orders')
+    sheet.addRows([
+      ['Item', 'Units', 'Cost'],
+      ['Posters', 4, 40],
+      ['Labels', 0, 15],
+      ['Cards', 2, 40]
+    ])
+    for (const row of [2, 3, 4]) sheet.getCell(`D${row}`).value = { formula: `C${row}/B${row}` }
+    sheet.addRow([{ error: '#N/A' }, 10, { formula: 'NA()', result: { error: '#N/A' } }, '#N/A'])
+    const cases = [
+      ['SUM(D2:D4)', '#DIV/0!'],
+      ['AVERAGE(D2:D4)', '#DIV/0!'],
+      ['IFERROR(A6,"Review")', 'Review'],
+      ['COUNT(D2:D4)', 2],
+      ['SUMIF(A2:A4,"Lab*",D2:D4)', '#DIV/0!'],
+      ['AVERAGEIF(A2:A4,"Labels",D2:D4)', '#DIV/0!'],
+      ['AVERAGEIF(A2:A4,"<>Labels",D2:D4)', 15],
+      ['SUMPRODUCT(B2:B4,D2:D4)', '#DIV/0!'],
+      ['PRODUCT(A5:B5)', '#N/A'],
+      ['SUMSQ(B5:C5)', '#N/A'],
+      ['SUM(B5,D5)', 10]
+    ] as const
+    sheet.addRow(cases.map(([formula]) => ({ formula })))
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'orders.xlsx')
+    for (const [index, [formula, expected]] of cases.entries()) {
+      expect(sheets[0].cells[`6:${index + 1}`]).toMatchObject({ formula, raw: expected })
+    }
+  })
+
+  it('counts completion flags in AVERAGEA and returns zero for PRODUCT without numeric inputs', async () => {
+    const wb = new ExcelJS.Workbook()
+    const sheet = wb.addWorksheet('Checklist')
+    sheet.addRows([
+      [true, 'Pending'],
+      [false, null],
+      [true, 'Pending']
+    ])
+    sheet.addRow([{ formula: 'AVERAGEA(A1:A3)' }, { formula: 'PRODUCT(B1:B3)' }])
+    sheet.getCell('A4').numFmt = '0.0%'
+
+    const { sheets } = await parseWorkbook(await toArrayBuffer(wb), 'checklist.xlsx')
+    expect(sheets[0].cells['4:1'].text).toBe('66.7%')
+    expect(sheets[0].cells['4:2'].raw).toBe(0)
+  })
+
   it('preserves stored #NAME? errors through references and leaves unresolved names unevaluated', async () => {
     const wb = new ExcelJS.Workbook()
     const sheet = wb.addWorksheet('Report')
