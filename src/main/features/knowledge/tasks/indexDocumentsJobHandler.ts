@@ -1,3 +1,6 @@
+import { NoSuchModelError } from '@ai-sdk/provider'
+import { APICallError, RetryError } from 'ai'
+
 import './jobTypes'
 import { application } from '@application'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
@@ -58,6 +61,23 @@ type LoadedIndexDocumentsInput = {
 }
 type LoadedDocuments = Awaited<ReturnType<typeof loadKnowledgeItemDocuments>>
 
+function isIndexDocumentsErrorRetryable(err: unknown): boolean {
+  if (NoSuchModelError.isInstance(err)) return false
+  if (APICallError.isInstance(err)) {
+    if (err.isRetryable === false) return false
+    return err.statusCode === undefined || ![400, 401, 403, 404, 422].includes(err.statusCode)
+  }
+  if (RetryError.isInstance(err)) {
+    if (err.reason === 'errorNotRetryable') return false
+    if (err.lastError !== undefined) return isIndexDocumentsErrorRetryable(err.lastError)
+  }
+  if (typeof err === 'object' && err !== null) {
+    if ('retryable' in err && typeof err.retryable === 'boolean') return err.retryable
+    if ('isRetryable' in err && typeof err.isRetryable === 'boolean') return err.isRetryable
+  }
+  return true
+}
+
 export function createIndexDocumentsJobHandler(
   knowledgeLockManager: KeyedMutex,
   onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void
@@ -66,6 +86,7 @@ export function createIndexDocumentsJobHandler(
     // Don't auto-resume on restart — a deliberate app quit must not re-spend the
     // embedding API; the item is parked at `failed` and reindexed on demand.
     recovery: 'abandon',
+    isRetryableError: isIndexDocumentsErrorRetryable,
     defaultQueue: (input) => knowledgeQueueName(toKnowledgeBaseId(input.baseId)),
     defaultConcurrency: 5,
     defaultRetryPolicy: {

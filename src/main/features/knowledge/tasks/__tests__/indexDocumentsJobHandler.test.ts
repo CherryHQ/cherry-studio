@@ -1,5 +1,6 @@
 import { mockNotificationService } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
+import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
@@ -58,6 +59,27 @@ function lastRebuildInput(): RebuildMaterialInput & { embeddings: RebuildMateria
 }
 
 describe('index-documents job handler', () => {
+  it.each([400, 401, 403, 404, 422, 408, 409, 429, 503])(
+    'classifies HTTP %i even after a provider retry',
+    (statusCode) => {
+      const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
+      const error = new APICallError({
+        message: 'rejected',
+        url: 'https://fixture.invalid/v1/embeddings',
+        requestBodyValues: {},
+        statusCode,
+        isRetryable: true
+      })
+      const retryable = [408, 409, 429, 503].includes(statusCode)
+      expect(handler.isRetryableError?.(error)).toBe(retryable)
+      expect(
+        handler.isRetryableError?.(
+          new RetryError({ message: 'exhausted', reason: 'maxRetriesExceeded', errors: [error] })
+        )
+      ).toBe(retryable)
+    }
+  )
+
   it('records embedding completion only after the logical job settles successfully', async () => {
     const handler = createIndexDocumentsJobHandler(knowledgeLockManager as never)
     knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID))

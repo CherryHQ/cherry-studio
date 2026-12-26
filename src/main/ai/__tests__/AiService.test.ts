@@ -908,6 +908,9 @@ describe('AiService', () => {
         throw new Error(`Unexpected service: ${name}`)
       })
       mockProviderGetByProviderId.mockReturnValue(makeProvider())
+      if (modality === 'embedding') {
+        mockModelGetByKey.mockReturnValue({ ...mockModelGetByKey(), capabilities: [MODEL_CAPABILITY.EMBEDDING] })
+      }
       const { customFetch } = await import('../utils/customFetch')
       vi.mocked(customFetch).mockResolvedValue(new Response(null, { status: 204 }))
       const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
@@ -3411,6 +3414,61 @@ describe('AiService', () => {
       expect(mockGenerateImage).not.toHaveBeenCalled()
     })
   })
+
+  it.each([
+    ['qwen/qwen3-reranker-8b', [MODEL_CAPABILITY.RERANK], ENDPOINT_TYPE.JINA_RERANK],
+    ['chat-only', [], ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  ] as const)(
+    'rejects %s before selecting credentials or sending embeddings',
+    async (modelId, capabilities, endpoint) => {
+      mockApplicationGet.mockImplementation(
+        (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      const { customFetch } = await import('../utils/customFetch')
+      const id = createUniqueModelId('cherryin', modelId)
+      mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'cherryin' }))
+      mockModelGetByKey.mockReturnValue(
+        makeModel({
+          id,
+          providerId: 'cherryin',
+          apiModelId: modelId,
+          capabilities: [...capabilities],
+          endpointTypes: [endpoint]
+        })
+      )
+      mockEmbedMany.mockResolvedValue({ embeddings: [[1]] })
+      await expect(createService().embedMany({ uniqueModelId: id, values: ['hello'] })).rejects.toMatchObject({
+        name: 'AI_NoSuchModelError',
+        modelType: 'embeddingModel',
+        modelId,
+        isRetryable: false,
+        message: `Model '${modelId}' on provider 'cherryin' does not support embeddings`
+      })
+      expect(mockProviderResolveApiKey).not.toHaveBeenCalled()
+      expect(mockProviderGetRotatedApiKey).not.toHaveBeenCalled()
+      expect(mockEmbedMany).not.toHaveBeenCalled()
+      expect(customFetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([ENDPOINT_TYPE.OPENAI_EMBEDDINGS, undefined])(
+    'embeds with declared capability and endpoint %s',
+    async (endpoint) => {
+      mockApplicationGet.mockImplementation(
+        (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+      )
+      const model = makeModel({
+        capabilities: [MODEL_CAPABILITY.EMBEDDING],
+        endpointTypes: endpoint ? [endpoint] : undefined
+      })
+      mockModelGetByKey.mockReturnValue(model)
+      mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: model.providerId }))
+      mockEmbedMany.mockResolvedValueOnce({ embeddings: [[0.2, 0.3]] })
+      await expect(createService().embedMany({ uniqueModelId: model.id, values: ['query'] })).resolves.toMatchObject({
+        embeddings: [[0.2, 0.3]]
+      })
+    }
+  )
 
   it.each([
     ['dedicated base URL', 'https://embedding.fixture.invalid/v1'],

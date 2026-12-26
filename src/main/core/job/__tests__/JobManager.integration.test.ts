@@ -186,6 +186,37 @@ describe('JobManager integration', () => {
     BaseService.resetInstances()
   })
 
+  it.each([
+    ['permanent flag', { isRetryable: false }, undefined, 1],
+    ['classifier override', { retryable: true }, () => false, 1],
+    [
+      'classifier failure',
+      { retryable: false, isRetryable: true },
+      () => {
+        throw new Error('classifier failed')
+      },
+      1
+    ],
+    ['transient failure', {}, undefined, 3]
+  ] as const)('respects the retry limit for %s', async (_, flags, isRetryableError, attempts) => {
+    const execute = vi.fn().mockRejectedValue(Object.assign(new Error('failed'), flags))
+    const handler: JobHandler = {
+      recovery: 'abandon',
+      execute,
+      isRetryableError,
+      defaultRetryPolicy: { maxAttempts: 3, backoff: 'fixed', baseDelayMs: 10, maxDelayMs: 10 }
+    }
+    const { scheduler, jobManager } = await bootstrapManager({ handlers: [['retry.test', handler]] })
+    try {
+      const result = await jobManager.enqueue('retry.test' as never, {} as never).finished
+      expect(execute).toHaveBeenCalledTimes(attempts)
+      expect(result).toMatchObject({ status: 'failed', attempt: attempts - 1, error: { retryable: attempts > 1 } })
+    } finally {
+      await drainAllQueues(jobManager)
+      await teardownManager(scheduler, jobManager)
+    }
+  })
+
   describe('startup recovery', () => {
     it('abandon: turns every non-terminal job into cancelled', async () => {
       const dbh = MockMainDbServiceExport.dbService.getDb() as DbType

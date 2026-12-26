@@ -2288,6 +2288,13 @@ export class AiService extends BaseService {
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
   private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
     const { provider, model, assistant } = this.getProviderAndModel(request)
+    if (modality === 'embedding' && !isEmbeddingModel(model)) {
+      const modelId = getRawModelId(model)
+      const message = `Model '${modelId}' on provider '${provider.id}' does not support embeddings`
+      throw Object.assign(new NoSuchModelError({ modelId, modelType: 'embeddingModel', message }), {
+        isRetryable: false as const
+      })
+    }
     const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
