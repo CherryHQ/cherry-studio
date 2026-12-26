@@ -396,6 +396,17 @@ describe('createRetryableWrap', () => {
     ['max_completion_tokens', 'max_completion_tokens is limited to 4096', 4096],
     ['max_output_tokens', "Field 'max_output_tokens' must be at most 4096", 4096],
     [
+      'max_tokens',
+      'request exceeds the context window: prompt (4096 tokens) + max tokens (8192) exceeds the context (8192); requests are never truncated. Send a smaller max_tokens (at most 4096 here), or start the server with --fit-max-tokens',
+      4096
+    ],
+    [
+      'max_tokens',
+      'prompt (4096 tokens) + max_tokens (8192) exceeds the context (8192); Send a smaller max_tokens (at most 4096 tokens)',
+      4096
+    ],
+    ['max_tokens', 'Send a smaller max_tokens (at most 4096)', 4096],
+    [
       'gemini',
       'Unable to submit request because it has a maxOutputTokens value of 8192 but the supported range is from 1 (inclusive) to 4096 (exclusive).',
       4095
@@ -543,7 +554,15 @@ describe('createRetryableWrap', () => {
     ['Invalid max_tokens value, the valid range of max_tokens is [1, 8192]', { max_tokens: 8192 }],
     ['Conversation exceeds the context window', { max_tokens: 8192 }],
     ['max_tokens must be at most 4096', { max_tokens: 16384 }],
-    ['max_tokens must be at most 4096', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }]
+    ['max_tokens must be at most 4096', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }],
+    [
+      'request exceeds the context window: prompt (82980 tokens) + max tokens (8192) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 0 here)',
+      { max_tokens: 8192 }
+    ],
+    ['Send a smaller max_tokens (at most 8192 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most 4096.5 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most -10 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most 4096 here)', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }]
   ])('preserves a rejection that cannot be recovered by lowering the SDK budget: %s', async (message, body) => {
     const failure = budgetError(message, body)
     const generate = vi.fn().mockRejectedValue(failure)
@@ -556,6 +575,124 @@ describe('createRetryableWrap', () => {
     // The reasoning case reports a lower ceiling than its thinking allocation.
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).rejects.toBe(failure)
     expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('deducts thinking budget from a parenthesized 422 ceiling when responseBody is empty', async () => {
+    const budgets: (number | undefined)[] = []
+    const model = makeFakeLanguageModel(
+      'primary',
+      vi.fn(async ({ maxOutputTokens }: LanguageModelV3CallOptions) => {
+        budgets.push(maxOutputTokens)
+        if (budgets.length === 1) {
+          throw budgetError(
+            'Send a smaller max_tokens (at most 185145 here)',
+            { max_tokens: 196592, thinking: { budget_tokens: 1000 } },
+            422,
+            ''
+          )
+        }
+        return okResult
+      })
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 195592 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(budgets).toEqual([195592, 184145])
+  })
+
+  it('recovers a streaming parenthesized ceiling through providerErrorBoundary and stops when unrecoverable', async () => {
+    const makeStrataModel = (requests: number[], messageFor: (maxTokens: number) => string | undefined) => {
+      const provider = createOpenAICompatible({
+        name: 'strata',
+        baseURL: 'https://strata.test/v1',
+        fetch: async (_url, init) => {
+          const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+          requests.push(maxTokens)
+          const errorMessage = messageFor(maxTokens)
+          if (errorMessage) {
+            return Response.json({ error: { message: errorMessage } }, { status: 400 })
+          }
+          const chunk = {
+            id: 'completion',
+            created: 0,
+            model: 'strata-model',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          }
+          return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+            headers: { 'Content-Type': 'text/event-stream' }
+          })
+        }
+      })
+      return wrapLanguageModel({
+        model: provider.chatModel('strata-model'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+    }
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy(),
+      requestRepairRetries: 3
+    })!
+
+    // Scenario A: recoverable Strata ceiling replays once at 185145 and succeeds.
+    const recoverableRequests: number[] = []
+    const recoverableModel = makeStrataModel(recoverableRequests, (maxTokens) =>
+      maxTokens > 185145
+        ? 'request exceeds the context window: prompt (11455 tokens) + max tokens (196592) exceeds the context (196608); requests are never truncated. Send a smaller max_tokens (at most 185145 here), or start the server with --fit-max-tokens'
+        : undefined
+    )
+    const recovered = await wrap(recoverableModel).doStream({ prompt: [], maxOutputTokens: 196592 })
+    expect(await collectStream(recovered.stream)).toContainEqual(
+      expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+    )
+    expect(recoverableRequests).toEqual([196592, 185145])
+
+    // Scenario B: prompt alone exceeds context window (at most 0 here) stops after 1 attempt.
+    mockMainLoggerService.error.mockClear()
+    const zeroCeilingRequests: number[] = []
+    const zeroCeilingModel = makeStrataModel(
+      zeroCeilingRequests,
+      () =>
+        'request exceeds the context window: prompt (82980 tokens) + max tokens (32768) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 0 here), or start the server with --fit-max-tokens'
+    )
+    await expect(wrap(zeroCeilingModel).doStream({ prompt: [], maxOutputTokens: 32768 })).rejects.toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length',
+      isRetryable: false,
+      message: expect.stringContaining('at most 0 here')
+    })
+    expect(zeroCeilingRequests).toEqual([32768])
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'model call failed after retries',
+      expect.anything(),
+      expect.objectContaining({ attempts: 1 })
+    )
+
+    // Scenario C: context overflow without a parseable ceiling preserves message and stops after 1 attempt.
+    mockMainLoggerService.error.mockClear()
+    const noCeilingRequests: number[] = []
+    const noCeilingModel = makeStrataModel(
+      noCeilingRequests,
+      () =>
+        'request exceeds the context window: prompt (11455 tokens) + max tokens (196592) exceeds the context (196608)'
+    )
+    await expect(wrap(noCeilingModel).doStream({ prompt: [], maxOutputTokens: 196592 })).rejects.toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length',
+      isRetryable: false,
+      message: expect.stringContaining('exceeds the context (196608)')
+    })
+    expect(noCeilingRequests).toEqual([196592])
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'model call failed after retries',
+      expect.anything(),
+      expect.objectContaining({ attempts: 1 })
+    )
   })
 
   it('keeps the lowered budget across a subsequent transient failure', async () => {
