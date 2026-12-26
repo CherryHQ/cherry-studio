@@ -18,6 +18,7 @@ import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@ren
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
+import { extractHttpStatus, getToolArgumentParseDiagnostic } from '@shared/utils/errorCategory'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -364,7 +365,16 @@ export function providerErrorText(error: SerializedError | undefined): string {
   if (!error) return ''
   if (error.errorSource === 'local') return getSafeLocalErrorMessage(error.message)
   const payload = getSafeProviderErrorMessage({ responseBody: error.responseBody, data: error.data })
-  return payload || retryProviderText(error) || getSafeProviderErrorMessage({ message: error.message })
+  const message = error.message ?? ''
+  const diagnostic = getToolArgumentParseDiagnostic(message)
+  const prefix = diagnostic ? message.slice(0, message.indexOf(diagnostic)) : message
+  const httpPayload = extractHttpStatus(prefix) !== undefined ? getSafeProviderErrorMessage({ message }) : ''
+  const toolDiagnostic = diagnostic
+    ? `${getSafeLocalErrorMessage(diagnostic.replace(/: JSON parsing failed$/i, ''))}: JSON parsing failed`
+    : ''
+  return (
+    payload || retryProviderText(error) || httpPayload || toolDiagnostic || getSafeProviderErrorMessage({ message })
+  )
 }
 
 export const formatAgentServerError = (error: AgentServerError) =>

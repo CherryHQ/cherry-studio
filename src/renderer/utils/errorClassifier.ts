@@ -12,6 +12,7 @@ import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
+  getToolArgumentParseDiagnostic,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -310,7 +311,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerId)
   })
 
@@ -382,6 +389,19 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    /^(?:(?:IpcError|Error):\s*)*DeepSeek Harness route [^\r\n]+ is not owned by CodeMate(?:\r?\n|$)/.test(
+      error.message?.trim() ?? ''
+    )
+  ) {
+    return {
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    }
+  }
+
   if (!providerId && getErrorHttpStatus(error) === undefined && isLocalAgentHostRequiredError(error)) {
     return {
       category: 'unknown',
@@ -443,7 +463,12 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
-  const numStatus = getErrorHttpStatus(error)
+  // Text-only stream errors can carry the provider status in the leading error-code marker.
+  const streamStatus =
+    error.streamStage === 'response-stream'
+      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
+      : undefined
+  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''
