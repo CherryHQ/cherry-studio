@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { faviconService } from '@renderer/services/FaviconService'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -145,19 +146,27 @@ it('keeps grouped headers, line items and the footer in their displayed Excel co
 })
 
 it('preserves labelled links whose label matches the URL path segment', async () => {
-  const user = userEvent.setup()
-  const exportTableAsExcel = vi.fn().mockResolvedValue(true)
-  render(
-    <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
-      <AppMarkdown>
-        {
-          '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><a href="https://example.com/Docs">Docs</a></td></tr></tbody></table>'
-        }
-      </AppMarkdown>
-    </MarkdownHostProvider>
-  )
-  await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
-  expect(exportTableAsExcel).toHaveBeenCalledWith([['Name'], ['[Docs](https://example.com/Docs)']])
+  const resolveFavicon = vi
+    .spyOn(faviconService, 'resolve')
+    .mockResolvedValueOnce('https://icon.horse/icon/example.com')
+  try {
+    const user = userEvent.setup()
+    const exportTableAsExcel = vi.fn().mockResolvedValue(true)
+    const { container } = render(
+      <MarkdownHostProvider exportTableAsExcel={exportTableAsExcel}>
+        <AppMarkdown>
+          {
+            '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><a href="https://example.com/Docs">Docs</a></td></tr></tbody></table>'
+          }
+        </AppMarkdown>
+      </MarkdownHostProvider>
+    )
+    await waitFor(() => expect(container.querySelector('.markdown-link-favicon img')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'common.export.excel' }))
+    expect(exportTableAsExcel).toHaveBeenCalledWith([['Name'], ['[Docs](https://example.com/Docs)']])
+  } finally {
+    resolveFavicon.mockRestore()
+  }
 })
 
 it('preserves alignment and escaped pipes in later rows when streaming finishes', () => {

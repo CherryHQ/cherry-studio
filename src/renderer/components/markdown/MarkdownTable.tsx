@@ -22,6 +22,7 @@ function cellText(node: Node): string {
   if (node.nodeType === 3) return node.textContent ?? ''
   if (node.nodeType !== 1) return ''
   const element = node as Element
+  if (element.classList.contains('markdown-link-favicon')) return ''
   const tag = element.tagName
   if (tag === 'BR') return '\n'
   if (tag === 'IMG') {
