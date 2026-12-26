@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-longpress-interrupted-release.md
+2026-12-13-longpress-interrupted-release.md: 3341a1eecfe43ef0730392cebeb2f2d927f38dac
+2026-12-13-longpress-interrupted-release.zh.md: 1fd5bc839315cdeac3129e5271b7f3bdc3b58ac7

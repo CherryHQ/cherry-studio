@@ -161,4 +161,221 @@ describe('useLongPressToContextMenu', () => {
       vi.useRealTimers()
     }
   })
+
+  it('cancels when Escape is pressed during a hold', () => {
+    vi.useFakeTimers()
+    try {
+      const onContextMenu = vi.fn()
+      render(<Host />)
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      void act(() => vi.advanceTimersByTime(500))
+
+      expect(onContextMenu).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels when another shortcut such as Meta+Shift+F is pressed during a hold', () => {
+    vi.useFakeTimers()
+    try {
+      const onContextMenu = vi.fn()
+      render(<Host />)
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'f', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })
+      )
+      void act(() => vi.advanceTimersByTime(500))
+
+      expect(onContextMenu).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels when focus moves outside the press area during a hold', () => {
+    vi.useFakeTimers()
+    try {
+      const onContextMenu = vi.fn()
+      render(
+        <>
+          <Host />
+          <input data-testid="outside" />
+        </>
+      )
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      fireEvent.focusIn(screen.getByTestId('outside'))
+      void act(() => vi.advanceTimersByTime(500))
+
+      expect(onContextMenu).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the hold alive when focus stays inside the press area', () => {
+    vi.useFakeTimers()
+    try {
+      const onContextMenu = vi.fn()
+      render(<Host />)
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      fireEvent.focusIn(screen.getByText('Row'))
+      void act(() => vi.advanceTimersByTime(500))
+
+      expect(onContextMenu).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels when the window loses focus during a hold', () => {
+    vi.useFakeTimers()
+    try {
+      const onContextMenu = vi.fn()
+      render(<Host />)
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(new Event('blur'))
+      void act(() => vi.advanceTimersByTime(500))
+
+      expect(onContextMenu).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('suppresses compatibility mousedown and click on a new overlay when an interrupted hold is released', () => {
+    vi.useFakeTimers()
+    const observedDefaultPrevented: boolean[] = []
+    const observeMouseDown = (event: MouseEvent) => {
+      observedDefaultPrevented.push(event.defaultPrevented)
+    }
+    try {
+      const onContextMenu = vi.fn()
+      const mdSpy = vi.fn()
+      const clickSpy = vi.fn()
+      render(
+        <>
+          <Host />
+          <div data-testid="overlay" onMouseDown={mdSpy} onClick={clickSpy} />
+        </>
+      )
+      screen.getByTestId('press-area').addEventListener('contextmenu', onContextMenu)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'f', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })
+      )
+      void act(() => vi.advanceTimersByTime(600))
+      expect(onContextMenu).not.toHaveBeenCalled()
+
+      pointer(screen.getByText('Row'), 'pointerup')
+      window.addEventListener('mousedown', observeMouseDown, { capture: true })
+
+      const overlay = screen.getByTestId('overlay')
+      fireEvent.mouseDown(overlay)
+      fireEvent.click(overlay)
+
+      expect(mdSpy).not.toHaveBeenCalled()
+      expect(clickSpy).not.toHaveBeenCalled()
+      expect(observedDefaultPrevented).toEqual([true])
+    } finally {
+      window.removeEventListener('mousedown', observeMouseDown, { capture: true })
+      vi.useRealTimers()
+    }
+  })
+
+  it('disarms release suppression after one suppressed click or on the next pointerdown', () => {
+    vi.useFakeTimers()
+    try {
+      const clickSpy = vi.fn()
+      render(
+        <>
+          <Host />
+          <div data-testid="overlay" onClick={clickSpy} />
+        </>
+      )
+      const overlay = screen.getByTestId('overlay')
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'f', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })
+      )
+      pointer(screen.getByText('Row'), 'pointerup')
+      fireEvent.click(overlay)
+      expect(clickSpy).not.toHaveBeenCalled()
+
+      fireEvent.click(overlay)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'f', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })
+      )
+      pointer(screen.getByText('Row'), 'pointerup')
+      pointer(overlay, 'pointerdown', { pointerType: 'mouse' })
+      fireEvent.click(overlay)
+      expect(clickSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not suppress clicks when an interrupted hold ends with pointercancel', () => {
+    vi.useFakeTimers()
+    try {
+      const clickSpy = vi.fn()
+      render(
+        <>
+          <Host />
+          <div data-testid="overlay" onClick={clickSpy} />
+        </>
+      )
+
+      pointer(screen.getByText('Row'), 'pointerdown', { pointerId: 1 })
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      pointer(screen.getByText('Row'), 'pointercancel', { pointerId: 1 })
+
+      fireEvent.click(screen.getByTestId('overlay'))
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('disarms release suppression after 400ms if no compatibility click arrives', () => {
+    vi.useFakeTimers()
+    try {
+      const clickSpy = vi.fn()
+      render(
+        <>
+          <Host />
+          <div data-testid="overlay" onClick={clickSpy} />
+        </>
+      )
+
+      pointer(screen.getByText('Row'), 'pointerdown')
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'f', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })
+      )
+      pointer(screen.getByText('Row'), 'pointerup')
+
+      void act(() => vi.advanceTimersByTime(400))
+
+      fireEvent.click(screen.getByTestId('overlay'))
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

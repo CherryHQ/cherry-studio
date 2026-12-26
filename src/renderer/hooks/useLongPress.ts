@@ -17,6 +17,8 @@ interface UseLongPressToContextMenuOptions {
 
 const DEFAULT_DELAY_MS = 500
 const DEFAULT_MOVE_TOLERANCE_PX = 10
+// Chromium may omit the compatibility click; disarm after a short window so keyboard clicks aren't swallowed.
+const RELEASE_SUPPRESSION_TIMEOUT_MS = 400
 
 /**
  * Long-press equivalent of right-click for resource-list rows.
@@ -32,10 +34,14 @@ const DEFAULT_MOVE_TOLERANCE_PX = 10
  * their own gestures and must not be disturbed. A hold that fires suppresses
  * the release `click` so a long-press never also switches the conversation.
  *
- * Move/up/cancel are also observed on `window` while a hold is pending: drag
- * sensors can capture the pointer on `<body>` (see the Sortable Agent Note),
- * which hides the gesture from the row, so row-level handlers alone would miss
- * the cancel and wrongly open the menu mid-drag.
+ * Move/up/cancel, keyboard input, external focus changes, and window blur are
+ * also observed on `window` while a hold is pending: drag sensors can capture
+ * the pointer on `<body>` (see the Sortable Agent Note), which hides the
+ * gesture from the row, and keyboard shortcuts or focus shifts (e.g. Escape
+ * cancelling a drag or opening global search) must abort the pending hold so
+ * the menu never opens after the gesture was interrupted. When an interrupted
+ * hold is released, the trailing compatibility `mousedown` and `click` are
+ * also suppressed so the release cannot blur or dismiss newly opened UI.
  */
 export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOptions) {
   const delay = options?.delay ?? DEFAULT_DELAY_MS
@@ -46,7 +52,9 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
   const startRef = useRef<(LongPressPoint & { pointerId: number }) | null>(null)
   const targetRef = useRef<Element | null>(null)
   const firedRef = useRef(false)
+  const interruptedRef = useRef(false)
   const windowListenersRef = useRef<(() => void) | null>(null)
+  const releaseGuardRef = useRef<(() => void) | null>(null)
 
   const detachWindowListeners = useCallback(() => {
     windowListenersRef.current?.()
@@ -64,15 +72,62 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
     () => () => {
       clearTimer()
       detachWindowListeners()
+      releaseGuardRef.current?.()
     },
     [clearTimer, detachWindowListeners]
   )
+
+  const armReleaseSuppression = useCallback(() => {
+    if (releaseGuardRef.current) return
+    let active = true
+    let timerId: number | undefined
+
+    const teardown = () => {
+      if (!active) return
+      active = false
+      window.removeEventListener('mousedown', onMouseDown, { capture: true })
+      window.removeEventListener('click', onClick, { capture: true })
+      window.removeEventListener('pointerdown', onNextPointerDown, { capture: true })
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId)
+        timerId = undefined
+      }
+      releaseGuardRef.current = null
+    }
+
+    const onMouseDown = (event: MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    const onClick = (event: MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      teardown()
+    }
+    const onNextPointerDown = () => {
+      teardown()
+    }
+
+    window.addEventListener('mousedown', onMouseDown, { capture: true })
+    window.addEventListener('click', onClick, { capture: true })
+    window.addEventListener('pointerdown', onNextPointerDown, { capture: true })
+    timerId = window.setTimeout(teardown, RELEASE_SUPPRESSION_TIMEOUT_MS)
+    releaseGuardRef.current = teardown
+  }, [])
+
+  const interrupt = useCallback(() => {
+    if (!startRef.current) return
+    clearTimer()
+    targetRef.current = null
+    interruptedRef.current = true
+  }, [clearTimer])
 
   const cancel = useCallback(() => {
     clearTimer()
     detachWindowListeners()
     startRef.current = null
     targetRef.current = null
+    interruptedRef.current = false
   }, [clearTimer, detachWindowListeners])
 
   const onPointerDown = useCallback(
@@ -83,7 +138,9 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
       if (event.pointerType !== 'touch') return
       if (event.isPrimary === false) return
 
+      const host = event.currentTarget instanceof Element ? event.currentTarget : null
       firedRef.current = false
+      interruptedRef.current = false
       startRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
       // Dispatch on the deepest target so command-origin scope resolution sees
       // the same element a real right-click would carry.
@@ -116,14 +173,34 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
         detachWindowListeners()
         startRef.current = null
         targetRef.current = null
+        if (interruptedRef.current) {
+          interruptedRef.current = false
+          armReleaseSuppression()
+        }
+      }
+      const onWindowKeyDown = () => {
+        interrupt()
+      }
+      const onWindowFocusIn = (focusEvent: FocusEvent) => {
+        if (host && focusEvent.target instanceof Node && host.contains(focusEvent.target)) return
+        interrupt()
+      }
+      const onWindowBlur = () => {
+        interrupt()
       }
       window.addEventListener('pointermove', onWindowPointerMove, { capture: true })
       window.addEventListener('pointerup', onWindowPointerDone, { capture: true })
       window.addEventListener('pointercancel', onWindowPointerDone, { capture: true })
+      window.addEventListener('keydown', onWindowKeyDown, { capture: true })
+      window.addEventListener('focusin', onWindowFocusIn, { capture: true })
+      window.addEventListener('blur', onWindowBlur)
       windowListenersRef.current = () => {
         window.removeEventListener('pointermove', onWindowPointerMove, { capture: true })
         window.removeEventListener('pointerup', onWindowPointerDone, { capture: true })
         window.removeEventListener('pointercancel', onWindowPointerDone, { capture: true })
+        window.removeEventListener('keydown', onWindowKeyDown, { capture: true })
+        window.removeEventListener('focusin', onWindowFocusIn, { capture: true })
+        window.removeEventListener('blur', onWindowBlur)
       }
       timerRef.current = window.setTimeout(() => {
         timerRef.current = undefined
@@ -138,7 +215,7 @@ export function useLongPressToContextMenu(options?: UseLongPressToContextMenuOpt
         )
       }, delay)
     },
-    [cancel, clearTimer, delay, detachWindowListeners, enabled, moveTolerancePx]
+    [armReleaseSuppression, cancel, clearTimer, delay, detachWindowListeners, enabled, interrupt, moveTolerancePx]
   )
 
   const onPointerMove = useCallback(
