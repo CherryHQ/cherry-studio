@@ -3,6 +3,7 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { fetch, MockAgent } from 'undici'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { netFetchMock } = vi.hoisted(() => ({ netFetchMock: vi.fn() }))
@@ -208,31 +209,34 @@ describe('WeixinBot media protocol', () => {
     )
   })
 
-  it('ignores credentialed CDN download full_url and falls back to encrypt_query_param', async () => {
-    const aesKey = Buffer.from('00112233445566778899aabbccddeeff', 'hex')
-    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-    const cipher = createCipheriv('aes-128-ecb', aesKey, null)
-    const encrypted = Buffer.concat([cipher.update(pngBytes), cipher.final()])
+  it.each(['https://user:pass@novac2c.cdn.weixin.qq.com/c2c/download?id=1', false])(
+    'falls back to encrypt_query_param for invalid full_url %j',
+    async (fullUrl) => {
+      const aesKey = Buffer.from('00112233445566778899aabbccddeeff', 'hex')
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      const cipher = createCipheriv('aes-128-ecb', aesKey, null)
+      const encrypted = Buffer.concat([cipher.update(pngBytes), cipher.final()])
 
-    netFetchMock.mockResolvedValueOnce(new Response(encrypted, { status: 200 }))
+      netFetchMock.mockResolvedValueOnce(new Response(encrypted, { status: 200 }))
 
-    const bot = new WeixinBot({ tokenPath })
-    const dataUrl = await bot.downloadImage({
-      aeskey: aesKey.toString('hex'),
-      media: {
-        full_url: 'https://user:pass@novac2c.cdn.weixin.qq.com/c2c/download?id=1',
-        encrypt_query_param: 'safe-download-token'
-      }
-    })
+      const bot = new WeixinBot({ tokenPath })
+      const dataUrl = await bot.downloadImage({
+        aeskey: aesKey.toString('hex'),
+        media: {
+          full_url: fullUrl as string,
+          encrypt_query_param: 'safe-download-token'
+        }
+      })
 
-    expect(netFetchMock).toHaveBeenCalledTimes(1)
-    expect(netFetchMock.mock.calls[0][0]).toBe(
-      'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=safe-download-token'
-    )
-    expect(dataUrl).toBe(`data:image/png;base64,${pngBytes.toString('base64')}`)
-  })
+      expect(netFetchMock).toHaveBeenCalledTimes(1)
+      expect(netFetchMock.mock.calls[0][0]).toBe(
+        'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=safe-download-token'
+      )
+      expect(dataUrl).toBe(`data:image/png;base64,${pngBytes.toString('base64')}`)
+    }
+  )
 
-  it('falls back to media.aes_key or skips fetch when item.aeskey is malformed', async () => {
+  it.each(['not-valid-hex', 0, false])('falls back to media.aes_key for malformed aeskey %j', async (aeskey) => {
     const aesKey = Buffer.from('00112233445566778899aabbccddeeff', 'hex')
     const plaintext = Buffer.from('hello world')
     const cipher = createCipheriv('aes-128-ecb', aesKey, null)
@@ -245,7 +249,7 @@ describe('WeixinBot media protocol', () => {
       filename: 'note.txt',
       mediaType: 'text/plain',
       item: {
-        aeskey: 'not-valid-hex',
+        aeskey: aeskey as string,
         media: {
           encrypt_query_param: 'file-token',
           aes_key: Buffer.from(aesKey.toString('hex')).toString('base64')
@@ -254,8 +258,10 @@ describe('WeixinBot media protocol', () => {
     })
 
     expect(downloaded?.data).toEqual(plaintext)
+  })
 
-    netFetchMock.mockReset()
+  it('skips the download when neither key is usable', async () => {
+    const bot = new WeixinBot({ tokenPath })
     const skipped = await bot.downloadImage({
       aeskey: 'abcd',
       media: { encrypt_query_param: 'img-token' }
@@ -265,7 +271,58 @@ describe('WeixinBot media protocol', () => {
     expect(netFetchMock).not.toHaveBeenCalled()
   })
 
-  it('cancels unread response bodies and sets timeout signals on CDN transfers', async () => {
+  it('stops uploads and both downloads before a CDN redirect reaches another host', async ({ onTestFinished }) => {
+    const cdn = 'https://novac2c.cdn.weixin.qq.com'
+    const agent = new MockAgent({ enableCallHistory: true })
+    onTestFinished(() => agent.close())
+    agent.disableNetConnect()
+    agent
+      .get(cdn)
+      .intercept({ path: '/media', method: /GET|POST/ })
+      .reply(307, '', { headers: { location: 'https://outside.example/media' } })
+      .times(3)
+    const fullUrl = `${cdn}/media`
+    netFetchMock
+      .mockResolvedValueOnce(jsonResponse({ upload_full_url: fullUrl }))
+      .mockImplementation((url, init) => fetch(url, { ...init, dispatcher: agent }))
+
+    const bot = new WeixinBot({ tokenPath })
+    const item = { aeskey: '00112233445566778899aabbccddeeff', media: { full_url: fullUrl } }
+    await expect(bot.sendImage('user-1', Buffer.from('png'))).rejects.toThrow()
+    await expect(bot.downloadImage(item)).resolves.toBeNull()
+    await expect(bot.downloadFile({ filename: 'a.txt', mediaType: 'text/plain', item })).resolves.toBeNull()
+    agent.assertNoPendingInterceptors()
+    const calls = agent.getCallHistory()?.calls()
+    expect(calls?.map((call) => call.origin)).toEqual([cdn, cdn, cdn])
+  })
+
+  it('aborts pending CDN transfers at the 60-second deadline', async ({ onTestFinished }) => {
+    const deadline = new AbortController()
+    const timeout = AbortSignal.timeout
+    const spy = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => (ms === 60_000 ? deadline.signal : timeout(ms)))
+    onTestFinished(() => spy.mockRestore())
+    const pending: AbortSignal[] = []
+    netFetchMock.mockImplementation((url, { signal }) => {
+      if (url.endsWith('/getuploadurl')) return jsonResponse({ upload_param: 'upload-token' })
+      pending.push(signal)
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    })
+
+    const bot = new WeixinBot({ tokenPath })
+    const item = { aeskey: '00112233445566778899aabbccddeeff', media: { encrypt_query_param: 'download-token' } }
+    const upload = bot.sendImage('user-1', Buffer.from('png'))
+    const image = bot.downloadImage(item)
+    const file = bot.downloadFile({ filename: 'a.txt', mediaType: 'text/plain', item })
+    await vi.waitFor(() => expect(pending).toHaveLength(3))
+    deadline.abort(new DOMException('Timed out', 'TimeoutError'))
+    expect(pending.every((signal) => signal.aborted)).toBe(true)
+    await expect(upload).rejects.toBe(deadline.signal.reason)
+    await expect(Promise.all([image, file])).resolves.toEqual([null, null])
+  })
+
+  it('cancels unread response bodies on CDN transfers', async () => {
     const bot = new WeixinBot({ tokenPath })
 
     const downloadCancel = vi.fn().mockResolvedValue(undefined)
@@ -282,7 +339,6 @@ describe('WeixinBot media protocol', () => {
 
     expect(imageResult).toBeNull()
     expect(downloadCancel).toHaveBeenCalledTimes(1)
-    expect((netFetchMock.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
 
     netFetchMock.mockReset()
     const uploadCancel = vi.fn().mockResolvedValue(undefined)
@@ -299,7 +355,6 @@ describe('WeixinBot media protocol', () => {
     await bot.sendFile('user-1', 'report.pdf', Buffer.from('pdf'), 'application/pdf')
 
     expect(uploadCancel).toHaveBeenCalledTimes(1)
-    expect((netFetchMock.mock.calls[1][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
   })
 })
 

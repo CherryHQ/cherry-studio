@@ -212,14 +212,14 @@ function aesEcbEncrypt(data: Buffer, key: Buffer): Buffer {
  * Priority: item.aeskey (32-char hex) > item.media.aes_key (base64, with hex re-decode for files)
  */
 function resolveAesKey(item: { aeskey?: string; media?: CDNMedia }): Buffer | null {
-  const hexKey = item.aeskey?.trim()
+  const hexKey = typeof item.aeskey === 'string' ? item.aeskey.trim() : ''
   if (hexKey) {
     if (/^[0-9a-fA-F]{32}$/.test(hexKey)) {
       return Buffer.from(hexKey, 'hex')
     }
     logger.warn('Ignoring invalid hex aeskey', { length: hexKey.length })
   }
-  if (item.media?.aes_key) {
+  if (typeof item.media?.aes_key === 'string' && item.media.aes_key) {
     return parseAesKey(item.media.aes_key)
   }
   return null
@@ -247,12 +247,12 @@ function parseTrustedCdnUrl(rawUrl: string): string | null {
 }
 
 function resolveCdnDownloadUrl(media?: CDNMedia): string | null {
-  const fullUrl = media?.full_url?.trim()
+  const fullUrl = typeof media?.full_url === 'string' ? media.full_url.trim() : ''
   if (fullUrl) {
     const trustedUrl = parseTrustedCdnUrl(fullUrl)
     if (trustedUrl) return trustedUrl
   }
-  if (!media?.encrypt_query_param) return null
+  if (typeof media?.encrypt_query_param !== 'string' || !media.encrypt_query_param) return null
   return `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
 }
 
@@ -268,6 +268,7 @@ async function cdnDownloadImage(item: ImageItem): Promise<Buffer | null> {
 
   const response = await net.fetch(url, {
     method: 'GET',
+    redirect: 'error',
     signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
   })
 
@@ -316,6 +317,7 @@ async function cdnDownloadFile(item: DownloadableFileItem): Promise<Buffer | nul
 
   const response = await net.fetch(url, {
     method: 'GET',
+    redirect: 'error',
     signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
   })
 
@@ -394,6 +396,7 @@ async function cdnUploadMedia(
     : `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadParam!)}&filekey=${encodeURIComponent(filekey)}`
   const uploadResp = await net.fetch(uploadUrl, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: new Uint8Array(ciphertext),
     signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
