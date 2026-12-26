@@ -53,6 +53,7 @@ export interface MessageVirtualListHandle {
   scrollToRange(range: Range): void
   isFollowing(): boolean
   getScrollElement(): HTMLElement | null
+  getDistanceToBottom(): number
 }
 
 export interface ChatVirtualizerRuntimeOptions<T> {
@@ -356,6 +357,11 @@ export function useChatVirtualizerRuntime<T>({
       } else {
         bottomScrollAnimatingRef.current = false
       }
+      /**
+       * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
+       * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
+       * @revisit Permanent Virtua programmatic scroll contract
+       */
       handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
       if (
         bottomScrollAnimatingRef.current &&
@@ -1247,7 +1253,11 @@ export function useChatVirtualizerRuntime<T>({
       scrollToElement,
       scrollToRange,
       isFollowing: viewportFollow.isFollowing,
-      getScrollElement: () => scrollerRef.current
+      getScrollElement: () => scrollerRef.current,
+      getDistanceToBottom: () => {
+        const scroller = scrollerRef.current
+        return scroller ? getDistanceToBottom(scroller, bottomFollowInsetRef.current) : Infinity
+      }
     }),
     [
       clampToReachable,

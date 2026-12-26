@@ -376,7 +376,7 @@ export type SharedCacheSchema = {
   'agent.session.goal.${sessionId}': AgentSessionGoal | null
   'agent.session.stream_topic.${sessionId}': string | null
   'agent.session.followups.${topicId}': AgentSessionFollowupQueue
-  'agent.session.closing.${sessionId}': boolean
+  'agent.session.readiness.${sessionId}': CacheValueTypes.CacheAgentSessionReadiness
   'agent.session.api_retry.${sessionId}': CacheValueTypes.CacheAgentSessionApiRetryState
   'agent.session.local_model.${sessionId}': { requestId: string; percent?: number } | null
   'agent.session.cost.${sessionId}': CacheValueTypes.CacheAgentSessionCost
@@ -481,7 +481,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.goal.${sessionId}': null,
   'agent.session.stream_topic.${sessionId}': null,
   'agent.session.followups.${topicId}': { items: [], paused: false },
-  'agent.session.closing.${sessionId}': false,
+  'agent.session.readiness.${sessionId}': { busy: false },
   'agent.session.api_retry.${sessionId}': null,
   'agent.session.local_model.${sessionId}': null,
   'agent.session.cost.${sessionId}': null,

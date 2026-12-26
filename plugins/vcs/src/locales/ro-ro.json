@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Acțiune finalizată",
   "changes.toast.pull_success": "Ramură actualizată",
   "common.cancel": "Anulare",
+  "common.clear": "Șterge",
   "common.loading": "Se încarcă...",
   "panel.diff.title": "Modificări",
   "plugin.description": "Worktree-uri Git izolate și context de ramură pentru agenți",

@@ -52,7 +52,8 @@ describe('scheduled task conversation', () => {
     run: { taskId: 'running-task', startedAt: minutesAgo(5) }
   }
   const queued = { task: task('queued-task', 'active', 'conv'), run: { taskId: 'queued-task', startedAt: null } }
-  // A spinning icon signals execution even when the label says the task is queued (#28682).
+  // A static active-dot icon signals execution only once started, never for queued tasks (#28682), without an infinite spinner.
+  const runningIcon = 'svg.lucide-circle-dot'
   const spinner = 'svg[class*="animate-spin"]'
 
   it('relabels the next run from tomorrow to today once midnight passes', () => {
@@ -98,6 +99,7 @@ describe('scheduled task conversation', () => {
     const status = screen.getByTestId('scheduled-task-conversation-status')
     expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
     expect(status).not.toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
+    expect(status.querySelector(runningIcon)).toBeNull()
     expect(status.querySelector(spinner)).toBeNull()
     expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
   })
@@ -115,7 +117,8 @@ describe('scheduled task conversation', () => {
     const { rerender } = render(<TaskConversationStatus bindings={[queued, running]} />)
     const status = screen.getByTestId('scheduled-task-conversation-status')
     expect(status).toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
-    expect(status.querySelector(spinner)).toBeInTheDocument()
+    expect(status.querySelector(runningIcon)).toBeInTheDocument()
+    expect(status.querySelector(spinner)).toBeNull()
     rerender(<TaskConversationStatus bindings={[{ task: task('idle', 'active', 'conv') }, queued]} />)
     expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
   })
@@ -158,12 +161,14 @@ describe('scheduled task conversation', () => {
     )
   })
 
-  it('shows a spinner in the expanded list only once execution starts', () => {
+  it('shows a static running indicator in the expanded list only once execution starts', () => {
     const { container, rerender } = render(<SessionAutomationsList scheduledTasks={[queued]} />)
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
+    expect(container.querySelector(runningIcon)).toBeNull()
     expect(container.querySelector(spinner)).toBeNull()
     rerender(<SessionAutomationsList scheduledTasks={[running]} />)
-    expect(container.querySelector(spinner)).toBeInTheDocument()
+    expect(container.querySelector(runningIcon)).toBeInTheDocument()
+    expect(container.querySelector(spinner)).toBeNull()
     expect(
       screen.getByText(
         `${i18next.t('agent.tasks.runSummary.running')} ${i18next.t('scheduledTasks.run.elapsed', { minutes: 5 })}`

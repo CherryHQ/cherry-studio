@@ -37,6 +37,8 @@ import type {
   IssueAssignee,
   IssueComment,
   MergePullRequestOutput,
+  PrArtifact,
+  PrArtifactsInput,
   PrChangedFile,
   PrCommitSummary,
   PrDraftReviewComment,
@@ -337,6 +339,7 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifact[]>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -819,20 +822,35 @@ function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function hasDuplicateRateLimitBody(stderr: string, stdout: string): boolean {
+  const summary = /^gh: (.+) \(HTTP (?:403|429)\)$/.exec(stderr)?.[1]
+  if (!summary || !/\brate limit\b/i.test(summary) || !stdout.trimStart().startsWith('{')) return false
+
+  try {
+    const body = JSON.parse(stdout) as { readonly message?: unknown }
+    return body.message === summary
+  } catch {
+    return false
+  }
+}
+
 function mapAdapterError(error: unknown, fallbackMessage: string): never {
   if (error instanceof PluginError) throw error
   if (error instanceof CliBinaryUnavailableError) {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
-    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
-      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
+    const stderr = error.stderr.trim()
+    const message = sanitizeGitHubErrorMessage(
+      hasDuplicateRateLimitBody(stderr, error.stdout) ? stderr : `${error.stderr}\n${error.stdout}`
+    )
+    if (/not logged into any github|authentication failed|gh auth login/i.test(message)) {
+      throw new PluginError('GH_UNAUTHENTICATED', message || 'GitHub CLI is not authenticated.', {
         outcome: 'response-received',
         cause: error
       })
     }
-    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
+    throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
       outcome: 'response-received',
       cause: error
     })
@@ -3850,7 +3868,7 @@ export function createGhCliGitHubAdapter(
         '-R',
         formatRepoSpec(repo.remote),
         '--json',
-        'number,title,body,state,isDraft,url,headRefName,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
+        'number,title,body,state,isDraft,url,headRefName,headRefOid,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
       ]
 
       let raw: {
@@ -3861,6 +3879,7 @@ export function createGhCliGitHubAdapter(
         isDraft?: boolean
         url: string
         headRefName: string
+        headRefOid?: string
         baseRefName: string
         author?: { login?: string } | null
         additions?: number
@@ -3972,6 +3991,7 @@ export function createGhCliGitHubAdapter(
         isDraft: Boolean(raw.isDraft),
         url: raw.url,
         headRefName: raw.headRefName,
+        headRefOid: raw.headRefOid,
         baseRefName: raw.baseRefName,
         author: raw.author?.login ?? 'ghost',
         additions: raw.additions ?? 0,
@@ -3988,6 +4008,40 @@ export function createGhCliGitHubAdapter(
         ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
         viewerIsAdmin,
         comments
+      }
+    },
+
+    async listPrArtifacts({ host, owner, repo, number, headRefOid }, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const hostname = resolveNormalizedGitHubHost(host)
+      // Keep reports aligned with cached PR details even if the remote head advances.
+      const revision = headRefOid ? `&commit_oid=${encodeURIComponent(headRefOid)}` : ''
+      const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100${revision}`
+      try {
+        const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
+          host: hostname,
+          signal
+        })
+        const pages: Array<
+          Array<{
+            number: number
+            name: string
+            type?: string | null
+            body: string
+            commit_oid?: string | null
+            creator?: { login: string } | null
+          }>
+        > = JSON.parse(stdout)
+        return pages.flat().map(({ number, name, type, body, commit_oid, creator }) => ({
+          number,
+          name,
+          type: type || 'generic',
+          body,
+          commitOid: commit_oid ?? null,
+          author: creator?.login ?? null
+        }))
+      } catch (err) {
+        mapAdapterError(err, 'Failed to fetch pull request artifacts')
       }
     },
 

@@ -1736,6 +1736,11 @@ export class AiService extends BaseService {
         : {}),
       ...(Object.keys(callProviderOptions).length > 0 ? { providerOptions: callProviderOptions } : {}),
       ...(signal ? { abortSignal: signal } : {}),
+      /**
+       * @quirk gemini-relay-file-data-image-url: Download HTTP(S) fileData.fileUri image parts emitted by patched @ai-sdk/google
+       * @why Gemini-compatible relays return image URLs in fileData.fileUri instead of inlineData, which unpatched @ai-sdk/google drops as empty
+       * @revisit When upstream @ai-sdk/google natively extracts fileData.fileUri image parts
+       */
       experimental_download: async (downloads) => {
         return Promise.all(
           downloads.map(async ({ url }) => {
@@ -2245,7 +2250,11 @@ export class AiService extends BaseService {
           })
         }
       } else {
-        // Unregistered Chat Completions servers may reject an explicit reasoning-off value.
+        /**
+         * @quirk custom-chat-probe-omit-reasoning-effort: Omit reasoningEffort on unregistered Chat Completions health probes
+         * @why Some custom OpenAI-compatible servers reject explicit reasoning_effort='none' even though default-effort generation succeeds
+         * @revisit If OpenAI-compatible servers universally accept or ignore reasoning_effort='none'
+         */
         const endpointType = resolveEffectiveEndpoint(provider, model).endpointType
         const useServerReasoningDefault =
           (endpointType === undefined || endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&

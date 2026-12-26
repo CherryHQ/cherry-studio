@@ -113,7 +113,9 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    message.includes('余额不足') ||
+    message.includes('额度不足') ||
+    message.includes('预扣费额度失败')
   )
 }
 
@@ -141,6 +143,15 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+}
+
+// A provider that rejects the image data itself can still headline the error "too many requests".
+// Only a real 429 may carry rate-limit wording; anything else here is a request error. Shared so the
+// category and the diagnosis hints cannot drift apart again (#25923).
+const INVALID_INLINE_IMAGE = /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/
+
+export function isInvalidInlineImageMessage(message: string, status?: number): boolean {
+  return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
 export function isMcpErrorMessage(message: string): boolean {
@@ -589,6 +600,11 @@ export interface ErrorCategoryInput {
   finishReason?: string
 }
 
+// A retry or stream wrapper can precede the diagnostic. The remaining text is raw tool input.
+export function getToolArgumentParseDiagnostic(text: string): string | undefined {
+  return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
@@ -608,13 +624,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   const rawCodes = (codes ?? '').toLowerCase()
   const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
-  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
-  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
-  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
-  // Keeping this before transport branches distinguishes truncated tool output from a network
-  // interruption (#25401).
-  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+  if (status === undefined && getToolArgumentParseDiagnostic(msg)) {
     return 'parse'
   }
 
@@ -670,6 +680,14 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'auth'
   }
 
+  if (
+    status === undefined &&
+    !msg.includes('model_not_found') &&
+    /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
+  ) {
+    return 'server'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
@@ -692,7 +710,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
   }
 
@@ -701,7 +719,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'rate_limit'
   }
 
-  // oMLX and local runtimes can fail when available VRAM or RAM is exhausted.
+  /**
+   * @quirk omlx-prefill-memory-safety-wording: oMLX memory-margin errors look like content blocks
+   * @why Upstream oMLX wording includes "safety", tripping content-policy classifiers if unmatched
+   * @revisit oMLX returns a distinct HTTP status or stops using "safety" in capacity diagnostics
+   */
   if (
     (status === undefined || status === 400) &&
     (msg.includes('omlx prefill memory guard rejected this prompt:') ||
@@ -756,6 +778,8 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(contentMsg) ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
@@ -908,6 +932,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||

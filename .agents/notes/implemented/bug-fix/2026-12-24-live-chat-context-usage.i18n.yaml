@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-live-chat-context-usage.md
-2026-12-24-live-chat-context-usage.md: 05dd6101fff0ce0e6f52a82b2ee95c6fd79f7fe7
-2026-12-24-live-chat-context-usage.zh.md: debcab0d0ce0f72a225b6d44f4cb602c368b7edf

@@ -29,7 +29,9 @@ const KIND_BY_CODE: Readonly<Record<string, AutoFallbackKind>> = {
 const TERMINAL_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 409, 426])
 
 function cherryErrorCode(error: APICallError): string | undefined {
-  const header = error.responseHeaders?.['cherry-error-code']
+  const header = Object.entries(error.responseHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === 'cherry-error-code'
+  )?.[1]
   if (header) return header
   if (!error.responseBody) return undefined
   try {

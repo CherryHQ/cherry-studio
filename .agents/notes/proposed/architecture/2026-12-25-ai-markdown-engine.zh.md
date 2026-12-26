@@ -35,7 +35,7 @@ Status: proposed
 
 已完成 block 在追加时保留 identity 和 source range。它们的 key 来自稳定的 block 位置/identity，而不是前面 block 拆分后会变化的 index。引擎的 `remend` 修补只作用于未完成尾段。不得用修补后的完整 source 字符串作为缓存 key，也不得使用跨消息共享的模块全局 parser 缓存。
 
-完成时，适配层通过正常全量解析路径收尾最后一个 block，并在测试中对照静态渲染验证流式结果。由 [streamed-text 契约](../../implemented/feature/2026-12-14-streamed-text.md) 拥有的现有流式节奏和完成行为保持不变。
+完成时，适配层通过正常全量解析路径收尾最后一个 block，并在测试中对照静态渲染验证流式结果。由 [streamed-text 契约](../../archived/feature/2026-12-14-streamed-text.md) 拥有的现有流式节奏和完成行为保持不变。
 
 ### 3. 保持插件、组件和安全行为一致
 
@@ -49,7 +49,7 @@ Status: proposed
 
 ### 5. 通过 Spec 栈交付，只有对齐后才移除旧层
 
-第一个实现层在 feature 边界后接入适配层和双路径一致性测试。下一层迁移流式 Markdown 消费者（Chat、Agent、reasoning、translation、plans 和 tool output），并记录生产构建测量结果。只有在一致性、安全和 benchmark 均通过后，清理层才移除 `patches/streamdown@2.8.3.patch`、`parseLatexMarkdownBlocks.ts`、`StreamingBlock` 的表格/plain-suffix 启发式、`useMarkdownStreaming.ts` 的 tail context 以及不再使用的 Streamdown 包。现有的 [streaming-markdown-blocks 记录](../../implemented/bug-fix/2026-12-20-streaming-markdown-blocks.md) 和 [streamed-text 记录](../../implemented/feature/2026-12-14-streamed-text.md) 在替换验证前继续保持有效并交叉链接。
+第一个实现层在 feature 边界后接入适配层和双路径一致性测试。下一层迁移流式 Markdown 消费者（Chat、Agent、reasoning、translation、plans 和 tool output），并记录生产构建测量结果。只有在一致性、安全和 benchmark 均通过后，清理层才移除 `patches/streamdown@2.8.3.patch`、`parseLatexMarkdownBlocks.ts`、`StreamingBlock` 的表格/plain-suffix 启发式、`useMarkdownStreaming.ts` 的 tail context 以及不再使用的 Streamdown 包。现有的 [streaming-markdown-blocks 记录](../../archived/bug-fix/2026-12-20-streaming-markdown-blocks.md) 和 [streamed-text 记录](../../archived/feature/2026-12-14-streamed-text.md) 在替换验证前继续保持有效并交叉链接。
 
 ### 6. 计入依赖、bundle 和测量影响
 

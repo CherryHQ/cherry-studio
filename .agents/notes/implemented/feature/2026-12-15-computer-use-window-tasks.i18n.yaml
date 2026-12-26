@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-15-computer-use-window-tasks.md
+2026-12-15-computer-use-window-tasks.md: 10d6398b2c1fbdf96bd8553accd8893bf1e836c1
+2026-12-15-computer-use-window-tasks.zh.md: 9bb2a46459bba6e506a6347ae68b20ec6013ee54
