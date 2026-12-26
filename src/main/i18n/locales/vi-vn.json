@@ -315,6 +315,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU chưa hoàn tất xử lý tài liệu (trạng thái: {{status}}). Hãy kiểm tra máy chủ rồi thử lại.",
   "file_processing.errors.open_mineru_unreachable": "Không thể kết nối với Open MinerU. Hãy kiểm tra xem máy chủ có đang chạy và địa chỉ có chính xác không.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tệp PDF này vượt quá giới hạn {{maxPages}} trang của dịch vụ phân tích tài liệu hiện tại. Hãy chia nhỏ PDF theo cách thủ công rồi thêm lại.",
+  "knowledge.embedding.provider_disabled": "Nhà cung cấp mô hình nhúng “{{provider}}” đang bị tắt. Hãy bật lại để tiếp tục.",
   "knowledge.file.already_exists": "Tệp đã tồn tại trong cơ sở tri thức: {{path}}",
   "knowledge.reindex.directory_blocked": "Thư mục này chứa các tài liệu được thêm riêng lẻ. Mở thư mục và chọn từng tài liệu bạn muốn lập chỉ mục lại. Các tài liệu vẫn ở nguyên vị trí.",
   "knowledge.reindex.force_pending": "Mục đã chọn hoặc thư mục chứa mục đó vẫn đang được lập chỉ mục lại. Hãy buộc lập chỉ mục lại sau khi quá trình đó hoàn tất.",

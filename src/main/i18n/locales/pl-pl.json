@@ -315,6 +315,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nie ukończył przetwarzania dokumentu (status: {{status}}). Sprawdź serwer i spróbuj ponownie.",
   "file_processing.errors.open_mineru_unreachable": "Nie udało się połączyć z Open MinerU. Sprawdź, czy serwer działa i czy adres jest poprawny.",
   "file_processing.errors.pdf_page_limit_exceeded": "Ten plik PDF przekracza limit {{maxPages}} stron dla bieżącej usługi analizy dokumentów. Podziel plik PDF ręcznie, a następnie dodaj go ponownie.",
+  "knowledge.embedding.provider_disabled": "Dostawca osadzeń „{{provider}}” jest wyłączony. Włącz go, aby kontynuować.",
   "knowledge.file.already_exists": "Plik już istnieje w bazie wiedzy: {{path}}",
   "knowledge.reindex.directory_blocked": "Ten folder zawiera dokumenty dodane pojedynczo. Otwórz folder i wybierz dokumenty do ponownego zindeksowania. Dokumenty pozostały na swoim miejscu.",
   "knowledge.reindex.force_pending": "Wybrany element lub zawierający go folder jest nadal ponownie indeksowany. Wymuś ponowne indeksowanie dopiero po jego zakończeniu.",

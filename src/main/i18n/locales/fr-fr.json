@@ -315,6 +315,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU n’a pas terminé le traitement du document (état : {{status}}). Vérifiez le serveur, puis réessayez.",
   "file_processing.errors.open_mineru_unreachable": "Impossible de se connecter à Open MinerU. Vérifiez que le serveur fonctionne et que l’adresse est correcte.",
   "file_processing.errors.pdf_page_limit_exceeded": "Ce PDF dépasse la limite de {{maxPages}} pages du service actuel d’analyse de documents. Fractionnez le PDF manuellement, puis ajoutez-le à nouveau.",
+  "knowledge.embedding.provider_disabled": "Le fournisseur de plongements « {{provider}} » est désactivé. Activez-le pour continuer.",
   "knowledge.file.already_exists": "Le fichier existe déjà dans la base de connaissances : {{path}}",
   "knowledge.reindex.directory_blocked": "Ce dossier contient des documents ajoutés individuellement. Ouvrez le dossier et sélectionnez les documents à réindexer. Vos documents sont toujours en place.",
   "knowledge.reindex.force_pending": "L’élément sélectionné ou un dossier qui le contient est encore en cours de réindexation. Forcez la réindexation une fois qu’elle sera terminée.",

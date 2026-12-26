@@ -1,9 +1,17 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 
 const mocks = vi.hoisted(() => ({
-  aiEmbedManyMock: vi.fn()
+  aiEmbedManyMock: vi.fn(),
+  getByProviderIdMock: vi.fn()
+}))
+
+vi.mock('@data/services/ProviderService', () => ({
+  providerService: {
+    getByProviderId: mocks.getByProviderIdMock
+  }
 }))
 
 vi.mock('@application', async () => {
@@ -45,6 +53,8 @@ function createBase(overrides: Partial<KnowledgeBase> = {}): KnowledgeBase {
 describe('knowledge embedding', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
+    mocks.getByProviderIdMock.mockReturnValue({ id: 'provider', name: 'Provider', isEnabled: true })
     mocks.aiEmbedManyMock.mockImplementation(async ({ values }: { values: string[] }) => ({
       embeddings: values.map(() => [0.1, 0.2, 0.3])
     }))
@@ -118,5 +128,28 @@ describe('knowledge embedding', () => {
     await expect(embedKnowledgeQuery(createBase(), 'hello')).rejects.toThrow(
       `Invalid operation: embed knowledge content - Embedding model returned vector width 2, expected 3, at index 0 for knowledge base '${KNOWLEDGE_BASE_ID}'`
     )
+  })
+
+  it('rejects embedding without calling AiService when the bound provider is disabled', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
+    mocks.getByProviderIdMock.mockReturnValue({ id: 'provider', name: 'Disabled Provider', isEnabled: false })
+
+    const error = {
+      code: 'INVALID_OPERATION',
+      message: '嵌入模型服务商“Disabled Provider”已停用。请启用该服务商后重试。'
+    }
+    await expect(embedKnowledgeQuery(createBase(), 'hello')).rejects.toMatchObject(error)
+    await expect(embedKnowledgeTexts(createBase(), ['first', 'second'])).rejects.toMatchObject(error)
+    expect(mocks.aiEmbedManyMock).not.toHaveBeenCalled()
+  })
+
+  it('allows embedding again once the provider is re-enabled', async () => {
+    mocks.getByProviderIdMock.mockReturnValueOnce({ id: 'provider', name: 'Provider', isEnabled: false })
+    await expect(embedKnowledgeQuery(createBase(), 'blocked')).rejects.toThrow('disabled')
+    expect(mocks.aiEmbedManyMock).not.toHaveBeenCalled()
+
+    mocks.getByProviderIdMock.mockReturnValueOnce({ id: 'provider', name: 'Provider', isEnabled: true })
+    await expect(embedKnowledgeQuery(createBase(), 'allowed')).resolves.toEqual([0.1, 0.2, 0.3])
+    expect(mocks.aiEmbedManyMock).toHaveBeenCalledTimes(1)
   })
 })

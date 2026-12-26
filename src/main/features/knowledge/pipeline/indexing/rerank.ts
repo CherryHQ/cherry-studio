@@ -1,6 +1,7 @@
 import { APICallError } from 'ai'
 
 import { application } from '@application'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { DEFAULT_RELEVANT_SCORE } from '@main/utils/knowledge'
 import {
@@ -8,7 +9,7 @@ import {
   type KnowledgeBase,
   type KnowledgeSearchResult
 } from '@shared/data/types/knowledge'
-import { UniqueModelIdSchema } from '@shared/data/types/model'
+import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 const logger = loggerService.withContext('KnowledgeRerank')
 
@@ -54,6 +55,27 @@ async function rerankWithAiService(
     // degraded indefinitely — log at error level so the misconfiguration is visible.
     logger.error('Skipping knowledge rerank because rerank model id is invalid', {
       baseId: base.id,
+      rerankModelId: base.rerankModelId
+    })
+    return searchResults
+  }
+
+  const { providerId } = parseUniqueModelId(parsed.data)
+  let rerankProviderEnabled = true
+  try {
+    rerankProviderEnabled = providerService.getByProviderId(providerId).isEnabled
+  } catch (error) {
+    logger.warn('Skipping knowledge rerank because rerank provider lookup failed', error as Error, {
+      baseId: base.id,
+      providerId,
+      rerankModelId: base.rerankModelId
+    })
+    return searchResults
+  }
+  if (!rerankProviderEnabled) {
+    logger.warn('Skipping knowledge rerank because rerank provider is disabled', {
+      baseId: base.id,
+      providerId,
       rerankModelId: base.rerankModelId
     })
     return searchResults

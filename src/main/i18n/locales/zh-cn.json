@@ -315,6 +315,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU 未完成文档解析（状态：{{status}}）。请检查服务后重试。",
   "file_processing.errors.open_mineru_unreachable": "无法连接 Open MinerU。请确认服务正在运行且地址正确。",
   "file_processing.errors.pdf_page_limit_exceeded": "该 PDF 超过当前文档解析服务的 {{maxPages}} 页上限，请手动拆分 PDF 后重新添加。",
+  "knowledge.embedding.provider_disabled": "嵌入模型服务商“{{provider}}”已停用。请启用该服务商后重试。",
   "knowledge.file.already_exists": "知识库文件已存在：{{path}}",
   "knowledge.reindex.directory_blocked": "此文件夹包含单独添加的文档。请打开文件夹，选中需要更新的文档，再点击“重新索引”。文档仍保留在原位置。",
   "knowledge.reindex.force_pending": "所选条目或其所在文件夹仍在重新索引，请等它完成后再强制重新索引。",

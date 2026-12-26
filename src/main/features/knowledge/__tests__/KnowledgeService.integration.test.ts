@@ -29,7 +29,9 @@ const {
   listMock,
   registerHandlerMock,
   classifySourceMock,
-  getIndexStoreIfExistsMock
+  getIndexStoreIfExistsMock,
+  aiEmbedManyMock,
+  aiRerankMock
 } = vi.hoisted(() => ({
   getIndexStoreMock: vi.fn(),
   deleteStoreMock: vi.fn(),
@@ -38,7 +40,9 @@ const {
   listMock: vi.fn(),
   registerHandlerMock: vi.fn(),
   classifySourceMock: vi.fn(),
-  getIndexStoreIfExistsMock: vi.fn()
+  getIndexStoreIfExistsMock: vi.fn(),
+  aiEmbedManyMock: vi.fn(),
+  aiRerankMock: vi.fn()
 }))
 
 // Runs the real source check unless a test holds it open.
@@ -63,6 +67,10 @@ vi.mock('@application', async () => {
       getIndexStore: getIndexStoreMock,
       deleteStore: deleteStoreMock,
       getIndexStoreIfExists: getIndexStoreIfExistsMock
+    },
+    AiService: {
+      embedMany: aiEmbedManyMock,
+      rerank: aiRerankMock
     }
   } as Parameters<typeof mockApplicationFactory>[0])
 })
@@ -108,6 +116,7 @@ describe('KnowledgeService integration', () => {
     await dbh.db.insert(userProviderTable).values({
       providerId: 'openai',
       name: 'OpenAI',
+      isEnabled: true,
       orderKey: providerOrderKey
     })
     await dbh.db.insert(userModelTable).values({
@@ -962,6 +971,118 @@ describe('KnowledgeService integration', () => {
       const [base] = await dbh.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, SOURCE_BASE_ID))
       expect(base.embeddingModelId).toBeNull()
       expect(enqueueMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('disabled provider enforcement (#29258)', () => {
+    const setProviderEnabled = (providerId: string, isEnabled: boolean) =>
+      dbh.db.update(userProviderTable).set({ isEnabled }).where(eq(userProviderTable.providerId, providerId)).run()
+
+    function createSearchBase() {
+      const rerankModelId = createUniqueModelId('cohere', 'rerank-v3.5')
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'cohere', name: 'Cohere', isEnabled: true, orderKey: 'a2' })
+        .run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: rerankModelId,
+          providerId: 'cohere',
+          modelId: 'rerank-v3.5',
+          presetModelId: 'rerank-v3.5',
+          name: 'Rerank',
+          isEnabled: true,
+          orderKey: 'a3'
+        })
+        .run()
+      const base = knowledgeBaseService.create({
+        name: 'Bound Vector KB',
+        embeddingModelId,
+        dimensions: 3,
+        rerankModelId
+      })
+      const existingNote = knowledgeItemService.createActive(base.id, {
+        type: 'note',
+        data: { source: 'Existing note', content: 'Initial content' }
+      })
+      knowledgeItemService.updateStatus(existingNote.id, 'completed')
+
+      getIndexStoreMock.mockReturnValue({
+        search: vi
+          .fn()
+          .mockResolvedValue([
+            { materialId: existingNote.id, unitId: 'chunk-1', unitIndex: 0, text: 'Initial content', score: 0.75 }
+          ]),
+        listMaterialUnits: vi.fn().mockReturnValue([])
+      })
+      aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
+      aiRerankMock.mockResolvedValue({ ranking: [{ originalIndex: 0, score: 0.9 }] })
+      return { base, existingNote }
+    }
+
+    it('keeps retrieval results when only the rerank provider is disabled', async () => {
+      const { base, existingNote } = createSearchBase()
+      const service = new KnowledgeService()
+      setProviderEnabled('cohere', false)
+
+      await expect(service.search(base.id, 'query')).resolves.toMatchObject([
+        { itemId: existingNote.id, pageContent: 'Initial content', score: 0.75, scoreKind: 'ranking' }
+      ])
+      expect(aiEmbedManyMock).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: embeddingModelId }))
+      expect(aiRerankMock).not.toHaveBeenCalled()
+
+      setProviderEnabled('cohere', true)
+      await expect(service.search(base.id, 'query')).resolves.toMatchObject([{ score: 0.9, scoreKind: 'relevance' }])
+      expect(aiRerankMock).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: base.rerankModelId }))
+    })
+
+    it('rejects reindex before enqueueing when the embedding provider is disabled during the source probe', async () => {
+      const base = knowledgeBaseService.create({ name: 'Vector KB', embeddingModelId, dimensions: 3 })
+      const file = knowledgeItemService.createActive(base.id, {
+        type: 'file',
+        data: { source: '/docs/guide.txt', relativePath: 'guide.txt' as PosixRelativeFilePath }
+      })
+      knowledgeItemService.updateStatus(file.id, 'completed')
+      const probe = Promise.withResolvers<string>()
+      classifySourceMock.mockReturnValueOnce(probe.promise)
+
+      const reindex = new KnowledgeService().reindexItems(base.id, [file.id])
+      expect(classifySourceMock).toHaveBeenCalledWith(expect.objectContaining({ id: file.id, status: 'completed' }))
+      setProviderEnabled('openai', false)
+      probe.resolve('rebuildable')
+
+      await expect(reindex).rejects.toThrow('disabled')
+      expect(enqueueMock).not.toHaveBeenCalled()
+      expect(knowledgeItemService.getById(file.id).status).toBe('completed')
+    })
+
+    it('blocks search and addItems when only embedding is disabled, keeps read/delete working, and restores access on re-enable', async () => {
+      const { base, existingNote } = createSearchBase()
+      const service = new KnowledgeService()
+      setProviderEnabled('openai', false)
+
+      await expect(service.search(base.id, 'private query')).rejects.toThrow('disabled')
+      await expect(
+        service.addItems(base.id, [{ type: 'note', data: { source: 'New note', content: 'Sensitive body' } }])
+      ).rejects.toThrow('disabled')
+
+      expect(aiEmbedManyMock).not.toHaveBeenCalled()
+      expect(aiRerankMock).not.toHaveBeenCalled()
+      expect(knowledgeItemService.getRootItemsByBaseId(base.id).map((item) => item.id)).toEqual([existingNote.id])
+
+      // Read/delete operations remain available while disabled.
+      await expect(service.listItemChunks(base.id, existingNote.id)).resolves.toEqual([])
+      await expect(service.deleteItems(base.id, [existingNote.id])).resolves.toBeUndefined()
+
+      // Re-enabling restores search and addItems.
+      setProviderEnabled('openai', true)
+
+      await expect(service.search(base.id, 'query after re-enable')).resolves.toEqual([])
+      await expect(
+        service.addItems(base.id, [{ type: 'note', data: { source: 'Allowed note', content: 'Now allowed' } }])
+      ).resolves.toEqual({ status: 'added' })
+      expect(aiEmbedManyMock).toHaveBeenCalledTimes(1)
     })
   })
 })

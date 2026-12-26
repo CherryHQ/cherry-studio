@@ -26,7 +26,11 @@ import {
 import type { KeyedMutex } from '@shared/utils/async'
 import { knowledgeSupportedFileExts } from '@shared/utils/file'
 
-import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
+import {
+  assertBaseCanRunRuntimeOperation,
+  assertBaseEmbeddingProviderEnabled,
+  assertEmbeddingProviderEnabledForModelId
+} from '../base/baseGuards'
 import { classifyKnowledgeItemReacquireSource } from '../items'
 import {
   assertKnowledgeFileTargetAvailable,
@@ -122,6 +126,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     if (inputs.length === 0) {
       return { status: 'added' }
     }
+    assertBaseEmbeddingProviderEnabled(base, 'addItems')
 
     // rename (the default, and every internal caller — restore/migrator): keep all,
     // auto-rename on collision. detect/replace first resolve same-name conflicts
@@ -287,7 +292,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
   }
 
   async reindexItems(baseId: string, itemIds: string[], options: KnowledgeReindexOptions = {}): Promise<void> {
-    assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
+    const base = assertBaseCanRunRuntimeOperation(baseId, 'reindexItems')
+    assertBaseEmbeddingProviderEnabled(base, 'reindexItems')
     const rootItemIds = knowledgeItemService.getOutermostSelectedItemIds(baseId, itemIds)
     if (rootItemIds.length === 0) {
       return
@@ -295,7 +301,6 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
 
     await this.assertSubtreesCanReindex(baseId, rootItemIds)
 
-    knowledgeBaseService.getById(baseId)
     const knowledgeBaseId = toKnowledgeBaseId(baseId)
     const jobManager = application.get('JobManager')
     // Re-check statuses under the base lock: a backfill may have activated these items during the
@@ -306,6 +311,8 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       if (options.force) {
         await this.assertNoConflictingReindexPending(baseId, rootItemIds, subtreeItems)
       }
+      // The provider can change while probing sources or checking pending reindexes.
+      assertBaseEmbeddingProviderEnabled(knowledgeBaseService.getById(baseId), 'reindexItems')
       this.assertSubtreesSettled(subtreeItems)
       const roots = new Set(rootItemIds)
       let firstBlocked: DirectoryRebuildBlockedError | undefined
@@ -351,6 +358,9 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
    * `failed` leaves are left alone: they are not searchable, and any later reindex embeds them.
    */
   async enableEmbeddingModel(baseId: string, patch: UpdateKnowledgeBaseDto): Promise<KnowledgeBase> {
+    if (patch.embeddingModelId) {
+      assertEmbeddingProviderEnabledForModelId(patch.embeddingModelId, 'enableEmbeddingModel')
+    }
     const { updatedBase, leafItemIds } = await this.knowledgeLockManager.runExclusive(baseId, async () => {
       // Read statuses under the lock: an add that ran while this call waited for it may have
       // started an item against the BM25-only configuration.

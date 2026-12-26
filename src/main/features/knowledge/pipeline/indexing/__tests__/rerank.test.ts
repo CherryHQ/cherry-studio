@@ -10,8 +10,15 @@ import {
 
 const mocks = vi.hoisted(() => ({
   aiRerankMock: vi.fn(),
+  getByProviderIdMock: vi.fn(),
   warnMock: vi.fn(),
   errorMock: vi.fn()
+}))
+
+vi.mock('@data/services/ProviderService', () => ({
+  providerService: {
+    getByProviderId: mocks.getByProviderIdMock
+  }
 }))
 
 function apiCallError(statusCode: number, message: string): APICallError {
@@ -103,6 +110,7 @@ function createSearchResults(): KnowledgeSearchResult[] {
 describe('knowledge rerank runtime', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.getByProviderIdMock.mockReturnValue({ id: 'jina', name: 'Jina', isEnabled: true })
   })
 
   it('skips rerank when the base has no rerank model id', async () => {
@@ -253,5 +261,20 @@ describe('knowledge rerank runtime', () => {
     )
     expect(mocks.errorMock.mock.calls[0][1]).toBeInstanceOf(Error)
     expect(mocks.warnMock).not.toHaveBeenCalled()
+  })
+
+  it('skips rerank and warns without calling AiService when the rerank provider is disabled', async () => {
+    mocks.getByProviderIdMock.mockReturnValueOnce({ id: 'jina', name: 'Jina', isEnabled: false })
+    const searchResults = createSearchResults()
+
+    await expect(rerankKnowledgeSearchResults(createKnowledgeBase(), 'hello', searchResults)).resolves.toEqual(
+      searchResults
+    )
+    expect(mocks.aiRerankMock).not.toHaveBeenCalled()
+    expect(mocks.warnMock).toHaveBeenCalledWith('Skipping knowledge rerank because rerank provider is disabled', {
+      baseId: '11111111-1111-4111-8111-111111111111',
+      providerId: 'jina',
+      rerankModelId: 'jina::jina-reranker-v2-base-multilingual'
+    })
   })
 })
