@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ComposerPanelSymbol } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { toast } from '@renderer/services/toast'
 import type { McpResource } from '@shared/types/mcp'
 
 const mocks = vi.hoisted(() => ({
@@ -29,7 +30,7 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/services/toast', () => ({
-  toast: { error: vi.fn() }
+  toast: { error: vi.fn(), errorFromException: vi.fn() }
 }))
 
 vi.mock('@renderer/utils/assistant', () => ({
@@ -55,12 +56,13 @@ function findResourceLauncher() {
   return launchers?.find((launcher) => launcher.id === MCP_RESOURCES_LAUNCHER_ID)
 }
 
-function createChatRuntimeView(mcpMode = 'auto') {
+function createChatRuntimeView(mcpMode = 'auto', topicId?: string, onTextChange = vi.fn()) {
   return (
     <McpResourceComposerRuntime
       context={
         {
-          actions: { onTextChange: vi.fn() },
+          actions: { onTextChange },
+          topicId,
           assistant: { id: 'assistant-1', settings: { mcpMode } },
           launcher: { registerLaunchers: mocks.registerLaunchers },
           model: {},
@@ -137,6 +139,36 @@ describe('McpResourceComposerRuntime', () => {
         return [{ ...BINARY_RESOURCE, serverId, serverName: serverId === 's1' ? 'Files' : 'Docs' }]
       throw new Error(`unexpected IPC route: ${route}`)
     })
+  })
+
+  it.each(['text', 'reference', 'error'])('cancels a previous topic read and ignores late %s', async (outcome) => {
+    const pending = Promise.withResolvers<{ text: string; totalChars: number }>()
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'mcp.server.list_resources')
+        return [{ ...BINARY_RESOURCE, mimeType: 'text/plain', uri: 'file:///report.txt' }]
+      if (route === 'mcp.server.read_resource_preview') return pending.promise
+      if (route === 'mcp.request.cancel') return true
+      throw new Error(route)
+    })
+    const onTextChange = vi.fn()
+    const inputAdapter = { insertText: vi.fn(), insertToken: mocks.insertToken, focus: mocks.focus }
+    const view = render(createChatRuntimeView('auto', 'topic-a', onTextChange))
+    await waitFor(() => expect(findResourceLauncher()?.rootSearchItems?.[0]?.label).toBe('Report'))
+    const item = findResourceLauncher()!.rootSearchItems![0]
+    act(() => item.action?.({ inputAdapter } as never))
+    const read = mocks.ipcRequest.mock.calls.find(([route]) => route === 'mcp.server.read_resource_preview')![1]
+    expect.soft(read.topicId).toBe('topic-a')
+    view.rerender(createChatRuntimeView('auto', 'topic-b', onTextChange))
+    expect.soft(mocks.ipcRequest).toHaveBeenCalledWith('mcp.request.cancel', { requestId: read.requestId })
+    await act(async () => {
+      if (outcome === 'error') pending.reject(new Error('offline'))
+      else pending.resolve({ text: 'old', totalChars: outcome === 'text' ? 3 : 10000 })
+    })
+    expect(inputAdapter.insertText).not.toHaveBeenCalled()
+    expect(inputAdapter.insertToken).not.toHaveBeenCalled()
+    expect(onTextChange).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.errorFromException).not.toHaveBeenCalled()
   })
 
   it('lists only current agent resources and ignores a late response after the last server disappears', async () => {

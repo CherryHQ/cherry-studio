@@ -67,7 +67,7 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
         name,
         args,
         signal,
-        interactionContext: { windowId: senderId, topicId: topicId ?? requestId, requestId }
+        interactionContext: { windowId: senderId, ...(topicId ? { topicId } : {}), requestId }
       })
     )
   },
@@ -83,7 +83,7 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
         maxChars,
         refresh,
         signal,
-        interactionContext: { windowId: senderId, topicId: topicId ?? requestId, requestId }
+        interactionContext: { windowId: senderId, ...(topicId ? { topicId } : {}), requestId }
       })
     )
   },

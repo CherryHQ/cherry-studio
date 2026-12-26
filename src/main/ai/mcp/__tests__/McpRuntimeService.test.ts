@@ -31,7 +31,7 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type * as ExternalMcpConnectionModule from '../connections/ExternalMcpConnection'
-import type { McpConnectionEvents } from '../connections/McpConnection'
+import type { McpConnectionEvents, McpRequestOptions } from '../connections/McpConnection'
 import { mcpPackageService } from '../McpPackageService'
 
 const mcpCatalogMock = vi.hoisted(() => ({
@@ -153,6 +153,62 @@ describe('McpRuntimeService embedded interaction authorization', () => {
     expect(interactionMocks.send).toHaveBeenCalledWith('window-1', 'mcp.interaction.ended', { requestId })
     await expect(service.respondInteraction({ requestId, decision: 'accept' }, 'window-1')).resolves.toBe(false)
   })
+
+  it.each(['accept', 'decline', 'cancel'] as const)(
+    'finishes a window-only resource read after %s',
+    async (decision) => {
+      const service = new McpRuntimeService()
+      const uri = 'qa://form'
+      getByIdMock.mockReturnValue({ id: 'server-1', name: 'Docs', isActive: true })
+      vi.spyOn(service as any, 'createConnection').mockResolvedValue({
+        era: 'modern',
+        readResource: async (_uri: string, _mode: unknown, { interactionContext, signal }: McpRequestOptions) => {
+          const answer = await interactionContext?.requestElicitation?.(
+            {
+              method: 'elicitation/create',
+              params: {
+                message: 'Count',
+                requestedSchema: {
+                  type: 'object',
+                  properties: { count: { type: 'integer', minimum: 1 } },
+                  required: ['count']
+                }
+              }
+            },
+            signal
+          )
+          return { contents: [{ uri, text: JSON.stringify(answer) }] }
+        },
+        close: async () => {}
+      })
+      const read = service.getResource({
+        serverId: 'server-1',
+        uri,
+        interactionContext: { windowId: 'w1', requestId: 'preview' }
+      })
+      await vi.waitFor(() =>
+        expect(interactionMocks.send).toHaveBeenCalledWith(
+          'w1',
+          'mcp.interaction.requested',
+          expect.objectContaining({ kind: 'elicitation', sourceRequestId: 'preview' })
+        )
+      )
+      const event = interactionMocks.send.mock.calls[0][2]
+      expect(event).not.toHaveProperty('topicId')
+      const { requestId } = event
+      if (decision === 'accept') {
+        await expect(service.respondInteraction({ requestId, decision, value: { count: 0 } }, 'w1')).rejects.toThrow()
+      }
+      const response = decision === 'accept' ? { requestId, decision, value: { count: 1 } } : { requestId, decision }
+      await expect(service.respondInteraction(response, 'w1')).resolves.toBe(true)
+      const result = await read
+      expect(JSON.parse(result.contents[0].text!)).toEqual(
+        decision === 'accept' ? { action: 'accept', content: { count: 1 } } : { action: decision }
+      )
+      expect(interactionMocks.send).toHaveBeenCalledWith('w1', 'mcp.interaction.ended', { requestId })
+      await service.stopServer('server-1')
+    }
+  )
 
   it('validates accepted form values in Main and releases an invalid pending form when its window closes', async () => {
     const service = new McpRuntimeService()

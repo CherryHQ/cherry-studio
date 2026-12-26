@@ -1819,13 +1819,13 @@ export class McpRuntimeService extends BaseService {
       if (!host) return undefined
       context = { ...context, ...host }
     }
-    if (!context.windowId || !context.topicId || context.requestElicitation) return context
+    if (!context.windowId || context.requestElicitation) return context
     const host = context
     const authorize = (kind: 'elicitation' | 'sampling' | 'roots', payload: unknown, signal: AbortSignal) =>
       this.requestInteraction({
         serverId,
         windowId: host.windowId!,
-        topicId: host.topicId!,
+        topicId: host.topicId,
         sourceRequestId: host.requestId,
         kind,
         payload,
@@ -1874,7 +1874,7 @@ export class McpRuntimeService extends BaseService {
     serverId: string
     sourceRequestId?: string
     windowId: WindowId
-    topicId: string
+    topicId?: string
     kind: 'elicitation' | 'sampling' | 'roots'
     payload: unknown
     signal: AbortSignal
@@ -1933,7 +1933,7 @@ export class McpRuntimeService extends BaseService {
         serverName: server.name,
         sourceRequestId,
         requestId,
-        topicId,
+        ...(topicId ? { topicId } : {}),
         kind,
         payload,
         ...(taskId ? { taskId } : {}),
