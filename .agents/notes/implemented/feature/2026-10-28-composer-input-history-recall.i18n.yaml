@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-28-composer-input-history-recall.md
+2026-10-28-composer-input-history-recall.md: b6d3b2c8fe1d86563f7ea4ce7fa956677ccab668
+2026-10-28-composer-input-history-recall.zh.md: 22e760c057199435a626244f1f1b4c7d27a28479
