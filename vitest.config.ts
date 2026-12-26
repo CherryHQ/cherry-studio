@@ -257,7 +257,7 @@ export default defineConfig({
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
             },
             {
-              find: '@cherrystudio/plugin-sdk/gen-ui',
+              find: /^@cherrystudio\/plugin-sdk\/gen-ui(?:\/jsx(?:-dev)?-runtime)?$/,
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts')
             },
             {

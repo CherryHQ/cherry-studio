@@ -10,6 +10,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { pluginIdentity } from '../identity'
+import { reviewSettings } from '../review'
 import githubPluginSvg from './assets/github-plugin.svg'
 import launchpadIssuesSvg from './assets/launchpad-issues.svg'
 import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
@@ -46,57 +47,7 @@ export const githubUiPlugin = defineUiPlugin({
     component: GitHubSettingsCard,
     componentPlacement: 'top',
     componentTitleKey: 'settings.status.title',
-    schema: [
-      {
-        key: 'pr.defaultDraft',
-        type: 'boolean',
-        sectionKey: 'settings.section.workflow',
-        labelKey: 'settings.default_draft.label',
-        descriptionKey: 'settings.default_draft.description',
-        defaultValue: false
-      },
-      {
-        key: 'pr.defaultMergeMethod',
-        type: 'select',
-        sectionKey: 'settings.section.workflow',
-        labelKey: 'settings.default_merge.label',
-        descriptionKey: 'settings.default_merge.description',
-        defaultValue: 'squash',
-        options: [
-          { value: 'squash', labelKey: 'settings.default_merge.squash' },
-          { value: 'merge', labelKey: 'settings.default_merge.merge' },
-          { value: 'rebase', labelKey: 'settings.default_merge.rebase' }
-        ]
-      },
-      {
-        key: 'agent.injectContext',
-        type: 'boolean',
-        sectionKey: 'settings.section.workflow',
-        labelKey: 'settings.inject_context.label',
-        descriptionKey: 'settings.inject_context.description',
-        defaultValue: true
-      },
-      {
-        key: 'github.host',
-        type: 'string',
-        sectionKey: 'settings.section.connection',
-        inputKind: 'code',
-        labelKey: 'settings.host.label',
-        descriptionKey: 'settings.host.description',
-        placeholderKey: 'settings.host.placeholder',
-        defaultValue: 'github.com'
-      },
-      {
-        key: 'gh.executablePath',
-        type: 'string',
-        sectionKey: 'settings.section.connection',
-        inputKind: 'path',
-        labelKey: 'settings.gh_path.label',
-        descriptionKey: 'settings.gh_path.description',
-        placeholderKey: 'settings.gh_path.placeholder',
-        defaultValue: ''
-      }
-    ]
+    schema: reviewSettings
   },
   setup(ctx) {
     ctx.slots.register(appLaunchpadPageSlot, {

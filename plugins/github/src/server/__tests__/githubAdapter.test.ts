@@ -3915,6 +3915,14 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       return { stdout: '' }
     })
     const fbAdapter = createGhCliGitHubAdapter(fbRunner, { getVcsProvider: () => provider })
+    await expect(
+      fbAdapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 11, undefined, undefined, false, {
+        baseRefOid: altBase,
+        headRefOid: headOid,
+        pinnedHost: 'github.com'
+      })
+    ).rejects.toThrow()
+    expect(fallbackDiffCalls).toBe(0)
     const fallback1 = await fbAdapter.getRepoPullRequestDiff(
       'CherryHQ',
       'cherry-studio',
