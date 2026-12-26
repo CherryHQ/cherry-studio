@@ -4866,6 +4866,8 @@
   "scheduledTasks.run.missedTimes": "Zmeškáno ({{count}})",
   "scheduledTasks.run.relayFailed": "Agent nemohl odpovědět",
   "scheduledTasks.run.silent": "Nevyžaduje pozornost",
+  "scheduledTasks.run.timeoutReason": "Dosažena maximální doba běhu ({{minutes}} min)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Dosažena maximální doba běhu",
   "scheduledTasks.run.undelivered": "Nedorazilo do relace",
   "scheduledTasks.run.unread": "Nepřečteno",
   "scheduledTasks.run.viewConversation": "Zobrazit v relaci",
