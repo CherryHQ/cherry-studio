@@ -400,6 +400,18 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
   })
 
+  const usagePolicyRejection =
+    'Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt.'
+
+  it.each([
+    usagePolicyRejection,
+    `unknown error (${usagePolicyRejection})`,
+    JSON.stringify({ error: { message: usagePolicyRejection, type: 'invalid_request_error', code: 'invalid_prompt' } })
+  ])('diagnoses an OpenAI usage policy rejection: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
   const sensenovaSecurityRejection = 'Inappropriate input/output rejected for security reasons'
   const sensenovaRecordedPayload = `HTTP 400 {"error":{"message":"${sensenovaSecurityRejection}","type":"invalid_request_error","code":"18"}}`
   const sensenovaInvalidParameterPayload =
@@ -1141,6 +1153,7 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
     `Invalid value for 'response_format': "safety"`,
     `Invalid value for 'response_format': "content_filter"`,
     `Invalid value for 'response_format': "content_policy_violation"`,
+    `Invalid value for 'response_format': "flagged as potentially violating our usage policy"`,
     'Unknown field "safety"',
     "Invalid value for 'response_format': 'It\\'s blocked by safety'",
     "Invalid value for 'response_format': 'It's blocked by safety'",

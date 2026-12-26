@@ -780,6 +780,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     isDashScopeModerationEvidence(contentEvidence, hasParameterCode) ||
     contentMsg.includes('finishreason: safety') ||
     contentMsg.includes('"safety"') ||
+    contentMsg.includes('flagged as potentially violating our usage policy') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
     /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
