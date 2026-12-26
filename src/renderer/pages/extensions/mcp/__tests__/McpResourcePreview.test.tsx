@@ -62,6 +62,7 @@ beforeEach(async () => {
     }
     if (channel === 'mcp.request.cancel') observers.delete(input.requestId)
     if (channel === 'mcp.server.read_resource_preview') {
+      if (!input.refresh) return preview(cachedBody)
       if (rateLimited) throw new Error('Rate limited')
       if (pendingRead) {
         pendingStarted = true
@@ -75,6 +76,32 @@ beforeEach(async () => {
 })
 
 describe('McpResourcePreview restart recovery', () => {
+  it('re-reads on reopen after a failed refresh and recovers across two versions', async () => {
+    const user = userEvent.setup()
+    confirmation = 'unsupported'
+    let view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+
+    for (const nextBody of ['Resource body v9.0.0', 'Resource body v10.0.0']) {
+      rateLimited = true
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+      )
+      view.unmount()
+      view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+      expect(screen.queryByText(body)).not.toBeInTheDocument()
+
+      rateLimited = false
+      body = nextBody
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      expect(await screen.findByText(body)).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    }
+  })
+
   it('refreshes the same URI after restart, restores updates, and releases observers on close', async () => {
     const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
