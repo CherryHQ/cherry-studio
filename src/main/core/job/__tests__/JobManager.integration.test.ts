@@ -831,37 +831,41 @@ describe('JobManager integration', () => {
       await teardownManager(scheduler, jobManager)
     })
 
-    it('re-arms a future once schedule without rewriting a matching nextRun', async () => {
-      const dbh = MockMainDbServiceExport.dbService.getDb() as DbType
-      const now = Date.now()
-      const at = now + 600_000
-      const updatedAt = now - 60_000
-      const [row] = await dbh
-        .insert(jobScheduleTable)
-        .values({
-          type: 'task.once',
-          trigger: { kind: 'once', at },
-          jobInputTemplate: { message: 'matching-next-run' },
-          enabled: true,
-          lastRun: null,
-          nextRun: at,
-          catchUpPolicy: { kind: 'skip-missed' },
-          metadata: {},
-          updatedAt
+    it.each([600_000, 60 * 24 * 60 * 60 * 1000])(
+      're-arms a future once schedule %i ms away without firing early or rewriting a matching nextRun',
+      async (delay) => {
+        const dbh = MockMainDbServiceExport.dbService.getDb() as DbType
+        const now = Date.now()
+        const at = now + delay
+        const updatedAt = now - 60_000
+        const [row] = await dbh
+          .insert(jobScheduleTable)
+          .values({
+            type: 'task.once',
+            trigger: { kind: 'once', at },
+            jobInputTemplate: { message: 'matching-next-run' },
+            enabled: true,
+            lastRun: null,
+            nextRun: at,
+            catchUpPolicy: { kind: 'skip-missed' },
+            metadata: {},
+            updatedAt
+          })
+          .returning()
+
+        const { scheduler, jobManager } = await bootstrapManager({
+          handlers: [['task.once', onceNoopHandler]]
         })
-        .returning()
 
-      const { scheduler, jobManager } = await bootstrapManager({
-        handlers: [['task.once', onceNoopHandler]]
-      })
+        const rearmed = jobScheduleService.getById(row.id)
+        expect(scheduler.getNextRun(`schedule:${row.id}`)?.getTime()).toBe(at)
+        expect(jobService.list({ type: 'task.once' })).toHaveLength(0)
+        expect(rearmed?.nextRun).toBe(new Date(at).toISOString())
+        expect(rearmed?.updatedAt).toBe(new Date(updatedAt).toISOString())
 
-      const rearmed = jobScheduleService.getById(row.id)
-      expect(armedScheduleIds(jobManager).has(row.id)).toBe(true)
-      expect(rearmed?.nextRun).toBe(new Date(at).toISOString())
-      expect(rearmed?.updatedAt).toBe(new Date(updatedAt).toISOString())
-
-      await teardownManager(scheduler, jobManager)
-    })
+        await teardownManager(scheduler, jobManager)
+      }
+    )
 
     it('persists a natural fire clamped to trigger.at so an early fire does not replay on restart', async () => {
       const dbh = MockMainDbServiceExport.dbService.getDb() as DbType
