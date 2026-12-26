@@ -20,6 +20,7 @@ import p_deepseek from './deepseek'
 import p_dmxapi from './dmxapi'
 import p_doubao from './doubao'
 import p_fireworks from './fireworks'
+import p_fluence from './fluence'
 import p_gateway from './gateway'
 import p_gemini from './gemini'
 import p_gpustack from './gpustack'
@@ -143,5 +144,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_fluence
 ]
