@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-21-agent-avatar-tool.md
+2026-11-21-agent-avatar-tool.md: 16e6597ff0187af3efa852a272c2978498b82b41
+2026-11-21-agent-avatar-tool.zh.md: f44384992ad78cd851dc1151c6e9c2c8cc897bc8
