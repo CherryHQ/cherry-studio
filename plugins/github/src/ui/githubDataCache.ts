@@ -658,6 +658,39 @@ export function fetchWorkspaceStatusFresh(
   return promise
 }
 
+function createForcedFetchCoalescer<T>(
+  cache: SwrCache<T>
+): (key: string, fetcher: () => Promise<T>, shouldCache?: (value: T) => boolean) => Promise<T> {
+  const flights = new Map<string, Promise<T>>()
+  return (key, fetcher, shouldCache) => {
+    const flightKey = `${cache.getGeneration()}\0${key}`
+    const existing = flights.get(flightKey)
+    if (existing) return existing
+    const pending = cache
+      .fetch(key, fetcher, shouldCache ? { force: true, shouldCache } : { force: true })
+      .finally(() => {
+        if (flights.get(flightKey) === pending) flights.delete(flightKey)
+      })
+    flights.set(flightKey, pending)
+    return pending
+  }
+}
+
+/**
+ * Reuses an in-flight forced auth check so a remounted list page does not start
+ * another `gh auth status` round-trip while the first check is still running.
+ */
+export const fetchAuthStatusFresh = createForcedFetchCoalescer(authStatusCache)
+
+/**
+ * Reuses an in-flight forced PR inbox refresh for the same account and query so a
+ * remount or a manual refresh during revalidation runs one GitHub search.
+ */
+export const fetchPrInboxFresh = createForcedFetchCoalescer(prInboxCache)
+
+/** Same in-flight reuse for the Issues list refresh. */
+export const fetchIssueListFresh = createForcedFetchCoalescer(issueListCache)
+
 export function sessionPrListCacheKey(
   sessionId: string | null | undefined,
   workspacePath: string | null | undefined

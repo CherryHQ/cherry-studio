@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  fetchIssueListFresh,
+  fetchPrInboxFresh,
   sessionPrListCacheKey,
   sessionPrListCache,
   workspaceStatusCache,
@@ -10,6 +12,7 @@ import {
   workspaceStatusCacheKey,
   clearAllGitHubUiCaches,
   createSwrCache,
+  issueListCache,
   fetchWorkspaceStatusFresh,
   prInboxCache,
   purgeLegacyGitHubLocalStorage,
@@ -532,5 +535,64 @@ describe('createSwrCache', () => {
     resolveDeletedForced('stale-forced')
     await expect(deletedForcedPromise).resolves.toBe('stale-forced')
     expect(cache.get('k-forced-del')).toBeNull()
+  })
+})
+
+describe('forced list refresh coalescing', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.stubGlobal('window', { localStorage: createMemoryStorage() })
+    clearAllGitHubUiCaches()
+  })
+
+  it('shares one forced inbox refresh while in flight and runs a fresh one after it settles', async () => {
+    const inbox = {
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 0, review_requested: 0, assigned: 0, mentioned: 0 }
+    }
+    let resolveFlight!: (value: typeof inbox) => void
+    const fetcher = vi.fn(
+      () =>
+        new Promise<typeof inbox>((resolve) => {
+          resolveFlight = resolve
+        })
+    )
+
+    const first = fetchPrInboxFresh('alice-inbox', fetcher)
+    const second = fetchPrInboxFresh('alice-inbox', fetcher)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    resolveFlight(inbox)
+    await expect(Promise.all([first, second])).resolves.toEqual([inbox, inbox])
+    expect(prInboxCache.get('alice-inbox')?.value).toBe(inbox)
+
+    const nextFetcher = vi.fn(async () => ({ ...inbox, repositories: [] }))
+    await fetchPrInboxFresh('alice-inbox', nextFetcher)
+    expect(nextFetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not join a flight from a cleared cache generation', async () => {
+    let resolveOld!: (value: number) => void
+    const oldFlight = fetchIssueListFresh(
+      'issues-k',
+      () =>
+        new Promise<number>((resolve) => {
+          resolveOld = resolve
+        })
+    )
+    clearAllGitHubUiCaches()
+    const freshFetcher = vi.fn(async () => 2)
+
+    await expect(fetchIssueListFresh('issues-k', freshFetcher)).resolves.toBe(2)
+    expect(freshFetcher).toHaveBeenCalledTimes(1)
+
+    resolveOld(1)
+    await expect(oldFlight).resolves.toBe(1)
+    expect(issueListCache.get('issues-k')?.value).toBe(2)
   })
 })

@@ -15,7 +15,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
@@ -163,6 +163,8 @@ export function GitHubPrAgentDrawer({
 
   const [sessionsByPr, setSessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
   const [workspaceByRepo, setWorkspaceByRepo] = usePersistCache<Record<string, string>>('pr_repo_workspaces', {})
+  const [lastAgentId, setLastAgentId] = usePersistCache<string>('pr_agent_last_agent', '')
+  const [useWorktree, setUseWorktreePreference] = usePersistCache<boolean>('pr_agent_use_worktree', true)
 
   const prHost = useMemo(() => extractHostFromPrKey(prKey), [prKey])
   const repoKey = `${prHost ? `${prHost}/` : ''}${owner}/${repo}`.toLowerCase()
@@ -182,7 +184,6 @@ export function GitHubPrAgentDrawer({
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>('')
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('')
-  const [useWorktree, setUseWorktree] = useState(true)
   const [cloning, setCloning] = useState(false)
   const [creating, setCreating] = useState(false)
   const [cleaningUp, setCleaningUp] = useState(false)
@@ -200,8 +201,12 @@ export function GitHubPrAgentDrawer({
   liveSessionsRef.current = liveSessions
   const useWorktreeRef = useRef(useWorktree)
   useWorktreeRef.current = useWorktree
+  const lastAgentIdRef = useRef(lastAgentId)
+  lastAgentIdRef.current = lastAgentId
   const workspaceRefreshSeqRef = useRef(0)
   const inFlightSessionLoadsRef = useRef<Set<string>>(new Set())
+  const autoCreateAttemptedRef = useRef(false)
+  const manualSetupRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -406,6 +411,8 @@ export function GitHubPrAgentDrawer({
     const targetPrKey = prKey
     inFlightSessionLoadsRef.current.clear()
     workspaceRefreshSeqRef.current += 1
+    autoCreateAttemptedRef.current = false
+    manualSetupRef.current = false
     setLiveSessions([])
     setFailedSessionIds([])
     setActiveSessionId(null)
@@ -436,7 +443,12 @@ export function GitHubPrAgentDrawer({
         if (cancelled || !isCurrentPr(targetPrKey)) return
 
         setAgents(agentList)
-        setSelectedAgentId((cur) => (cur && agentList.some((a) => a.id === cur) ? cur : (agentList[0]?.id ?? '')))
+        setSelectedAgentId((cur) => {
+          if (cur && agentList.some((agent) => agent.id === cur)) return cur
+          const remembered = lastAgentIdRef.current
+          if (remembered && agentList.some((agent) => agent.id === remembered)) return remembered
+          return agentList[0]?.id ?? ''
+        })
 
         await refreshWorkspaces()
       } catch (err) {
@@ -478,7 +490,7 @@ export function GitHubPrAgentDrawer({
   }
 
   const handleToggleWorktree = (checked: boolean) => {
-    setUseWorktree(checked)
+    setUseWorktreePreference(checked)
     setErrorMsg(null)
     setHeadMovedError(false)
     if (!checked) {
@@ -555,6 +567,7 @@ export function GitHubPrAgentDrawer({
     if (!api || !selectedAgentId || !selectedWorkspaceId) return
     const targetPrKey = prKey
     const targetRepoKey = repoKey
+    const targetAgentId = selectedAgentId
     const targetWorkspaceId = selectedWorkspaceId
     const targetUseWorktree = useWorktree
     const targetWorkspace = workspaces.find((w) => w.id === targetWorkspaceId)
@@ -600,7 +613,7 @@ export function GitHubPrAgentDrawer({
 
       const created = await api.agent.sessions.create(
         {
-          agentId: selectedAgentId,
+          agentId: targetAgentId,
           name: `PR #${detail.number}: ${detail.title}`.slice(0, 120),
           workspaceId: targetWorkspaceId,
           provisioner:
@@ -620,10 +633,11 @@ export function GitHubPrAgentDrawer({
         }
       )
 
-      // Persist the created session under its originating PR even if the user switched PRs while awaiting.
-      if (verifiedRemote) {
-        setWorkspaceByRepo((prev) => ({ ...prev, [targetRepoKey]: targetWorkspaceId }))
-      }
+      // Persist the created session and its defaults even if the user switched PRs while awaiting.
+      setLastAgentId(targetAgentId)
+      setWorkspaceByRepo((prev) =>
+        prev[targetRepoKey] === targetWorkspaceId ? prev : { ...prev, [targetRepoKey]: targetWorkspaceId }
+      )
       setSessionsByPr((prev) => {
         const cur = prev[targetPrKey] ?? []
         return { ...prev, [targetPrKey]: [created.id, ...cur.filter((id) => id !== created.id)] }
@@ -675,6 +689,7 @@ export function GitHubPrAgentDrawer({
       setLiveSessions((prev) => prev.filter((s) => s.id !== targetSessionId))
       setActiveSessionId((cur) => (cur === targetSessionId ? (remaining[0]?.id ?? null) : cur))
       if (remaining.length === 0) {
+        manualSetupRef.current = true
         setViewMode('setup')
       }
       notify({ level: 'success', title: t('pr.agent.cleanup_success') })
@@ -694,6 +709,34 @@ export function GitHubPrAgentDrawer({
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
   const worktreeBlocked =
     useWorktree && (workspaceMatchState === 'loading' || workspaceMatchState === 'error' || !isSelectedMatched)
+
+  const liveSessionIds = useMemo(() => new Set(liveSessions.map((session) => session.id)), [liveSessions])
+  const failedSessionIdSet = useMemo(() => new Set(failedSessionIds), [failedSessionIds])
+  const hasUnresolvedStoredSessions = storedSessionIds.some(
+    (id) => !liveSessionIds.has(id) && !failedSessionIdSet.has(id)
+  )
+  const autoCreateReady =
+    !loadingInit &&
+    Boolean(api) &&
+    viewMode === 'setup' &&
+    !creating &&
+    liveSessions.length === 0 &&
+    failedSessionIds.length === 0 &&
+    !hasUnresolvedStoredSessions &&
+    Boolean(selectedAgentId) &&
+    Boolean(selectedWorkspace) &&
+    workspaceMatchState !== 'loading' &&
+    (!useWorktree || (workspaceMatchState === 'matched' && isSelectedMatched))
+
+  const handleCreateSessionRef = useRef(handleCreateSession)
+  handleCreateSessionRef.current = handleCreateSession
+
+  // First open of an unlinked PR jumps straight into a new empty session with remembered defaults.
+  useLayoutEffect(() => {
+    if (!autoCreateReady || autoCreateAttemptedRef.current || manualSetupRef.current) return
+    autoCreateAttemptedRef.current = true
+    void handleCreateSessionRef.current()
+  }, [autoCreateReady])
 
   const progressText =
     progressStageKey === 'worktree.progress.fetching'
@@ -739,7 +782,7 @@ export function GitHubPrAgentDrawer({
 
   if (viewMode === 'chat' && activeSession) {
     const drawerToolbar = (
-      <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
+      <div className="@container/agent flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Bot className="size-3.5 shrink-0 text-muted-foreground" />
           <DropdownMenu>
@@ -748,7 +791,7 @@ export function GitHubPrAgentDrawer({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 max-w-[200px] justify-start gap-1 px-1.5 text-xs font-medium">
+                className="h-7 min-w-0 max-w-[200px] shrink justify-start gap-1 px-1.5 text-xs font-medium">
                 <span className="truncate">{activeSession.name}</span>
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
               </Button>
@@ -773,6 +816,7 @@ export function GitHubPrAgentDrawer({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
+                  manualSetupRef.current = true
                   setErrorMsg(null)
                   setHeadMovedError(false)
                   setViewMode('setup')
@@ -798,7 +842,7 @@ export function GitHubPrAgentDrawer({
             <Tooltip content={activeSession.workspacePath ?? undefined} asChild>
               <Badge
                 variant="outline"
-                className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] sm:inline-flex">
+                className="hidden h-5 max-w-[130px] shrink-0 gap-1 truncate px-1.5 text-[10px] @[22rem]/agent:inline-flex">
                 <GitBranch className="size-2.5 shrink-0" />
                 <span className="truncate">{formatWorkspaceEnvironmentName(activeSession.environmentName)}</span>
               </Badge>
@@ -824,7 +868,7 @@ export function GitHubPrAgentDrawer({
               onClick={() => void handleCleanupActiveSession()}
               className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive">
               {cleaningUp ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-              <span className="hidden sm:inline">{t('pr.agent.cleanup')}</span>
+              <span className="hidden @[26rem]/agent:inline">{t('pr.agent.cleanup')}</span>
             </Button>
           </Tooltip>
           <Tooltip content={t('pr.agent.open_in_host')} asChild>
@@ -913,10 +957,12 @@ export function GitHubPrAgentDrawer({
         </Tooltip>
       </div>
 
-      {loadingInit ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+      {loadingInit || creating ? (
+        <div
+          data-testid="github-pr-agent-preparing"
+          className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          <span>{t('pr.agent.loading')}</span>
+          <span>{creating ? (progressText ?? t('pr.agent.loading')) : t('pr.agent.loading')}</span>
         </div>
       ) : (
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
