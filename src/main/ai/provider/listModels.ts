@@ -1069,6 +1069,76 @@ function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
 
+const GENERATION_ONLY_MODALITIES = new Set(['image', 'video'])
+
+function normalizeModalityList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const modalities = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  return modalities.length ? modalities : undefined
+}
+
+function declaredCatalogModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  const { modalities } = model
+  // Array tags such as ["image"] / ["video"] mark generation-only catalog rows.
+  // AxonHub-style catalogs declare the same fact as { input, output }.
+  return Array.isArray(modalities)
+    ? normalizeModalityList(modalities)
+    : modalities && typeof modalities === 'object'
+      ? normalizeModalityList(modalities.output)
+      : undefined
+}
+
+function isGenerationOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  return declaredCatalogModalities(model)?.every((item) => GENERATION_ONLY_MODALITIES.has(item)) ?? false
+}
+
+function configuredEndpoint(provider: Provider, endpoint: EndpointType): boolean {
+  return Boolean(provider.endpointConfigs?.[endpoint]?.baseUrl?.trim())
+}
+
+/** Endpoints this provider can actually call for a generation-only catalog row. */
+function routableGenerationEndpoints(provider: Provider, model: OpenAIModelResponseItem): EndpointType[] {
+  const declared = declaredCatalogModalities(model) ?? []
+  const endpoints: EndpointType[] = []
+  if (declared.includes('image')) {
+    if (configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)) {
+      endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)
+    }
+    if (configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)) {
+      endpoints.push(ENDPOINT_TYPE.OPENAI_IMAGE_EDIT)
+    }
+  }
+  if (declared.includes('video') && configuredEndpoint(provider, ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)) {
+    endpoints.push(ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION)
+  }
+  return endpoints
+}
+
+function generationModelFields(model: OpenAIModelResponseItem, endpointTypes: EndpointType[]): Partial<Model> {
+  const declared = declaredCatalogModalities(model) ?? []
+  const capabilities: Model['capabilities'] = []
+  const outputModalities: NonNullable<Model['outputModalities']> = []
+  if (declared.includes('image')) {
+    capabilities.push(MODEL_CAPABILITY.IMAGE_GENERATION)
+    outputModalities.push(MODALITY.IMAGE)
+  }
+  if (declared.includes('video')) {
+    capabilities.push(MODEL_CAPABILITY.VIDEO_GENERATION)
+    outputModalities.push(MODALITY.VIDEO)
+  }
+  return {
+    capabilities,
+    endpointTypes,
+    inputModalities: [MODALITY.TEXT],
+    outputModalities,
+    supportsChat: false,
+    supportsStreaming: false
+  }
+}
+
 function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseItem[]) {
   const supported: OpenAIModelResponseItem[] = []
   const excluded = new Set<string>()
@@ -1094,10 +1164,28 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const { supported, excluded } = partitionOpenAIModels(
-    provider,
-    dedup(response.data, (m) => m.id)
-  )
+  const supported: OpenAIModelResponseItem[] = []
+  const excluded = new Set<string>()
+  const generationFields = new Map<string, Partial<Model>>()
+  for (const entry of dedup(response.data, (m) => m.id)) {
+    const id = entry.id.trim()
+    if (!isSupportedOpenRouterChatModel(provider, entry.id) || isDecisionOnlyOpenAIModel(entry)) {
+      excluded.add(id)
+      continue
+    }
+    // Chat-only presets cannot serve generation models, so those rows stay out of
+    // discovery. A provider that declares an image or video endpoint keeps them,
+    // classified as non-chat, so painting and other generation consumers can use them.
+    if (isGenerationOnlyOpenAIModel(entry)) {
+      const endpointTypes = routableGenerationEndpoints(provider, entry)
+      if (!endpointTypes.length) {
+        excluded.add(id)
+        continue
+      }
+      generationFields.set(id, generationModelFields(entry, endpointTypes))
+    }
+    supported.push(entry)
+  }
   const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
     supported.map((m) => {
@@ -1106,7 +1194,8 @@ async function listOpenAICompatibleModels(
         name: m.name || m.id,
         ownedBy: m.owned_by,
         ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
-        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
+        ...generationFields.get(m.id.trim())
       })
     }),
     excluded

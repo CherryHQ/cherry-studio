@@ -58,7 +58,9 @@ import p_qwen_token_plan from './qwen-token-plan'
 import p_qwencloud from './qwencloud'
 import p_radeon_cloud from './radeon-cloud'
 import p_rapid_mlx from './rapid-mlx'
+import p_shenkongdu from './shenkongdu'
 import p_silicon from './silicon'
+import p_sinogate from './sinogate'
 import p_sophnet from './sophnet'
 import p_stepfun from './stepfun'
 import p_together from './together'
@@ -143,5 +145,7 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_sinogate,
+  p_shenkongdu
 ]

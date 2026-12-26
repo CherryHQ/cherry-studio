@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Total icons: 181
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -154,7 +154,9 @@ import { SearxngIcon } from './searxng'
 import { SensetimeIcon } from './sensetime'
 import { SerpKiteIcon } from './serpkite/serpkite'
 import { SerplyIcon } from './serply'
+import { ShenkongduIcon } from './shenkongdu/shenkongdu'
 import { SiliconIcon } from './silicon'
+import { SinogateIcon } from './sinogate/sinogate'
 import { SkyworkIcon } from './skywork'
 import { SmitheryIcon } from './smithery'
 import { SophnetIcon } from './sophnet'
@@ -335,7 +337,9 @@ export const PROVIDER_ICON_CATALOG = {
   sensetime: SensetimeIcon,
   serpkite: SerpKiteIcon,
   serply: SerplyIcon,
+  shenkongdu: ShenkongduIcon,
   silicon: SiliconIcon,
+  sinogate: SinogateIcon,
   skywork: SkyworkIcon,
   smithery: SmitheryIcon,
   sophnet: SophnetIcon,

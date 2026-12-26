@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "58f620cbc1caf47f",
-    "count": 71,
+    "version": "44cc4009b6898364",
+    "count": 73,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,14 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "sinogate",
+        "name": "SinoGate"
+      },
+      {
+        "id": "shenkongdu",
+        "name": "深空渡"
       }
     ]
   },
