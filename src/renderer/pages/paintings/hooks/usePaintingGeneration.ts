@@ -13,6 +13,7 @@ import {
   clearPaintingAbortController,
   registerPaintingAbortController
 } from '../model/paintingAbortControllerStore'
+import { rememberPaintingParams } from '../model/paintingParamsCache'
 import { paintingGenerate } from '../model/paintingPipeline'
 import type { GenerateInput } from '../model/types/generateInput'
 import type { PaintingData } from '../model/types/paintingData'
@@ -76,6 +77,17 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
       ) {
         targetPainting.maskDataUrl = undefined
       }
+
+      // Snapshot the actually-sent settings for this painting id so a later
+      // history re-select can restore size/quality instead of falling back to
+      // model defaults. The DB record carries no params (frozen receipt), so
+      // without this the strip selection path in `recordToPaintingData` loses
+      // them. Session-scoped until #22510 item 3 gains a migrated column.
+      rememberPaintingParams(targetPainting.id, {
+        params: targetPainting.params,
+        mode: targetPainting.mode,
+        requestTimeoutMs: targetPainting.requestTimeoutMs
+      })
 
       try {
         const persisted = shouldCreate

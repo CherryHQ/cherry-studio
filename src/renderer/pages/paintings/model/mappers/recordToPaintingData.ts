@@ -61,6 +61,10 @@ async function resolveEntries(ids: string[]): Promise<FileEntry[]> {
  * here defaults `mode` to `'generate'` so callers that select a past painting
  * land on the generate tab; the form will overwrite this when the user picks
  * a different tab.
+ *
+ * Returns the raw receipt without session params: callers merge the in-memory
+ * snapshot (`withRecalledPaintingParams`) at read time so a generation
+ * remembered after hydration still restores size/quality on re-select.
  */
 export async function recordToPaintingData(record: PaintingRecord): Promise<PaintingData> {
   const [outputEntries, inputFiles] = await Promise.all([
