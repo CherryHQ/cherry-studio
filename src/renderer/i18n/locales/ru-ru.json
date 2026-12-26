@@ -6486,6 +6486,7 @@
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Требуется запущенное локально приложение Nowledge Mem. Хранит чаты ИИ, инструменты, заметки, агентов и файлы в приватной памяти на вашем компьютере. Скачать можно на https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Выполняйте код Python в безопасной песочнице. Запускайте Python с помощью Pyodide, поддерживается большинство стандартных библиотек и пакетов для научных вычислений",
   "settings.mcp.builtinServersDescriptions.qveris": "Подключитесь к QVeris, чтобы находить, просматривать и вызывать возможности ИИ-агентов. Войдите через OAuth в браузере или укажите QVERIS_API_KEY в качестве резервного API-ключа.",
+  "settings.mcp.builtinServersDescriptions.roam": "Встречи, чат и дальнейшие шаги из вашего виртуального офиса Roam. Ищите и читайте расшифровки встреч и сводки Magic Minutes, читайте и отправляйте сообщения в чате, находите людей и группы и проверяйте свой календарь. Войдите с помощью учётной записи Roam.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "MCP серверная реализация, предоставляющая инструменты для динамического и рефлексивного решения проблем посредством структурированного мыслительного процесса",
   "settings.mcp.command": "Команда",
   "settings.mcp.copyLogs": "Скопировать журналы",

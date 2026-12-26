@@ -6389,6 +6389,7 @@
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Vyžaduje spuštěnou lokální aplikaci Nowledge Mem. Uchovává konverzace s AI, nástroje, poznámky, agenty a soubory v soukromé paměti na vašem počítači. Stáhněte z https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Spouští kód Pythonu v zabezpečeném sandboxu. Spouští Python pomocí Pyodide a podporuje většinu standardních knihoven a balíčků pro vědecké výpočty",
   "settings.mcp.builtinServersDescriptions.qveris": "Připojení k QVeris pro objevování, kontrolu a volání schopností AI agentů. Přihlaste se přes OAuth v prohlížeči, nebo nakonfigurujte QVERIS_API_KEY jako záložní API klíč.",
+  "settings.mcp.builtinServersDescriptions.roam": "Schůzky, chat a navazující úkoly z vaší virtuální kanceláře Roam. Vyhledávejte a čtěte přepisy schůzek a shrnutí Magic Minutes, čtěte a odesílejte zprávy v chatu, vyhledávejte lidi a skupiny a kontrolujte svůj kalendář. Přihlaste se svým účtem Roam.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Implementace serveru MCP, která poskytuje nástroje pro dynamické a reflexivní řešení problémů pomocí strukturovaných procesů myšlení",
   "settings.mcp.command": "Příkaz",
   "settings.mcp.copyLogs": "Kopírovat protokoly",

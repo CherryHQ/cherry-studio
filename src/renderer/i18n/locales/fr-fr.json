@@ -6384,6 +6384,7 @@
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nécessite l’application Nowledge Mem exécutée localement. Conserve les discussions IA, outils, notes, agents et fichiers dans une mémoire privée sur votre ordinateur. Téléchargez depuis https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Exécutez du code Python dans un environnement bac à sable sécurisé. Utilisez Pyodide pour exécuter Python, prenant en charge la plupart des bibliothèques standard et des packages de calcul scientifique.",
   "settings.mcp.builtinServersDescriptions.qveris": "Connectez-vous à QVeris pour découvrir, inspecter et appeler des capacités d’agents IA. Connectez-vous via OAuth dans le navigateur ou configurez QVERIS_API_KEY comme clé API de secours.",
+  "settings.mcp.builtinServersDescriptions.roam": "Réunions, chat et suivis depuis votre bureau virtuel Roam. Recherchez et lisez les transcriptions de réunions et les résumés Magic Minutes, lisez et envoyez des messages de chat, recherchez des personnes et des groupes, et consultez votre calendrier. Connectez-vous avec votre compte Roam.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "Un serveur MCP qui fournit des outils permettant une résolution dynamique et réflexive des problèmes à travers un processus de pensée structuré",
   "settings.mcp.command": "Commande",
   "settings.mcp.copyLogs": "Copier les logs",

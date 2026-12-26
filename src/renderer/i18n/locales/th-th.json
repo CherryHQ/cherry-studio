@@ -6384,6 +6384,7 @@
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "ต้องให้ Nowledge Mem app รันในเครื่อง เก็บ AI chats, tools, notes, agents และไฟล์ในหน่วยความจำส่วนตัวบนคอมพิวเตอร์ของคุณ ดาวน์โหลดจาก https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "รันโค้ด Python ในสภาพแวดล้อม Sandbox ที่ปลอดภัย รัน Python ด้วย Pyodide รองรับไลบรารีมาตรฐานส่วนใหญ่และแพ็กเกจคำนวณทางวิทยาศาสตร์",
   "settings.mcp.builtinServersDescriptions.qveris": "เชื่อมต่อ QVeris เพื่อค้นหา ตรวจสอบ และเรียกใช้ความสามารถของ AI agent ลงชื่อเข้าใช้ผ่าน OAuth ในเบราว์เซอร์เป็นหลัก หรือกำหนดค่า QVERIS_API_KEY เป็น API Key สำรอง",
+  "settings.mcp.builtinServersDescriptions.roam": "การประชุม แชต และการติดตามผลจากออฟฟิศเสมือน Roam ของคุณ ค้นหาและอ่านบทถอดความการประชุมและสรุป Magic Minutes อ่านและโพสต์ข้อความแชต ค้นหาบุคคลและกลุ่ม และตรวจสอบปฏิทินของคุณ ลงชื่อเข้าใช้ด้วยบัญชี Roam ของคุณ",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "MCP server ที่ให้เครื่องมือสำหรับการแก้ปัญหาแบบไดนามิกและสะท้อนกลับผ่านกระบวนการคิดที่มีโครงสร้าง",
   "settings.mcp.command": "คำสั่ง",
   "settings.mcp.copyLogs": "คัดลอก log",

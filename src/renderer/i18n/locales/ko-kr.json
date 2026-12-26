@@ -6384,6 +6384,7 @@
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nowledge Mem 앱이 로컬에서 실행 중이어야 합니다. AI 채팅, 도구, 메모, 에이전트, 파일을 컴퓨터의 비공개 메모리에 보관합니다. 다운로드: https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "안전한 샌드박스 환경에서 Python 코드를 실행합니다. Pyodide로 Python을 실행하며 대부분의 표준 라이브러리와 과학 계산 패키지를 지원합니다",
   "settings.mcp.builtinServersDescriptions.qveris": "QVeris에 연결하여 AI 에이전트 기능을 검색, 검사, 호출합니다. 브라우저에서 OAuth로 로그인하거나 대체 인증 수단으로 QVERIS_API_KEY를 설정하세요.",
+  "settings.mcp.builtinServersDescriptions.roam": "Roam 가상 오피스의 회의, 채팅, 후속 조치를 이용할 수 있습니다. 회의 녹취록과 Magic Minutes 요약을 검색하고 읽고, 채팅 메시지를 읽고 게시하고, 사람과 그룹을 찾고, 캘린더를 확인할 수 있습니다. Roam 계정으로 로그인하세요.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "구조화된 사고 과정을 통해 동적이고 성찰적인 문제 해결 도구를 제공하는 MCP 서버 구현입니다",
   "settings.mcp.command": "명령",
   "settings.mcp.copyLogs": "로그 복사",

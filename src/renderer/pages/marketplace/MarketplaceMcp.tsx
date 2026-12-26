@@ -1,6 +1,7 @@
 import {
   BookOpen,
   BrainCircuit,
+  Building2,
   Car,
   CodeXml,
   Database,
@@ -64,6 +65,7 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.qveris]: SearchCode,
   [BuiltinMcpServerNames.kling]: Film,
   [BuiltinMcpServerNames.klingCn]: Film,
+  [BuiltinMcpServerNames.roam]: Building2,
   [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
   [BuiltinMcpServerNames.sequentialThinking]: Workflow,
   [BuiltinMcpServerNames.fetch]: Globe,

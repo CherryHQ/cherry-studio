@@ -16,6 +16,7 @@ export const BuiltinMcpServerNames = {
   empiriolabs: '@cherry/empiriolabs',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
+  roam: '@cherry/roam',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -44,7 +45,8 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
     isBuiltinMcpServerName(name) &&
     name !== BuiltinMcpServerNames.empiriolabs &&
     name !== BuiltinMcpServerNames.kling &&
-    name !== BuiltinMcpServerNames.klingCn
+    name !== BuiltinMcpServerNames.klingCn &&
+    name !== BuiltinMcpServerNames.roam
   )
 }
 
