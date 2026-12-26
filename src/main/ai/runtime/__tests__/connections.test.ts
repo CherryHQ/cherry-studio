@@ -1353,7 +1353,6 @@ describe('local protocol processes', () => {
       const snapshots = events.flatMap((event) => (event.type === 'session-cost' ? [event.snapshot] : []))
       expect(snapshots.map((snapshot) => snapshot.cost)).toEqual([
         { amount: 0.4, currency: 'EUR' },
-        { amount: 0.4, currency: 'EUR' },
         { amount: 0.25, currency: 'EUR' },
         { amount: 0, currency: 'CNY' }
       ])
@@ -2098,6 +2097,53 @@ describe('local protocol processes', () => {
       }
     }
   )
+
+  it('merges paired _other elicitation companions into the owning question and accepts custom-only replies', async () => {
+    const { connection, events, text } = create('acp', 'elicitation-paired-other')
+    await connection.start(cwd)
+    const sending = connection.send(input)
+    const approval = await waitForApproval(events)
+    expect(approval.request.toolName).toBe('AskUserQuestion')
+    expect(approval.request.input).toMatchObject({
+      questions: [
+        {
+          id: 'q0',
+          question: 'Link style?',
+          options: [
+            { id: 'Relative', label: 'Relative' },
+            { id: 'Absolute', label: 'Absolute' }
+          ],
+          multiSelect: false
+        },
+        {
+          id: 'q1',
+          question: 'Confirm?',
+          options: [
+            { id: 'Yes', label: 'Yes' },
+            { id: 'No', label: 'No' }
+          ],
+          multiSelect: false,
+          allowCustomAnswer: false
+        }
+      ]
+    })
+    expect(
+      (approval.request.input as { questions: Array<{ allowCustomAnswer?: boolean }> }).questions[0]
+    ).not.toHaveProperty('allowCustomAnswer')
+    toolApprovalRegistry.dispatch(approval.request.approvalId, {
+      approved: true,
+      updatedInput: {
+        elicitationAction: 'accept',
+        elicitationContent: { q0_other: 'Root-relative', q1: 'Yes' },
+        answers: { q0: 'Root-relative', q1: 'Yes' }
+      }
+    })
+    await sending
+    expect(JSON.parse(text().replace('turn 1: ', ''))).toEqual({
+      action: 'accept',
+      content: { q0_other: 'Root-relative', q1: 'Yes' }
+    })
+  })
 
   it.each(['elicitation-foreign', 'elicitation-url'])(
     'does not present unsupported or foreign requests (%s)',
@@ -3622,7 +3668,7 @@ describe('local protocol processes', () => {
     const readings = events.flatMap((event) =>
       event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
     )
-    expect(readings).toEqual(['', ''])
+    expect(readings).toEqual([''])
     expect(text()).toBe('turn 1: helloturn 2: hello')
   })
 

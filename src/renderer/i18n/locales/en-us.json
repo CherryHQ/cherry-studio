@@ -7494,6 +7494,7 @@
   "settings.skills.editor.unsupported.size": "Files larger than 2 MiB are preview only",
   "settings.skills.enableToTry.confirm": "Enable and try",
   "settings.skills.enableToTry.description": "{{name}} must be globally enabled before Cherry Assistant can use it.",
+  "settings.skills.enableToTry.pluginDescription": "Trying {{name}} will enable it globally and also enable the {{plugin}} plugin.",
   "settings.skills.enableToTry.title": "Enable this Skill?",
   "settings.skills.enabledOnly": "Enabled Skills Only",
   "settings.skills.externalAgents": "Available to external agents",

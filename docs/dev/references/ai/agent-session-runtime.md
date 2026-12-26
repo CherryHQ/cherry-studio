@@ -1086,7 +1086,7 @@ the gateway credential and provider-prefixed model IDs. Provider execution owns
 upstream credentials, headers, key rotation and billing; editing those upstream
 settings does not invalidate a warm Query's gateway identity. Explicit external
 CLI subscription login retains native authentication. See the gateway's
-[internal endpoint policy](../api-gateway/README.md#internal-listener-for-cherry-consumers).
+[internal endpoint policy](../api-gateway/protocol-and-lifecycle.md#internal-listener-for-cherry-consumers).
 
 `RootMessageProjection` resolves sources to parts and applies live changes. Pi and Pi Durable
 root observers capture a single native source when reconciling structure. Their Main adapter

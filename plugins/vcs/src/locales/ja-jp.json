@@ -64,6 +64,7 @@
   "changes.toast.action_success": "操作が完了しました",
   "changes.toast.pull_success": "ブランチを更新しました",
   "common.cancel": "キャンセル",
+  "common.clear": "クリア",
   "common.loading": "読み込み中...",
   "panel.diff.title": "変更",
   "plugin.description": "エージェント向けの隔離された Git ワークツリーとブランチコンテキスト",

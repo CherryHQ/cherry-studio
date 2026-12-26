@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Akce dokončena",
   "changes.toast.pull_success": "Větev aktualizována",
   "common.cancel": "Zrušit",
+  "common.clear": "Vymazat",
   "common.loading": "Načítání...",
   "panel.diff.title": "Změny",
   "plugin.description": "Izolované pracovní stromy Git a kontext větví pro agenty",

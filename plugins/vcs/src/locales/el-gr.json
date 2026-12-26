@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Η ενέργεια ολοκληρώθηκε",
   "changes.toast.pull_success": "Ο κλάδος ενημερώθηκε",
   "common.cancel": "Ακύρωση",
+  "common.clear": "Εκκαθάριση",
   "common.loading": "Φόρτωση...",
   "panel.diff.title": "Αλλαγές",
   "plugin.description": "Απομονωμένα Git worktrees και πλαίσιο κλάδων για Agents",

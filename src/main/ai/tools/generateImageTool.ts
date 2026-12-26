@@ -30,6 +30,11 @@ export type GenerateImageToolInput = {
   image_ids?: string[] | null
 } & Partial<Record<CanonicalParamKey, unknown>>
 
+/**
+ * @quirk openai-image-animation-format-gate: Reject frameCount/frameDurationMs unless outputFormat is explicitly gif
+ * @why OpenAI image wire omits timing fields for non-GIF output, returning a 1-frame PNG while claiming animation succeeded
+ * @revisit Provider image APIs validate animation timing against outputFormat server-side
+ */
 export function validateGenerateImageAnimationInput(input: GenerateImageToolInput): string | undefined {
   const hasTiming = input.frameCount != null || input.frameDurationMs != null
   if (hasTiming && input.outputFormat !== 'gif') {

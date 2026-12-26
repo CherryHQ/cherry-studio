@@ -64,6 +64,7 @@
   "changes.toast.action_success": "작업 완료",
   "changes.toast.pull_success": "브랜치가 업데이트되었습니다",
   "common.cancel": "취소",
+  "common.clear": "지우기",
   "common.loading": "불러오는 중...",
   "panel.diff.title": "변경 사항",
   "plugin.description": "에이전트를 위한 격리된 Git 워크트리 및 브랜치 컨텍스트",

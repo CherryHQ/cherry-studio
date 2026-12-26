@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Đã hoàn tất thao tác",
   "changes.toast.pull_success": "Đã cập nhật nhánh",
   "common.cancel": "Hủy",
+  "common.clear": "Xóa",
   "common.loading": "Đang tải...",
   "panel.diff.title": "Thay đổi",
   "plugin.description": "Git worktree cô lập và ngữ cảnh nhánh cho Agent",

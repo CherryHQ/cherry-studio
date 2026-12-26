@@ -516,6 +516,7 @@ export class WorkspaceEnvironmentService {
           try {
             provisioned = await provisioner.provision(
               {
+                workspaceId: workspace.id,
                 parentPath: workspace.path,
                 options: options.value,
                 reserveDirectory: (directory) => {

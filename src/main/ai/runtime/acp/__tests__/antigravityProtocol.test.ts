@@ -537,6 +537,68 @@ describe('antigravityProtocol', () => {
     bridge.close()
   })
 
+  it('truncates synthetic subagent descriptions without cutting a surrogate pair', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const splitChildId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const intactChildId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const notifications: AcpSessionNotification[] = []
+    let parentLines: ((lines: readonly string[]) => void) | undefined
+    const watchTranscript = (sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      if (sessionId === rootId) parentLines = onLines
+      return () => {}
+    }
+    const bridge = new AntigravitySubagentBridge(
+      rootId,
+      (notification) => notifications.push(notification),
+      watchTranscript
+    )
+
+    const splitPrompt = `${'a'.repeat(158)}😀tail`
+    const intactPrompt = `${'a'.repeat(157)}😀tail`
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-split',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: splitPrompt, Role: 'Split' }
+    })
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-intact',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: intactPrompt, Role: 'Intact' }
+    })
+    parentLines?.([
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: splitChildId })}`
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: intactChildId })}`
+      })
+    ])
+
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: splitChildId,
+        description: `${'a'.repeat(158)}…`
+      })
+    })
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: intactChildId,
+        description: `${'a'.repeat(157)}😀…`
+      })
+    })
+    bridge.close()
+  })
+
   it('closes synthetic post-settle continuation immediately when fresh transcript SYSTEM_MESSAGE + DONE arrives', async () => {
     const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
     const stdin = new PassThrough()

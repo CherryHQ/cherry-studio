@@ -20,14 +20,19 @@ import { createGitContextProvider } from './agentContext'
 import { cloneGitRepository, preflightGitClone } from './clone'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
-import { readWorkspaceDefaultMode, writeWorkspaceDefaultMode } from './projectSettings'
+import {
+  readWorkspaceDefaultMode,
+  readWorkspaceProjectSettings,
+  writeWorkspaceDefaultBase,
+  writeWorkspaceDefaultMode
+} from './projectSettings'
 import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createVcsStorageProvider } from './storageProvider'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
-import { createWorktreeProvisioner, resolveRemoteStartSource } from './worktreeProvisioner'
+import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktreeProvisioner'
 
 export const VCS_PLUGIN_ID = gitProviderId
 
@@ -72,7 +77,10 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           logger: ctx.logger,
           getSettings,
           readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
-          writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode)
+          writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode),
+          readProjectSettings: (workspaceId) => readWorkspaceProjectSettings(ctx.storage, workspaceId),
+          writeProjectDefaultBase: (workspaceId, defaultBase) =>
+            writeWorkspaceDefaultBase(ctx.storage, workspaceId, defaultBase)
         })
       )
       ctx.registerProvider(
@@ -156,10 +164,31 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
               refs.getCurrentBranch(input, context.signal)
             ),
             getBaseDefaults: osContract.worktree.getBaseDefaults.handler(async ({ input, context }) => {
-              const settings = await getSettings()
-              if (!settings.worktreeStartFromRemote) return { startFromRemote: false, remote: null }
-              const remote = await resolveRemoteStartSource(git, input.parentPath, context.signal).catch(() => null)
-              return { startFromRemote: true, remote }
+              const [settings, projectSettings] = await Promise.all([
+                getSettings(),
+                input.workspaceId ? readWorkspaceProjectSettings(ctx.storage, input.workspaceId) : Promise.resolve(null)
+              ])
+              const resolved = await resolveWorktreeDefaultBase(
+                git,
+                input.parentPath,
+                { startFromRemote: settings.worktreeStartFromRemote, saved: projectSettings?.defaultBase },
+                context.signal
+              ).catch(() => ({ baseRef: undefined, remote: null, preferRemote: settings.worktreeStartFromRemote }))
+              return {
+                startFromRemote: settings.worktreeStartFromRemote,
+                preferRemote: resolved.preferRemote,
+                ...(resolved.baseRef ? { baseRef: resolved.baseRef } : {}),
+                remote: resolved.remote
+              }
+            }),
+            setBaseDefault: osContract.worktree.setBaseDefault.handler(async ({ input }) => {
+              await writeWorkspaceDefaultBase(ctx.storage, input.workspaceId, {
+                baseRef: input.baseRef,
+                fetchRemote: input.fetchRemote,
+                fetchRef: input.fetchRef,
+                preferRemote: input.preferRemote
+              })
+              return { ok: true as const }
             })
           },
           project: {

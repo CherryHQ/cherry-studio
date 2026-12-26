@@ -64,6 +64,7 @@
   "changes.toast.action_success": "ดำเนินการเสร็จสิ้น",
   "changes.toast.pull_success": "อัปเดตสาขาแล้ว",
   "common.cancel": "ยกเลิก",
+  "common.clear": "ล้าง",
   "common.loading": "กำลังโหลด...",
   "panel.diff.title": "การเปลี่ยนแปลง",
   "plugin.description": "Git worktree แบบแยกส่วนและบริบทสาขาสำหรับ Agent",

@@ -7500,6 +7500,7 @@
   "settings.skills.editor.unsupported.size": "Soubory větší než 2 MiB lze pouze zobrazit",
   "settings.skills.enableToTry.confirm": "Povolit a vyzkoušet",
   "settings.skills.enableToTry.description": "Aby ji mohl Cherry Assistant použít, musí být nejprve globálně povolena {{name}}.",
+  "settings.skills.enableToTry.pluginDescription": "Při vyzkoušení se dovednost {{name}} povolí globálně a zároveň se povolí plugin {{plugin}}.",
   "settings.skills.enableToTry.title": "Povolit tuto dovednost?",
   "settings.skills.enabledOnly": "Zobrazit pouze povolené dovednosti",
   "settings.skills.externalAgents": "Dostupné externím agentům",

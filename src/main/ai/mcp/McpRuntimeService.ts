@@ -872,6 +872,11 @@ export class McpRuntimeService extends BaseService {
     return this.listToolsWithContext(serverId, null, cacheMode)
   }
 
+  /**
+   * @quirk mcp-tools-list-invalid-result-legacy-fallback: Fall back once to legacy initialize when modern tools/list throws InvalidResult
+   * @why @modelcontextprotocol/client@2.4.0 defaults missing discovery fields via .catch() but rejects 2026-07-28 tools/list missing resultType/ttlMs/cacheScope
+   * @revisit When @modelcontextprotocol/client handles partially compliant 2026-07-28 servers or servers conform
+   */
   private async tryLegacyTools(
     server: McpServer,
     connection: McpConnection,

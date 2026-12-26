@@ -295,6 +295,14 @@ describe('renderDotenvFile merge with the original content', () => {
     )
   })
 
+  it('keeps a line dotenv ignores because its key is __proto__ verbatim', () => {
+    const original = '__proto__=keep\nGEMINI_API_KEY=old\n'
+    const envMap = parseDotenv(original)
+    envMap.set('GEMINI_API_KEY', 'new')
+
+    expect(renderDotenvFile(envMap, original)).toBe('__proto__=keep\nGEMINI_API_KEY=new\n')
+  })
+
   it('keeps unchanged entries byte-for-byte (quoting style and inline comment survive)', () => {
     const original = "export USER_KEY='keep' # mine\n"
     expect(renderDotenvFile(parseDotenv(original), original)).toBe(original)

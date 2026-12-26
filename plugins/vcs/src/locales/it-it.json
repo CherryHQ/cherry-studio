@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Azione completata",
   "changes.toast.pull_success": "Branch aggiornato",
   "common.cancel": "Annulla",
+  "common.clear": "Cancella",
   "common.loading": "Caricamento...",
   "panel.diff.title": "Modifiche",
   "plugin.description": "Worktree Git isolati e contesto dei branch per gli Agent",

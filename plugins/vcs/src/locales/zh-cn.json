@@ -64,6 +64,7 @@
   "changes.toast.action_success": "操作已完成",
   "changes.toast.pull_success": "分支已更新",
   "common.cancel": "取消",
+  "common.clear": "清除",
   "common.loading": "加载中…",
   "panel.diff.title": "变更",
   "plugin.description": "为智能体提供隔离的 Git 工作树与分支上下文",

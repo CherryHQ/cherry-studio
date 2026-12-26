@@ -7494,6 +7494,7 @@
   "settings.skills.editor.unsupported.size": "2 MiB'den büyük dosyalar yalnızca önizlenebilir",
   "settings.skills.enableToTry.confirm": "Etkinleştir ve dene",
   "settings.skills.enableToTry.description": "{{name}}, Cherry Assistant tarafından kullanılmadan önce genel olarak etkinleştirilmelidir.",
+  "settings.skills.enableToTry.pluginDescription": "{{name}} becerisini denediğinizde bu beceri genel olarak etkinleştirilir ve {{plugin}} eklentisi de etkinleştirilir.",
   "settings.skills.enableToTry.title": "Bu beceri etkinleştirilsin mi?",
   "settings.skills.enabledOnly": "Yalnızca Etkin Beceriler",
   "settings.skills.externalAgents": "Harici ajanların kullanımına açık",

@@ -669,6 +669,7 @@ describe('WorkspaceEnvironmentService', () => {
       closeSession: vi.fn(async () => {}),
       closeSessionForArchive: vi.fn(async () => {}),
       recoverSessionForks: vi.fn(async () => {}),
+      getSessionBusyState: vi.fn(() => ({ busy: false })),
       isSessionBusyForArchive: vi.fn(() => false)
     })
 
@@ -720,6 +721,7 @@ describe('WorkspaceEnvironmentService', () => {
       closeSession: vi.fn(async () => {}),
       closeSessionForArchive: vi.fn(async () => {}),
       recoverSessionForks: vi.fn(async () => {}),
+      getSessionBusyState: vi.fn(() => ({ busy: false })),
       isSessionBusyForArchive: vi.fn(() => false)
     })
 

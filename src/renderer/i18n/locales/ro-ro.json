@@ -7500,6 +7500,7 @@
   "settings.skills.editor.unsupported.size": "Fișierele mai mari de 2 MiB pot fi doar previzualizate",
   "settings.skills.enableToTry.confirm": "Activează și încearcă",
   "settings.skills.enableToTry.description": "Abilitatea {{name}} trebuie activată global înainte ca Cherry Assistant să o poată folosi.",
+  "settings.skills.enableToTry.pluginDescription": "Dacă încerci abilitatea {{name}}, aceasta va fi activată global și se va activa și pluginul {{plugin}}.",
   "settings.skills.enableToTry.title": "Activezi această abilitate?",
   "settings.skills.enabledOnly": "Doar abilitățile activate",
   "settings.skills.externalAgents": "Disponibilă pentru agenți externi",

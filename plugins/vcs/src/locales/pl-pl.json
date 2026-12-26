@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Akcja zakończona",
   "changes.toast.pull_success": "Gałąź zaktualizowana",
   "common.cancel": "Anuluj",
+  "common.clear": "Wyczyść",
   "common.loading": "Ładowanie...",
   "panel.diff.title": "Zmiany",
   "plugin.description": "Izolowane drzewa robocze Git i kontekst gałęzi dla agentów",

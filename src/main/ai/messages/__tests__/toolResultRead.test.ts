@@ -25,6 +25,18 @@ describe('bounded latest result presentation', () => {
     })
   })
 
+  it('preserves own __proto__ keys in previewed tool output', () => {
+    const output = JSON.parse('{"name":"tool","__proto__":{"marker":"kept"},"nested":{"__proto__":"value"}}')
+    const result = toolResultPreview(output)
+    if (result.status !== 'ready' || result.purpose !== 'preview') throw Error('Expected a preview')
+    const serialized = JSON.parse(JSON.stringify(result))
+    expect(Object.hasOwn(serialized.output, '__proto__')).toBe(true)
+    expect(serialized.output.__proto__).toEqual({ marker: 'kept' })
+    expect(Object.getPrototypeOf(result.output)).toBe(Object.prototype)
+    expect(Object.hasOwn(serialized.output.nested, '__proto__')).toBe(true)
+    expect(serialized.output.nested.__proto__).toBe('value')
+  })
+
   it('reassembles all serialized bytes across Unicode-safe bounded ranges', () => {
     const bytes = Buffer.from(JSON.stringify({ output: '汉😀é'.repeat(100_000) }))
     let cursor = 0
