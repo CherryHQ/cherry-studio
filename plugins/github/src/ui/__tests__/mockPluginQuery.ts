@@ -20,6 +20,7 @@ interface MockQueryEntry {
 const entries = new Map<string, MockQueryEntry>()
 const listeners = new Set<() => void>()
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
+const eventToQueryKeys = new Map<string, Set<string>>()
 let storeGeneration = 0
 
 function notify(): void {
@@ -41,11 +42,26 @@ export function clearMockPluginQueries(): void {
     entry.controller?.abort()
   }
   entries.clear()
+  eventToQueryKeys.clear()
   notify()
 }
 
 export function emitMockPluginEvent(tokenOrName: PluginEventToken | string, payload: unknown): void {
   const key = typeof tokenOrName === 'string' ? tokenOrName : `${tokenOrName.pluginId}:${tokenOrName.event}`
+  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries subscribed to this event.
+  const trackedKeys = eventToQueryKeys.get(key)
+  if (trackedKeys) {
+    let evicted = false
+    for (const queryKey of [...trackedKeys]) {
+      const entry = entries.get(queryKey)
+      if (!entry || entry.activeCount > 0) continue
+      entries.delete(queryKey)
+      trackedKeys.delete(queryKey)
+      evicted = true
+    }
+    if (trackedKeys.size === 0) eventToQueryKeys.delete(key)
+    if (evicted) notify()
+  }
   for (const listener of [...(eventListeners.get(key) ?? [])]) {
     listener(payload)
   }
@@ -186,8 +202,15 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
         set = new Set()
         eventListeners.set(k, set)
       }
-      const handler = () => void runFetch(true)
+      // Match production useHostPluginQuery: ordinary event invalidation revalidates without forcing.
+      const handler = () => void runFetch(false)
       set.add(handler)
+      let tracked = eventToQueryKeys.get(k)
+      if (!tracked) {
+        tracked = new Set()
+        eventToQueryKeys.set(k, tracked)
+      }
+      tracked.add(key)
       unsubs.push(() => {
         set?.delete(handler)
         if (set && set.size === 0) eventListeners.delete(k)
@@ -196,7 +219,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
     return () => {
       for (const unsub of unsubs) unsub()
     }
-  }, [enabled, eventsKey, runFetch])
+  }, [enabled, eventsKey, key, runFetch])
 
   const refreshOnFocus = Boolean(options.refreshOn?.includes('focus'))
   useEffect(() => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 
 import {
+  usePluginEvent,
   usePluginQuery,
   usePluginRpcClient,
   type PluginQueryOptions,
@@ -111,6 +112,13 @@ export function useWorkspaceGitHubStatusQuery(
       void refresh({ force: true })
     })
   }, [enabled, refresh, workspacePath])
+
+  // Server workspace cache key excludes target branch; force-bypass it when VCS changes target branch.
+  usePluginEvent(vcsTargetBranchChangedEvent, (payload) => {
+    if (!enabled || !workspacePath) return
+    if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
+    void refresh({ force: true })
+  })
 
   return query
 }

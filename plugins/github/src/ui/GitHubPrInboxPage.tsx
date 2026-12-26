@@ -676,9 +676,17 @@ export function GitHubPrInboxPage() {
     [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
   )
 
+  const activeTabRef = useRef<PrTabRef | null>(null)
+  const loadDetailRef = useRef<(tab: PrTabRef, force?: boolean) => Promise<void>>(async () => {})
+
   const handleSemanticPrEvent = useCallback(() => {
     invalidatePrCaches()
-    void loadInbox(true, false, displayedInbox)
+    // Revalidate in place so multi-page loaded inbox state refills all pages instead of collapsing to page 1.
+    void loadInbox(true, true, displayedInbox)
+    const currentTab = activeTabRef.current
+    if (currentTab) {
+      void loadDetailRef.current(currentTab, true)
+    }
   }, [displayedInbox, loadInbox])
 
   usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
@@ -787,6 +795,7 @@ export function GitHubPrInboxPage() {
     },
     [client, notify, t]
   )
+  loadDetailRef.current = loadDetail
 
   const loadDiff = useCallback(
     async (
@@ -937,6 +946,8 @@ export function GitHubPrInboxPage() {
     if (!activeTab) return
     void loadDetail(activeTab)
   }, [activeTab, loadDetail])
+
+  activeTabRef.current = activeTab
 
   useEffect(() => {
     if (!activeTab || detailTab !== 'code') return

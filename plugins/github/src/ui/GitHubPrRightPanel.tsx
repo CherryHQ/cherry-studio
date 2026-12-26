@@ -473,12 +473,6 @@ export function GitHubPrRightPanel({
   )
 
   useEffect(() => {
-    if (!createDraftTouchedRef.current && status) {
-      setCreateDraft(Boolean(status.prDefaultDraft))
-    }
-  }, [status])
-
-  useEffect(() => {
     const nextKey = activePrDraftKey
     if (detailTargetRef.current && nextKey !== detailTargetRef.current) {
       setPendingMerge(null)
@@ -520,6 +514,13 @@ export function GitHubPrRightPanel({
     setShowCreatePrForm(false)
     setCreateDraft(false)
   }, [workspacePath, panelScopeKey])
+
+  // Apply configured draft default after scope reset so warm mounts preserve `prDefaultDraft: true`.
+  useEffect(() => {
+    if (!createDraftTouchedRef.current && status) {
+      setCreateDraft(Boolean(status.prDefaultDraft))
+    }
+  }, [status, workspacePath, panelScopeKey])
 
   useEffect(() => {
     return () => {
