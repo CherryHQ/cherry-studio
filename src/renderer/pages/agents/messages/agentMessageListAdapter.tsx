@@ -1,3 +1,4 @@
+import { isToolUIPart } from 'ai'
 import { type ReactNode, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -142,6 +143,18 @@ function isVisibleFallbackPart(part: CherryMessagePart): boolean {
   if (isHiddenPart(part)) return false
   if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
   return true
+}
+
+function isLegacyAnsweredApprovalCard(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part)) return false
+  const candidate = part as { type?: string; state?: string; output?: unknown; approval?: { id?: unknown } }
+  return (
+    candidate.type?.startsWith('tool-') === true &&
+    candidate.state === 'approval-responded' &&
+    typeof candidate.approval?.id === 'string' &&
+    candidate.approval.id.length > 0 &&
+    candidate.output === undefined
+  )
 }
 
 function withTerminalErrorFallback(
@@ -412,7 +425,7 @@ export function useAgentMessageListProviderValue({
           parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
         )
           return false
-        return parts.some((part) => !hasPartParentToolCallId(part))
+        return parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyAnsweredApprovalCard(part))
       }),
     [timeline.rows]
   )
