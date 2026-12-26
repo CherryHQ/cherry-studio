@@ -931,6 +931,21 @@ describe('Artboard layered SVG output', () => {
     expect(screen.getByTestId('artboard-format-badge')).toHaveTextContent('SVG')
   })
 
+  it('returns to the placeholder when the generated SVG cannot be read and shows the next file immediately', async () => {
+    readSvg.mockRejectedValueOnce(new Error('Missing SVG entry'))
+    const painting = makePainting({ files: [] })
+    const { rerender } = render(<Artboard painting={painting} isLoading={true} />)
+
+    rerender(<Artboard painting={{ ...painting, files: [svgFile('missing-svg')] }} isLoading={false} />)
+    expect(screen.getByTestId('painting-image-skeleton')).toBeInTheDocument()
+
+    expect(await screen.findByRole('img', { name: 'paintings.image_placeholder' })).toBeInTheDocument()
+    expect(screen.queryByTestId('painting-image-skeleton')).not.toBeInTheDocument()
+
+    rerender(<Artboard painting={{ ...painting, files: [makeFile('later')] }} isLoading={false} />)
+    expect(document.querySelector('img')).toHaveAttribute('src', 'file:///tmp/later.png')
+  })
+
   it('downloads and copies the SVG source in one click each', async () => {
     render(<Artboard painting={makePainting({ files: [svgFile('svg-1')] })} isLoading={false} />)
     await screen.findByTestId('artboard-image-transform')

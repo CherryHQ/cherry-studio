@@ -147,7 +147,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         const extension = blob.type.startsWith('image/') ? mime.getExtension(blob.type) : null
         const { flipX, flipY, rotation } = context.transform
         const outputBlob =
-          blob.type === 'image/gif'
+          blob.type === 'image/gif' || blob.type === 'image/svg+xml'
             ? blob
             : rotation % 360 !== 0 || flipX || flipY
               ? await transformImageToPng(blob, { flipX, flipY, rotation })

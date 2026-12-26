@@ -234,6 +234,28 @@ describe('ImageViewer', () => {
     }
   })
 
+  it('saves the original SVG bytes after rotating and flipping the preview', async () => {
+    vi.stubGlobal('Blob', NativeBlob)
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>原图</text></svg>'
+    renderWithI18n(
+      <ImageViewer
+        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+        alt="Poster"
+        contextMenuTransform={{ rotation: 90, flipX: true }}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByRole('img', { name: 'Poster' }))
+    await user.click(screen.getByRole('button', { name: 'Save As' }))
+
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith('Poster.svg', Uint8Array.from(new TextEncoder().encode(svg)), {
+        filters: [{ name: 'SVG', extensions: ['svg'] }]
+      })
+    )
+    expect(mocks.saveImage).not.toHaveBeenCalled()
+  })
+
   it('reports a failed original-byte save and allows retrying', async () => {
     vi.stubGlobal('Blob', NativeBlob)
     mocks.save.mockRejectedValueOnce(new Error('Disk full'))

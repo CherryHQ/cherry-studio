@@ -587,10 +587,12 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
     }
 
     if (!currentFile || !currentImageUrl) {
-      // A canceled or failed generation never produces a file — without this,
-      // stopping here would leave `revealState` stuck at `{ status: 'awaiting' }`
-      // forever, since none of this effect's deps change again to escape it.
-      if (painting.generationStatus === 'canceled' || painting.generationStatus === 'failed') {
+      // A failed SVG read settles without a URL even when generation succeeded.
+      if (
+        currentImageUrl === null ||
+        painting.generationStatus === 'canceled' ||
+        painting.generationStatus === 'failed'
+      ) {
         awaitingRevealRef.current = false
         setRevealState(null)
         return
