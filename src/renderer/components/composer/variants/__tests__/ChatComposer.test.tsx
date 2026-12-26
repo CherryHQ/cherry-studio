@@ -5303,6 +5303,54 @@ describe('ChatComposer', () => {
       expect(toast.errorFromException).not.toHaveBeenCalled()
     })
 
+    it.each([false, true])(
+      'keeps auto-send paused until the queued model supports chat again (mentioned: %s)',
+      async (mentioned) => {
+        const user = userEvent.setup()
+        const text = 'queued while chatting'
+        await followupQueue.handle('ai.followups.enqueue', {
+          topicId: topic.id,
+          draft: { text, tokens: [] },
+          payload: {
+            text,
+            userMessageParts: [{ type: 'text', text }],
+            mentionedModels: mentioned ? [modelB.id] : undefined
+          }
+        })
+        const onSend = vi.fn().mockResolvedValue(undefined)
+        wireFollowupQueueToChatSend(onSend)
+        const composer = () => (
+          <QuickPanelProvider>
+            <ChatComposer topic={topic} onSend={onSend} />
+          </QuickPanelProvider>
+        )
+        const view = render(composer())
+        await user.click(screen.getByRole('button', { name: 'chat.input.followup_queue.pause' }))
+        const resume = () => screen.getByRole('button', { name: 'chat.input.followup_queue.resume' })
+
+        mocks.modelsLoading = true
+        view.rerender(composer())
+        await user.click(resume())
+        expect(resume()).toBeVisible()
+
+        mocks.modelsLoading = false
+        const target = mentioned ? modelB : model
+        mocks.modelsRecords = [{ ...target, capabilities: [MODEL_CAPABILITY.EMBEDDING] }]
+        view.rerender(composer())
+        await user.click(resume())
+        await act(async () => followupQueue.drain(topic.id))
+        expect(resume()).toBeVisible()
+        expect(onSend).not.toHaveBeenCalled()
+
+        mocks.modelsRecords = [model, modelB]
+        view.rerender(composer())
+        await user.click(resume())
+        await act(async () => followupQueue.drain(topic.id))
+        expect(onSend).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ text }))
+        expect(screen.queryByRole('button', { name: 'chat.input.followup_queue.title' })).not.toBeInTheDocument()
+      }
+    )
+
     const videoDefault: Model = { ...model, capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION] }
     it.each([
       { snapshot: videoDefault, current: model, outcome: 'sends', reason: 'the current record becomes chat-capable' },

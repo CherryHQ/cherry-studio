@@ -2375,7 +2375,14 @@ const ChatComposerInner = ({
       <QueuedFollowupsDock
         items={queuedFollowups}
         paused={followupPaused}
-        onTogglePause={() => setFollowupPaused(!followupPaused)}
+        onTogglePause={() => {
+          if (
+            followupPaused &&
+            (areModelsLoading || queuedFollowups.some((item) => !item.editing && !canSubmitPayload(item.payload)))
+          )
+            return
+          setFollowupPaused(!followupPaused)
+        }}
         onSteer={(id) => {
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
