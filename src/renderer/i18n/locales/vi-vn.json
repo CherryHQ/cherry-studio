@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "Mô hình này đã ngừng hoạt động, vui lòng chuyển sang mô hình khác",
   "error.diagnosis.document_input_rejected": "Nhà cung cấp này chỉ chấp nhận hình ảnh trong file_data. Hãy bỏ tài liệu đính kèm và dán nội dung văn bản hoặc chọn nhà cung cấp hỗ trợ đính kèm tài liệu.",
   "error.diagnosis.dsh": "Runtime của agent không khởi động được. Thử lại, hoặc khởi động lại ứng dụng nếu vẫn lỗi",
+  "error.diagnosis.dsh_route_conflict": "Một tuyến của DeepSeek Harness xung đột với cấu hình cục bộ. Hãy kiểm tra cài đặt DeepSeek Harness hoặc chọn mô hình trực tiếp từ nhà cung cấp.",
   "error.diagnosis.free_model_unavailable": "Chẩn đoán AI tạm thời không khả dụng",
   "error.diagnosis.go_to_settings": "Đi tới Cài đặt",
   "error.diagnosis.image_input_rejected": "Nhà cung cấp đã từ chối hình ảnh đầu vào cho mô hình này. Hãy chọn mô hình hỗ trợ hình ảnh, xóa hình ảnh hoặc gửi văn bản trong ảnh thay thế.",

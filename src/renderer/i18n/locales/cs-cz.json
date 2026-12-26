@@ -2058,6 +2058,7 @@
   "error.diagnosis.deprecated": "Tento model byl vyřazen, přepněte na jiný model",
   "error.diagnosis.document_input_rejected": "Tento poskytovatel přijímá v poli file_data pouze obrázky. Odeberte dokument a vložte jeho text nebo vyberte poskytovatele, který podporuje přikládání dokumentů.",
   "error.diagnosis.dsh": "Spuštění runtime agenta se nezdařilo. Zkuste to znovu; pokud se chyba opakuje, restartujte aplikaci",
+  "error.diagnosis.dsh_route_conflict": "Trasa DeepSeek Harness je v konfliktu s místní konfigurací. Zkontrolujte nastavení DeepSeek Harness nebo vyberte model přímo od poskytovatele.",
   "error.diagnosis.free_model_unavailable": "Diagnóza pomocí AI je dočasně nedostupná",
   "error.diagnosis.go_to_settings": "Přejít do Nastavení",
   "error.diagnosis.image_input_rejected": "Poskytovatel u tohoto modelu odmítl obrazový vstup. Vyberte model podporující obrázky, odeberte obrázek nebo místo něj odešlete jeho text.",

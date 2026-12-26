@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "该模型已弃用，请更换其他模型",
   "error.diagnosis.document_input_rejected": "此供应商的 file_data 字段只接受图片。请移除文档并粘贴其中的文字，或改用支持文档附件的供应商。",
   "error.diagnosis.dsh": "智能体运行时启动失败。请重试；若仍失败，请重启应用",
+  "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 路由与本地配置冲突。请检查 DeepSeek Harness 设置，或选择直连提供商的模型。",
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
   "error.diagnosis.go_to_settings": "前往设置",
   "error.diagnosis.image_input_rejected": "服务商拒绝了此模型的图片输入。请选择支持视觉的模型、移除图片，或改为发送图片中的文字。",

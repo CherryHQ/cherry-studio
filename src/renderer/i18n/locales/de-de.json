@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "Dieses Modell wurde außer Betrieb genommen, bitte wechseln Sie zu einem anderen Modell",
   "error.diagnosis.document_input_rejected": "Dieser Anbieter akzeptiert in file_data nur Bilder. Entfernen Sie das Dokument und fügen Sie den Text ein oder wählen Sie einen Anbieter, der Dokumentanhänge unterstützt.",
   "error.diagnosis.dsh": "Die Agent-Laufzeit konnte nicht gestartet werden. Erneut versuchen oder die App neu starten, falls der Fehler weiterhin auftritt",
+  "error.diagnosis.dsh_route_conflict": "Eine DeepSeek-Harness-Route steht im Konflikt mit der lokalen Konfiguration. Prüfen Sie die Einstellungen von DeepSeek Harness oder wählen Sie ein Modell direkt beim Anbieter.",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
   "error.diagnosis.image_input_rejected": "Der Anbieter hat die Bildeingabe für dieses Modell abgelehnt. Wählen Sie ein Modell mit Bildunterstützung, entfernen Sie das Bild oder senden Sie stattdessen dessen Text.",

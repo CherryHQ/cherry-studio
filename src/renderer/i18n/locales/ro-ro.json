@@ -2058,6 +2058,7 @@
   "error.diagnosis.deprecated": "Acest model a fost retras, te rugăm să treci la alt model",
   "error.diagnosis.document_input_rejected": "Acest furnizor acceptă doar imagini în file_data. Elimină documentul și lipește textul acestuia sau alege un furnizor care acceptă documente atașate.",
   "error.diagnosis.dsh": "Runtime-ul agentului nu a pornit. Reîncearcă sau repornește aplicația dacă problema persistă",
+  "error.diagnosis.dsh_route_conflict": "O rută DeepSeek Harness intră în conflict cu configurația locală. Verificați setările DeepSeek Harness sau selectați un model direct de la un furnizor.",
   "error.diagnosis.free_model_unavailable": "Diagnosticul AI este temporar indisponibil",
   "error.diagnosis.go_to_settings": "Mergi la setări",
   "error.diagnosis.image_input_rejected": "Furnizorul a respins imaginea pentru acest model. Alegeți un model care acceptă imagini, eliminați imaginea sau trimiteți textul acesteia.",

@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "이 모델은 지원이 종료되었습니다. 다른 모델로 전환하세요",
   "error.diagnosis.document_input_rejected": "이 제공업체는 file_data에 이미지만 허용합니다. 문서를 제거하고 내용을 붙여넣거나 문서 첨부를 지원하는 제공업체를 사용하세요.",
   "error.diagnosis.dsh": "에이전트 런타임을 시작하지 못했습니다. 다시 시도하거나, 계속 실패하면 앱을 재시작하세요",
+  "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 경로가 로컬 구성과 충돌합니다. DeepSeek Harness 설정을 확인하거나 공급자의 모델을 직접 선택하세요.",
   "error.diagnosis.free_model_unavailable": "AI 진단을 일시적으로 사용할 수 없습니다",
   "error.diagnosis.go_to_settings": "설정으로 이동",
   "error.diagnosis.image_input_rejected": "제공자가 이 모델의 이미지 입력을 거부했습니다. 이미지를 지원하는 모델을 선택하거나, 이미지를 제거하거나, 대신 이미지의 텍스트를 보내세요.",

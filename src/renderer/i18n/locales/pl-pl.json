@@ -2089,6 +2089,7 @@
   "error.diagnosis.deprecated": "Ten model został wycofany, przełącz się na inny model",
   "error.diagnosis.document_input_rejected": "Ten dostawca akceptuje tylko obrazy w polu file_data. Usuń dokument i wklej jego tekst lub wybierz dostawcę obsługującego załączniki w postaci dokumentów.",
   "error.diagnosis.dsh": "Nie udało się uruchomić środowiska agenta. Spróbuj ponownie lub uruchom ponownie aplikację, jeśli problem nadal występuje",
+  "error.diagnosis.dsh_route_conflict": "Trasa DeepSeek Harness jest w konflikcie z konfiguracją lokalną. Sprawdź ustawienia DeepSeek Harness lub wybierz model bezpośrednio u dostawcy.",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
   "error.diagnosis.image_input_rejected": "Dostawca odrzucił obraz jako dane wejściowe dla tego modelu. Wybierz model obsługujący obrazy, usuń obraz lub wyślij jego tekst.",

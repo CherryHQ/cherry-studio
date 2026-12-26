@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "Este modelo foi descontinuado; por favor, mude para outro modelo.",
   "error.diagnosis.document_input_rejected": "Este fornecedor só aceita imagens em file_data. Remova o documento e cole o respetivo texto ou escolha um fornecedor que aceite documentos em anexo.",
   "error.diagnosis.dsh": "O runtime do agente falhou ao iniciar. Tente novamente ou reinicie a aplicação se o problema persistir",
+  "error.diagnosis.dsh_route_conflict": "Uma rota do DeepSeek Harness entra em conflito com a configuração local. Verifique as definições do DeepSeek Harness ou selecione um modelo diretamente de um fornecedor.",
   "error.diagnosis.free_model_unavailable": "O diagnóstico por IA está temporariamente indisponível",
   "error.diagnosis.go_to_settings": "Ir para definições",
   "error.diagnosis.image_input_rejected": "O fornecedor rejeitou a entrada de imagens para este modelo. Escolha um modelo que suporte imagens, remova a imagem ou envie o respetivo texto.",

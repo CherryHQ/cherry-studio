@@ -2055,6 +2055,7 @@
   "error.diagnosis.deprecated": "此模型已停用，請切換至其他模型",
   "error.diagnosis.document_input_rejected": "此供應商的 file_data 欄位只接受圖片。請移除文件並貼上其中的文字，或改用支援文件附件的供應商。",
   "error.diagnosis.dsh": "Agent 執行階段啟動失敗。請重試；若仍失敗，請重新啟動應用程式",
+  "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 路由與本機設定衝突。請檢查 DeepSeek Harness 設定，或選擇直接連線到供應商的模型。",
   "error.diagnosis.free_model_unavailable": "AI診斷暫時無法使用",
   "error.diagnosis.go_to_settings": "前往設定",
   "error.diagnosis.image_input_rejected": "供應商拒絕了此模型的圖片輸入。請選擇支援視覺的模型、移除圖片，或改為傳送圖片中的文字。",
