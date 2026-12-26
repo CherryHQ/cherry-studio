@@ -15,7 +15,7 @@ import {
 import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
+import { Button, Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
@@ -23,6 +23,7 @@ import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifac
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
+import { TerminalFindAnchorContext } from '@renderer/components/terminal/TerminalFindAnchorContext'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
@@ -40,6 +41,7 @@ import {
   oppositeDockGroup,
   type WorkbenchDockGroup
 } from './agentWorkbenchTabLayout'
+import { TerminalDockHint } from './TerminalDockHint'
 
 export interface WorkbenchGroupPaneRenderProps {
   readonly covered?: boolean
@@ -219,6 +221,7 @@ function WorkbenchGroupPaneInner({
   const batchRunningRef = useRef(false)
   const pendingKeyboardFocusRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
+  const [terminalFindAnchor, setTerminalFindAnchor] = useState<HTMLDivElement | null>(null)
 
   const { dockState, tabMap, feasibility, dockDrag, agentAvatar } = workbench
   const isGroupOpen = dockState.openByGroup[group] && !covered
@@ -401,41 +404,13 @@ function WorkbenchGroupPaneInner({
                   if (!showAnchoredHint) return row
 
                   return (
-                    <Popover open>
-                      <PopoverAnchor className="inline-flex max-w-48 min-w-0 flex-1 basis-28">{row}</PopoverAnchor>
-                      <PopoverContent
-                        align="start"
-                        side="bottom"
-                        sideOffset={8}
-                        data-testid="workbench-terminal-dock-hint"
-                        className="w-72 p-3"
-                        onOpenAutoFocus={(event) => event.preventDefault()}
-                        onCloseAutoFocus={(event) => event.preventDefault()}
-                        onInteractOutside={(event) => event.preventDefault()}>
-                        <div className="flex flex-col gap-2.5 text-xs">
-                          <p className="font-medium text-foreground">{t('agent.workbench.terminal_dock_hint')}</p>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                              onClick={workbench.disableAllTips}>
-                              {t('agent.workbench.dont_show_tips')}
-                            </button>
-                            <div className="flex items-center gap-1.5">
-                              <Button size="sm" variant="ghost" onClick={workbench.dismissTerminalDockHint}>
-                                {t('agent.workbench.dismiss')}
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="default"
-                                onClick={() => workbench.moveTabToGroup(tab.key, 'bottom')}>
-                                {t('agent.workbench.move_tab_to_bottom_action')}
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
+                    <TerminalDockHint
+                      findAnchor={terminalFindAnchor}
+                      tab={row}
+                      onDisableTips={workbench.disableAllTips}
+                      onDismiss={workbench.dismissTerminalDockHint}
+                      onMove={() => workbench.moveTabToGroup(tab.key, 'bottom')}
+                    />
                   )
                 }}
                 getMenuItems={async (key): Promise<readonly MenuAction[]> => {
@@ -572,11 +547,14 @@ function WorkbenchGroupPaneInner({
               replaceTabKey={isNewTabKey(activeKey) ? activeKey : null}
             />
           ) : activeTab && !retainWhenHidden(activeTab) ? (
-            renderTabBody(activeTab, {
-              active: groupActive,
-              group,
-              resizeSuspended: dockDrag.active
-            })
+            <TerminalFindAnchorContext
+              value={group === 'right' && workbench.activeHint === 'terminal-dock' ? setTerminalFindAnchor : null}>
+              {renderTabBody(activeTab, {
+                active: groupActive,
+                group,
+                resizeSuspended: dockDrag.active
+              })}
+            </TerminalFindAnchorContext>
           ) : null}
         </div>
       </TooltipSurface>

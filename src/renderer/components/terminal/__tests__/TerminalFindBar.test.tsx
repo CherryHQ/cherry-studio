@@ -1,11 +1,12 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
-import { useState } from 'react'
+import { createRef, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type { TerminalBlockSummary } from '@shared/types/terminal'
 
+import { TerminalFindAnchorContext } from '../TerminalFindAnchorContext'
 import { TerminalFindBar } from '../TerminalFindBar'
 
 vi.unmock('@cherrystudio/ui')
@@ -29,11 +30,13 @@ const block: TerminalBlockSummary = {
 function FindHarness({
   target = null,
   initialMatch = 1,
-  scope = 'terminal'
+  scope = 'terminal',
+  barRef
 }: {
   initialMatch?: number
   target?: TerminalBlockSummary | null
   scope?: 'terminal' | 'block'
+  barRef?: React.Ref<HTMLDivElement>
 }) {
   const [open, setOpen] = useState(true)
   const [needle, setNeedle] = useState('needle')
@@ -43,6 +46,7 @@ function FindHarness({
     <>
       {open && (
         <TerminalFindBar
+          ref={barRef}
           needle={needle}
           target={{ kind: blockScope ? 'block' : 'terminal', block: target }}
           result={{
@@ -65,6 +69,24 @@ function FindHarness({
     </>
   )
 }
+
+it('shares the mounted Find anchor with its host without replacing its existing ref or focus', async () => {
+  const user = userEvent.setup()
+  const barRef = createRef<HTMLDivElement>()
+  const registerAnchor = vi.fn()
+  render(
+    <TerminalFindAnchorContext value={registerAnchor}>
+      <FindHarness barRef={barRef} />
+    </TerminalFindAnchorContext>
+  )
+  const bar = screen.getByRole('search')
+  expect(barRef.current).toBe(bar)
+  expect(registerAnchor).toHaveBeenLastCalledWith(bar)
+  expect(screen.getByRole('textbox')).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(barRef.current).toBeNull()
+  expect(registerAnchor).toHaveBeenLastCalledWith(null)
+})
 
 it('shows the first settled match, follows navigation and disables both buttons for no results', async () => {
   const user = userEvent.setup()

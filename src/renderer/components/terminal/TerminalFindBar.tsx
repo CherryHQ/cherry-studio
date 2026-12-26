@@ -1,11 +1,13 @@
 import { Scan } from 'lucide-react'
-import { useEffect, useRef, type Ref } from 'react'
+import { use, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
 import ActionIconButton from '@renderer/components/ActionIconButton'
 import { FindBarControls } from '@renderer/components/FindBar'
 import type { TerminalBlockSummary, TerminalSearchProjection } from '@shared/types/terminal'
+
+import { TerminalFindAnchorContext } from './TerminalFindAnchorContext'
 
 export function TerminalFindBar({
   ref,
@@ -36,6 +38,13 @@ export function TerminalFindBar({
     failed: t('terminal.blocks.search_failed')
   }
   const input = useRef<HTMLInputElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const registerAnchor = use(TerminalFindAnchorContext)
+  useImperativeHandle(ref, () => bar.current!, [])
+  useLayoutEffect(() => {
+    registerAnchor?.(bar.current)
+    return () => registerAnchor?.(null)
+  }, [registerAnchor])
   const targetLabel = target.block
     ? t('terminal.blocks.search_target', {
         command: target.block.command ?? t('terminal.blocks.command_unavailable')
@@ -47,7 +56,7 @@ export function TerminalFindBar({
   }, [])
   return (
     <div
-      ref={ref}
+      ref={bar}
       role="search"
       aria-label={t(target.kind === 'terminal' ? 'terminal.blocks.scope_terminal' : 'terminal.blocks.find_in_block')}
       className="pointer-events-auto absolute top-2 right-2 z-30 flex w-[26rem] max-w-[calc(100%-1rem)] flex-col gap-1 rounded-[10px] bg-popover font-sans text-popover-foreground shadow-md"
