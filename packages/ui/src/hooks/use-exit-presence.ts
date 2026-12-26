@@ -1,25 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useReducer, useRef } from 'react'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 
 /** Retain the last non-null value until its exit animation has finished. */
 export function useExitPresence<T>(value: T | null, durationMs = DIALOG_UNMOUNT_DELAY_MS) {
-  const [retainedValue, setRetainedValue] = useState<T | null>(value)
+  const retainedValue = useRef(value)
+  const [, refreshAfterExit] = useReducer((revision: number) => revision + 1, 0)
 
-  if (value !== null && value !== retainedValue) {
-    setRetainedValue(value)
-  }
+  useLayoutEffect(() => {
+    if (value !== null) {
+      retainedValue.current = value
+      return
+    }
+    if (retainedValue.current === null) return
 
-  useEffect(() => {
-    if (value !== null || retainedValue === null) return
-
-    const timer = setTimeout(() => setRetainedValue(null), durationMs)
+    const timer = setTimeout(() => {
+      retainedValue.current = null
+      refreshAfterExit()
+    }, durationMs)
     return () => clearTimeout(timer)
-  }, [durationMs, retainedValue, value])
+  }, [durationMs, value])
 
-  const presentValue = value ?? retainedValue
-  return {
-    value: presentValue,
-    isPresent: presentValue !== null
-  }
+  const presentValue = value ?? retainedValue.current
+  return { value: presentValue, isPresent: presentValue !== null }
 }
