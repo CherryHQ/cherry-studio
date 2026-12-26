@@ -97,7 +97,7 @@ export class AgentBrowserRuntimeService {
           ? page.previewKey === options.previewKey
           : options.reuse !== false &&
             url !== 'about:blank' &&
-            page.url === url &&
+            (page.url === url || page.sourceUrl === url) &&
             page.securityProfile === securityProfile
     )
     const activate = options.activate ?? true
