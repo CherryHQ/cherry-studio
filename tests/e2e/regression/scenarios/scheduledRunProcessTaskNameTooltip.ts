@@ -1,4 +1,6 @@
+import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
@@ -14,7 +16,6 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import en from '../../../../src/renderer/i18n/locales/en-us.json'
-import { startMockChatServer, type MockChatRequest } from '../../../helpers/http/mockChatServer'
 import { openLaunchpadApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -41,11 +42,65 @@ const STOP = { taskName: 'task name', close: 'Close', closeIcon: 'close icon' } 
 
 type CaseTask = { key: string; name: string; hiddenTail: string | null; marker: string }
 
-/** The provider error the mock model answers each run with; the run keeps it as its failure reason. */
+const MODEL_ID = 'mock-chat'
+/** The provider error the mock upstream answers each run with; the run keeps it as its failure reason. */
 const upstreamFailure = (key: string) =>
   `MP204-UPSTREAM-REJECTED-${key.toUpperCase()}: the mock provider refused this run`
+/** The refusal for a request that carries no case marker; no step of the case expects such a request. */
+const STRAY_FAILURE = 'MP204-UPSTREAM-REJECTED-STRAY: the mock provider refused a request outside the scripted runs'
 const failureOf = (result: Extract<IpcResult<unknown>, { ok: false }>) =>
   `${result.error.code}: ${result.error.message}`
+
+interface RefusingUpstream {
+  readonly baseUrl: string
+  readonly modelId: string
+  /** The text of every chat completion body that reached the upstream, in arrival order. */
+  readonly received: readonly string[]
+  close(): Promise<void>
+}
+
+/**
+ * `mockChatServer.fail()` answers a streaming run with a 200 SSE error frame, which the gateway relays as its
+ * generic "Internal server error" outside development builds, so the refusal is an HTTP 500 that keeps its message.
+ */
+async function startRefusingUpstream(tasks: readonly CaseTask[]): Promise<RefusingUpstream> {
+  const received: string[] = []
+  // `helpers/http/server` reads `import.meta.dirname`, which the Playwright ESM loader rejects, so this is inline.
+  const server = createServer((req, res) => {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.method === 'GET' && req.url?.split('?')[0] === '/v1/models') {
+      send(200, { object: 'list', data: [{ id: MODEL_ID, object: 'model', created: 0, owned_by: 'mock' }] })
+      return
+    }
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = Buffer.concat(chunks).toString('utf8')
+      received.push(body)
+      const task = tasks.find((candidate) => body.includes(candidate.marker))
+      send(500, {
+        error: { message: task ? upstreamFailure(task.key) : STRAY_FAILURE, type: 'server_error', code: 'mock_error' }
+      })
+    })().catch(() => res.destroy())
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('MP-204 mock upstream did not bind')
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    modelId: MODEL_ID,
+    received,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      })
+  }
+}
 
 /**
  * MP-204: the Run process dialog of a scheduled task run reveals a clipped task name.
@@ -71,11 +126,10 @@ export async function scheduledRunProcessTaskNameTooltip(
     type: 'data-source',
     description:
       'Real Electron UI, scheduler, Pi runtime, IPC and persisted data: three one-time tasks of one Agent are ' +
-      'seeded through IpcApi and started with "Run now". Only the Agent model is the loopback mock chat server, ' +
-      'which answers each run with a provider error so the run fails and keeps its process. Clipping is measured ' +
-      'on the heading element (scrollWidth against clientWidth); tooltips are read by role.'
+      'seeded through IpcApi and started with "Run now". Only the Agent model is a loopback mock upstream, ' +
+      'which answers each run with an HTTP 500 provider error so the run fails and keeps its process. Clipping ' +
+      'is measured on the heading element (scrollWidth against clientWidth); tooltips are read by role.'
   })
-  const server = await startMockChatServer()
   const stamp = Date.now()
   const providerId = `mp204-${stamp}`
   const agentName = app.resourceName('Process Agent')
@@ -95,6 +149,7 @@ export async function scheduledRunProcessTaskNameTooltip(
     { key: 'digest', name: app.resourceName('Digest'), hiddenTail: null, marker: `MP204-RUN-DIGEST-${stamp}` }
   ]
   const [west, east, digest] = tasks
+  const upstream = await startRefusingUpstream(tasks)
   const scheduled = new Map<string, ScheduledTaskEntity>()
   let agentId: string | undefined
   const previousNaming = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
@@ -111,20 +166,14 @@ export async function scheduledRunProcessTaskNameTooltip(
     expect(response.status).toBe(200)
     return (response.data as { items: TaskRunLogEntity[] }).items
   }
-  /** Waits for the run request carrying `marker`; other requests stay unclaimed for the cleanup to answer. */
-  const unclaimed: MockChatRequest[] = []
-  const requestCarrying = async (marker: string, timeoutMs: number): Promise<MockChatRequest> => {
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      const waiting = unclaimed.findIndex((request) => JSON.stringify(request.body).includes(marker))
-      if (waiting !== -1) return unclaimed.splice(waiting, 1)[0]!
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) throw new Error(`Timed out waiting for the run request carrying "${marker}"`)
-      const request = await server.nextRequest(remaining)
-      if (JSON.stringify(request.body).includes(marker)) return request
-      unclaimed.push(request)
-    }
-  }
+  /** Waits for the run request carrying `marker` to reach the upstream, which refuses it on arrival. */
+  const requestReachedUpstream = (marker: string, timeoutMs: number) =>
+    expect
+      .poll(() => upstream.received.some((body) => body.includes(marker)), {
+        timeout: timeoutMs,
+        message: `the run request carrying "${marker}" must reach the mock upstream`
+      })
+      .toBe(true)
   const recentHeading = page.getByRole('heading', { level: 1, name: RECENT_RUNS, exact: true })
   const rowFor = (name: string) => page.getByRole('button', { name: VIEW_RUN_PROCESS }).filter({ hasText: name })
   /** The accessible name is the title text followed by the task name and the run time. */
@@ -207,7 +256,7 @@ export async function scheduledRunProcessTaskNameTooltip(
         })
         return [provider.status, enabled.status, model.status]
       },
-      { providerId, baseUrl: server.baseUrl, modelId: server.modelId }
+      { providerId, baseUrl: upstream.baseUrl, modelId: upstream.modelId }
     )
     expect(seeded).toEqual([201, 200, 201])
     const agent = (await page.evaluate(
@@ -218,7 +267,7 @@ export async function scheduledRunProcessTaskNameTooltip(
           type: 'pi-durable',
           configuration: { permission_mode: 'bypassPermissions' }
         }),
-      { name: agentName, model: createUniqueModelId(providerId, server.modelId) }
+      { name: agentName, model: createUniqueModelId(providerId, upstream.modelId) }
     )) as IpcResult<unknown>
     if (!agent.ok) throw new Error(agent.error.message)
     agentId = AgentEntitySchema.parse(agent.data).id
@@ -259,8 +308,7 @@ export async function scheduledRunProcessTaskNameTooltip(
         { agentId, taskId: scheduled.get(task.key)!.id }
       )) as IpcResult<void>
       expect(fired.ok, `"Run now" of "${task.name}" must be accepted (${fired.ok ? '' : failureOf(fired)})`).toBe(true)
-      const request = await requestCarrying(task.marker, 90_000)
-      request.fail(upstreamFailure(task.key))
+      await requestReachedUpstream(task.marker, 90_000)
       await expect
         .poll(async () => (await logsOf(scheduled.get(task.key)!))[0]?.status, {
           timeout: 60_000,
@@ -291,6 +339,19 @@ export async function scheduledRunProcessTaskNameTooltip(
     }
     await testInfo.attach('MP-204 seeded failed runs', {
       body: JSON.stringify([...runs.values()], null, 2),
+      contentType: 'application/json'
+    })
+    await testInfo.attach('MP-204 upstream refusals', {
+      body: JSON.stringify(
+        tasks.map((task) => ({
+          task: task.key,
+          marker: task.marker,
+          requests: upstream.received.filter((body) => body.includes(task.marker)).length,
+          failure: upstreamFailure(task.key)
+        })),
+        null,
+        2
+      ),
       contentType: 'application/json'
     })
 
@@ -421,13 +482,6 @@ export async function scheduledRunProcessTaskNameTooltip(
         await page.keyboard.press('Escape').catch(() => undefined)
     } finally {
       try {
-        for (const request of unclaimed) {
-          try {
-            request.complete('No report needed.')
-          } catch (error) {
-            cleanupErrors.push(`Cannot answer an unclaimed mock request: ${String(error)}`)
-          }
-        }
         cleanupErrors.push(
           ...(await page
             .evaluate(
@@ -437,8 +491,8 @@ export async function scheduledRunProcessTaskNameTooltip(
                 const failureOf = (result: { ok: false; error: { code: string; message: string } }) =>
                   `${result.error.code}: ${result.error.message}`
                 if (agentId) {
-                  // A run the mock model never answered holds its Session: the purge drains it, but only after
-                  // the stream is aborted.
+                  // A run cancelled mid-flight holds its Session: the purge drains it, but only after the stream
+                  // is aborted.
                   const sessions = await window.api.dataApi.request({
                     id: 'mp204-cleanup-sessions',
                     method: 'GET',
@@ -514,7 +568,7 @@ export async function scheduledRunProcessTaskNameTooltip(
         } catch (error) {
           cleanupErrors.push(`Cannot restore topic naming preference: ${String(error)}`)
         } finally {
-          await server.close()
+          await upstream.close()
         }
       }
     }

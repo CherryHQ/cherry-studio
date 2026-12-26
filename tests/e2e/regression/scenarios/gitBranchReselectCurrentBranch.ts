@@ -30,10 +30,34 @@ const POPOVER = '[data-slot="popover-content"]'
 const NOTIFICATIONS = '[aria-label="notifications"]'
 /** Git dies with this message when `.git/index` is shorter than its header, for example after truncation. */
 const INDEX_ERROR = /index file/i
+const VCS_PLUGIN_ID = 'builtin.vcs'
 
 type ToastEntry = { role: string; text: string }
 type ToastLog = JSHandle<{ entries: ToastEntry[]; stop: () => void }>
 type DisabledLog = JSHandle<{ states: boolean[]; stop: () => void }>
+type PluginSummary = { id: string; installState: string; runtimeState: string; lastError?: string }
+
+/** The pill only mounts while the built-in Git plugin is enabled, which a fresh profile does not do. */
+const setVcsPluginEnabled = (page: Page, enabled: boolean): Promise<PluginSummary> =>
+  page.evaluate(
+    async ({ pluginId, enabled }) => {
+      // Same request as the Settings → Plugins switch; the broadcast activates the UI plugin in every window.
+      const result = (await window.api.ipcApi.request('plugin.set_enabled', {
+        pluginId,
+        enabled
+      })) as IpcResult<PluginSummary>
+      if (!result.ok) throw new Error(`plugin.set_enabled(${pluginId}, ${enabled}) failed: ${result.error.message}`)
+      return result.data
+    },
+    { pluginId: VCS_PLUGIN_ID, enabled }
+  )
+
+const readVcsPlugin = (page: Page): Promise<PluginSummary | undefined> =>
+  page.evaluate(async (pluginId) => {
+    const result = (await window.api.ipcApi.request('plugin.list')) as IpcResult<PluginSummary[]>
+    if (!result.ok) throw new Error(`plugin.list failed: ${result.error.message}`)
+    return result.data.find((item) => item.id === pluginId)
+  }, VCS_PLUGIN_ID)
 
 /** Toasts auto-dismiss; record each one as it mounts so a transient error cannot escape the absence check. */
 const recordToasts = (page: Page): Promise<ToastLog> =>
@@ -89,6 +113,9 @@ const recordTriggerDisabled = (page: Page): Promise<DisabledLog> =>
  * appears and HEAD and the working tree stay as they were. Switching to another branch while the index
  * is unreadable still reports the real failure; once the index is readable again, switching succeeds
  * and uncommitted changes still open the confirmation dialog.
+ *
+ * Built-in Git is disabled in a fresh profile, so the scenario enables it through the same
+ * `plugin.set_enabled` request as the Settings → Plugins switch and disables it again in cleanup.
  */
 export async function gitBranchReselectCurrentBranch(
   app: RegressionApp,
@@ -104,8 +131,9 @@ export async function gitBranchReselectCurrentBranch(
     type: 'data-source',
     description:
       'Real Electron UI, IPC and Git plugin RPC over the real git executable on a case-owned local ' +
-      'repository. No model is contacted: the Agent exists only to open an empty project conversation and ' +
-      'no message is sent.'
+      'repository. The built-in Git plugin is enabled through its Settings switch request and restored. ' +
+      'No model is contacted: the Agent exists only to open an empty project conversation and no message ' +
+      'is sent.'
   })
   testInfo.annotations.push({
     type: 'uncovered',
@@ -115,6 +143,7 @@ export async function gitBranchReselectCurrentBranch(
       '(as in PR #28773). Remote-tracking branches and linked worktrees are not exercised.'
   })
   const previousDisplayMode = await page.evaluate(() => window.api.preference.get('agent.session.display_mode'))
+  const vcsPluginWasDisabled = (await readVcsPlugin(page))?.installState === 'installed-disabled'
   const stamp = Date.now()
   const repoPath = join(app.paths.workspace, `mp205-repo-${stamp}`)
   const projectName = app.resourceName('Project')
@@ -177,7 +206,12 @@ export async function gitBranchReselectCurrentBranch(
   }
 
   try {
-    await test.step('1) Create a two-branch local repository, register it as a project and open an empty conversation on it', async () => {
+    await test.step('1) Enable built-in Git, create a two-branch local repository, register it as a project and open an empty conversation on it', async () => {
+      const enabled = await setVcsPluginEnabled(page, true)
+      expect(enabled, 'the built-in Git plugin must be enabled and its server runtime active').toMatchObject({
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
       await mkdir(repoPath, { recursive: true })
       git('init', '--quiet')
       git('symbolic-ref', 'HEAD', `refs/heads/${MAIN}`)
@@ -211,7 +245,9 @@ export async function gitBranchReselectCurrentBranch(
       await view.getByRole('button', { name: NO_PROJECT, exact: true }).last().click()
       await page.locator(`[data-option-id="${workspaceId}"]`).click()
       await expect(view.getByRole('button', { name: projectName, exact: true }).last()).toBeVisible()
-      await expect(view.getByTestId('git-branch-switcher-trigger')).toHaveCount(1)
+      await expect(view.getByTestId('git-branch-switcher-trigger'), {
+        message: 'The enabled Git plugin must mount its branch pill once the project is selected'
+      }).toHaveCount(1)
     })
 
     await test.step('2) The picker marks the checked-out branch as Current and selected', async () => {
@@ -346,7 +382,7 @@ export async function gitBranchReselectCurrentBranch(
     await toasts?.dispose().catch(() => undefined)
     await disabled?.dispose().catch(() => undefined)
     const cleanup = page.evaluate(
-      async ({ agentName, workspaceId, previousDisplayMode }) => {
+      async ({ agentName, workspaceId, previousDisplayMode, vcsPluginWasDisabled, vcsPluginId }) => {
         const agents = await window.api.dataApi.request({
           id: 'mp205-cleanup-agents',
           method: 'GET',
@@ -368,11 +404,18 @@ export async function gitBranchReselectCurrentBranch(
           })) as IpcResult<{ deletedIds: string[] }>
           if (!removed.ok) throw new Error('Case project cleanup failed')
         }
+        if (vcsPluginWasDisabled) {
+          const restored = (await window.api.ipcApi.request('plugin.set_enabled', {
+            pluginId: vcsPluginId,
+            enabled: false
+          })) as IpcResult<PluginSummary>
+          if (!restored.ok) throw new Error('Built-in Git plugin cleanup failed')
+        }
         if (typeof previousDisplayMode === 'string') {
           await window.api.preference.set('agent.session.display_mode', previousDisplayMode)
         }
       },
-      { agentName, workspaceId, previousDisplayMode }
+      { agentName, workspaceId, previousDisplayMode, vcsPluginWasDisabled, vcsPluginId: VCS_PLUGIN_ID }
     )
     await cleanup.finally(() =>
       // The harness owns the run directory; only the registration above is shared state.

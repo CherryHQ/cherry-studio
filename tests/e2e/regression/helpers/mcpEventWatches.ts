@@ -9,8 +9,12 @@ import {
 import { evaluateOwnedMainProcess, OWNED_APPLICATION_EXPRESSION } from '../../../../scripts/e2e/regression/debugBridge'
 import type { RegressionApp } from '../RegressionApp'
 
-/** `CHERRY_INTERNAL_EVENTS_SERVER_ID`: Cherry's built-in signals publish without an MCP server or network. */
-export const INTERNAL_EVENTS_SERVER_ID = 'cherry-tools'
+/**
+ * `CHERRY_INTERNAL_EVENTS_SERVER_ID` of `src/main/ai/mcp/servers/cherryInternalEvents.ts`: the only id
+ * `McpEventSubscriptionService.resolveServerIdentity` accepts for Cherry's built-in signals, which publish
+ * without an MCP server row or network (`cherry-tools` is the builtin tools server and is not in `mcpServerService`).
+ */
+export const INTERNAL_EVENTS_SERVER_ID = 'cherry-events'
 /** `CHERRY_INTERNAL_EVENTS_SERVER_NAME`: the server name the session view prints on every internal watch. */
 export const INTERNAL_EVENTS_SERVER_NAME = 'Cherry Studio Events'
 
