@@ -15,7 +15,6 @@ const customReaderSpies = vi.hoisted(() => ({
 }))
 const readerSpies = vi.hoisted(() => ({
   csv: vi.fn(async (filePath: string) => [{ metadata: { reader: 'csv', filePath } }]),
-  html: vi.fn(async (filePath: string) => [{ metadata: { reader: 'html', filePath } }]),
   json: vi.fn(async (filePath: string) => [{ metadata: { reader: 'json', filePath } }]),
   pdf: vi.fn(async (filePath: string) => [{ metadata: { reader: 'pdf', filePath } }]),
   text: vi.fn(async (filePath: string) => [{ metadata: { reader: 'text', filePath } }])
@@ -63,12 +62,6 @@ vi.mock('@vectorstores/readers/csv', () => ({
 vi.mock('@vectorstores/readers/docx', () => ({
   DocxReader: class {
     loadDataAsContent = fallbackReaderSpies.docx
-  }
-}))
-
-vi.mock('@vectorstores/readers/html', () => ({
-  HTMLReader: class {
-    loadData = readerSpies.html
   }
 }))
 
@@ -284,6 +277,26 @@ describe('loadKnowledgeItemDocuments', () => {
 
     await expect(loadKnowledgeItemDocuments(item)).rejects.toThrow('has no captured snapshot to read')
   })
+
+  it.for(['.html', '.htm'])(
+    'reads %s files with KnowledgeHtmlReader and respects AbortSignal',
+    async (ext, { onTestFinished }) => {
+      const read = vi
+        .spyOn(fs, 'readFile')
+        .mockResolvedValueOnce(
+          Buffer.from('<head><style>body{}</style></head><h2>Title</h2><p>Body &lt;b&gt;text&lt;/b&gt;</p>')
+        )
+      onTestFinished(() => read.mockRestore())
+
+      const docs = await loadKnowledgeItemDocuments(createFileItem(ext))
+      expect(docs).toHaveLength(1)
+      expect(docs[0]?.text).toBe('Title\n\nBody &lt;b&gt;text&lt;/b&gt;')
+
+      const controller = new AbortController()
+      controller.abort(new Error('read aborted'))
+      await expect(loadKnowledgeItemDocuments(createFileItem(ext), controller.signal)).rejects.toThrow('read aborted')
+    }
+  )
 
   it('throws for unsupported directory items', async () => {
     const item = createDirectoryItem()

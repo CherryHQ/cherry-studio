@@ -242,7 +242,20 @@ function findCodeFences(text: string): CodeFenceRegion[] {
 }
 
 function isInsideCodeFence(pos: number, fences: CodeFenceRegion[]): boolean {
-  return fences.some((fence) => pos > fence.start && pos < fence.end)
+  let low = 0
+  let high = fences.length - 1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const fence = fences[mid]
+    if (pos <= fence.start) {
+      high = mid - 1
+    } else if (pos >= fence.end) {
+      low = mid + 1
+    } else {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -257,10 +270,21 @@ function findBestCutoff(
   codeFences: CodeFenceRegion[]
 ): number {
   const windowStart = target - windowChars
+  let low = 0
+  let high = breakPoints.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (breakPoints[mid].pos < windowStart) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+
   let bestScore = -1
   let bestPos = target
-  for (const bp of breakPoints) {
-    if (bp.pos < windowStart) continue
+  for (let i = low; i < breakPoints.length; i += 1) {
+    const bp = breakPoints[i]
     if (bp.pos > target) break // sorted by position
     if (isInsideCodeFence(bp.pos, codeFences)) continue
 

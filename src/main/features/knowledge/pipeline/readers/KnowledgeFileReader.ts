@@ -39,7 +39,10 @@ class XlsReader extends AnydocReader {
   }
 }
 
-export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorStoreFileReader<Document> {
+export function createSupportedFileReader(
+  filePath: AbsoluteFilePath,
+  options?: { signal?: AbortSignal }
+): VectorStoreFileReader<Document> {
   const extension = getFileExt(filePath).toLowerCase()
 
   switch (extension) {
@@ -77,7 +80,9 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
     case '.html':
     case '.htm':
       return new LazyTextFileReader(async () =>
-        import('@vectorstores/readers/html').then(({ HTMLReader }) => new HTMLReader())
+        import('./files/KnowledgeHtmlReader').then(
+          ({ KnowledgeHtmlReader }) => new KnowledgeHtmlReader(options?.signal)
+        )
       )
     case '.json':
       return new LazyTextFileReader(async () =>
@@ -107,12 +112,15 @@ export function createSupportedFileReader(filePath: AbsoluteFilePath): VectorSto
 export async function loadDocumentsFromKnowledgeBaseFile(
   baseId: string,
   relativePath: string,
-  source: string
+  source: string,
+  signal?: AbortSignal
 ): Promise<Document[]> {
+  signal?.throwIfAborted()
   const filePath = getKnowledgeBaseFilePath(baseId, relativePath)
 
-  const reader = createSupportedFileReader(filePath)
+  const reader = createSupportedFileReader(filePath, { signal })
   const documents = await reader.loadData(filePath)
+  signal?.throwIfAborted()
   const sourceMetadata: KnowledgeSourceMetadata = { source }
 
   return documents.map(
@@ -124,6 +132,6 @@ export async function loadDocumentsFromKnowledgeBaseFile(
   )
 }
 
-export async function loadFileDocuments(item: KnowledgeItemOf<'file'>): Promise<Document[]> {
-  return loadDocumentsFromKnowledgeBaseFile(item.baseId, toMaterialRelativePath(item), item.data.source)
+export async function loadFileDocuments(item: KnowledgeItemOf<'file'>, signal?: AbortSignal): Promise<Document[]> {
+  return loadDocumentsFromKnowledgeBaseFile(item.baseId, toMaterialRelativePath(item), item.data.source, signal)
 }

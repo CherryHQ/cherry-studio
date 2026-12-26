@@ -74,6 +74,17 @@ describe('EpubReader', () => {
     expect(docs[0]?.text).not.toContain('var a')
   })
 
+  it('preserves chapter text after self-closing script/style tags and inside CDATA sections', async () => {
+    getChapterMock.mockImplementation(
+      async () => '<p>Kept</p><script src="chapter.js"/><style/><p>Lost paragraph</p><p><![CDATA[CDATA text]]></p>'
+    )
+
+    const reader = new EpubReader()
+    const docs = await reader.loadDataAsContent(new Uint8Array([1, 2, 3]), 'book.epub')
+
+    expect(docs[0]?.text).toBe('Kept\n\nLost paragraph\n\nCDATA text')
+  })
+
   it('keeps markup the chapter escaped on purpose', async () => {
     // parseContent decodes entities before it strips when it is called without
     // the reader's own options, so `&lt;div&gt;` becomes a tag and is deleted.

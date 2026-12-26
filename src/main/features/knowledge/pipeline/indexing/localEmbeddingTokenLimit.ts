@@ -6,20 +6,24 @@ import type { ChunkedKnowledgeContent } from './chunk'
 import { refineChunksByTokenLimit } from './tokenLimit'
 
 type CountTokens = (text: string) => Promise<number>
+type CountTokensBatch = (texts: string[]) => Promise<number[]>
 
 export async function refineLocalEmbeddingChunks(
   base: KnowledgeBase,
   chunked: ChunkedKnowledgeContent,
   signal?: AbortSignal
 ): Promise<ChunkedKnowledgeContent> {
-  const countTokens = await getLocalEmbeddingTokenCounter(signal)
+  const countTokensBatch = getLocalEmbeddingBatchTokenCounter(signal)
+  const countTokens: CountTokens = async (text) => (await countTokensBatch([text]))[0]
   const maxTokens = Math.min(base.chunkSize, LOCAL_EMBEDDING_MAX_INPUT_TOKENS)
   const overlapTokens = Math.min(base.chunkOverlap, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS, maxTokens - 1)
 
   return refineChunksByTokenLimit(chunked, {
     maxTokens,
     overlapTokens,
-    countTokens
+    countTokens,
+    countTokensBatch,
+    signal
   })
 }
 
@@ -27,9 +31,6 @@ export async function refineLocalEmbeddingChunks(
  * process must never import `@huggingface/transformers` itself, since that
  * transitively requires onnxruntime-node's native binding (see
  * patches/onnxruntime-node@1.25.1.patch). */
-async function getLocalEmbeddingTokenCounter(signal?: AbortSignal): Promise<CountTokens> {
-  return async (text: string) => {
-    const [count] = await application.get('EmbeddingInferenceService').countTokens([text], signal)
-    return count
-  }
+function getLocalEmbeddingBatchTokenCounter(signal?: AbortSignal): CountTokensBatch {
+  return (texts: string[]) => application.get('EmbeddingInferenceService').countTokens(texts, signal)
 }

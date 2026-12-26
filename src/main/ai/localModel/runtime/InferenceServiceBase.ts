@@ -164,33 +164,41 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     // Queued work must not relaunch a worker after shutdown, even if the service restarts.
     const dispatchSignal = signal ? AbortSignal.any([signal, this.shutdown.signal]) : this.shutdown.signal
     dispatchSignal.throwIfAborted()
-    // PQueue adds void only for its own signal cancellation; this queue handles cancellation inside the task.
-    return (await this.queue.add(
-      async () => {
-        dispatchSignal.throwIfAborted()
-        this.assertModelAvailable(modelId, generation)
-        const profile = await this.runtimeProfileId(modelId)
-        dispatchSignal.throwIfAborted()
-        this.assertModelAvailable(modelId, generation)
-        const config = this.runtimeConfigId(modelId)
-        const replace =
-          this.residentModelId !== null &&
-          (this.residentModelId !== modelId || this.launchedProfileId !== profile || this.launchedConfig !== config)
-        if ((!parallel || replace) && this.parallelRequests.size) {
-          await Promise.allSettled(this.parallelRequests)
+    const pending = Promise.withResolvers<T>()
+    const cancel = () => pending.reject(dispatchSignal.reason)
+    dispatchSignal.addEventListener('abort', cancel, { once: true })
+    // Abort settles queued work immediately; once started, the task finishes cleanup in order.
+    void this.queue
+      .add(
+        async () => {
+          dispatchSignal.removeEventListener('abort', cancel)
+          if (dispatchSignal.aborted) return undefined as T
+          this.assertModelAvailable(modelId, generation)
+          const profile = await this.runtimeProfileId(modelId)
           dispatchSignal.throwIfAborted()
           this.assertModelAvailable(modelId, generation)
-        }
-        if (replace) await this.terminate()
-        dispatchSignal.throwIfAborted()
-        this.assertModelAvailable(modelId, generation)
-        this.launchedProfileId = profile
-        this.launchedConfig = config
-        this.residentModelId = modelId
-        return operation()
-      },
-      { priority }
-    )) as T
+          const config = this.runtimeConfigId(modelId)
+          const replace =
+            this.residentModelId !== null &&
+            (this.residentModelId !== modelId || this.launchedProfileId !== profile || this.launchedConfig !== config)
+          if ((!parallel || replace) && this.parallelRequests.size) {
+            await Promise.allSettled(this.parallelRequests)
+            dispatchSignal.throwIfAborted()
+            this.assertModelAvailable(modelId, generation)
+          }
+          if (replace) await this.terminate()
+          dispatchSignal.throwIfAborted()
+          this.assertModelAvailable(modelId, generation)
+          this.launchedProfileId = profile
+          this.launchedConfig = config
+          this.residentModelId = modelId
+          return operation()
+        },
+        { priority }
+      )
+      .then((value) => pending.resolve(value as T), pending.reject)
+      .finally(() => dispatchSignal.removeEventListener('abort', cancel))
+    return pending.promise
   }
 
   protected async request<M extends keyof Contract['methods'] & string>(

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Revalidator, RevalidatorOptions } from 'swr'
 
 import { useInfiniteFlatItems, useInfiniteQuery, useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { DataApiError } from '@shared/data/api/errors'
 import type { KnowledgeItemListResponse, KnowledgeItemSort } from '@shared/data/api/schemas/knowledges'
 import {
   KNOWLEDGE_RUNTIME_ITEMS_MAX,
@@ -16,6 +18,9 @@ import {
 export const KNOWLEDGE_ITEMS_PAGE_SIZE = 50
 
 const KNOWLEDGE_ITEMS_POLLING_INTERVAL = 2000
+const KNOWLEDGE_ITEMS_ERROR_RETRY_BASE_MS = 2000
+const KNOWLEDGE_ITEMS_ERROR_RETRY_MAX_MS = 15_000
+const KNOWLEDGE_ITEMS_TERMINAL_ERROR_MAX_RETRIES = 3
 const TERMINAL_STATUSES = new Set<KnowledgeItemStatus>(['completed', 'failed'])
 
 const chunkKnowledgeItemIds = (itemIds: string[]) => {
@@ -70,6 +75,24 @@ export const useKnowledgeItems = (
   // so a scroll-to-bottom stays a single fetch. Driven off the previous render's pages because
   // the value feeds the config that produces those pages.
   const [revalidateAllPages, setRevalidateAllPages] = useState(false)
+  const pagesRef = useRef<KnowledgeItemListResponse[]>([])
+  const isMountedRef = useRef(true)
+  const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  const clearRetryTimers = useCallback(() => {
+    for (const timer of retryTimersRef.current) {
+      clearTimeout(timer)
+    }
+    retryTimersRef.current.clear()
+  }, [])
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      clearRetryTimers()
+    }
+  }, [clearRetryTimers])
 
   // `null` lists the base's top-level items; a directory item's id lists that directory's
   // direct children (drill-down). Memoized so a stable object re-keys the query only on change.
@@ -78,6 +101,39 @@ export const useKnowledgeItems = (
   const query = useMemo(
     () => ({ groupId, ...(sortBy && sortOrder ? { sortBy, sortOrder } : {}) }),
     [groupId, sortBy, sortOrder]
+  )
+
+  const onErrorRetry = useCallback(
+    (
+      err: unknown,
+      _key: string,
+      _config: unknown,
+      revalidate: Revalidator,
+      revalidateOpts: Required<RevalidatorOptions>
+    ) => {
+      const { retryCount } = revalidateOpts
+      if (err instanceof DataApiError && !err.isRetryable) {
+        return
+      }
+      if (
+        pagesRef.current.length > 0 &&
+        !hasNonTerminalItem(pagesRef.current) &&
+        retryCount > KNOWLEDGE_ITEMS_TERMINAL_ERROR_MAX_RETRIES
+      ) {
+        return
+      }
+      const delayMs = Math.min(
+        KNOWLEDGE_ITEMS_ERROR_RETRY_BASE_MS * 2 ** Math.max(0, retryCount - 1),
+        KNOWLEDGE_ITEMS_ERROR_RETRY_MAX_MS
+      )
+      const timer = setTimeout(() => {
+        retryTimersRef.current.delete(timer)
+        if (!isMountedRef.current) return
+        void revalidate(revalidateOpts)
+      }, delayMs)
+      retryTimersRef.current.add(timer)
+    },
+    []
   )
 
   const { pages, isLoading, error, hasNext, loadNext, refresh } = useInfiniteQuery('/knowledge-bases/:id/items', {
@@ -89,11 +145,14 @@ export const useKnowledgeItems = (
       refreshInterval: (pages?: KnowledgeItemListResponse[]) =>
         hasNonTerminalItem(pages) ? KNOWLEDGE_ITEMS_POLLING_INTERVAL : 0,
       keepPreviousData: false,
-      revalidateAll: revalidateAllPages
+      revalidateAll: revalidateAllPages,
+      shouldRetryOnError: true,
+      onErrorRetry
     }
   })
 
   useEffect(() => {
+    pagesRef.current = pages
     setRevalidateAllPages(hasNonTerminalItem(pages))
   }, [pages])
 
@@ -134,9 +193,10 @@ export const useKnowledgeItems = (
   // no error. Reset the in-flight bookkeeping whenever the base or directory changes so each
   // view starts clean.
   useEffect(() => {
+    clearRetryTimers()
     setIsLoadingMore(false)
     loadStartPagesRef.current = 0
-  }, [baseId, groupId, sortBy, sortOrder])
+  }, [baseId, groupId, sortBy, sortOrder, clearRetryTimers])
 
   return {
     items,

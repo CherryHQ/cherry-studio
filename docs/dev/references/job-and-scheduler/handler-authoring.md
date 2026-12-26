@@ -186,9 +186,11 @@ Constants live in `JOB_ERROR_CODES` at `src/shared/data/api/schemas/jobs.ts` and
 | `JOB_SCHEDULE_NAME_CONFLICT` | schedule create/update | no | (type, name) already exists |
 | `JOB_SCHEDULE_SINGLETON_EXISTS` | schedule create | no | Unnamed schedule attempted on a type that already has a singleton |
 | `JOB_SCHEDULE_TRIGGER_INVALID` | schedule create/update (`*Tx`) | no | Trigger fails scheduling semantics (cron/timezone parse, delay over the timer limit) |
-| `JOB_HANDLER_TIMEOUT` | runtime | yes | Handler exceeded `timeoutMs` |
-| `JOB_HANDLER_THREW` | runtime | yes | Handler threw a non-abort error |
+| `JOB_HANDLER_TIMEOUT` | runtime | yes (default) | Handler exceeded `timeoutMs` |
+| `JOB_HANDLER_THREW` | runtime | yes (default) | Handler threw a non-abort error |
 | `JOB_CANCELLED` | recovery / cancel | no | Job cancelled by user, recovery, or shutdown |
+
+Handlers may override the default retryability of `JOB_HANDLER_TIMEOUT` and `JOB_HANDLER_THREW` via `handler.shouldRetry?(error, info)`. When the predicate returns `false` — or throws — `JobManager` persists `error.retryable = false` and finalizes the job immediately as `failed` without scheduling a retry.
 
 ### Timeout sentinel
 
