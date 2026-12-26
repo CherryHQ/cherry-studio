@@ -1554,6 +1554,62 @@
       "description": "Agent file pane: tab width in columns, one of 2, 4, or 8 (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.agent.diff_pane.diff_style",
+      "type": "PreferenceTypes.AgentDiffPaneStyle",
+      "defaultValue": "unified",
+      "status": "classified",
+      "description": "Agent diff pane: unified or split diff rendering mode (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.word_wrap",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: wrap long diff lines (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.tree_position",
+      "type": "PreferenceTypes.AgentFilePaneTreePosition",
+      "defaultValue": "left",
+      "status": "classified",
+      "description": "Agent diff pane: side of a wide pane that holds the changed-files tree (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_tests",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide test files from the changed-files tree and diff list (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_ignored",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: hide workspace-ignored files in session and turn diff scopes (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_generated",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide lockfiles, snapshots, and generated files (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.hide_reviewed",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Agent diff pane: hide files marked as reviewed for the current content digest (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "feature.agent.diff_pane.auto_collapse_reviewed",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Agent diff pane: automatically collapse file diff sections when marked as reviewed (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "app.notification.center.system.enabled",
       "type": "boolean",
       "defaultValue": true,

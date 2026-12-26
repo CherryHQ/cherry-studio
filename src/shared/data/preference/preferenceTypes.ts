@@ -49,6 +49,9 @@ export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
+/** Layout mode for rendering file diffs in the Agent diff pane. */
+export type AgentDiffPaneStyle = 'unified' | 'split'
+
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
 
 export type AgentWorkbenchDockPosition = 'right' | 'bottom'

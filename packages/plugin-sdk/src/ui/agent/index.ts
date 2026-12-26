@@ -286,6 +286,10 @@ export interface AgentDiffFileActionProps {
  */
 export interface AgentDiffSourceContribution extends SlotContributionBase {
   listScopes(ctx: AgentDiffSourceContext): Promise<readonly DiffScopeDescriptor[]> | readonly DiffScopeDescriptor[]
+  /** Optional deferred history scopes loaded when expanding the scope menu or resolving a history target. */
+  listHistoryScopes?(
+    ctx: AgentDiffSourceContext
+  ): Promise<readonly DiffScopeDescriptor[]> | readonly DiffScopeDescriptor[]
   listFiles(ctx: AgentDiffSourceContext, scopeId: string): Promise<readonly DiffFileSummary[]>
   loadFileDiff(
     ctx: AgentDiffSourceContext,
@@ -298,7 +302,11 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
     scopeId: string,
     file: DiffFileSummary
   ): Promise<DiffFileFullContents | null>
+  /** Optional batched workspace ignore classifier returning the subset of paths excluded by ignore rules. */
+  classifyIgnoredPaths?(ctx: AgentDiffSourceContext, paths: readonly string[]): Promise<ReadonlySet<string>>
   subscribe?(scope: AgentSessionScope, onChange: () => void): () => void
+  /** Optional inline parameter control rendered immediately beside the scope picker trigger. */
+  readonly scopeAdornment?: ComponentType<AgentDiffHeaderActionProps>
   readonly headerActions?: ComponentType<AgentDiffHeaderActionProps>
   readonly fileActions?: ComponentType<AgentDiffFileActionProps>
 }
