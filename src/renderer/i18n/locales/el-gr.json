@@ -4861,6 +4861,8 @@
   "scheduledTasks.run.missedTimes": "Χάθηκε ({{count}})",
   "scheduledTasks.run.relayFailed": "Ο πράκτορας δεν μπόρεσε να απαντήσει",
   "scheduledTasks.run.silent": "Δεν χρειάζεται προσοχή",
+  "scheduledTasks.run.timeoutReason": "Επιτεύχθηκε ο μέγιστος χρόνος εκτέλεσης ({{minutes}} λεπ.)",
+  "scheduledTasks.run.timeoutReasonGeneric": "Επιτεύχθηκε ο μέγιστος χρόνος εκτέλεσης",
   "scheduledTasks.run.undelivered": "Δεν έφτασε στη συνεδρία",
   "scheduledTasks.run.unread": "Μη αναγνωσμένο",
   "scheduledTasks.run.viewConversation": "Προβολή στη συνεδρία",
