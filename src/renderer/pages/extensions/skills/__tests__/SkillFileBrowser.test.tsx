@@ -1,3 +1,4 @@
+import { mockFileObservationService } from '@test-mocks/renderer/FileObservationService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
@@ -8,6 +9,7 @@ import { FileEditSessionContext } from '@renderer/hooks/useFileEditSession'
 import { FileEditSessionManager } from '@renderer/services/fileEdit/FileEditSessionManager'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 type MockTreeState = {
   error: Error | null
@@ -74,7 +76,7 @@ vi.mock('@renderer/ipc', async () => {
     }
   }
 })
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ error: vi.fn() }) } }))
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ error: vi.fn(), warn: vi.fn() }) } }))
 vi.mock('@renderer/services/toast', () => ({ toast: { error: vi.fn() } }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -253,6 +255,38 @@ describe('SkillFileBrowser', () => {
     await screen.findByRole('radio', { name: 'settings.skills.editor.edit' })
     await user.click(screen.getByRole('button', { name: 'README.md' }))
     await screen.findByText(message)
+    await user.click(screen.getByRole('button', { name: 'SKILL.md' }))
+    await user.click(await screen.findByRole('radio', { name: 'settings.skills.editor.edit' }))
+    expect(await screen.findByRole('textbox', { name: 'code-editor' })).toHaveValue('# Writer')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toEqual([])
+  })
+
+  it('can select another file after an already-open file grows past 8 MiB during observation revalidation', async () => {
+    const user = userEvent.setup()
+    let readmeOversized = false
+    mocks.ipcRequest.mockImplementation(async (route: string, input: { path?: string }) => {
+      if (route !== 'file.edit.read') return undefined
+      if (input.path?.endsWith('/README.md') && readmeOversized) {
+        throw new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' })
+      }
+      const content = new TextEncoder().encode('# Writer')
+      return { content, version: { mtime: 1, size: content.byteLength } }
+    })
+
+    renderBrowser('read_write')
+    await screen.findByRole('radio', { name: 'settings.skills.editor.edit' })
+    await user.click(screen.getByRole('button', { name: 'README.md' }))
+    await screen.findByRole('radio', { name: 'settings.skills.editor.edit' })
+
+    readmeOversized = true
+    act(() =>
+      mockFileObservationService
+        .get({ kind: 'path', path: AbsoluteFilePathSchema.parse('/managed/writer/README.md') })
+        .invalidate()
+    )
+    await screen.findByText('settings.skills.editor.unsupported.size')
+
     await user.click(screen.getByRole('button', { name: 'SKILL.md' }))
     await user.click(await screen.findByRole('radio', { name: 'settings.skills.editor.edit' }))
     expect(await screen.findByRole('textbox', { name: 'code-editor' })).toHaveValue('# Writer')

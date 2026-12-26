@@ -1,8 +1,11 @@
+import { mockFileObservationService } from '@test-mocks/renderer/FileObservationService'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { FileEditSessionManager } from '@renderer/services/fileEdit/FileEditSessionManager'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { createEditTransport } from '../../../../tests/helpers/file/editTransport'
@@ -100,6 +103,49 @@ it('debounces real edits and rejects a callback captured before a document repla
   await act(async () => result.current.reload())
   act(() => oldEdit('stale replacement'))
   expect(result.current.draft).toBe('changed')
+})
+
+it('retires an open session that grows past 8 MiB without blocking flush or discard on clean or dirty drafts', async () => {
+  const { result } = renderHook(() => useFileEditSession(handle, 'notes'), { wrapper })
+  await waitFor(() => expect(result.current.status).toBe('ready'))
+
+  const original = ipc.request.getMockImplementation()!
+  ipc.request.mockImplementation((route, ...args) => {
+    if (route === 'file.edit.read') {
+      return Promise.reject(new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' }))
+    }
+    return original(route, ...args)
+  })
+
+  act(() => mockFileObservationService.get(handle).invalidate())
+  await waitFor(() => expect(result.current.status).toBe('unsupported'))
+  expect(result.current.unsupportedReason).toBe('size')
+  expect(result.current.readOnly).toBe(true)
+  await expect(result.current.flush()).resolves.toBeUndefined()
+  await expect(result.current.discard()).resolves.toBeUndefined()
+  expect(mockFileObservationService.get(handle).subscriberCount).toBe(0)
+
+  ipc.request.mockImplementation(original)
+  const dirtyHook = renderHook(() => useFileEditSession(handle, 'dirty-owner'), { wrapper })
+  await waitFor(() => expect(dirtyHook.result.current.status).toBe('ready'))
+  act(() => dirtyHook.result.current.setDraft('unsaved'))
+  expect(dirtyHook.result.current.isDirty).toBe(true)
+
+  ipc.request.mockImplementation((route, ...args) => {
+    if (route === 'file.edit.read') {
+      return Promise.reject(new IpcError(fileErrorCodes.EDIT_UNSUPPORTED, 'File cannot be edited', { reason: 'size' }))
+    }
+    return original(route, ...args)
+  })
+
+  act(() => mockFileObservationService.get(handle).invalidate())
+  await waitFor(() => expect(dirtyHook.result.current.status).toBe('unsupported'))
+  await expect(dirtyHook.result.current.flush()).rejects.toThrow('no longer writable')
+  await act(async () => {
+    await dirtyHook.result.current.discard()
+  })
+  expect(dirtyHook.result.current.isDirty).toBe(false)
+  expect(manager.listRetained()).toEqual([])
 })
 
 vi.mock('@renderer/services/fileObservation', async () => {
