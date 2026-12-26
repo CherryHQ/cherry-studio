@@ -70,6 +70,7 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
   const bound = vi.fn(async (): Promise<ReviewTarget[]> => [])
   const surfaces = createReviewSurfaces(adapter, bound, { 'en-us': en, 'zh-cn': zh })
   return {
+    adapter,
     auth,
     getAuthStatus,
     getPrArtifactCredential,
@@ -408,4 +409,35 @@ it('only prepares PR creation for the branch and repository previously issued', 
   await expect(
     surfaces.preparePageAction!(request, { ...(model as object), ready: false }, intent, signal)
   ).rejects.toThrow()
+})
+
+it('lists only current account repositories and pins preflight and clone to the chosen repository', async () => {
+  const { adapter, surfaces } = fixture()
+  const listing = {
+    host: 'github.com',
+    viewerLogin: 'Alice',
+    items: [{ ...repo, nameWithOwner: 'CherryHQ/studio', localPath: '/studio' }],
+    hasMore: true,
+    endCursor: 'next',
+    stale: false
+  }
+  const listAccountRepos = vi.fn(async () => listing)
+  const preflightCloneRepo = vi.fn(async () => ({ status: 'clone', targetPath: '/studio' }))
+  const cloneRepo = vi.fn(async () => ({ path: '/studio', reused: false }))
+  Object.assign(adapter, { listAccountRepos, preflightCloneRepo, cloneRepo })
+  const { items, next } = await surfaces.workspace!.list('before', signal)
+  expect(next).toBe('next')
+  expect(listAccountRepos).toHaveBeenCalledWith({ limit: 100, cursor: 'before', force: true }, signal)
+  expect(items[0]).toMatchObject({ label: 'CherryHQ/studio', path: '/studio' })
+  await expect(items[0].preflight(signal)).resolves.toEqual({ status: 'background' })
+  expect(preflightCloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal)
+  expect(cloneRepo).not.toHaveBeenCalled()
+  const reportProgress = vi.fn()
+  await expect(items[0].prepare({ operationId: 'op', signal, reportProgress })).resolves.toBe('/studio')
+  expect(cloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal, { onProgress: reportProgress })
+  listing.stale = true
+  await expect(surfaces.workspace!.list(undefined, signal)).rejects.toThrow()
+  listing.stale = false
+  listing.viewerLogin = 'bob'
+  await expect(surfaces.workspace!.list(undefined, signal)).rejects.toThrow()
 })

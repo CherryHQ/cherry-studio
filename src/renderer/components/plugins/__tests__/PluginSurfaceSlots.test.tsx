@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentWorkspaceSourceSlot,
   agentSessionSidebarBadgeSlot,
   agentSessionHeaderSlot,
   agentSessionDetailsSlot,
@@ -384,4 +385,48 @@ it('closes a pending launchpad page if the entry is unmounted before creation fi
   await act(async () => pending.resolve({ id: 'late', src: 'https://plugin.invalid/', partition: 'plugin-page:late' }))
   expect(request).toHaveBeenCalledWith('plugin.page.close', { id: 'late' })
   host.releaseInstallations()
+})
+
+it('materializes only the selected workspace and relays progress and cancellation by operation ID', async () => {
+  const host = new UiPluginRegistry()
+  const off = vi.fn()
+  on.mockReturnValue(off)
+  const workspace = { id: 'clone', label: 'Clone', empty: 'None', search: 'Search', more: 'More' }
+  request
+    .mockResolvedValueOnce({ ...publication, declaration: { ...declaration, workspace } })
+    .mockResolvedValueOnce({ items: [{ token: 'only', label: 'user/project', name: 'project', path: '/repo' }] })
+  await host.sync(active, false, loadSurfaces)
+  const Source = host.getExtensions(agentWorkspaceSourceSlot)[0].contribution.component
+  const change = vi.fn()
+  const view = render(<Source disabled={false} onDraftChange={change} />)
+  fireEvent.click(await view.findByText('user/project'))
+  const draft = change.mock.lastCall![0]
+  expect(draft).toMatchObject({ suggestedName: 'project', canSubmit: true, targetPathPreview: '/repo' })
+  const controller = new AbortController()
+  const reportProgress = vi.fn()
+  const result = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(result.promise).mockResolvedValue(undefined)
+  const operation = draft.prepare(controller.signal, {
+    operationId: 'active',
+    reportProgress,
+    signal: controller.signal
+  })
+  expect(request).toHaveBeenLastCalledWith(
+    'plugin.workspace.resolve',
+    expect.objectContaining({ token: 'only', operationId: 'active', phase: 'prepare' })
+  )
+  const progress = on.mock.calls.find(([name]) => name === 'plugin.workspace.progress')![1]
+  progress({ pluginId: active.id, generation: 3, operationId: 'active', progress: { percent: 45 } })
+  progress({ pluginId: active.id, generation: 4, operationId: 'other', progress: { percent: 60 } })
+  progress({ pluginId: active.id, generation: 4, operationId: 'active', progress: { percent: 15 } })
+  expect(reportProgress.mock.calls).toEqual([[{ percent: 15 }]])
+  controller.abort()
+  expect(request).toHaveBeenLastCalledWith('plugin.workspace.cancel', {
+    pluginId: active.id,
+    generation: 4,
+    operationId: 'active'
+  })
+  result.resolve({ status: 'ready', path: '/repo' })
+  await expect(operation).rejects.toThrow()
+  expect(off).toHaveBeenCalled()
 })

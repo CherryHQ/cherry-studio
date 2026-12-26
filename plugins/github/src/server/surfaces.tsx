@@ -140,6 +140,13 @@ export function createReviewSurfaces(
   i18n: Readonly<Record<string, Language>>
 ): SurfaceProvider {
   const declaration: SurfaceDeclaration = {
+    workspace: {
+      id: 'repos',
+      label: 'workspace.source.github_repo.label',
+      search: 'workspace.source.github_repo.search_placeholder',
+      empty: 'workspace.source.github_repo.empty',
+      more: 'workspace.source.github_repo.load_more'
+    },
     badge: { id: 'pr-status', label: 'sidebar.badge.pr_status.label' },
     summary: { id: 'reviews', label: 'details.pr.list_title', icon: 'pull-request' },
     header: { id: 'create', label: 'header.menu.aria_label', icon: 'create-pull-request' },
@@ -198,6 +205,31 @@ export function createReviewSurfaces(
   }
   return {
     declaration,
+    workspace: {
+      async list(cursor, signal) {
+        const account = getGitHubIdentityKey(await adapter.getAuthStatus(signal))
+        if (!account) throw new Error('Sign in to GitHub')
+        const result = await adapter.listAccountRepos({ cursor, limit: 100, force: true }, signal)
+        if (result.stale || !result.viewerLogin || account !== (result.host + '::' + result.viewerLogin).toLowerCase())
+          throw new Error('Stale repository list')
+        return {
+          next: result.hasMore ? (result.endCursor ?? undefined) : undefined,
+          items: result.items.map(({ owner, repo, nameWithOwner, localPath, description }) => ({
+            name: repo,
+            label: nameWithOwner,
+            path: localPath,
+            description: description?.slice(0, 1024),
+            async preflight(signal) {
+              const status = await adapter.preflightCloneRepo(owner, repo, signal)
+              return status.status === 'ready' ? status : { status: 'background' as const }
+            },
+            async prepare({ signal, reportProgress }) {
+              return (await adapter.cloneRepo(owner, repo, signal, { onProgress: reportProgress })).path
+            }
+          }))
+        }
+      }
+    },
     async identity(signal) {
       const configured = await observe(signal)
       // A first enterprise workspace adds a login without retiring existing views. Changing a login retires them.
