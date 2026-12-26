@@ -13,6 +13,7 @@ export function listAgentSessionAttachments(sessionId: string): FileAttachmentRe
   do {
     const page = agentSessionMessageService.listSessionMessages(sessionId, {
       cursor,
+      deferToolOutputs: true,
       limit: AGENT_SESSION_MESSAGES_MAX_LIMIT
     })
     for (const message of page.items) {

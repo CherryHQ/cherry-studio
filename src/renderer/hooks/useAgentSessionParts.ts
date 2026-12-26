@@ -24,6 +24,7 @@ import {
 } from '@renderer/data/hooks/useDataApi'
 import type { MessageListSelectAllPagination } from '@renderer/types/message'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY, type AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
+import { DataApiError } from '@shared/data/api/errors'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -413,6 +414,12 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     [deleteMessageTrigger, locallyRemovedIds, pages, sessionId, writeSessionMessagesCache]
   )
 
+  const loadOlder = useCallback(() => {
+    if (!enabled || isLoading || isRefreshing) return
+    if (!error) loadNext()
+    else if (!(error instanceof DataApiError) || error.isRetryable) void revalidate()
+  }, [enabled, error, isLoading, isRefreshing, loadNext, revalidate])
+
   const selectAllPagination = useMemo<MessageListSelectAllPagination>(
     () => ({
       hasOlder: hasNext,
@@ -432,7 +439,9 @@ export function useAgentSessionParts(sessionId: string, options: { enabled?: boo
     persistedPartsByMessageId,
     isLoading: enabled && isLoading,
     hasOlder: hasNext,
-    loadOlder: loadNext,
+    error,
+    loadOlder,
+    retryHistory: revalidate,
     selectAllPagination,
     refresh,
     revalidate,
