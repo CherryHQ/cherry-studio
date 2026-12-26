@@ -7,6 +7,7 @@ import {
   buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
+  findAgentToolFlowMeta,
   isAgentStatusPart
 } from '../agentRightPaneProjection'
 
@@ -1353,4 +1354,40 @@ it('keeps the earlier plan when a later optimistic slot rolls back', () => {
   const second: CherryMessagePart[] = [{ type: 'data-agent-plan', id: 'task-plan', data: {} }]
   const status = buildAgentRightPaneStatus([message('first', first), message('second', second)], { first, second })
   expect(status.tasks).toMatchObject([{ title: 'Step 1' }])
+})
+
+describe('findAgentToolFlowMeta', () => {
+  it('extracts subagent identity from canonical and raw tool inputs', () => {
+    const subagentPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-1',
+      toolName: 'Agent',
+      state: 'output-available',
+      input: { agent_id: 'agent-reviewer', subagent_type: 'fallback-role' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'subagent',
+            rawName: 'Agent',
+            subagentType: 'Code Reviewer'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+
+    expect(findAgentToolFlowMeta([message('m1', [subagentPart])], { m1: [subagentPart] }, 'spawn-1')).toEqual({
+      agentId: 'agent-reviewer',
+      role: 'Code Reviewer'
+    })
+  })
+
+  it('flags shell tool calls so background shell flows do not use a subagent avatar', () => {
+    const shellPart = toolPart('shell-1', 'Bash', undefined, 'output-available', { command: 'pnpm test' })
+    expect(findAgentToolFlowMeta([message('m1', [shellPart])], { m1: [shellPart] }, 'shell-1')).toEqual({
+      agentId: undefined,
+      role: undefined,
+      isShell: true
+    })
+    expect(findAgentToolFlowMeta([message('m1', [shellPart])], { m1: [shellPart] }, 'missing')).toEqual({})
+  })
 })

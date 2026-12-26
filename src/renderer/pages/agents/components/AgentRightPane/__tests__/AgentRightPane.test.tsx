@@ -1,5 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -50,6 +51,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
+import { deriveCherryIpAvatar, parseCherryIpAvatarSpec, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { TreeDirRoot, TreeFile } from '@shared/utils/file'
 
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
@@ -3244,6 +3246,83 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'common.close Inspect task state' }))
 
     await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
+  })
+
+  it('renders the matching subagent avatar in the workbench flow tab', () => {
+    const expectedDerived = parseCherryIpAvatarSpec(deriveCherryIpAvatar('tool-use-1'))!
+    renderStatusTasks([
+      {
+        id: 'subagent-1',
+        status: 'in_progress',
+        title: 'Inspect task state',
+        taskType: 'local_agent',
+        toolUseId: 'tool-use-1'
+      }
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: /Inspect task state/ }))
+
+    const subagentAvatar = activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')
+    expect(subagentAvatar).toHaveAttribute('data-cherry-ip-outfit', expectedDerived.outfit)
+    expect(subagentAvatar).toHaveAttribute('data-cherry-ip-color', expectedDerived.color)
+  })
+
+  it('resolves configured agent avatars for subagent flows and keeps non-avatar icons for shell flows', () => {
+    MockUseDataApiUtils.resetMocks()
+    MockUseDataApiUtils.mockQueryData('/agents', {
+      items: [
+        {
+          id: 'agent-reviewer',
+          name: 'Shared Module Reviewer',
+          configuration: { avatar: tagCherryIpAvatar('fox', 'emerald') }
+        }
+      ],
+      total: 1,
+      hasMore: false
+    } as unknown as Parameters<typeof MockUseDataApiUtils.mockQueryData<'/agents'>>[1])
+
+    const subagentPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'spawn-configured',
+      toolName: 'Agent',
+      state: 'input-available',
+      input: { agent_id: 'agent-reviewer', description: 'Shared Module Reviewer' }
+    } as unknown as CherryMessagePart
+    const shellPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'shell-run-1',
+      toolName: 'Bash',
+      state: 'input-available',
+      input: { command: 'pnpm test' }
+    } as unknown as CherryMessagePart
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [subagentPart, shellPart], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    try {
+      render(
+        <TestAgentRightPane
+          sessionId="session-a"
+          workspacePath="/workspace"
+          messages={messages}
+          partsByMessageId={{ m1: [subagentPart, shellPart] }}>
+          <OpenFlowButton label="open configured" title="Shared Module Reviewer" toolCallId="spawn-configured" />
+          <OpenFlowButton label="open shell" title="pnpm test" toolCallId="shell-run-1" />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open configured' }))
+      const configuredAvatar = activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')
+      expect(configuredAvatar).toHaveAttribute('data-cherry-ip-outfit', 'fox')
+      expect(configuredAvatar).toHaveAttribute('data-cherry-ip-color', 'emerald')
+
+      fireEvent.click(screen.getByRole('button', { name: 'open shell' }))
+      expect(activeWorkbenchTab()).toHaveTextContent('pnpm test')
+      expect(activeWorkbenchTab().querySelector('[data-cherry-ip-outfit]')).toBeNull()
+    } finally {
+      MockUseDataApiUtils.resetMocks()
+    }
   })
 
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {

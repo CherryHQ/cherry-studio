@@ -1,5 +1,6 @@
 import { getToolName, isDataUIPart, isToolUIPart } from 'ai'
 
+import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import {
   type AgentToolOutput,
   AgentToolsType,
@@ -23,6 +24,14 @@ export interface AgentToolFlowOpenInput {
   toolCallId: string
   toolName?: string
   title?: string
+  agentId?: string
+  role?: string
+}
+
+export interface AgentToolFlowSourceMeta {
+  agentId?: string
+  role?: string
+  isShell?: boolean
 }
 
 export interface AgentToolFlowNode {
@@ -498,6 +507,28 @@ function collectSelectedChildSessionIds(
     }
   }
   return ids
+}
+
+export function findAgentToolFlowMeta(
+  messages: CherryUIMessage[],
+  partsByMessageId: MessagePartRows,
+  toolCallId: string
+): AgentToolFlowSourceMeta {
+  for (const { parts } of getOrderedMessageParts(messages, partsByMessageId)) {
+    for (const part of parts) {
+      if (!isToolUIPart(part) || getToolCallId(part) !== toolCallId) continue
+      const canonical = readCherryCallMeta(part)?.canonicalTool
+      const identity = extractSubagentAvatarIdentity(getToolPartInput(part), canonical)
+      const toolName = (getCanonicalToolName(part) ?? getToolNameFromPart(part) ?? '').toLowerCase()
+      const isShell =
+        canonical?.kind === 'shell' || toolName === 'bash' || toolName === 'bashoutput' || toolName === 'powershell'
+      return {
+        ...identity,
+        ...(isShell ? { isShell: true } : {})
+      }
+    }
+  }
+  return {}
 }
 
 export function buildAgentToolFlowProjection(
