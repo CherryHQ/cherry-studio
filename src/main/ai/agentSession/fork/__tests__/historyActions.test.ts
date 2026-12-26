@@ -15,6 +15,7 @@ import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkChec
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { AgentSessionRuntimeService } from '../../AgentSessionRuntimeService'
 import { AgentSessionForkOperations } from '../AgentSessionForkOperations'
@@ -277,6 +278,36 @@ it('enables Durable edits at first inputs and committed predecessor boundaries',
   expect(actions.get(later.id)?.edit).toBeNull()
   expect((await runtime.getEditTarget(sessionId, first.id)).parts).toEqual(first.data.parts)
   expect((await runtime.getEditTarget(sessionId, later.id)).parts).toEqual(later.data.parts)
+})
+
+it('returns an edit target when a handoff message carries synthetic context-handoff metadata', async () => {
+  dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, agentId)).run()
+  runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+  const first = user('Initial')
+  const completed = answer({ runtime: 'pi-durable', backendId: randomUUID(), conversationId: '1', entryId: '2' })
+  const handoff = messages.saveMessage({
+    sessionId,
+    parentId: completed.id,
+    message: {
+      role: 'user',
+      data: {
+        parts: [
+          createContextHandoffPart({
+            mode: 'full',
+            fromAgent: { name: 'History' },
+            toAgent: { id: agentId, name: 'History' }
+          }),
+          { type: 'text', text: 'After handoff' }
+        ]
+      }
+    }
+  })
+  expect(readHistoryActions(sessionId, [handoff.id]).get(handoff.id)?.edit).toBeNull()
+  await expect(runtime.getEditTarget(sessionId, first.id)).resolves.toMatchObject({ messageId: first.id })
+  await expect(runtime.getEditTarget(sessionId, handoff.id)).resolves.toMatchObject({
+    messageId: handoff.id,
+    parts: handoff.data.parts
+  })
 })
 
 it('rejects editing an input that joined the Run represented by its parent checkpoint', async () => {

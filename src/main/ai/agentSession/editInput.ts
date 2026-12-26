@@ -15,7 +15,7 @@ export async function validateEditedInput(parts: CherryMessagePart[]): Promise<v
         throw new AgentSessionEditError('input_unsupported')
       continue
     }
-    if (part.type === 'data-knowledge-scope') continue
+    if (part.type === 'data-knowledge-scope' || part.type === 'data-handoff') continue
     if (part.type !== 'file' || !part.url) throw new AgentSessionEditError('input_unsupported')
     try {
       const id = readCherryMeta(part)?.fileEntryId
