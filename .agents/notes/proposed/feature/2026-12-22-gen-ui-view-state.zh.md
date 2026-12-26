@@ -70,7 +70,7 @@ OpenAI 的 [intelligent UI](https://openai.com/index/how-we-built-intelligent-ui
 - 读取仍然宽松。求值失败的表达式保留原样，所以 `{foo}` 照样显示，Text 里碰巧带花括号的代码也照样显示。求值失败的 `when` 会隐藏它的元素。求值失败的计算值会被省略，于是用到它的表达式也会失败。求值失败的 `set` 项会被跳过，其他项照常生效。
 - `state` 和 `computed` 写在 `elements` 之前，所以画出任何元素之前它们就已完整。元素还在流式输出时，还不能求值的 `when` 会让它保持隐藏；字符串会截在尚未闭合的 `{` 处。
 - 表单入口还为每个 Button 返回它的 `set` 在当前状态下会做出的状态更新。
-- 被 `when` 隐藏的字段仍留在表单里。它保留自己的值，照常填入消息里的 `{name}`，所以分成几步的表单可以在最后一步发送。如果它是必填的而且为空，引用它的 Button 保持禁用。显示的字段和隐藏的字段同名时，以显示的为准。
+- 被 `when` 隐藏的字段仍留在表单里。它保留自己的值，照常填入消息里的 `{name}`，所以分成几步的表单可以在最后一步发送。`required` 只在字段显示时生效：隐藏的空字段按空白填入，不会禁用 Button。显示的字段和隐藏的字段同名时，以显示的为准。
 - 文本入口按传给它的文档输出。复制一个界面时显示用户正在看的状态；没有实时状态时读取已存储的界面，显示的是初始状态。
 
 模型看不到本地状态。Button 消息里引用了状态值，就会把这些值带进对话。
@@ -139,6 +139,7 @@ OpenAI 的 [intelligent UI](https://openai.com/index/how-we-built-intelligent-ui
 - **另加一个可选 prop，例如 `valueExpr`。** 旧版读取端可以继续画字面的 `value`，但模型要写两个 prop，而且旧版读取端仍然无法显示带状态界面的其余部分。
 - **本地控件和发消息的 Button 一样等待。** 模型在界面之后继续写文字时，分步教学会一直禁用，尽管点击它不会发送任何内容。
 - **把隐藏的字段排除在表单之外。** 引用隐藏字段的 Button 会认为这个字段不存在，一直禁用，分成几步的表单就永远无法在最后一步发送。
+- **对隐藏的字段也执行 `required`。** 这能拦住前面步骤里漏填的必填字段。但模型很容易把条件字段标成必填，比如选了「其他」才显示的说明。选了别的选项的用户就永远无法启用 Button，也看不出原因。
 - **把状态存进数据库。** 未提交的字段输入本来就只存在内存里。状态是同一类可丢弃的视图数据，要保留它，就需要草稿都没有的持久化。
 
 ## Acceptance criteria
@@ -147,7 +148,7 @@ OpenAI 的 [intelligent UI](https://openai.com/index/how-we-built-intelligent-ui
 - AC2 — 声明了 `state` 时，元素只在它的 `when` 为真时显示，字符串 prop 里的 `{expression}` 显示计算出的值，整个字符串是一个表达式时能为 Progress 的 `value` 和 Chart 系列的数值提供数字，`computed` 的值按声明顺序得出（verification: unit）
 - AC3 — 求值器能计算文档列出的子集，拒绝赋值、在成员上调用、未知函数和 `constructor` 这类继承来的属性，并且从不把模型写的文字作为代码执行（verification: unit）
 - AC4 — 校验入口会报告：没有 `state` 却用了 `when`、`set` 或 `computed`，无法解析的表达式，未声明的名字，按初始状态求值失败的表达式，与状态重名的计算值，不是状态名的 `set` 目标，既没有 `message` 也没有 `set` 的 Button，以及绑定到非数字的 Slider（verification: unit）
-- AC5 — 点击时，每一项 `set` 更新都按点击前的状态求值并生效，然后如果 Button 有 `message` 就发出它；与状态同名的字段或 Slider 读写这个状态值；被 `when` 隐藏的字段仍把它的值填入消息，必填且为空时让 Button 保持禁用（verification: unit and renderer）
+- AC5 — 点击时，每一项 `set` 更新都按点击前的状态求值并生效，然后如果 Button 有 `message` 就发出它；与状态同名的字段或 Slider 读写这个状态值；被 `when` 隐藏的字段仍把它的值填入消息，必填且为空时也不会禁用 Button（verification: unit and renderer）
 - AC6 — 绑定到状态的字段和 Slider、只设置状态的 Button，在界面流式输出时、回复生成时和只读历史里都可用，带 `message` 的 Button 保持现有规则（verification: renderer and Electron）
 - AC7 — 带状态的界面流式输出时，还不能求值 `when` 的元素保持隐藏，字符串从不显示写到一半的 `{expression}`，切换视图时外层 Card 既不出现也不消失，Grid 不为隐藏的子元素留空位（verification: unit）
 - AC8 — 状态改动在界面滚走和切换对话后仍在，重启 app 后界面显示初始状态（verification: Electron）
@@ -161,5 +162,5 @@ OpenAI 的 [intelligent UI](https://openai.com/index/how-we-built-intelligent-ui
 - **请求体积。** 每个提供该工具的请求，在生成式界面那篇 note 记录的成本之外再多约 690 个 token。支持提示词缓存的服务商可以抵消这部分成本，全局开关仍能把它全部撤掉。
 - **模型差异。** 评测只测了一个模型。检查能发现未知的名字和求值失败的表达式，但发现不了逻辑错误：一个 BMI 界面在体重低于目标后显示「还有 -10.2 kg」，因为它的公式没有在零处截住。
 - **测验写得长。** 在有选择控件之前，每个选项都是一个带自己 `set` 的 Button，测验的输出开销最大。
-- **隐藏的必填字段。** Button 可能因为一个用户此刻看不到的必填空字段而禁用，界面上也不会说明是哪一个。
+- **漏填的必填字段。** 分成几步的表单，可能在前面步骤的必填字段还空着时就发出去，因为那个字段此时已经隐藏。消息里看得出这处空缺，模型可以追问缺少的值。
 - **与提供规则重叠。** 协议核心模块剩下的那一层会把 Inline UI 段落移进 `resolveAgentMcpToolExposure`，而本 Spec 的接入层要改这个段落的文字。后合入的一方负责适配。
