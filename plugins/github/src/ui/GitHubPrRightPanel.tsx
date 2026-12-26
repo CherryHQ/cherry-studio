@@ -77,7 +77,7 @@ import {
   useVcsTargetBranchChanged
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
-import { subscribeGitHubCacheCleared, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
+import { subscribeGitHubPrCacheReset, workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
 import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
@@ -329,8 +329,6 @@ export function GitHubPrRightPanel({
     return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
 
-  useEffect(() => subscribeGitHubCacheCleared(() => setDraftsByPrKey({})), [])
-
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
 
@@ -386,17 +384,18 @@ export function GitHubPrRightPanel({
     [activePrDraftKey]
   )
 
+  const clearWritableDetail = useCallback(() => {
+    detailTargetRef.current = null
+    setDetail(null)
+    setActiveBoundHost(null)
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
+    setExpandedLogs({})
+  }, [])
+
   const loadData = useCallback(async () => {
     const targetWorkspace = workspacePath
     const seq = ++loadSeqRef.current
-    const clearWritableDetail = () => {
-      detailTargetRef.current = null
-      setDetail(null)
-      setActiveBoundHost(null)
-      setPendingMerge(null)
-      setReviewPopoverOpen(false)
-      setExpandedLogs({})
-    }
     if (!targetWorkspace && !repoScope) {
       setStatus(null)
       clearWritableDetail()
@@ -505,26 +504,21 @@ export function GitHubPrRightPanel({
         setLoading(false)
       }
     }
-  }, [client, repoScope, scope.sessionId, selectedPr, uniqueBoundPr, workspacePath])
+  }, [clearWritableDetail, client, repoScope, scope.sessionId, selectedPr, uniqueBoundPr, workspacePath])
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
     loadSeqRef.current += 1
-    detailTargetRef.current = null
+    clearWritableDetail()
     createDraftTouchedRef.current = false
     setStatus(null)
-    setDetail(null)
-    setActiveBoundHost(null)
     setLoading(false)
     setSubmitting(false)
     setErrorMsg(null)
     setPluginDisabled(false)
-    setExpandedLogs({})
     setShowCreatePrForm(false)
-    setReviewPopoverOpen(false)
     setCreateDraft(false)
-    setPendingMerge(null)
-  }, [workspacePath, panelScopeKey])
+  }, [clearWritableDetail, workspacePath, panelScopeKey])
 
   useEffect(() => {
     return () => {
@@ -543,6 +537,16 @@ export function GitHubPrRightPanel({
       void loadData()
     }
   }, [active, loadData])
+
+  useEffect(() => {
+    return subscribeGitHubPrCacheReset(() => {
+      // A reset can precede the next viewer's detail. Never reload artifacts under the previous viewer.
+      loadSeqRef.current += 1
+      clearWritableDetail()
+      setDraftsByPrKey({})
+      if (active) void loadData()
+    })
+  }, [active, clearWritableDetail, loadData])
 
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
