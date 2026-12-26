@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type Ref,
   useCallback,
+  useLayoutEffect,
   useRef
 } from 'react'
 
@@ -12,7 +13,7 @@ import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Input } from '@cherrystudio/ui/components/primitives/input'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
-import { useOptionalSelector } from './selector-context'
+import { useOptionalSelector, useSelectorChromeRef } from './selector-context'
 
 export interface SelectorSearchProps extends Omit<ComponentPropsWithoutRef<'div'>, 'onChange' | 'onKeyDown'> {
   ref?: Ref<HTMLDivElement>
@@ -34,8 +35,8 @@ export interface SelectorSearchProps extends Omit<ComponentPropsWithoutRef<'div'
 
 /**
  * Shared flush search bar for popover/dialog selectors.
- * Works both inside `<Selector.Root>` (auto-wiring focus and ARIA attributes from context)
- * and standalone (e.g. inside `SelectorShell`).
+ * Works both inside `<Selector.Root>` / `<Selector.DialogRoot>` (auto-wiring focus, chrome measurement,
+ * and ARIA attributes from context) and standalone.
  */
 export function SelectorSearch({
   ref,
@@ -48,7 +49,7 @@ export function SelectorSearch({
   ariaControls,
   activeDescendant,
   dataTestId,
-  autoFocus,
+  autoFocus = true,
   spellCheck = false,
   onKeyDown,
   className,
@@ -56,16 +57,38 @@ export function SelectorSearch({
   ...rest
 }: SelectorSearchProps) {
   const selector = useOptionalSelector()
+  const registerChrome = useSelectorChromeRef<HTMLDivElement>()
   const localInputRef = useRef<HTMLInputElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (!selector) return
+    const autoFocusRef = selector.meta.searchAutoFocusRef
+    autoFocusRef.current = autoFocus
+    return () => {
+      autoFocusRef.current = true
+    }
+  }, [autoFocus, selector])
+
+  const setRootNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      registerChrome(node)
+      if (typeof ref === 'function') ref(node)
+      else if (ref) ref.current = node
+    },
+    [ref, registerChrome]
+  )
 
   const setInputNode = useCallback(
     (node: HTMLInputElement | null) => {
       localInputRef.current = node
       if (typeof inputRef === 'function') inputRef(node)
       else if (inputRef) inputRef.current = node
-      if (selector) selector.meta.searchInputRef.current = node
+      if (selector) {
+        selector.meta.searchInputRef.current = node
+        if (node) selector.meta.searchAutoFocusRef.current = autoFocus
+      }
     },
-    [inputRef, selector]
+    [autoFocus, inputRef, selector]
   )
 
   const resolvedAriaControls =
@@ -74,8 +97,9 @@ export function SelectorSearch({
 
   return (
     <div
-      ref={ref}
+      ref={setRootNode}
       data-slot="selector-search"
+      data-selector-chrome="search"
       className={cn('flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3', className)}
       {...rest}>
       <div className="relative min-w-0 flex-1">

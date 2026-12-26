@@ -172,7 +172,6 @@
   "agent.diff.hunk_section_label": "Změna {{index}} z {{total}}",
   "agent.diff.load_full_diff": "Načíst celý diff",
   "agent.diff.loading": "Načítání změn...",
-  "agent.diff.no_file_selected": "Vyberte změněný soubor pro zobrazení jeho diffu.",
   "agent.diff.no_matching_files": "Hledání neodpovídají žádné změněné soubory",
   "agent.diff.no_net_changes": "Žádné výsledné změny",
   "agent.diff.no_patch_content": "Pro tuto změnu není dostupný žádný textový diff.",

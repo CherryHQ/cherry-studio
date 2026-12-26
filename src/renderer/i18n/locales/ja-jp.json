@@ -172,7 +172,6 @@
   "agent.diff.hunk_section_label": "変更 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "すべての差分を読み込む",
   "agent.diff.loading": "変更を読み込み中...",
-  "agent.diff.no_file_selected": "差分を確認するファイルを選択してください。",
   "agent.diff.no_matching_files": "検索に一致する変更ファイルがありません",
   "agent.diff.no_net_changes": "差分なし",
   "agent.diff.no_patch_content": "この変更には表示可能なテキスト差分がありません。",

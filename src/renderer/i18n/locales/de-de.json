@@ -172,7 +172,6 @@
   "agent.diff.hunk_section_label": "Änderung {{index}} von {{total}}",
   "agent.diff.load_full_diff": "Vollständigen Diff laden",
   "agent.diff.loading": "Änderungen werden geladen...",
-  "agent.diff.no_file_selected": "Wählen Sie eine geänderte Datei aus, um den Diff anzuzeigen.",
   "agent.diff.no_matching_files": "Keine geänderten Dateien entsprechen Ihrer Suche",
   "agent.diff.no_net_changes": "Keine Nettoänderungen",
   "agent.diff.no_patch_content": "Für diese Änderung sind keine Text-Diff-Daten verfügbar.",

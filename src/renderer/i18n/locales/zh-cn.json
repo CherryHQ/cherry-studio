@@ -172,7 +172,6 @@
   "agent.diff.hunk_section_label": "变更 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "加载完整差异",
   "agent.diff.loading": "正在加载变更…",
-  "agent.diff.no_file_selected": "请选择一个变更文件查看其差异。",
   "agent.diff.no_matching_files": "没有匹配搜索条件的变更文件",
   "agent.diff.no_net_changes": "无净变化",
   "agent.diff.no_patch_content": "该变更没有可用的文本差异内容。",

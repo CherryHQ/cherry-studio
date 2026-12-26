@@ -37,6 +37,7 @@ vi.mock('../../CodeToolbar', () => ({
   useSplitViewTool: ({ onToggleSplitView }: { onToggleSplitView: () => void }) => {
     state.toggle = onToggleSplitView
   },
+  useDialogTool: () => {},
   useDownloadTool: () => {},
   useExpandTool: () => {},
   useRunTool: () => {},

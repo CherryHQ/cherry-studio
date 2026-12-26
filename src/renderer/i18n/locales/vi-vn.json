@@ -172,7 +172,6 @@
   "agent.diff.hunk_section_label": "Thay đổi {{index}} / {{total}}",
   "agent.diff.load_full_diff": "Tải đầy đủ diff",
   "agent.diff.loading": "Đang tải các thay đổi...",
-  "agent.diff.no_file_selected": "Chọn một tệp đã thay đổi để xem diff.",
   "agent.diff.no_matching_files": "Không có tệp thay đổi nào khớp với tìm kiếm",
   "agent.diff.no_net_changes": "Không có thay đổi ròng",
   "agent.diff.no_patch_content": "Không có nội dung diff văn bản cho thay đổi này.",
