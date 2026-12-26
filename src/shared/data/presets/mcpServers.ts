@@ -206,6 +206,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'Kling AI',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.healthVietnam,
+    reference: 'https://github.com/healthvietnam/healthvietnam.com',
+    type: 'streamableHttp',
+    baseUrl: 'https://healthvietnam.com/mcp',
+    headers: { APP: 'Cherry Studio' },
+    isActive: false,
+    provider: 'Health Vietnam',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 

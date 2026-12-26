@@ -6357,6 +6357,7 @@
   "settings.mcp.builtinServersDescriptions.fetch": "MCP server สำหรับดึงเนื้อหาเว็บจาก URL",
   "settings.mcp.builtinServersDescriptions.filesystem": "เซิร์ฟเวอร์ Node.js ที่ใช้ Model Context Protocol (MCP) สำหรับการดำเนินการระบบไฟล์ ต้องกำหนดค่าไดเรกทอรีที่อนุญาตให้เข้าถึง",
   "settings.mcp.builtinServersDescriptions.flomo": "เชื่อมต่อกับ flomo เพื่อบันทึกโน้ตและแนวคิดผ่าน AI อย่างรวดเร็ว ต้องอนุญาตบัญชี flomo",
+  "settings.mcp.builtinServersDescriptions.health_vietnam": "เซิร์ฟเวอร์ MCP ของ Health Vietnam แบบอ่านอย่างเดียว ฟรี ไม่ต้องยืนยันตัวตน: คู่มือการแพทย์หลายภาษา เครื่องคำนวณคลินิกและโภชนาการ 60 รายการ (เกณฑ์ WHO-APAC) แบบทดสอบสุขภาพ 52 ชุด และงานสายสุขภาพในเวียดนาม เพื่อข้อมูลเท่านั้น (ไม่ใช่การวินิจฉัย) โปรดอย่ากรอกข้อมูลสุขภาพส่วนบุคคล",
   "settings.mcp.builtinServersDescriptions.kling": "เข้าสู่ระบบด้วยบัญชี Kling AI เวอร์ชันสากลเพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.kling_cn": "เข้าสู่ระบบด้วยบัญชี Kling AI สำหรับจีนแผ่นดินใหญ่เพื่อสร้างรูปภาพและวิดีโอ การสร้างเนื้อหาจะใช้เครดิต",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "ติดตั้ง MCP service อัตโนมัติ (เบต้า)",

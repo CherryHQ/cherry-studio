@@ -13,6 +13,7 @@ export function mcpToolTitle(tool: { title?: string; annotations?: { title?: str
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
+  healthVietnam: '@cherry/health-vietnam',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
   mcpAutoInstall: '@cherry/mcp-auto-install',
@@ -38,7 +39,12 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
 }
 
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
-  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+  return (
+    isBuiltinMcpServerName(name) &&
+    name !== BuiltinMcpServerNames.kling &&
+    name !== BuiltinMcpServerNames.klingCn &&
+    name !== BuiltinMcpServerNames.healthVietnam
+  )
 }
 
 export type BuiltinMcpServer = McpServer & {
