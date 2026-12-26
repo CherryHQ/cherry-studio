@@ -917,6 +917,73 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-1222', 'daily-20261222'],
     phase: 'modelsAndAssistants',
     capabilities: []
+  },
+  {
+    id: 'MP-188',
+    title:
+      'Chat links labeled with their own encoded address show the localized page name and navigate with the decoded query',
+    tasks: ['chat-core', 'daily-1223', 'daily-20261223'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-191',
+    title:
+      'Provider API Host rejects malformed address prefixes without persisting them and still saves a valid address',
+    tasks: ['settings', 'daily-1223', 'daily-20261223'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-187',
+    title: 'Model selector detail card shows all seven reasoning effort levels without truncation',
+    tasks: ['settings', 'daily-1223', 'daily-20261223'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-189',
+    title: 'Archive and delete dialogs show bound scheduled task and conversation names verbatim',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1223', 'daily-20261223'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-190',
+    title: 'MCP JSON import dialog keeps its action buttons reachable when many validation errors are shown',
+    tasks: ['mcp-skills', 'daily-1223', 'daily-20261223'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-192',
+    title:
+      'MCP JSON import rejects a whole batch that repeats an existing server without partial imports and still imports a batch of new servers',
+    tasks: ['mcp-skills', 'daily-1224', 'daily-20261224'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-193',
+    title: 'Context management flags a saved compression model that exists but cannot chat',
+    tasks: ['settings', 'daily-1224', 'daily-20261224'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-195',
+    title: 'Notes titles that already end in .md keep a single Markdown extension',
+    tasks: ['notes', 'daily-1224', 'daily-20261224'],
+    phase: 'notes',
+    capabilities: []
+  },
+  {
+    id: 'MP-194',
+    title:
+      'Rename custom conversation groups: reject names over the shared limit and keep the dialog open when saving fails',
+    tasks: ['topics', 'daily-1224', 'daily-20261224'],
+    phase: 'topics',
+    capabilities: []
   }
 ] as const
 

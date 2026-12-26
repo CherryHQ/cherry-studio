@@ -250,3 +250,28 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
   }
   if (targetView) await expect(page.locator(targetView).first()).toBeVisible({ timeout: 30_000 })
 }
+
+export interface ActiveRoute {
+  pathname: string
+  params: Record<string, string>
+}
+
+/**
+ * Tab routes live in a per-tab MemoryRouter; the persisted tab cache is the only place the URL shows up.
+ * Query values come back decoded, so a link and its destination compare equal for any encoding.
+ */
+export const readActiveRoute = (page: Page): Promise<ActiveRoute | null> =>
+  page.evaluate(() => {
+    const raw = localStorage.getItem('cs_cache_persist')
+    if (!raw) return null
+    const cache = JSON.parse(raw) as {
+      'ui.tab.normal_tabs'?: { id: string; url: string }[]
+      'ui.tab.pinned_tabs'?: { id: string; url: string }[]
+      'ui.tab.active_tab_id'?: string
+    }
+    const tabs = [...(cache['ui.tab.normal_tabs'] ?? []), ...(cache['ui.tab.pinned_tabs'] ?? [])]
+    const tab = tabs.find((candidate) => candidate.id === cache['ui.tab.active_tab_id'])
+    if (!tab) return null
+    const url = new URL(tab.url, 'https://regression.invalid')
+    return { pathname: url.pathname, params: Object.fromEntries(url.searchParams) }
+  })
