@@ -18,7 +18,6 @@ import {
   sessionCommandIds
 } from '@renderer/components/chat/actions/sessionItemActions'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
-import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   ConversationRowStatus,
   renderAgentEntityIcon,
@@ -156,8 +155,6 @@ const SessionItem = ({
   taskConversations
 }: SessionItemProps) => {
   const { i18n, t } = useTranslation()
-  const rightPanelState = useOptionalRightPanelState()
-  const rightPanelActions = useOptionalRightPanelActions()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(session.id)
   const topicId = useMemo(() => buildAgentSessionTopicId(session.id), [session.id])
@@ -414,10 +411,9 @@ const SessionItem = ({
         handleOpenInNewTab()
         return
       }
-      if (rightPanelState?.maximized) rightPanelActions?.minimize()
       onPress(session.id)
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, onPress, rightPanelActions, rightPanelState?.maximized, session.id]
+    [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.

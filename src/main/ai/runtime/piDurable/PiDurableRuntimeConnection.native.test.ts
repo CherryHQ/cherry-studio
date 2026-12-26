@@ -4300,6 +4300,8 @@ describe('desktop Pi Durable connection', () => {
         responseId: 'child-response-2',
         messageId: childMessage.id
       })
+    // Wait for the parent's background subagent-report job to settle before closing and compacting.
+    await connection.drainChildWrites()
     expect(child).not.toBe(root)
     expect(text(events)).not.toContain('child continued answer')
     expect(events.filter((event) => event.type === 'error')).toEqual([])

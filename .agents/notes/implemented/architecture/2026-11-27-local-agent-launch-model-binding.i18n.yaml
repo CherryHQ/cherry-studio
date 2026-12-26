@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-27-local-agent-launch-model-binding.md
+2026-11-27-local-agent-launch-model-binding.md: bcf790aff7c464aee7c86816598c30cd8cc4bdf9
+2026-11-27-local-agent-launch-model-binding.zh.md: ad6d7ea5a55b298931f3bcaf6885fd1f40116fdf

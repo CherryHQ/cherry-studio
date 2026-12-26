@@ -216,6 +216,8 @@ export interface OpenAgentToolFlowInput {
   toolCallId: string
   toolName?: string
   title?: string
+  agentId?: string
+  role?: string
 }
 
 export type MessageInputFilePreview = InputFilePreview

@@ -171,15 +171,11 @@ export class TerminalBlockIndex {
           this.remove(block)
           continue
         }
-        if (
-          !samePoint(value.prompt, prompt) ||
-          !samePoint(value.output, output) ||
-          !samePoint(value.end, end) ||
-          block.endInclusive !== endInclusive
-        ) {
-          value.contentRevision++
-          this.revision++
-        }
+        const moved = !samePoint(value.prompt, prompt) || !samePoint(value.output, output)
+        const ended = !samePoint(value.end, end) || block.endInclusive !== endInclusive
+        if (moved || ended) value.contentRevision++
+        // A running end follows every write; frames carry it, so views need not list all blocks again.
+        if (moved || (ended && value.status !== 'running')) this.revision++
         value.prompt = prompt
         value.output = output
         value.end = end

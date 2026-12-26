@@ -35,6 +35,7 @@
   "changes.file_count": "File modificati: {{count}}",
   "changes.push.branch_changed": "Il branch è cambiato prima del push; push annullato",
   "changes.push.detached_head": "Impossibile eseguire il push con HEAD scollegato",
+  "changes.push.local_target": "Impossibile pubblicare nel repository corrente («.»). Scegli un repository Git remoto.",
   "changes.quick.publish": "Pubblica branch",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

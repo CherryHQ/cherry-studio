@@ -1,7 +1,6 @@
 import {
   FileDiff,
   FolderOpen,
-  GitBranch,
   Globe,
   LoaderCircle,
   MessageSquare,
@@ -10,13 +9,15 @@ import {
   Plus,
   Puzzle,
   TerminalSquare,
-  Waypoints
+  Waypoints,
+  Workflow
 } from 'lucide-react'
 import { Activity, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface } from '@cherrystudio/ui'
 import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
+import { SubagentAvatar } from '@renderer/components/Avatar/SubagentAvatar'
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
@@ -153,10 +154,24 @@ function getTabIconAndStatus(
             stopped: t('message.tools.cancelled')
           }[tab.status]
         : undefined
+      const icon =
+        tab.flowKind === 'shell' ? (
+          <TerminalSquare className="size-3.5 shrink-0" aria-hidden />
+        ) : tab.flowKind === 'workflow' ? (
+          <Workflow className="size-3.5 shrink-0" aria-hidden />
+        ) : (
+          <SubagentAvatar
+            toolCallId={tab.toolCallId}
+            title={tab.label}
+            agentId={tab.agentId}
+            role={tab.role}
+            size={16}
+          />
+        )
       return {
         title: tab.label,
         path: tab.label,
-        icon: <GitBranch className="size-3.5 shrink-0" aria-hidden />,
+        icon,
         status: tab.status ? (
           <span
             role="status"

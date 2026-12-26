@@ -443,16 +443,58 @@ function getPastedTextPreviewPath(
 
 function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?: string }) {
   return (
-    <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
-      <span className="min-w-0 break-all" data-token-path="">
-        {path}
-      </span>
-      {sizeLabel && (
-        <span className="shrink-0 whitespace-nowrap" data-token-size="">
-          {sizeLabel}
+    <ScrollArea
+      type="auto"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor] [--scrollbar-thumb-hover:currentColor]"
+      contentProps={{ className: 'pr-3' }}>
+      <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
+        <span className="min-w-0 break-all" data-token-path="">
+          {path}
         </span>
-      )}
-    </span>
+        {sizeLabel && (
+          <span className="shrink-0 whitespace-nowrap" data-token-size="">
+            {sizeLabel}
+          </span>
+        )}
+      </span>
+    </ScrollArea>
+  )
+}
+
+function TokenPathTooltip({
+  path,
+  sizeLabel,
+  triggerProps,
+  children
+}: {
+  path: string
+  sizeLabel?: string
+  triggerProps?: ComponentPropsWithoutRef<'button'>
+  children: ReactNode
+}) {
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  return (
+    <NormalTooltip
+      content={<TokenPathTooltipContent path={path} sizeLabel={sizeLabel} />}
+      contentProps={{ ref: contentRef }}
+      side="top"
+      sideOffset={6}
+      delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      triggerProps={{
+        ...triggerProps,
+        onKeyDown: (event) => {
+          triggerProps?.onKeyDown?.(event)
+          const viewport = contentRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+          if (event.defaultPrevented || !viewport || viewport.scrollHeight <= viewport.clientHeight) return
+          const direction = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0
+          if (!direction) return
+          event.preventDefault()
+          event.stopPropagation()
+          viewport.scrollTop += direction * viewport.clientHeight
+        }
+      }}>
+      {children}
+    </NormalTooltip>
   )
 }
 
@@ -965,8 +1007,10 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       data-composer-token-kind={token.kind}
       data-file-token-variant={presentation.variant}
       role={tokenIsDirectPreviewButton ? 'button' : undefined}
-      tabIndex={tokenIsDirectPreviewButton ? 0 : undefined}
-      aria-label={tokenIsDirectPreviewButton ? accessibleTitle : undefined}
+      tabIndex={tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? 0 : undefined}
+      aria-label={
+        tokenIsDirectPreviewButton || (readOnly && !readOnlyFilePreviewActivation) ? accessibleTitle : undefined
+      }
       onClick={tokenIsDirectPreviewButton ? handleFilePreviewClick : undefined}
       onKeyDown={tokenIsDirectPreviewButton ? handleFilePreviewKeyDown : undefined}
       onMouseDown={props.onMouseDown}>
@@ -997,17 +1041,13 @@ export function FileComposerToken(props: FileComposerTokenProps) {
       ? formatAttachmentFileSize(file.size, i18n?.resolvedLanguage ?? i18n?.language)
       : undefined
   if (pathTooltipPath && shouldShowPathTooltip) {
-    const tooltipContent = <TokenPathTooltipContent path={pathTooltipPath} sizeLabel={sizeLabel} />
-
     return (
-      <NormalTooltip
-        content={tooltipContent}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
+      <TokenPathTooltip
+        path={pathTooltipPath}
+        sizeLabel={sizeLabel}
         triggerProps={readOnly ? { tabIndex: 0, 'aria-label': accessibleTitle } : undefined}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 
@@ -1015,14 +1055,9 @@ export function FileComposerToken(props: FileComposerTokenProps) {
     const detail = [presentation.typeLabel, sizeLabel].filter(Boolean).join(' · ')
 
     return (
-      <NormalTooltip
-        content={<TokenPathTooltipContent path={label} sizeLabel={detail} />}
-        side="top"
-        sideOffset={6}
-        delayDuration={TOKEN_TOOLTIP_DELAY_MS}
-        triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
+      <TokenPathTooltip path={label} sizeLabel={detail} triggerProps={{ tabIndex: 0, 'aria-label': accessibleTitle }}>
         {activatedChipElement}
-      </NormalTooltip>
+      </TokenPathTooltip>
     )
   }
 

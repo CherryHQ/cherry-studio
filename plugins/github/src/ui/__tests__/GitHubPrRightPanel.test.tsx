@@ -8,7 +8,7 @@ import type {
   ReactNode,
   TextareaHTMLAttributes
 } from 'react'
-import { cloneElement, isValidElement } from 'react'
+import { cloneElement, createContext, isValidElement, use } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
@@ -27,6 +27,7 @@ const mockRpcClient = {
     status: (...args: unknown[]) => mockWorkspaceStatus(...args)
   },
   pr: {
+    artifacts: vi.fn(),
     detail: (...args: unknown[]) => mockPrDetail(...args),
     checkLog: (...args: unknown[]) => mockCheckLog(...args),
     review: vi.fn(),
@@ -131,9 +132,19 @@ vi.mock('@cherrystudio/ui', () => {
   const PopoverTrigger = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const PopoverContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const Separator = () => <hr />
-  const Tabs = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const TabChangeContext = createContext<(value: string) => void>(() => {})
+  const Tabs = ({ children, onValueChange }: { children?: ReactNode; onValueChange: (value: string) => void }) => (
+    <TabChangeContext value={onValueChange}>{children}</TabChangeContext>
+  )
   const TabsList = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const TabsTrigger = ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>
+  const TabsTrigger = ({ children, value }: { children?: ReactNode; value: string }) => {
+    const change = use(TabChangeContext)
+    return (
+      <button type="button" onClick={() => change(value)}>
+        {children}
+      </button>
+    )
+  }
   const TabsContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const Textarea = {
     Input: (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} />
@@ -283,6 +294,45 @@ describe('GitHubPrRightPanel', () => {
     await waitFor(() => expect(screen.getByText('panel.no_pr.title')).toBeTruthy())
     const draftCheckbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
     expect(draftCheckbox.checked).toBe(true)
+  })
+
+  it('keeps artifact source open across detail refreshes and reloads only for a new GitHub.com revision', async () => {
+    const target = {
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 50,
+      headRefOid: 'a'.repeat(40)
+    }
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail(target))
+    const html = '<p>Verification</p>'
+    mockRpcClient.pr.artifacts
+      .mockResolvedValueOnce([
+        { number: 1, name: 'report', type: 'embedded_html', body: html, commitOid: target.headRefOid, author: null }
+      ])
+      .mockResolvedValue([])
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+    fireEvent.click(await screen.findByText('pr.artifacts.source'))
+    expect(mockRpcClient.pr.artifacts.mock.calls[0][0]).toEqual(target)
+
+    mockPrDetail.mockResolvedValue(makeDetail({ ...target, title: 'Updated title' }))
+    await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
+    expect(screen.getByText('Updated title')).toBeTruthy()
+    expect(screen.getByText(html)).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(1)
+
+    const next = { ...target, headRefOid: 'b'.repeat(40) }
+    mockPrDetail.mockResolvedValue(makeDetail(next))
+    act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+    expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts.mock.lastCall?.[0]).toEqual(next)
+
+    mockPrDetail.mockResolvedValue(makeDetail({ ...target, host: 'github.example.org' }))
+    act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+    await waitFor(() => expect(screen.queryByText('pr.tabs.artifacts')).toBeNull())
+    expect(screen.queryByText('pr.artifacts.empty')).toBeNull()
   })
 
   it('orders default merge method first, disables unsupported methods, reports queued merge, sends expectedRepo, and reloads once per merge', async () => {

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-18-tool-process-groups.md
-2026-12-18-tool-process-groups.md: 6c1b8a80ab0caef90669fdb4b2dc53a6fddcc6ae
-2026-12-18-tool-process-groups.zh.md: f8b67d0455b74bffd951d199b055473353e2534b
+2026-12-18-tool-process-groups.md: 8778bbdb7684b310c5e27541f5be1be39bac4d70
+2026-12-18-tool-process-groups.zh.md: 3b990214d71f578369daadab262b4fce8003beaa
