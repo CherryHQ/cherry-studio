@@ -55,6 +55,8 @@ export class MockMainPreferenceService {
     this._initialized = true
   })
 
+  public repairPaintingModelPreference = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+
   // Mock get method
   public get = vi.fn(<K extends UnifiedPreferenceKeyType>(key: K): UnifiedPreferenceType[K] => {
     return mockPreferenceState.get(key) as UnifiedPreferenceType[K]

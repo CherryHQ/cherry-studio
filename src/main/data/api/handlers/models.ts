@@ -6,6 +6,7 @@
  * - Listing with filters
  */
 
+import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService, type ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
@@ -121,6 +122,7 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
       const parsed = DeleteModelsQuerySchema.parse(query)
       const items = parsed.ids.map((uniqueModelId) => parseOrValidationError(uniqueModelId))
       modelService.bulkDelete(items)
+      await application.get('PreferenceService').repairPaintingModelPreference()
       return undefined
     }
   },
@@ -140,6 +142,7 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
     DELETE: async ({ params }) => {
       const { providerId, modelId } = parseOrValidationError(params.uniqueModelId)
       modelService.delete(providerId, modelId)
+      await application.get('PreferenceService').repairPaintingModelPreference()
       return undefined
     }
   },
@@ -171,6 +174,9 @@ export const modelHandlers: HandlersFor<ModelSchemas> = {
         toAdd: items,
         toRemove: parsed.toRemove
       })
+      if (parsed.toRemove.length > 0) {
+        await application.get('PreferenceService').repairPaintingModelPreference()
+      }
       // Override the default POST → 201: the response is the resulting
       // collection state for the provider, not a newly-created single resource.
       return { data: models, status: SuccessStatus.OK }
