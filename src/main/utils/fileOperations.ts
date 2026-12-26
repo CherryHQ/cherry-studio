@@ -2,11 +2,50 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { loggerService } from '@logger'
-import { isOutsidePath } from '@main/utils/file'
+import { canonicalizePathForContainment, isSameOrInside } from '@main/utils/file'
 
 const logger = loggerService.withContext('Utils:FileOperations')
 
 const MAX_RECURSION_DEPTH = 1000
+
+async function assertWithinAllowedBase(
+  targetPath: string,
+  allowedBasePath: string,
+  allowMissing: boolean,
+  label: string
+): Promise<void> {
+  if (!path.isAbsolute(allowedBasePath)) {
+    throw new Error(`Allowed base path must be absolute: ${allowedBasePath}`)
+  }
+
+  const canonicalBase = await canonicalizePathForContainment(allowedBasePath, { allowMissing: false })
+  const canonicalTarget = await canonicalizePathForContainment(targetPath, { allowMissing })
+  // Compare canonical names exactly. Even path.relative folds case on Windows.
+  if (
+    !canonicalBase ||
+    !canonicalTarget ||
+    (canonicalTarget !== canonicalBase && !canonicalTarget.startsWith(path.join(canonicalBase, path.sep)))
+  ) {
+    throw new Error(`${label} is outside allowed directory: ${targetPath}`)
+  }
+}
+
+async function assertDestinationNotSymlink(destPath: string, expectDirectory: boolean): Promise<void> {
+  try {
+    const destStats = await fs.promises.lstat(destPath)
+    if (destStats.isSymbolicLink()) {
+      throw new Error(`Destination path is a symbolic link: ${destPath}`)
+    }
+    if (expectDirectory && !destStats.isDirectory()) {
+      throw new Error(`Destination is not a directory: ${destPath}`)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return
+    }
+    throw error
+  }
+}
 
 /**
  * Recursively copy a directory and all its contents
@@ -36,21 +75,31 @@ export async function copyDirectoryRecursive(
     throw new Error(`Maximum recursion depth exceeded: ${MAX_RECURSION_DEPTH}`)
   }
 
-  // Path validation - ensure operations stay within allowed boundaries
-  if (options?.allowedBasePath) {
-    if (isOutsidePath(path.relative(options.allowedBasePath, source))) {
-      throw new Error(`Source path is outside allowed directory: ${source}`)
-    }
-    if (isOutsidePath(path.relative(options.allowedBasePath, destination))) {
-      throw new Error(`Destination path is outside allowed directory: ${destination}`)
-    }
+  // Path validation - ensure operations stay within allowed boundaries (including symlinks)
+  if (depth === 0 && options?.allowedBasePath) {
+    await assertWithinAllowedBase(source, options.allowedBasePath, false, 'Source path')
+    await assertWithinAllowedBase(destination, options.allowedBasePath, true, 'Destination path')
   }
 
   try {
-    // Verify source exists and is a directory
+    // Verify source exists and is a directory (not a symlink)
     const sourceStats = await fs.promises.lstat(source)
     if (!sourceStats.isDirectory()) {
       throw new Error(`Source is not a directory: ${source}`)
+    }
+
+    // Refuse to follow an existing symlink or overwrite a non-directory at destination
+    await assertDestinationNotSymlink(destination, true)
+
+    if (depth === 0) {
+      const canonicalSource = await canonicalizePathForContainment(source, { allowMissing: false })
+      const canonicalDest = await canonicalizePathForContainment(destination, { allowMissing: true })
+      if (!canonicalSource || !canonicalDest) {
+        throw new Error(`Invalid copy paths: ${source} -> ${destination}`)
+      }
+      if (isSameOrInside(canonicalDest, canonicalSource)) {
+        throw new Error(`Destination path cannot be the same as or inside source directory: ${destination}`)
+      }
     }
 
     // Create destination directory
@@ -77,20 +126,11 @@ export async function copyDirectoryRecursive(
         // Recursively copy subdirectory
         await copyDirectoryRecursive(sourcePath, destPath, options, depth + 1)
       } else if (entryStats.isFile()) {
-        // Copy file with error handling for race conditions
-        try {
-          await fs.promises.copyFile(sourcePath, destPath)
-          // Preserve file permissions
-          await fs.promises.chmod(destPath, entryStats.mode)
-          logger.debug('Copied file', { from: sourcePath, to: destPath })
-        } catch (error) {
-          // Handle race condition where file was deleted during copy
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-            logger.warn('File disappeared during copy', { sourcePath })
-            continue
-          }
-          throw error
-        }
+        // Installers must not publish a partial copy if an entry disappears.
+        await assertDestinationNotSymlink(destPath, false)
+        await fs.promises.copyFile(sourcePath, destPath)
+        await fs.promises.chmod(destPath, entryStats.mode)
+        logger.debug('Copied file', { from: sourcePath, to: destPath })
       } else {
         // Skip special files (pipes, sockets, devices, etc.)
         logger.debug('Skipping special file', { path: sourcePath })
@@ -120,11 +160,9 @@ export async function deleteDirectoryRecursive(dirPath: string, options?: { allo
     throw new Error('Directory path must be absolute')
   }
 
-  // Path validation - ensure operations stay within allowed boundaries
+  // Path validation - ensure operations stay within allowed boundaries (including symlinks)
   if (options?.allowedBasePath) {
-    if (isOutsidePath(path.relative(options.allowedBasePath, dirPath))) {
-      throw new Error(`Path is outside allowed directory: ${dirPath}`)
-    }
+    await assertWithinAllowedBase(dirPath, options.allowedBasePath, true, 'Path')
   }
 
   try {
@@ -178,23 +216,37 @@ export async function getDirectorySize(
     throw new Error(`Maximum recursion depth exceeded: ${MAX_RECURSION_DEPTH}`)
   }
 
-  // Path validation - ensure operations stay within allowed boundaries
-  if (options?.allowedBasePath) {
-    if (isOutsidePath(path.relative(options.allowedBasePath, dirPath))) {
-      throw new Error(`Path is outside allowed directory: ${dirPath}`)
-    }
+  // Path validation - ensure operations stay within allowed boundaries (including symlinks)
+  if (depth === 0 && options?.allowedBasePath) {
+    await assertWithinAllowedBase(dirPath, options.allowedBasePath, false, 'Path')
   }
 
   let totalSize = 0
 
   try {
+    if (depth === 0) {
+      const rootStats = await fs.promises.lstat(dirPath)
+      if (!rootStats.isDirectory()) {
+        throw new Error(`Path is not a directory: ${dirPath}`)
+      }
+    }
+
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
 
     for (const entry of entries) {
       const entryPath = path.join(dirPath, entry.name)
 
       // Use lstat to detect symlinks and prevent following them
-      const entryStats = await fs.promises.lstat(entryPath)
+      let entryStats: fs.Stats
+      try {
+        entryStats = await fs.promises.lstat(entryPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          logger.debug('Skipping vanished entry in size calculation', { path: entryPath })
+          continue
+        }
+        throw error
+      }
 
       if (entryStats.isSymbolicLink()) {
         logger.debug('Skipping symlink in size calculation', { path: entryPath })
@@ -203,7 +255,15 @@ export async function getDirectorySize(
 
       if (entryStats.isDirectory()) {
         // Recursively get size of subdirectory
-        totalSize += await getDirectorySize(entryPath, options, depth + 1)
+        try {
+          totalSize += await getDirectorySize(entryPath, options, depth + 1)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+            logger.debug('Skipping vanished directory in size calculation', { path: entryPath })
+            continue
+          }
+          throw error
+        }
       } else if (entryStats.isFile()) {
         // Get file size from lstat (already have it)
         totalSize += entryStats.size
