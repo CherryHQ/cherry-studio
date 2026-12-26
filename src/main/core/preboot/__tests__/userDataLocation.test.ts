@@ -126,6 +126,7 @@ function stubFs(opts: FsStubOptions = {}) {
       existsSync,
       accessSync,
       statSync,
+      lstatSync: statSync,
       cpSync: cpSyncMock,
       constants: { R_OK: 4, W_OK: 2, X_OK: 1 },
       promises: {

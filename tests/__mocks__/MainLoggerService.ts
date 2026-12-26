@@ -38,6 +38,7 @@ export class MockMainLoggerService {
     return this
   }
   public finish(): void {}
+  public refreshLogsDir(): void {}
   public setLevel(): void {}
   public getLevel(): string {
     return 'silly'
