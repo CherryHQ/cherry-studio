@@ -158,7 +158,16 @@ index d8e0043eace0974e493096d3f7d9f70a0c2afcf7..a7a21cce57e2013e991194797ee4e5c1
              if (before)
                  style["margin-top"] = before;
              if (after)
-@@ -3266,10 +3308,23 @@ section.${c}>footer { z-index: 1; }
+@@ -3114,6 +3156,8 @@ section.${c}>footer { z-index: 1; }
+                         el.style.marginBottom = `calc(${props.pageMargins.footer} - ${props.pageMargins.bottom})`;
+                         el.style.minHeight = `calc(${props.pageMargins.bottom} - ${props.pageMargins.footer})`;
+                     }
+                 }
++                el.dataset.docxHfVariant = ref.type ?? "default";
++                el.dataset.docxHfVariants = refs.map(x => x.type).filter(Boolean).join(",");
+                 this.currentPart = null;
+             }
+@@ -3266,10 +3310,23 @@ section.${c}>footer { z-index: 1; }
                          });
                      }
                      resetCounters.push(counterReset);
@@ -184,7 +193,7 @@ index d8e0043eace0974e493096d3f7d9f70a0c2afcf7..a7a21cce57e2013e991194797ee4e5c1
                      });
                  }
                  else {
-@@ -3459,6 +3514,13 @@ section.${c}>footer { z-index: 1; }
+@@ -3459,6 +3516,15 @@ section.${c}>footer { z-index: 1; }
              if (numbering) {
                  result.classList.add(this.numberingClass(numbering.id, numbering.level));
              }
@@ -195,6 +204,8 @@ index d8e0043eace0974e493096d3f7d9f70a0c2afcf7..a7a21cce57e2013e991194797ee4e5c1
 +                if (elem.docxIndex !== undefined)
 +                    result.dataset.docxIndex = String(elem.docxIndex);
 +            }
++            if (elem.keepLines ?? style?.paragraphProps?.keepLines)
++                result.dataset.docxKeepLines = "true";
              return result;
          }
          renderRunProperties(style, props) {
@@ -346,7 +357,16 @@ index 2691670b0d86c9301e4ffbd99825ee5d75fb111b..fb9abcfb199c1a8c9f0bcdb8cf243149
          if (before)
              style["margin-top"] = before;
          if (after)
-@@ -3262,10 +3304,23 @@ section.${c}>footer { z-index: 1; }
+@@ -3110,6 +3152,8 @@ section.${c}>footer { z-index: 1; }
+                     el.style.marginBottom = `calc(${props.pageMargins.footer} - ${props.pageMargins.bottom})`;
+                     el.style.minHeight = `calc(${props.pageMargins.bottom} - ${props.pageMargins.footer})`;
+                 }
+             }
++            el.dataset.docxHfVariant = ref.type ?? "default";
++            el.dataset.docxHfVariants = refs.map(x => x.type).filter(Boolean).join(",");
+             this.currentPart = null;
+         }
+@@ -3262,10 +3306,23 @@ section.${c}>footer { z-index: 1; }
                      });
                  }
                  resetCounters.push(counterReset);
@@ -372,7 +392,7 @@ index 2691670b0d86c9301e4ffbd99825ee5d75fb111b..fb9abcfb199c1a8c9f0bcdb8cf243149
                  });
              }
              else {
-@@ -3455,6 +3510,13 @@ section.${c}>footer { z-index: 1; }
+@@ -3455,6 +3512,15 @@ section.${c}>footer { z-index: 1; }
          if (numbering) {
              result.classList.add(this.numberingClass(numbering.id, numbering.level));
          }
@@ -383,6 +403,8 @@ index 2691670b0d86c9301e4ffbd99825ee5d75fb111b..fb9abcfb199c1a8c9f0bcdb8cf243149
 +            if (elem.docxIndex !== undefined)
 +                result.dataset.docxIndex = String(elem.docxIndex);
 +        }
++        if (elem.keepLines ?? style?.paragraphProps?.keepLines)
++            result.dataset.docxKeepLines = "true";
          return result;
      }
      renderRunProperties(style, props) {
