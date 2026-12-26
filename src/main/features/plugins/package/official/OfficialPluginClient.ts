@@ -13,6 +13,7 @@ import type { Release } from './contracts'
 import {
   catalogUrl,
   maxCatalogBytes,
+  pinnedCatalogKey,
   type ReleaseRequest,
   selectRelease,
   verifyCatalog,
@@ -96,14 +97,14 @@ export interface VerifiedPackage extends OfficialPayload {
   archive: Awaited<ReturnType<typeof verifyOfficialRelease>>
 }
 
-/** Main owns the pins, host compatibility and one durable security checkpoint for the profile. */
+/** Main owns the catalog pin, host compatibility and one durable security checkpoint for the profile. */
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
   private session: { stop: AbortController; refreshing?: Promise<Release[]> } = { stop: new AbortController() }
   constructor(
-    private readonly key: KeyObject,
-    private readonly host: OfficialHost
+    private readonly host: OfficialHost,
+    private readonly key: KeyObject = pinnedCatalogKey()
   ) {}
 
   get signal() {

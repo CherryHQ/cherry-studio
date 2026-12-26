@@ -73,6 +73,8 @@ jobs:
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Publish the verified archive through npm trusted publishing
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
 
@@ -98,6 +100,8 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8

@@ -1,4 +1,4 @@
-import { createHash, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, type KeyObject } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { Ajv2020 } from 'ajv/dist/2020'
@@ -18,6 +18,15 @@ export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as con
 const encoded = z.string().regex(/^[A-Za-z0-9_-]+$/)
 const envelope = z.strictObject({ protected: encoded, signature: encoded, payload: encoded })
 type Archive = Pick<ReturnType<typeof readOfficialArchive>, 'manifest'>
+
+// Changing this pin requires a reviewed host release.
+export function pinnedCatalogKey() {
+  return createPublicKey({
+    key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'),
+    format: 'der',
+    type: 'spki'
+  })
+}
 
 type Target = Pick<Release, 'pluginId' | 'version'>
 
