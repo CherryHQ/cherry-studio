@@ -10,7 +10,7 @@
 
 - 原分层链顶端为 [#29019](https://github.com/CherryHQ/cherry-studio/pull/29019) 的 `codex/pa-delivery-facts`。直接基线是 [#28653](https://github.com/CherryHQ/cherry-studio/pull/28653) 的 `codex/pa-projects-entry`。交接时，21 个 Draft PR 从 [#28345](https://github.com/CherryHQ/cherry-studio/pull/28345) 逐层叠加。保留原有评审入口。累计功能以汇总 PR 为准，旧链用于追溯，避免两条路径重复合入。
 - [技术方案](2026-12-16-personal-assistant-technical-design.md) 第 9–14 节记录后续决定。前八节包括历史比较与候选方案。以同分支的[中文 Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#acceptance-criteria) 和 [English Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md#acceptance-criteria) 核对 AC1–26。Spec 仍在 proposed 阶段。
-- [路线图](2026-12-17-personal-assistant-roadmap.md)及 [M1](2026-12-17-personal-assistant-m1.md)、[M2](2026-12-17-personal-assistant-m2.md)、[M3](2026-12-17-personal-assistant-m3.md)、[M4](2026-12-17-personal-assistant-m4.md) 是分阶段计划。当前分支包括全局入口、项目协调、定时任务与 M4A 的 Projects 入口。M4B 多目录单独规划。旧清单的勾选状态和旧 PR 描述可能落后于后续改动。
+- [路线图](2026-12-17-personal-assistant-roadmap.md)及 [M1](2026-12-17-personal-assistant-m1.md)、[M2](2026-12-17-personal-assistant-m2.md)、[M3](2026-12-17-personal-assistant-m3.md)、[M4](2026-12-17-personal-assistant-m4.md) 是分阶段计划。当前分支包括全局入口、项目协调和定时任务。原有独立 Projects 入口已退役。M4B 多目录单独规划。旧清单的勾选状态和旧 PR 描述可能落后于后续改动。
 
 优先读同分支最新确认的决定，按 Spec 的验收条件核对用户承诺，再看源码与真实执行证据。三者不一致时记录具体差异。早期研究、历史评审或单条通过的测试都不能单独决定现行行为。
 
@@ -103,7 +103,7 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 
 按双语 Spec 核对 AC1–26。桌面回归包含证据冲突、忙时改口、跨项目接手、多窗口响应、两次压缩后重启、前缀和撤权。真实模型用 DeepSeek 验证批量派工、按需递归、历史回查和自然收尾，单独记录供应商缓存统计。分别保留工具受理、执行、最终用户可见结果和防重复证据。发布前同步底层提案、PR 描述、CI 和跨平台结果。
 
-首轮沿用已有项目管理界面。对话式项目管理、M4B 多目录和新增交付渠道单独排期，不阻塞主线集成。不引入 PA 总停用开关、自动轮换主会话或第二份权限与记忆系统。
+按[Workspace 与按需项目配置](2026-12-16-personal-assistant-technical-design.md#pa-workspace-lifecycle)推进。Work 负责工作区管理，全局 PA 只使用一份系统工作区，不提供选址或改绑。取消手动启用的流程已确定，自动创建配置的接线和删除策略核验尚未完成。对话式项目管理、M4B 多目录和新增交付渠道单独排期，不阻塞主线集成。不引入 PA 总停用开关、自动轮换主会话或第二份权限与记忆系统。
 
 ### 其他上游跟踪项
 
@@ -114,10 +114,12 @@ pnpm playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/smoke/p
 
 ## 当前 UI 边界
 
+**最新桌面回归。** 基于 `8de91eab05` 和本轮测试修订，在 macOS 的隔离 Electron 上使用本地脚本模型验证了 [10 项项目委派与设置](../../../tests/e2e/smoke/personalAssistantProjects.test.ts)、[7 项项目归属与恢复](../../../tests/e2e/smoke/projects.test.ts)和[4 项计划行为](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts)。旧用例会等待已移除的启动台 Projects 或 Project scope。新版经 Work 创建工作区并改名，经全局 PA 交办。部分用例通过 IPC 或 DataApi 准备项目配置、动态文件来源或变更项目状态。没有验证尚未接入的自动创建或项目管理 UI。
+
 | 路径 | 现有实现 |
 | --- | --- |
 | 普通 Agent Session | [AgentChatMain](../../../src/renderer/pages/agents/AgentChatMain.tsx) → [AgentSessionMessages](../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) → [消息适配器](../../../src/renderer/pages/agents/messages/agentMessageListAdapter.tsx) 与 [MessageList](../../../src/renderer/components/chat/messages/MessageList.tsx) → [MessageGroup](../../../src/renderer/components/chat/messages/list/MessageGroup.tsx) → [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx)。输入经 [AgentComposerSlot](../../../src/renderer/pages/agents/AgentComposerSlot.tsx)。 |
-| PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 通过 [PersonalAssistantComposer](../../../src/renderer/pages/personalAssistant/PersonalAssistantComposer.tsx) 直接使用 [AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
+| PA 全局对话 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 通过 [PersonalAssistantComposer](../../../src/renderer/pages/personalAssistant/PersonalAssistantComposer.tsx) 直接使用 [AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
 | 消息行方案 C、输入框方案 B | 共用普通 Session 的输入控件（[AgentComposer](../../../src/renderer/components/composer/variants/AgentComposer.tsx)），公开内容、工作续接与总管发送由 PA 提供。 |
 
 分组、历史模型、公开操作和三入口对照要求见[对话界面方案 C](2026-12-16-personal-assistant-technical-design.md#pa-worker-questions)。交接快照中的早期截图只能作为改造前基线。

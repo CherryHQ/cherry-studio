@@ -1,5 +1,7 @@
 # Cherry Studio Personal Assistant M4 Implementation Plan
 
+> **范围更新。** M4A 的独立项目页与手动选择范围已退役，下面保留原计划供追溯。后续实现以[工作区与按需项目配置](2026-12-16-personal-assistant-technical-design.md#pa-workspace-lifecycle)为准。M4B 单独排期。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在独立 Projects 页面管理项目、查看工作和计划、续接同一项目主会话。通用 Workspace 多目录另行交付。
