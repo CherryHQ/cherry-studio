@@ -116,6 +116,37 @@ const boundTask: ScheduledTaskEntity = {
 }
 
 describe('TaskFormDialog run mode', () => {
+  // Catches an unbroken, valid title expanding the list beyond the window or losing its text.
+  it('keeps a maximum-length conversation title readable and selectable within the picker width', async () => {
+    const originalName = conversation.name
+    const longName = 'W'.repeat(255)
+    conversation.name = longName
+    try {
+      const user = userEvent.setup()
+      const onUpdate = vi.fn(async () => true)
+      render(
+        <TaskFormDialog
+          open
+          task={{ ...boundTask, reuseSessionId: null }}
+          agents={[{ id: 'agent-1', name: 'Agent' }]}
+          onOpenChange={vi.fn()}
+          onUpdate={onUpdate}
+        />
+      )
+      await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
+      const option = screen.getByRole('option', { name: longName })
+      expect(option).toHaveTextContent(longName)
+      // jsdom has no layout. Chromium evidence checks the resulting viewport and text bounds.
+      expect(screen.getByRole('listbox')).toHaveClass('w-(--radix-select-trigger-width)', 'min-w-0')
+      expect(option).toHaveClass('whitespace-normal', 'break-all')
+      await user.click(screen.getByRole('option', { name: longName }))
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+      expect(onUpdate).toHaveBeenCalledWith({ reuseSessionId: conversation.id })
+    } finally {
+      conversation.name = originalName
+    }
+  })
+
   // Catches the picker still showing the old conversation while the save unbinds it for the new workspace.
   it('leaves the chosen conversation when another workspace is chosen', async () => {
     const user = userEvent.setup()
