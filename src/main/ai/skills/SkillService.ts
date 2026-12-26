@@ -95,6 +95,17 @@ export class SkillService {
     this.installer = new SkillInstaller()
   }
 
+  /**
+   * Run a filesystem + DB publication under the same serialized owner as installs,
+   * uninstalls, builtin sync and reconcile. Legacy system re-sync and remote apply
+   * paths in `PluginSkillDistribution` publish outside `SkillService` today; running
+   * them here prevents a scoped reconcile from observing the `rename(dest, .bak)` →
+   * recreate window as `ENOENT` and pruning the row plus per-agent enablement.
+   */
+  async runSkillMutationExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    return this.mutationLock.runExclusive(() => runPathMutationExclusive(fn))
+  }
+
   // ===========================================================================
   // Public API
   // ===========================================================================
@@ -280,6 +291,13 @@ export class SkillService {
       readonly namespace?: string | null
       readonly existingSkillId?: string | null
       readonly matchByProvenance?: boolean
+      /**
+       * Persist this checked digest as the baseline instead of hashing the live
+       * installed tree, so an external save landing after publication (but before
+       * this projection) cannot be adopted as the baseline and made invisible.
+       * The caller must have verified it against the staged package tree.
+       */
+      readonly expectedContentHash?: string
     }>,
     enabled: boolean,
     options?: { readonly deferRollbackMirrorRelink?: boolean }
@@ -400,7 +418,7 @@ export class SkillService {
 
         await this.normalizeSkillMdCasing(skill.sourceDir)
         const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills')
-        const contentHash = await this.installer.computeContentHash(skill.sourceDir)
+        const contentHash = skill.expectedContentHash ?? (await this.installer.computeContentHash(skill.sourceDir))
 
         plan.push({ skill, componentKey, normalizedRelativeDir, existing, destFolderName, metadata, contentHash })
       }
@@ -1100,6 +1118,22 @@ export class SkillService {
       const owned =
         stat.isSymbolicLink() && path.resolve(path.dirname(target), await fs.promises.readlink(target)) === source
       if (!owned) {
+        // A retained legacy system skill imported from its own export destination
+        // (e.g. `~/.agents/skills/<folder>`) occupies the export target with a
+        // user-owned directory. Preserve the source and refresh only the managed copy
+        // plus the internal mirror instead of failing the re-sync.
+        if (shouldExport && skill?.sourceUrl) {
+          try {
+            const sourcePath = path.resolve(fileURLToPath(skill.sourceUrl))
+            const [targetReal, sourceReal] = await Promise.all([
+              fs.promises.realpath(target).catch(() => path.resolve(target)),
+              fs.promises.realpath(sourcePath).catch(() => path.resolve(sourcePath))
+            ])
+            if (targetReal === sourceReal) return
+          } catch {
+            // Fall through to the conflict error on path resolution failure.
+          }
+        }
         if (shouldExport) throw new Error(`Skill export conflicts with an existing user entry: ${target}`)
         return
       }
@@ -1236,7 +1270,60 @@ export class SkillService {
       .runExclusive(async () => {
         const storageRoot = application.getPath('feature.agents.skills')
         if (this.pendingPreparedPluginSyncs === 0) {
-          await this.installer.recoverInterruptedInstalls(storageRoot)
+          // Baseline-aware recovery keeps a committed replacement that already matches
+          // the persisted hash instead of restoring an obsolete backup over it. List
+          // markers once and recover only affected folders to avoid per-row scans.
+          try {
+            const markerFolders = new Set<string>()
+            try {
+              const entries = await fs.promises.readdir(storageRoot, { withFileTypes: true })
+              for (const entry of entries) {
+                if (!entry.isDirectory()) continue
+                const bakMatch = entry.name.match(/^\.(.+)\.bak$/)
+                if (bakMatch?.[1]) {
+                  markerFolders.add(bakMatch[1])
+                  continue
+                }
+                const stashMatch = entry.name.match(/^\.(.+)\.bak\.stash-.*$/)
+                if (stashMatch?.[1]) {
+                  markerFolders.add(stashMatch[1])
+                  continue
+                }
+                const cleanupMatch = entry.name.match(/^\.(.+)\.cleanup$/)
+                if (cleanupMatch?.[1]) markerFolders.add(cleanupMatch[1])
+              }
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+            }
+            const skipFolderNames = new Set<string>()
+            for (const folderName of markerFolders) {
+              let skill: ReturnType<typeof agentGlobalSkillService.getByFolderName> = null
+              try {
+                skill = agentGlobalSkillService.getByFolderName(folderName)
+              } catch {
+                skill = null
+              }
+              if (!skill?.folderName) continue
+              skipFolderNames.add(skill.folderName)
+              try {
+                await this.installer.recoverInterruptedInstallWithBaseline(
+                  path.join(storageRoot, skill.folderName),
+                  skill.contentHash
+                )
+              } catch (error) {
+                logger.warn('Failed baseline-aware skill recovery; falling back to generic sweep', {
+                  folderName: skill.folderName,
+                  error: error instanceof Error ? error.message : String(error)
+                })
+              }
+            }
+            await this.installer.recoverInterruptedInstalls(storageRoot, { skipFolderNames })
+          } catch (error) {
+            logger.warn('Failed baseline-aware skill recovery sweep; falling back to generic sweep', {
+              error: error instanceof Error ? error.message : String(error)
+            })
+            await this.installer.recoverInterruptedInstalls(storageRoot)
+          }
         }
         try {
           await this.ensureSkillPluginManifest()
@@ -1358,7 +1445,31 @@ export class SkillService {
           throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
         }
 
-        const hasLocalChanges = currentHash !== currentSkill.contentHash
+        // Legacy `directory-sha256:` baselines never equal `directory-sha256-v2:` hashes.
+        // Compare in the baseline's format so an unchanged upstream with an edited managed
+        // copy rejects as stale instead of overwriting the edit with identical upstream files.
+        let hasLocalChanges = currentHash !== currentSkill.contentHash
+        const isLegacyBaseline =
+          currentSkill.contentHash.startsWith('directory-sha256:') &&
+          !currentSkill.contentHash.startsWith('directory-sha256-v2:')
+        if (isLegacyBaseline) {
+          try {
+            const [legacyCurrentHash, legacyFetchedHash] = await Promise.all([
+              this.installer.computeLegacyContentHash(destination),
+              this.installer.computeLegacyContentHash(options.fetchedSkillDir)
+            ])
+            if (legacyFetchedHash === currentSkill.contentHash) {
+              throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+            }
+            hasLocalChanges = legacyCurrentHash !== currentSkill.contentHash
+          } catch (error) {
+            if (error instanceof SkillRemoteUpdateError) throw error
+            logger.warn('Failed to compare legacy marketplace baseline for update apply', {
+              skillId: options.skillId,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          }
+        }
         if (hasLocalChanges && !options.overwriteLocalChanges) {
           throw new SkillRemoteUpdateError(
             skillErrorCodes.REMOTE_LOCAL_CHANGES,
@@ -1366,7 +1477,11 @@ export class SkillService {
           )
         }
 
-        const prepared = await this.installer.prepareInstall(options.fetchedSkillDir, destination)
+        const prepared = await this.installer.prepareInstall(
+          options.fetchedSkillDir,
+          destination,
+          currentSkill.contentHash
+        )
         let databaseUpdated = false
         try {
           await this.linkMirror(currentSkill.folderName, { throwOnError: true })

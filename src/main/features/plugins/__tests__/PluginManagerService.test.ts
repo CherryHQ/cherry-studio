@@ -2392,6 +2392,32 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(upgraded.version).toBe('2.0.0')
   })
 
+  it('rejects a bare SKILL.md preview by a different author instead of treating it as an upgrade', async () => {
+    const firstDir = path.join(tempRoot, 'bare-author-first')
+    writeFile(
+      firstDir,
+      'SKILL.md',
+      '---\nname: author-skill\ndescription: Authored skill\nauthor: Alice\nversion: 1.0.0\n---\n# v1\n'
+    )
+    const firstPreview = await manager.previewInstall({ kind: 'local_dir', target: firstDir }, 'win-1')
+    await manager.confirmInstall(firstPreview.previewId, 'win-1')
+    const [installedSkill] = agentGlobalSkillService.listBySourcePluginId(firstPreview.pluginId)
+    expect(installedSkill).toBeDefined()
+
+    // A different nonempty author is a different package on the ordinary preview path:
+    // it must not qualify as an upgrade that keeps the skill id and agent enablement.
+    const rivalDir = path.join(tempRoot, 'bare-author-rival')
+    writeFile(
+      rivalDir,
+      'SKILL.md',
+      '---\nname: author-skill\ndescription: Authored skill\nauthor: Bob\nversion: 1.1.0\n---\n# v2\n'
+    )
+    await expect(manager.previewInstall({ kind: 'local_dir', target: rivalDir }, 'win-1')).rejects.toThrow(
+      /already installed by a different package/i
+    )
+    expect(agentGlobalSkillService.listBySourcePluginId(firstPreview.pluginId)).toEqual([installedSkill])
+  })
+
   it('starts an initial tool refresh on archive import so server status reaches connected or error without manual retry', async () => {
     catalogServiceOverride = new McpCatalogService()
     const zip = new JSZip()
