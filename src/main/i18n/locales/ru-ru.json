@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "Путь к системной рабочей области находится вне управляемого корня рабочих областей: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Перенос системной рабочей области требует восстановления: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Неподдерживаемый тип рабочей области: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Не удалось прочитать системную инструкцию system.md в рабочей области. Восстановите её как обычный файл Markdown или переместите этот элемент за пределы рабочей области, чтобы использовать инструкцию по умолчанию.",
   "agent.task.converted_heartbeat_name": "Пульс {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown не поддерживается в Windows ARM64, поскольку встроенный конвертер документов не имеет нативной сборки для этой платформы. Переустановка зависимостей не устранит это ограничение.",
   "ai.image.error.empty_response": "Провайдер изображений вернул успешный ответ, но без пригодных данных изображения (провайдер «{{provider}}», модель «{{model}}»). Операция могла быть оплачена. Автоматический повтор не выполнялся.",

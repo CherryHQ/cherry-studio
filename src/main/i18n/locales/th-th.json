@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "เส้นทางเวิร์กสเปซของระบบอยู่นอกโฟลเดอร์รากของเวิร์กสเปซที่ระบบจัดการ: {{path}}",
   "agent.session.workspace_status.relocation_pending": "การย้ายเวิร์กสเปซของระบบต้องได้รับการกู้คืน: {{path}}",
   "agent.session.workspace_status.unsupported_type": "ไม่รองรับประเภทเวิร์กสเปซ: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "ไม่สามารถอ่านพรอมต์ system.md ในพื้นที่ทำงานได้ ให้กู้คืนเป็นไฟล์ Markdown ปกติ หรือย้ายรายการออกจากพื้นที่ทำงานเพื่อใช้พรอมต์เริ่มต้น",
   "agent.task.converted_heartbeat_name": "Heartbeat ของ {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "ไม่รองรับ to_markdown บน Windows ARM64 เนื่องจากตัวแปลงเอกสารที่มาพร้อมแอปไม่มีบิลด์แบบเนทีฟสำหรับแพลตฟอร์มนี้ การติดตั้งส่วนที่ต้องพึ่งพาใหม่จะไม่แก้ไขข้อจำกัดนี้",
   "ai.image.error.empty_response": "ผู้ให้บริการรูปภาพตอบกลับสำเร็จแต่ไม่มีข้อมูลรูปภาพที่ใช้งานได้ (ผู้ให้บริการ \"{{provider}}\", โมเดล \"{{model}}\") การดำเนินการอาจถูกเรียกเก็บเงินไปแล้ว และระบบไม่ได้ลองใหม่โดยอัตโนมัติ",

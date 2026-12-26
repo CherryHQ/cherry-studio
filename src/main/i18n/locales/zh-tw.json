@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "系統工作區路徑不在受管理的工作區根目錄內：{{path}}",
   "agent.session.workspace_status.relocation_pending": "系統工作區遷移需要復原：{{path}}",
   "agent.session.workspace_status.unsupported_type": "不支援的工作區類型：{{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "無法讀取工作區的 system.md 提示詞。請將它還原為一般 Markdown 檔案，或將該項目移出工作區以使用預設提示詞。",
   "agent.task.converted_heartbeat_name": "{{agentName}} 的心跳",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Windows ARM64 不支援 to_markdown，因為內建文件轉換器沒有適用於此平台的原生建置版本。重新安裝相依套件無法解決此限制。",
   "ai.image.error.empty_response": "圖像服務商回傳了成功回應，但沒有可用的圖像資料（服務商「{{provider}}」，模型「{{model}}」）。此次操作可能仍已計費，未自動重試。",

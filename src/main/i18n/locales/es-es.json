@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "La ruta del espacio de trabajo del sistema está fuera de la raíz de espacios de trabajo gestionada: {{path}}",
   "agent.session.workspace_status.relocation_pending": "La reubicación del espacio de trabajo del sistema requiere recuperación: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tipo de espacio de trabajo no compatible: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "No se pudo leer el prompt system.md del espacio de trabajo. Restáuralo como un archivo Markdown normal o mueve el elemento fuera del espacio de trabajo para utilizar el prompt predeterminado.",
   "agent.task.converted_heartbeat_name": "Latido de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown no es compatible con Windows ARM64 porque el conversor de documentos incluido no tiene una versión nativa para esta plataforma. Reinstalar las dependencias no resolverá esta limitación.",
   "ai.image.error.empty_response": "El proveedor de imágenes devolvió una respuesta correcta pero sin datos de imagen utilizables (proveedor \"{{provider}}\", modelo \"{{model}}\"). Es posible que la operación se haya facturado. No se reintentó automáticamente.",

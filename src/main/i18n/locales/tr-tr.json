@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "Sistem çalışma alanı yolu, yönetilen çalışma alanı kök dizininin dışında: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Sistem çalışma alanının taşınması için kurtarma gerekiyor: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Desteklenmeyen çalışma alanı türü: {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Çalışma alanındaki system.md istemi okunamadı. İstemi normal bir Markdown dosyası olarak geri yükleyin veya varsayılan istemi kullanmak için öğeyi çalışma alanının dışına taşıyın.",
   "agent.task.converted_heartbeat_name": "{{agentName}} durum denetimi",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Birlikte gelen belge dönüştürücünün bu platform için yerel bir derlemesi olmadığından to_markdown, Windows ARM64 üzerinde desteklenmemektedir. Bağımlılıkları yeniden yüklemek bu sınırlamayı gidermez.",
   "ai.image.error.empty_response": "Görsel sağlayıcısı başarılı bir yanıt döndürdü ancak kullanılabilir görsel verisi yok (sağlayıcı \"{{provider}}\", model \"{{model}}\"). İşlem yine de ücretlendirilmiş olabilir. Otomatik olarak yeniden denenmedi.",
