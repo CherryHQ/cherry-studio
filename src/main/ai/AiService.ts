@@ -120,6 +120,7 @@ import {
 import type {
   AgentLoopHooks,
   NativeFileSupport,
+  PromptProgressSink,
   RecoverableModelTransportFailure,
   RequestFeature
 } from './runtime/aiSdk'
@@ -961,6 +962,9 @@ export class AiService extends BaseService {
   ): Promise<AiStreamSource> {
     const route = await this.routeTurn(request, { messages: request.messages })
     if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
+    const agentRef: { current?: Agent } = {}
+    const promptProgressSink: PromptProgressSink = (data) =>
+      agentRef.current?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data })
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -977,7 +981,13 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(
+      request,
+      signal,
+      extraFeatures,
+      () => repairUsagePlugins.current ?? [],
+      promptProgressSink
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1066,7 +1076,6 @@ export class AiService extends BaseService {
     if (request.resolvedModel?.replayRouteId && request.resolvedModel.replayRouteId !== primaryReplayRouteId) {
       throw new ToolContinuationRouteError()
     }
-    const agentRef: { current?: Agent } = {}
     const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
     let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
@@ -1142,6 +1151,7 @@ export class AiService extends BaseService {
         assistant,
         signal,
         extraFeatures,
+        promptProgressSink,
         primaryCredentialReceipt: credentialReceipt,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
@@ -1183,6 +1193,7 @@ export class AiService extends BaseService {
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
+          promptProgressSink,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
@@ -2348,7 +2359,8 @@ export class AiService extends BaseService {
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],
-    getRepairUsagePlugins?: () => AiPlugin[]
+    getRepairUsagePlugins?: () => AiPlugin[],
+    promptProgressSink?: PromptProgressSink
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     if (model.supportsChat === false) {
@@ -2364,6 +2376,7 @@ export class AiService extends BaseService {
       assistant,
       extraFeatures,
       getRepairUsagePlugins,
+      promptProgressSink,
       compactionSink: request.compactionSink
     })
     return { ...built, provider, model, assistant }
