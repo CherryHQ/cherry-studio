@@ -1,4 +1,5 @@
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { isDataUrl } from '@shared/utils/dataUrl'
 
 import type { TurnContent } from './types'
 
@@ -65,7 +66,7 @@ export function measureTurnBody(params: unknown): TurnContent {
   const text = JSON.stringify(params, (key, value: unknown) => {
     if (typeof value === 'string') {
       const media =
-        value.startsWith('data:') ||
+        isDataUrl(value) ||
         (MEDIA_PAYLOAD_KEYS.has(key) && value.length > MEDIA_STRING_MIN_LENGTH && BASE64.test(value))
       return media ? '' : value
     }
