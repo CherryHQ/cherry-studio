@@ -11,6 +11,7 @@ import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -2194,6 +2195,27 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
     expect(screen.getByText(enUS[key])).toBeVisible()
     expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
+  })
+
+  it.each([
+    ['Error code: 429 - Provider rejected request.', undefined, 'error.diagnosis.rate_limit'],
+    ['Error code: 503 - Provider rejected request.', undefined, 'error.diagnosis.server'],
+    ['Error code: 503 - Provider rejected request.', 429, 'error.diagnosis.rate_limit'],
+    ['Provider rejected request. Upstream replied HTTP 503.', undefined, 'error.diagnosis.unknown']
+  ] as const)('shows the correct stream diagnosis for %s (structured status %s)', (detail, statusCode, key) => {
+    mocks.translations.set(key, enUS[key])
+    const error = {
+      name: 'StreamError',
+      message: detail,
+      stack: null,
+      streamStage: 'response-stream',
+      ...(statusCode !== undefined ? { statusCode } : {})
+    }
+    const persistedError = { ...error, executionFailure: toExecutionFailure(error, 'openai::gpt-test') }
+
+    render(<ErrorBlock partId="part-1" error={persistedError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS[key])).toBeVisible()
   })
 
   describe('image-fetch provider failures (#27372)', () => {
