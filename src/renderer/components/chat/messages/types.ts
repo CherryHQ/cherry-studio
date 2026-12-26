@@ -23,6 +23,7 @@ import type {
 import type { AiUsageRecordMessageKind } from '@shared/data/types/aiUsageRecord'
 import type { FileHandle } from '@shared/data/types/file'
 import type {
+  ModelPromptPair,
   CherryMessagePart,
   CherryUIMessage,
   MessageSnapshot,
@@ -249,6 +250,7 @@ export interface MessageListItem {
   /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
+  modelPrompts?: ModelPromptPair[]
   messageSnapshot?: MessageSnapshot
   siblingsGroupId?: number
   isActiveBranch?: boolean

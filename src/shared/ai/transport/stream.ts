@@ -1,6 +1,11 @@
 import type { UIMessageChunk } from 'ai'
 
-import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '../../data/types/message'
+import type {
+  ModelPromptPair,
+  AssistantTurnOptions,
+  CherryMessagePart,
+  CherryUIMessage
+} from '../../data/types/message'
 import type { ServiceTierSelection, UniqueModelId } from '../../data/types/model'
 import type { ReasoningEffortOption } from '../../types/aiSdk'
 import type { SerializedError } from '../../types/error'
@@ -118,6 +123,7 @@ export interface ComposerQueuedMessagePayload {
   attachments?: ComposerQueuedAttachment[]
   /** Models selected by the composer model selector for this queued draft. */
   mentionedModels?: UniqueModelId[]
+  modelPrompts?: ModelPromptPair[]
   /** Effective reasoning effort captured for this queued request. */
   reasoningEffort?: ReasoningEffortOption
   /** Original composer choice, retained separately so edit-restore does not persist a resolved default. */
@@ -210,6 +216,7 @@ export interface StreamErrorPayload {
 export type AiStreamOpenRequest = {
   topicId: string
   /** Composer-selected request models; one id overrides the fallback, while persistent non-live sends may fan out. */
+  modelPrompts?: ModelPromptPair[]
   mentionedModelIds?: UniqueModelId[]
 } & (
   | {

@@ -9,7 +9,7 @@ import {
   ChatPlacementComposer
 } from '@renderer/components/composer/variants/ChatComposer'
 import type { ComposerChatTarget } from '@shared/ai/transport'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { ModelPromptPair, CherryMessagePart } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 import type { AddNewTopicPayload } from './types'
@@ -20,6 +20,7 @@ interface ChatComposerSlotBaseProps {
   onSend: (
     text: string,
     options?: {
+      modelPrompts?: ModelPromptPair[]
       mentionedModels?: UniqueModelId[]
       userMessageParts?: CherryMessagePart[]
       chatTarget?: ComposerChatTarget

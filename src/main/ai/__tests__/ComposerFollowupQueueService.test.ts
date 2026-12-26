@@ -9,6 +9,7 @@ import { BaseService } from '@main/core/lifecycle'
 import type * as MainFileUtils from '@main/utils/file'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { createUniqueModelId } from '@shared/data/types/model'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
@@ -146,6 +147,37 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
     expect(service.hasQueuedItems(topicId)).toBe(false)
     expect(item.id).toBeTruthy()
+  })
+
+  it('forwards the captured comparison prompts when a queued follow-up drains', async () => {
+    const modelPrompts = [
+      { modelId: createUniqueModelId('openai', 'gpt-4o'), systemPrompt: 'Be brief.' },
+      { modelId: createUniqueModelId('anthropic', 'claude'), systemPrompt: 'Be thorough.' }
+    ]
+    service.enqueue({ topicId, draft, payload: payload({ modelPrompts }) })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).toMatchObject({ trigger: 'submit-message', modelPrompts })
+  })
+
+  it('leaves modelPrompts off the dispatch request when the payload has none', async () => {
+    service.enqueue({ topicId, draft, payload: payload() })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).not.toHaveProperty('modelPrompts')
+  })
+
+  it('keeps an empty modelPrompts list so a comparison with no overrides still saves its prompts', async () => {
+    service.enqueue({ topicId, draft, payload: payload({ modelPrompts: [] }) })
+
+    completeTurn()
+    await flush()
+
+    expect(dispatch.mock.calls[0][1]).toHaveProperty('modelPrompts', [])
   })
 
   it('lets composer follow-ups own the next turn and wakes deliveries once they no longer block', () => {

@@ -4,7 +4,7 @@ import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Checkbox, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useModelLogo } from '@renderer/components/icons/useModelLogo'
@@ -295,6 +295,21 @@ const MessageHeader: FC<Props> = memo(
                   </span>
                   <span className="truncate">{displayModelName}</span>
                 </span>
+              )}
+              {isAssistantMessage && message.modelPrompts?.some((pair) => pair.modelId === message.modelId) && (
+                <details className="relative min-w-0 text-xs">
+                  <summary className="cursor-pointer truncate text-muted-foreground">
+                    {displayModelName}: {t('chat.model_prompt.used')}
+                  </summary>
+                  <ScrollArea
+                    className="absolute top-6 left-0 z-20 max-h-64 w-72 max-w-[70vw] rounded-md border border-border bg-card text-card-foreground shadow-md"
+                    contentProps={{ className: 'p-3' }}>
+                    <pre className="break-words whitespace-pre-wrap">
+                      {message.modelPrompts.find((pair) => pair.modelId === message.modelId)?.systemPrompt ||
+                        t('chat.model_prompt.empty')}
+                    </pre>
+                  </ScrollArea>
+                </details>
               )}
               {isGroupContextMessage && (
                 <Tooltip content={t('chat.message.useful.tip')}>
