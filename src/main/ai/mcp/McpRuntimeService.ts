@@ -51,7 +51,6 @@ import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
-import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   authorizeExternalMcpScope,
@@ -216,9 +215,9 @@ export function redactSensitive(input: unknown): unknown {
     if (value == null) return value
     if (typeof value === 'string') {
       const text = redactSecretText(value)
-      if (text.length <= maxStringLength) return text
-      const end = clampSurrogateBoundary(text, maxStringLength)
-      return `${text.slice(0, end)}…<${text.length - end} more>`
+      return text.length > maxStringLength
+        ? `${text.slice(0, maxStringLength)}…<${text.length - maxStringLength} more>`
+        : text
     }
     if (typeof value !== 'object') return value
     if (seen.has(value)) return '[Circular]'
