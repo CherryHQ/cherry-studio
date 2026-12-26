@@ -10,7 +10,7 @@ import type { DeepSeekProviderSettings } from '@ai-sdk/deepseek'
 import type { GoogleGenerativeAIProvider, GoogleGenerativeAIProviderSettings } from '@ai-sdk/google'
 import type { OpenAIProvider, OpenAIProviderSettings } from '@ai-sdk/openai'
 import type { OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
-import type { ProviderV3, RerankingModelV3 } from '@ai-sdk/provider'
+import type { LanguageModelV3, ProviderV3, RerankingModelV3 } from '@ai-sdk/provider'
 import type { XaiProvider, XaiProviderSettings } from '@ai-sdk/xai'
 import type { OpenRouterProvider, OpenRouterProviderSettings } from '@openrouter/ai-sdk-provider'
 import { customProvider, type LanguageModel } from 'ai'
@@ -51,6 +51,24 @@ function createLazyOpenAICompatibleRerankingModel(
   }
 }
 
+function wrapOpenAILanguageProvider<T extends ProviderV3>(
+  provider: T,
+  wrapModel: (model: LanguageModelV3) => LanguageModelV3
+): T {
+  return new Proxy(provider, {
+    apply(target, thisArg, argArray) {
+      return wrapModel(Reflect.apply(target as unknown as (...args: unknown[]) => LanguageModelV3, thisArg, argArray))
+    },
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (typeof value === 'function' && (prop === 'languageModel' || prop === 'chat' || prop === 'responses')) {
+        return (...args: unknown[]) => wrapModel(value.apply(target, args))
+      }
+      return value
+    }
+  })
+}
+
 const AnthropicExtension = ProviderExtension.create({
   name: 'anthropic',
   aliases: ['claude'] as const,
@@ -76,7 +94,11 @@ const AzureExtension = ProviderExtension.create({
   aliases: ['azure-openai'] as const,
   supportsImageGeneration: true,
   create: async (settings): Promise<ProviderV3> => {
-    const provider = (await import('@ai-sdk/azure')).createAzure(settings)
+    const [{ createAzure }, { wrapOpenAIUsageModel }] = await Promise.all([
+      import('@ai-sdk/azure'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    const provider = wrapOpenAILanguageProvider(createAzure(settings), wrapOpenAIUsageModel)
     // Default to chat mode (AI SDK defaults to responses API)
     const wrapper = customProvider({
       fallbackProvider: {
@@ -100,7 +122,13 @@ const AzureExtension = ProviderExtension.create({
       name: 'Azure OpenAI Responses',
       // AI SDK defaults to responses API, so createAzure(settings) without
       // the chat override (used in base `create`) gives us Responses API behavior.
-      transform: async (_provider, settings) => (await import('@ai-sdk/azure')).createAzure(settings),
+      transform: async (_provider, settings) => {
+        const [{ createAzure }, { wrapOpenAIUsageModel }] = await Promise.all([
+          import('@ai-sdk/azure'),
+          import('@cherrystudio/ai-sdk-provider')
+        ])
+        return wrapOpenAILanguageProvider(createAzure(settings), wrapOpenAIUsageModel)
+      },
       toolFactories: {
         webSearch:
           (provider: AzureOpenAIProvider) =>
@@ -212,7 +240,13 @@ const OpenAIExtension = ProviderExtension.create({
   name: 'openai',
   aliases: ['openai-response'] as const,
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@ai-sdk/openai')).createOpenAI(settings),
+  create: async (settings) => {
+    const [{ createOpenAI }, { wrapOpenAIUsageModel }] = await Promise.all([
+      import('@ai-sdk/openai'),
+      import('@cherrystudio/ai-sdk-provider')
+    ])
+    return wrapOpenAILanguageProvider(createOpenAI(settings), wrapOpenAIUsageModel)
+  },
   toolFactories: {
     webSearch:
       (provider: OpenAIProvider) => (config: NonNullable<Parameters<OpenAIProvider['tools']['webSearch']>[0]>) => ({

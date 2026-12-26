@@ -8,8 +8,8 @@ export type OpenAICompatibleChatUsage = Parameters<NonNullable<OpenAICompatibleP
  *
  * Preserves explicit `prompt_tokens_details.cached_tokens` (including `0` for
  * a real zero-hit request) while leaving `cacheRead` and `noCache` undefined
- * when cache details are omitted, so unavailable cache accounting is not
- * misreported as a `0%` hit rate.
+ * when cache details are omitted or out of range (`< 0` or `> prompt_tokens`),
+ * preserving `total` and `raw`.
  */
 export function convertOpenAICompatibleChatUsage(usage: OpenAICompatibleChatUsage): LanguageModelV3Usage {
   if (usage == null) {
@@ -31,13 +31,20 @@ export function convertOpenAICompatibleChatUsage(usage: OpenAICompatibleChatUsag
 
   const promptTokens = usage.prompt_tokens ?? 0
   const completionTokens = usage.completion_tokens ?? 0
-  const cacheReadTokens = usage.prompt_tokens_details?.cached_tokens ?? undefined
+  const rawCacheReadTokens = usage.prompt_tokens_details?.cached_tokens ?? undefined
+  const hasValidCacheRead =
+    typeof rawCacheReadTokens === 'number' &&
+    Number.isFinite(rawCacheReadTokens) &&
+    rawCacheReadTokens >= 0 &&
+    rawCacheReadTokens <= promptTokens
+  const cacheReadTokens = hasValidCacheRead ? rawCacheReadTokens : undefined
+  const noCacheTokens = hasValidCacheRead ? promptTokens - rawCacheReadTokens : undefined
   const reasoningTokens = usage.completion_tokens_details?.reasoning_tokens ?? 0
 
   return {
     inputTokens: {
       total: promptTokens,
-      noCache: cacheReadTokens !== undefined ? Math.max(0, promptTokens - cacheReadTokens) : undefined,
+      noCache: noCacheTokens,
       cacheRead: cacheReadTokens,
       cacheWrite: undefined
     },

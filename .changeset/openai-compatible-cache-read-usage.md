@@ -3,4 +3,4 @@
 "@cherrystudio/ai-core": patch
 ---
 
-Keep missing `cached_tokens` undefined instead of `0` in OpenAI-compatible chat usage conversion.
+Drop contradictory `cached_tokens` splits in OpenAI-compatible usage conversion and normalize missing or contradictory cache-read usage on OpenAI and Azure language models.

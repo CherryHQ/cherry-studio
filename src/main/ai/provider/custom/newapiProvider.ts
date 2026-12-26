@@ -28,7 +28,8 @@ import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/pro
 import {
   applyReasoningModelMaxTokensConversion,
   convertOpenAICompatibleChatUsage,
-  OpenAICompatibleRerankingModel
+  OpenAICompatibleRerankingModel,
+  wrapOpenAIUsageModel
 } from '@cherrystudio/ai-sdk-provider'
 
 export const NEWAPI_PROVIDER_NAME = 'newapi' as const
@@ -107,12 +108,14 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
   }
 
   const createResponsesModel = (modelId: string) =>
-    new OpenAIResponsesLanguageModel(modelId, {
-      provider: `${NEWAPI_PROVIDER_NAME}.openai-response`,
-      url,
-      headers: authHeaders,
-      fetch: customFetch
-    })
+    wrapOpenAIUsageModel(
+      new OpenAIResponsesLanguageModel(modelId, {
+        provider: `${NEWAPI_PROVIDER_NAME}.openai-response`,
+        url,
+        headers: authHeaders,
+        fetch: customFetch
+      })
+    )
 
   const createCompatibleModel = (modelId: string) =>
     new OpenAICompatibleChatLanguageModel(modelId, {

@@ -23,7 +23,11 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { convertOpenAICompatibleChatUsage, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
+import {
+  convertOpenAICompatibleChatUsage,
+  OpenAICompatibleRerankingModel,
+  wrapOpenAIUsageModel
+} from '@cherrystudio/ai-sdk-provider'
 import { resolveAihubmixChatFamily } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -140,21 +144,25 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
     })
 
   const createOpenAIChatModel = (modelId: string): LanguageModelV3 =>
-    new OpenAIChatLanguageModel(modelId, {
-      provider: `${AIHUBMIX_PROVIDER_NAME}.chat`,
-      url: chatUrl,
-      headers: authHeaders,
-      fetch: customFetch
-    })
+    wrapOpenAIUsageModel(
+      new OpenAIChatLanguageModel(modelId, {
+        provider: `${AIHUBMIX_PROVIDER_NAME}.chat`,
+        url: chatUrl,
+        headers: authHeaders,
+        fetch: customFetch
+      })
+    )
 
   const createResponsesModel = (modelId: string): LanguageModelV3 =>
-    new OpenAIResponsesLanguageModel(modelId, {
-      provider: `${AIHUBMIX_PROVIDER_NAME}.openai-response`,
-      url: responsesUrl,
-      headers: authHeaders,
-      fetch: customFetch,
-      fileIdPrefixes: ['file-']
-    })
+    wrapOpenAIUsageModel(
+      new OpenAIResponsesLanguageModel(modelId, {
+        provider: `${AIHUBMIX_PROVIDER_NAME}.openai-response`,
+        url: responsesUrl,
+        headers: authHeaders,
+        fetch: customFetch,
+        fileIdPrefixes: ['file-']
+      })
+    )
 
   const createChatModel = (modelId: string): LanguageModelV3 => {
     switch (resolveAihubmixChatFamily(modelId)) {
