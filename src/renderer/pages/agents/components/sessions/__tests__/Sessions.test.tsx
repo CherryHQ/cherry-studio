@@ -21,7 +21,11 @@ import { toast } from '@renderer/services/toast'
 import type { TopicStreamStatus } from '@shared/ai/transport'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import {
+  AGENT_WORKSPACE_TYPE,
+  type AgentWorkspaceEntity,
+  type AgentWorkspaceReferences
+} from '@shared/data/api/schemas/agentWorkspaces'
 import { createSidebarShortcutId, type SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -274,6 +278,7 @@ const dataApiMocks = vi.hoisted(() => ({
   deleteAgentSessions: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
   deleteGroup: vi.fn().mockResolvedValue(undefined),
   deleteWorkspace: vi.fn().mockResolvedValue({ deletedIds: [] as string[] }),
+  assistantImpact: undefined as AgentWorkspaceReferences['personalAssistant'],
   groups: [] as Array<{
     id: string
     entityType: 'session' | 'topic' | 'assistant' | 'knowledge'
@@ -538,6 +543,17 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
       }
     }
 
+    if (path === '/agent-workspaces/:workspaceId/references') {
+      return {
+        data: {
+          sessions: { items: [], total: 0 },
+          channels: { items: [], total: 0 },
+          tasks: { items: [], total: 0 },
+          personalAssistant: dataApiMocks.assistantImpact
+        }
+      }
+    }
+
     if (path === '/agent-workspaces') {
       return {
         data: dataApiMocks.workspaces,
@@ -718,8 +734,8 @@ vi.mock('react-i18next', () => ({
         'agent.session.search.placeholder': 'Search tasks',
         'agent.session.update.error.failed': 'Failed to update task',
         'agent.session.unpin.title': 'Unpin task',
-        'agent.session.workdir.delete.content':
-          'Deleting this work directory also deletes tasks under it. The actual folder is not deleted.',
+        'agent.session.workdir.delete.assistant_impact': `Affected work items (${options?.workCount}) · Plans to delete (${options?.planCount})`,
+        'agent.session.workdir.delete.assistant_project': 'Project settings will also be deleted.',
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
@@ -998,6 +1014,7 @@ describe('Sessions', () => {
     deleteAgentPermanentlyMock.mockResolvedValue({ deleted: true, deletedSessionIds: [] })
     dataApiMocks.deleteAgentSessions.mockResolvedValue({ deletedIds: [] })
     dataApiMocks.deleteWorkspace.mockResolvedValue({ deletedIds: [] })
+    dataApiMocks.assistantImpact = undefined
     dataApiMocks.refetchAgents.mockResolvedValue(undefined)
     dataApiMocks.reorderAgent.mockResolvedValue(undefined)
     dataApiMocks.updateWorkspace.mockResolvedValue(undefined)
@@ -1649,8 +1666,12 @@ describe('Sessions', () => {
 
     const emptyWorkspaceGroup = screen.getByRole('button', { name: 'Empty Workspace' }).closest('div')
     expect(emptyWorkspaceGroup).not.toBeNull()
-    await userEvent.setup().click(within(emptyWorkspaceGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete work directory' }))
+    const user = userEvent.setup()
+    await user.click(within(emptyWorkspaceGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete work directory' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).not.toHaveTextContent('Affected work items')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
     await vi.waitFor(() =>
       expect(dataApiMocks.deleteWorkspace).toHaveBeenCalledWith({
@@ -4273,6 +4294,7 @@ describe('Sessions', () => {
 
   it('deletes a workspace group through the workspace delete endpoint', async () => {
     const callOrder: string[] = []
+    dataApiMocks.assistantImpact = { workCount: 3, planCount: 2, hasProject: true }
     dataApiMocks.deleteWorkspace.mockImplementationOnce(async () => {
       callOrder.push('workspace')
       return { deletedIds: ['session-a'] }
@@ -4320,18 +4342,20 @@ describe('Sessions', () => {
     const deleteWorkspaceButton = screen.getByRole('menuitem', {
       name: 'Delete work directory'
     })
-    fireEvent.click(deleteWorkspaceButton)
+    const user = userEvent.setup()
+    await user.click(deleteWorkspaceButton)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Affected work items (3) · Plans to delete (2)')
+    expect(dialog).toHaveTextContent('Project settings will also be deleted.')
+    expect(dataApiMocks.deleteWorkspace).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
 
     await vi.waitFor(() =>
       expect(dataApiMocks.deleteWorkspace).toHaveBeenCalledWith({
         params: { workspaceId: 'ws-a' }
       })
     )
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: 'Deleting this work directory also deletes tasks under it. The actual folder is not deleted.'
-      })
-    )
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.workspace.delete', { workspaceId: 'ws-a' })
     for (const key of ['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels']) {
       expect(dataApiMocks.invalidate).toHaveBeenCalledWith(key)

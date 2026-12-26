@@ -23,9 +23,9 @@ import type { AgentWorkspaceEntity, AgentWorkspaceReferenceItem } from '@shared/
 const logger = loggerService.withContext('WorkspaceDeleteConfirmDialog')
 
 interface WorkspaceDeleteConfirmDialogProps {
-  workspace: AgentWorkspaceEntity
+  workspace: Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path'>
   open?: boolean
-  onDeleted: (workspaceId: string) => void | Promise<void>
+  onDeleted: (workspaceId: string, deletedIds: readonly string[]) => void | Promise<void>
   onClose: () => void
 }
 
@@ -127,7 +127,7 @@ export function WorkspaceDeleteConfirmDialog({
         })
       }
       try {
-        await onDeleted(workspace.id)
+        await onDeleted(workspace.id, result.deletedIds)
       } catch (error) {
         logger.warn('Failed to reconcile the deleted workspace selection', error as Error, {
           workspaceId: workspace.id
@@ -164,6 +164,20 @@ export function WorkspaceDeleteConfirmDialog({
           <Button variant="ghost" size="sm" onClick={() => void refetchReferences()}>
             {t('common.retry')}
           </Button>
+        </div>
+      ) : null}
+      {references.personalAssistant ? (
+        <div className="space-y-1 rounded-lg bg-background-subtle px-3 py-2 text-xs">
+          <p className="font-medium">{t('title.personal_assistant')}</p>
+          <p>
+            {t('agent.session.workdir.delete.assistant_impact', {
+              workCount: references.personalAssistant.workCount,
+              planCount: references.personalAssistant.planCount
+            })}
+          </p>
+          {references.personalAssistant.hasProject ? (
+            <p>{t('agent.session.workdir.delete.assistant_project')}</p>
+          ) : null}
         </div>
       ) : null}
       <ImpactSection

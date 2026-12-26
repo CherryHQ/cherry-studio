@@ -38,7 +38,11 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { WorkspaceCreateDialog, WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
+import {
+  WorkspaceCreateDialog,
+  WorkspaceDeleteConfirmDialog,
+  WorkspaceEditDialog
+} from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -981,7 +985,9 @@ const Sessions = ({
     sessionItemsRef
   })
   const {
-    deletingWorkspaceGroupId,
+    deletingWorkspace,
+    setDeletingWorkspace,
+    handleWorkdirDeleted,
     editingWorkspaceGroup,
     handleDeleteWorkdirGroup,
     handleOpenWorkdirGroup,
@@ -1774,7 +1780,7 @@ const Sessions = ({
               onTogglePin={handleToggleWorkspacePin}
               canDelete={!!workspaceId}
               canRename={!!workspaceId}
-              deleteDisabled={!!deletingWorkspaceGroupId}
+              deleteDisabled={!!deletingWorkspace}
               group={group}
               renameDisabled={isUpdatingWorkspace}
               workdirPath={workdirPath}
@@ -1805,7 +1811,7 @@ const Sessions = ({
       assistantIconType,
       creatingSession,
       deletingAgentId,
-      deletingWorkspaceGroupId,
+      deletingWorkspace,
       displayMode,
       createSessionSeedIndex,
       handleArchiveSessions,
@@ -2020,7 +2026,7 @@ const Sessions = ({
         onTogglePin: handleToggleWorkspacePin,
         canDelete: !!workspaceId,
         canRename: !!workspaceId,
-        deleteDisabled: !!deletingWorkspaceGroupId,
+        deleteDisabled: !!deletingWorkspace,
         group,
         onDelete: handleDeleteWorkdirGroup,
         onOpen: handleOpenWorkdirGroup,
@@ -2036,7 +2042,7 @@ const Sessions = ({
       agentPinnedIdSet,
       assistantIconType,
       deletingAgentId,
-      deletingWorkspaceGroupId,
+      deletingWorkspace,
       displayMode,
       handleArchiveSessions,
       handleDeleteAgent,
@@ -2270,6 +2276,13 @@ const Sessions = ({
           await refetchWorkspaces()
         }}
       />
+      {deletingWorkspace ? (
+        <WorkspaceDeleteConfirmDialog
+          workspace={deletingWorkspace}
+          onDeleted={handleWorkdirDeleted}
+          onClose={() => setDeletingWorkspace(null)}
+        />
+      ) : null}
       <WorkspaceEditDialog
         open={!!editingWorkspaceGroup}
         initialName={editingWorkspaceGroup?.name ?? ''}

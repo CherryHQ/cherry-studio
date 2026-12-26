@@ -29,6 +29,8 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
 import { parseWorkspaceIcon, type UpdateAgentWorkspaceDto } from '@shared/data/api/schemas/agentWorkspaces'
 
+import { useWorkspaceProject, WorkspaceProjectSettings } from './WorkspaceProjectSettings'
+
 const logger = loggerService.withContext('WorkspaceEditDialog')
 const COPY_FEEDBACK_DURATION_MS = 1800
 
@@ -72,6 +74,8 @@ export function WorkspaceEditDialog({
   }, [])
   const inputId = useId()
   const [name, setName] = useState(initialName)
+  const [savedName, setSavedName] = useState(initialName)
+  const project = useWorkspaceProject(open ? workspaceId : undefined)
   const [icon, setIcon] = useState<string | null>(() => normalizeWorkspaceIcon(initialIcon))
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -95,6 +99,7 @@ export function WorkspaceEditDialog({
     }
 
     setName(initialName)
+    setSavedName(initialName)
     setIcon(normalizeWorkspaceIcon(initialIcon))
   }, [initialIcon, initialName, open])
 
@@ -104,7 +109,7 @@ export function WorkspaceEditDialog({
     }
   }, [])
 
-  const normalizedInitialName = initialName.trim()
+  const normalizedInitialName = savedName.trim()
   const normalizedInitialIcon = normalizeWorkspaceIcon(initialIcon)
   const trimmedName = name.trim()
   const normalizedIcon = normalizeWorkspaceIcon(icon)
@@ -112,7 +117,8 @@ export function WorkspaceEditDialog({
 
   const nameChanged = trimmedName !== normalizedInitialName
   const iconChanged = normalizedIcon !== normalizedInitialIcon
-  const isDirty = nameChanged || iconChanged || pendingSaves.length > 0
+  const isDirty = nameChanged || iconChanged || project.dirty || pendingSaves.length > 0
+  const canSave = !!trimmedName && isDirty && !isSubmitting && !project.stale
   const fieldError = hasAttemptedSubmit && !trimmedName ? t('common.required_field') : undefined
 
   const copyPathLabel = t('agent.session.copy.workspace_path')
@@ -127,18 +133,23 @@ export function WorkspaceEditDialog({
     if (isSubmitting) return
     setHasAttemptedSubmit(true)
 
-    if (!trimmedName || !isDirty) return
+    if (!canSave) return
 
     const patch: UpdateAgentWorkspaceDto = {}
-    if (nameChanged) patch.name = trimmedName
+    if (nameChanged && !project.dirty) patch.name = trimmedName
     if (iconChanged) patch.icon = normalizedIcon
 
     setIsSubmitting(true)
     try {
-      if ((nameChanged || iconChanged) && (await onSubmit(patch)) === false) return
+      if (project.dirty) {
+        if (!(await project.save(nameChanged ? trimmedName : undefined))) return
+        setSavedName(trimmedName)
+      }
+      if ((patch.name !== undefined || iconChanged) && (await onSubmit(patch)) === false) return
       for (const save of pendingSaves) {
         if (!(await save())) return
       }
+      if (project.dirty && !iconChanged) toast.success(t('common.saved'))
       onOpenChange(false)
     } finally {
       setIsSubmitting(false)
@@ -203,6 +214,7 @@ export function WorkspaceEditDialog({
         ref={setContentEl}
         closeOnOverlayClick={false}
         size="sm"
+        className="max-h-[calc(100vh-2rem)] overflow-y-auto"
         onEscapeKeyDown={(event) => {
           if (isSubmitting) event.preventDefault()
         }}>
@@ -277,6 +289,19 @@ export function WorkspaceEditDialog({
             </div>
           ) : null}
 
+          {open && workspaceId ? (
+            <WorkspaceProjectSettings
+              project={project}
+              disabled={isSubmitting}
+              onResolve={(keepEdits) => {
+                if (!project.latest) return
+                if (!keepEdits || !nameChanged) setName(project.latest.name)
+                setSavedName(project.latest.name)
+                project.resolve(keepEdits)
+              }}
+            />
+          ) : null}
+
           {open && workspaceId && settingsEntries.length > 0 ? (
             <div className="space-y-3 border-border-subtle border-t pt-4">
               {settingsEntries.map((entry) => {
@@ -301,11 +326,7 @@ export function WorkspaceEditDialog({
             <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
-            <Button
-              type="submit"
-              disabled={!trimmedName || !isDirty || isSubmitting}
-              loading={isSubmitting}
-              variant="emphasis">
+            <Button type="submit" disabled={!canSave} loading={isSubmitting} variant="emphasis">
               {t('common.save')}
             </Button>
           </DialogFooter>

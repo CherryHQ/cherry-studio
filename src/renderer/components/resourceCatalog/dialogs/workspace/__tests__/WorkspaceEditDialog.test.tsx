@@ -1,3 +1,4 @@
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
@@ -74,6 +75,7 @@ beforeAll(() => {
 describe('WorkspaceEditDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUseDataApiUtils.mockQueryData('/pa/scopes', [])
     ipcRequestMock.mockResolvedValue(undefined)
   })
 
