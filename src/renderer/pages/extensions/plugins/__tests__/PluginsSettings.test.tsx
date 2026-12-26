@@ -1,3 +1,4 @@
+import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
@@ -466,6 +467,24 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
   })
 
+  function renderPluginAccess(initialId: string, withRuntime = true) {
+    const registry = new UiPluginRegistry()
+    const cache = new Map()
+    function Runtime() {
+      useWindowRuntime()
+      return null
+    }
+    window.root = document.createElement('div')
+    const page = (pluginId: string | null) => (
+      <SWRConfig value={{ provider: () => cache }}>
+        {withRuntime && <Runtime />}
+        {pluginId && <PluginSettingsDetail key={pluginId} pluginId={pluginId} registry={registry} />}
+      </SWRConfig>
+    )
+    const { rerender } = render(page(initialId))
+    return (pluginId: string | null) => rerender(page(pluginId))
+  }
+
   function renderSkillAccess(withRuntime = true) {
     const pluginId = 'builtin.files'
     const name = 'office-transform'
@@ -477,8 +496,6 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       skills: [name, 'another-skill'].map((id) => ({ id, name: id, relativeDir: id })),
       mcpServers: []
     }
-    const registry = new UiPluginRegistry()
-    const cache = new Map()
     let disabledSkills = ['another-skill']
     const read = vi.fn(async () => ({ disabledSkills, servers: {} }))
     const patch = vi.fn(() => {
@@ -492,21 +509,10 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       if (route === 'app.get_info') return { homePath: '', resourcesPath: '' }
       return undefined
     }) as typeof ipcApi.request)
-    function Runtime() {
-      useWindowRuntime()
-      return null
-    }
-    window.root = document.createElement('div')
-    const page = (visible: boolean) => (
-      <SWRConfig value={{ provider: () => cache }}>
-        {withRuntime && <Runtime />}
-        {visible && <PluginSettingsDetail pluginId={pluginId} registry={registry} />}
-      </SWRConfig>
-    )
-    const { rerender } = render(page(true))
+    const showPlugin = renderPluginAccess(pluginId, withRuntime)
     return {
       toggle: () => screen.getByRole('switch', { name }),
-      show: (visible: boolean) => rerender(page(visible)),
+      show: (visible: boolean) => showPlugin(visible ? pluginId : null),
       change: async (enabled: boolean) => {
         disabledSkills = enabled ? ['another-skill'] : [name, 'another-skill']
         await act(async () => emitIpcEvent('plugin.access_changed', { pluginId }))
@@ -562,6 +568,60 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(toggle()).toBeChecked()
     expect(toggle()).toBeEnabled()
     error.mockRestore()
+  })
+
+  it('shows the shared JavaScript approval in Browser immediately after resetting it in Computer Use', async ({
+    onTestFinished
+  }) => {
+    const previousLanguage = mockPreferenceState.get('app.language')
+    mockPreferenceState.set('app.language', 'en-US')
+    onTestFinished(() => {
+      mockPreferenceState.set('app.language', previousLanguage)
+    })
+    let autoApprove = true
+    const access = (): McpComponentAccess => ({
+      disabledSkills: [],
+      servers: { automation: { enabled: true, toolSettings: { js: { autoApprove } } } }
+    })
+    const read = vi.fn(async () => access())
+    vi.mocked(ipcApi.request).mockImplementation((async (
+      route: string,
+      input: { pluginId: string; change?: ComponentChange }
+    ) => {
+      if (route === 'plugin.get') {
+        return {
+          id: input.pluginId,
+          builtin: true,
+          installState: 'installed-enabled',
+          display: { displayName: input.pluginId },
+          skills: [],
+          mcpServers: [{ key: 'mcp', name: 'automation', type: 'inMemory', tools: ['js'] }]
+        }
+      }
+      if (route === 'plugin.access.get') return read()
+      if (route === 'plugin.access.patch' && input.change?.kind === 'tool') {
+        autoApprove = input.change.value ?? true
+        emitIpcEvent('plugin.access_changed', {})
+        return access()
+      }
+      if (route === 'app.get_info') return { homePath: '', resourcesPath: '' }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const user = userEvent.setup()
+    const approval = () => screen.findByRole('switch', { name: /auto approve.*\bjs\b/i })
+    const showPlugin = renderPluginAccess('builtin.browser')
+    await user.click(await approval())
+    expect(await approval()).not.toBeChecked()
+    showPlugin('builtin.computer-use')
+    expect(await approval()).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: /reset to default.*auto approve.*\bjs\b/i }))
+    expect(await approval()).toBeChecked()
+
+    // A late read on remount must not mask a stale switch on the first visit back.
+    read.mockReturnValue(new Promise(() => {}))
+    showPlugin('builtin.browser')
+    expect(await approval()).toBeChecked()
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
