@@ -39,6 +39,7 @@ const localBuiltinProviderKeyMap = {
 } as const
 
 const providerKeyMap = {
+  acedatacloud: 'provider.acedatacloud',
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
   alayanew: 'provider.alayanew',

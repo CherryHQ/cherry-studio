@@ -133,6 +133,16 @@ export function matchesPreset(provider: ProviderIdentity, presetId: string): boo
   return provider.id === presetId || provider.presetProviderId === presetId
 }
 
+export function usesAceDataCloudBearerAuth(
+  provider: Pick<Provider, 'id' | 'presetProviderId'>,
+  baseUrl: string
+): boolean {
+  return (
+    matchesPreset(provider, 'acedatacloud') &&
+    (baseUrl === 'https://api.acedata.cloud' || baseUrl.startsWith('https://api.acedata.cloud/'))
+  )
+}
+
 // Jev Router supports chat, but these IDs require the Decisions API (#20806).
 const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
 

@@ -4,6 +4,7 @@ import { type Document, isMap, isScalar } from 'yaml'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 import { formatApiHost } from '@shared/utils/api'
+import { usesAceDataCloudBearerAuth } from '@shared/utils/provider'
 
 import {
   buildClaudeConfig,
@@ -940,6 +941,8 @@ const piAdapter: CliConfigAdapter = {
           buildPiModelsConfig(models, {
             api: providerInfo.api,
             apiKey,
+            authHeader:
+              providerInfo.api === 'anthropic-messages' && usesAceDataCloudBearerAuth(provider, providerInfo.baseUrl),
             baseUrl: providerInfo.baseUrl,
             contextWindow: modelRecord?.contextWindow,
             headers: provider.settings?.extraHeaders,

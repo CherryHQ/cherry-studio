@@ -286,6 +286,7 @@ export function buildPiModelsConfig(
   resolved: {
     api: PiApi
     apiKey: string
+    authHeader?: boolean
     baseUrl: string
     contextWindow?: number
     headers?: Record<string, string>
@@ -312,6 +313,7 @@ export function buildPiModelsConfig(
     apiKey: resolved.apiKey,
     models: [model]
   }
+  if (resolved.authHeader) provider.authHeader = true
   if (resolved.headers && Object.keys(resolved.headers).length > 0) provider.headers = resolved.headers
 
   return {
