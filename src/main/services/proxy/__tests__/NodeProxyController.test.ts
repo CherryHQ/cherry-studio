@@ -432,4 +432,39 @@ describe('NodeProxyController', () => {
       await Promise.all([close(localServer), close(proxyServer)])
     }
   })
+
+  it('applies SOCKS and HTTP proxy credentials containing literal percent signs', async () => {
+    const controller = new NodeProxyController()
+    const proxyEnvKeys = [
+      CHERRY_NODE_PROXY_RULES_ENV,
+      CHERRY_NODE_PROXY_BYPASS_RULES_ENV,
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'grpc_proxy',
+      'http_proxy',
+      'https_proxy',
+      'NO_PROXY',
+      'no_proxy',
+      'SOCKS_PROXY',
+      'socks_proxy',
+      'ALL_PROXY',
+      'all_proxy'
+    ] as const
+    const originalEnv = Object.fromEntries(proxyEnvKeys.map((key) => [key, process.env[key]]))
+
+    try {
+      await controller.configure({ proxyRules: 'socks5://us%er:p%ss@127.0.0.1:1080' })
+      expect(process.env.SOCKS_PROXY).toBe('socks5://us%25er:p%25ss@127.0.0.1:1080')
+
+      await controller.configure({ proxyRules: 'http://us%er:p%ss@127.0.0.1:8080' })
+      expect(process.env.HTTP_PROXY).toBe('http://us%25er:p%25ss@127.0.0.1:8080')
+    } finally {
+      await controller.configure({})
+      for (const key of proxyEnvKeys) {
+        const value = originalEnv[key]
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
 })

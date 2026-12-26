@@ -128,6 +128,16 @@ describe('resolveProxyConfig', () => {
     })
   })
 
+  it('encodes literal percent credentials before handing custom proxy rules to Electron', () => {
+    expect(
+      resolveProxyConfig({
+        mode: 'custom',
+        url: 'socks5://user:p%ss=@proxy.example:1080',
+        bypassRules: '*'
+      })?.proxyRules
+    ).toBe('socks5://user:p%25ss%3D@proxy.example:1080')
+  })
+
   it('maps custom + empty bypass → loopback scope (#20920)', () => {
     expect(resolveProxyConfig({ mode: 'custom', url: 'http://127.0.0.1:7890', bypassRules: '' })).toEqual({
       mode: 'fixed_servers',

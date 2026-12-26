@@ -53,8 +53,8 @@ export class NodeProxyController {
     const proxyEndpoint = normalizeProxyEndpoint(proxyUrl)
     if (proxyEndpoint) {
       await this.getBackend().then((backend) =>
-        backend.configure(proxyUrl, proxyEndpoint, normalizedBypassRules, () =>
-          this.setEnvironment(proxyUrl, normalizedBypassRules)
+        backend.configure(proxyEndpoint.url, proxyEndpoint, normalizedBypassRules, () =>
+          this.setEnvironment(proxyEndpoint.url, normalizedBypassRules)
         )
       )
     } else if (this.backendPromise) {
