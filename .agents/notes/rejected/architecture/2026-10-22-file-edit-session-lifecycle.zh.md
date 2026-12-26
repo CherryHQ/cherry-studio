@@ -6,7 +6,7 @@ Status: rejected — 已被独立文件编辑生命周期（2026-10-23）与已�
 
 ## Problem
 
-范围修订：[独立文件编辑实例与有界持久化](../../proposed/architecture/2026-10-23-independent-file-edit-lifecycle.md)现负责定义当前 PR 的拟议范围与验收门槛。下方更广泛的设计保留其备选方案及未来生命周期讨论，其中的共享会话、观察池和退出要求不再构成额外交付前提。实现与验收证据按该修订记录。
+范围修订：[独立文件编辑实例与有界持久化](../../implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md)现负责定义当前 PR 的拟议范围与验收门槛。下方更广泛的设计保留其备选方案及未来生命周期讨论，其中的共享会话、观察池和退出要求不再构成额外交付前提。实现与验收证据按该修订记录。
 
 笔记在切换到已缓存文件时，可能以另一个文件的身份暴露旧文件的草稿。Markdown 规范化随后触发页面基于字符串比较的同步；这条同步路径此前会发出编辑回调，通过新文件的模型保存旧正文。[本次局部修复](../../archived/bug-fix/2026-10-22-notes-session-isolation.md) 将回调绑定到模型实例、隐藏身份不匹配的快照，并让富文本编辑器静默加载快照，同时保留实时 Markdown getter。其本地回归测试和 Electron 复现验证了这次修复，不能证明整个编辑生命周期都没有竞态。
 
@@ -425,7 +425,7 @@ Application 已提供返回布尔值／Promise 的 `registerQuitGuard`；先执�
 
 这套更广泛的生命周期设计——跨功能共享草稿、跨路径／条目别名的规范资源键去重、单可写绑定选举以及通用的窗口／应用关闭协调器——已被取代而未交付。
 
-[独立文件编辑实例与有界持久化](../../proposed/architecture/2026-10-23-independent-file-edit-lifecycle.md)将编辑范围收窄为独立编辑实例与有界持久化，移除了跨功能共享草稿、I/O 路径中的地址规范化、写者选举与关闭协调，因为它们并非防止跨文件覆盖的前提条件。
+[独立文件编辑实例与有界持久化](../../implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md)将编辑范围收窄为独立编辑实例与有界持久化，移除了跨功能共享草稿、I/O 路径中的地址规范化、写者选举与关闭协调，因为它们并非防止跨文件覆盖的前提条件。
 
 [文件观察归属与视图一致性](../../implemented/architecture/2026-11-17-file-observation-and-view-consistency.md)实现了独立的文件观察（`FileObservationService`）与视图一致性，同时明确保留独立草稿、现有写入租约、条件保存与恢复，不再恢复共享草稿、别名合并、写者选举或窗口关闭协调器。
 

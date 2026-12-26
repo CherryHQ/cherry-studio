@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-01-clear-conversation.md
+2026-11-01-clear-conversation.md: 133d26436d8c32061e00a80f92725cb25e161dbf
+2026-11-01-clear-conversation.zh.md: a89e50ab693857ea6e7f4d1e1f1f4405676e1fa5

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-12-sandbox-plugin-process.md
+2026-12-12-sandbox-plugin-process.md: 8b641dd438b3915c54975af22eda79e501e20085
+2026-12-12-sandbox-plugin-process.zh.md: b8980535e13ac2f223368605cfc947b058905523
