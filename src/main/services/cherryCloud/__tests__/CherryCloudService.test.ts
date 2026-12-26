@@ -7,7 +7,9 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as GzipRequestBody from '@main/ai/utils/gzipRequestBody'
+import { cherryCloudHandlers } from '@main/ipc/handlers/cherryCloud'
 import type { Model } from '@shared/data/types/model'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
 import { cherryAccountCredentialStore } from '../CherryAccountCredentialStore'
@@ -491,6 +493,57 @@ describe('CherryCloudService', () => {
     vi.unstubAllEnvs()
   })
 
+  async function loginEnvelope() {
+    const error = await cherryCloudHandlers['cherry_cloud.login.start'](undefined, { senderId: 'w1' }).catch(
+      (caught: unknown) => caught
+    )
+    return IpcError.from(error).toJSON()
+  }
+
+  it.each([
+    ['CLIENT_UPGRADE_REQUIRED', 426, 'upgrade_required', 'CHERRY_CLOUD_UPGRADE_REQUIRED'],
+    ['region_unavailable', 404, 'service_unavailable', 'CHERRY_CLOUD_LOGIN_SERVICE_UNAVAILABLE'],
+    ['http_503', 503, 'service_unavailable', 'CHERRY_CLOUD_LOGIN_SERVICE_UNAVAILABLE'],
+    ['http_400', 400, 'http_error', 'CHERRY_CLOUD_SIGN_IN_FAILED'],
+    ['http_408', 408, 'http_error', 'CHERRY_CLOUD_SIGN_IN_FAILED'],
+    ['http_429', 429, 'http_error', 'CHERRY_CLOUD_SIGN_IN_FAILED'],
+    ['AUTHORIZATION_INVALID', 400, 'authorization_denied', 'CHERRY_CLOUD_SIGN_IN_FAILED']
+  ] as const)('reports %s without leaking the SDK response', async (sdkCode, httpStatus, reason, code) => {
+    mocks.portal.beginSignIn.mockRejectedValueOnce(
+      new AccountsPortalError(sdkCode, 'TOKEN_MARKER', { status: httpStatus })
+    )
+    const service = await createService()
+    const envelope = await loginEnvelope()
+    expect(envelope.code).toBe(code)
+    expect(envelope.data).toEqual({ reason, phase: 'authorization', httpStatus })
+    expect(JSON.stringify(envelope)).not.toContain('TOKEN_MARKER')
+    await service._doStop()
+  })
+
+  it.each([
+    ['config_unavailable', 'configuration_missing'],
+    ['network_error', 'network'],
+    ['invalid_response', 'invalid_response'],
+    ['browser_open_failed', 'browser_open_failed'],
+    ['callback_unavailable', 'callback_unavailable'],
+    ['unknown', 'unknown']
+  ])('reports initial %s without invented HTTP status', async (code, reason) => {
+    if (code === 'browser_open_failed') mocks.openExternal.mockRejectedValueOnce(new Error('https://TOKEN_MARKER'))
+    else if (code === 'callback_unavailable') mocks.loopbackOpen.mockRejectedValueOnce(new Error('TOKEN_MARKER'))
+    else if (code === 'unknown') mocks.portal.beginSignIn.mockRejectedValueOnce(new TypeError('TOKEN_MARKER'))
+    else mocks.portal.beginSignIn.mockRejectedValueOnce(new AccountsPortalError(code, 'TOKEN_MARKER'))
+    const service = await createService()
+    const envelope = await loginEnvelope()
+    expect(envelope.code).toBe(
+      reason === 'configuration_missing' || reason === 'network'
+        ? 'CHERRY_CLOUD_LOGIN_SERVICE_UNAVAILABLE'
+        : 'CHERRY_CLOUD_SIGN_IN_FAILED'
+    )
+    expect(envelope.data).toEqual({ reason, phase: reason === 'browser_open_failed' ? 'callback' : 'authorization' })
+    expect(JSON.stringify(envelope)).not.toContain('TOKEN_MARKER')
+    await service._doStop()
+  })
+
   it.each(['sign-in', 'entry'])('stays signed out when the %s is refused', async (step) => {
     const refusal = new AccountsPortalError('AUTHORIZATION_INVALID', 'refused', { status: 400 })
     if (step === 'sign-in') {
@@ -501,7 +554,13 @@ describe('CherryCloudService', () => {
     const service = await createService()
 
     await startAuthorization(service)
-    await expect(loopbackCallback()(portalCallback())).rejects.toThrow()
+    const callback = loopbackCallback()(portalCallback())
+    await expect(callback).rejects.toThrow()
+    if (step === 'entry') {
+      await expect(callback).rejects.toMatchObject({
+        failure: { reason: 'authorization_denied', phase: 'exchange', httpStatus: 400 }
+      })
+    }
 
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()
@@ -1900,6 +1959,9 @@ describe('CherryCloudService', () => {
     await vi.waitFor(async () => expect((await service.getStatus()).phase).toBe('authorizing'))
 
     await expect(loopbackCallback()(portalCallback())).rejects.toHaveProperty('name', 'CherryCloudUpgradeRequiredError')
+    await expect(login).rejects.toMatchObject({
+      failure: { reason: 'upgrade_required', phase: 'exchange', httpStatus: 426 }
+    })
     await failure
     expect(await service.getStatus()).toMatchObject({ phase: 'signed-out', accountId: null, displayName: null })
     expect(mocks.savedSession).toBeNull()

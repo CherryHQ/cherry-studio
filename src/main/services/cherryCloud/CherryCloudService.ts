@@ -37,6 +37,7 @@ import {
   type ModelCapability,
   parseUniqueModelId
 } from '@shared/data/types/model'
+import { normalizeSignInFailure, type SignInFailure, type SignInPhase } from '@shared/ipc/errors/signIn'
 import {
   type CherryCloudAccountReceipt,
   type CherryCloudAmdStatus,
@@ -172,18 +173,22 @@ export function resolveCherryCloudApiOrigin(): string {
 }
 
 /** Maps accounts-portal SDK errors to the login errors the UI already reports. */
-function cloudSignInError(error: unknown): unknown {
+function cloudSignInError(error: unknown, phase: SignInPhase): unknown {
   if (!(error instanceof AccountsPortalError)) return error
-  if (error.code === 'CLIENT_UPGRADE_REQUIRED') return new CherryCloudUpgradeRequiredError()
-  if (error.code === 'AUTHORIZATION_INVALID') return new CherryCloudAuthorizationRejectedError()
-  if (
-    error.code === 'network_error' ||
-    error.code === 'config_unavailable' ||
-    error.code === 'region_unavailable' ||
-    error.status >= 500
-  ) {
-    return new CherryCloudLoginUnavailableError()
+  const context = { phase, httpStatus: error.status }
+  if (error.code === 'CLIENT_UPGRADE_REQUIRED')
+    return new CherryCloudUpgradeRequiredError({ reason: 'upgrade_required', ...context })
+  if (error.code === 'AUTHORIZATION_INVALID')
+    return new CherryCloudAuthorizationRejectedError({ reason: 'authorization_denied', ...context })
+  if (error.code === 'network_error') return new CherryCloudLoginUnavailableError({ reason: 'network', ...context })
+  if (error.code === 'config_unavailable')
+    return new CherryCloudLoginUnavailableError({ reason: 'configuration_missing', ...context })
+  if (error.code === 'region_unavailable' || error.status >= 500) {
+    return new CherryCloudLoginUnavailableError({ reason: 'service_unavailable', ...context })
   }
+  if (error.code === 'invalid_response')
+    return new CherryCloudSignInFailureError({ reason: 'invalid_response', ...context }, error.message)
+  if (error.status >= 400) return new CherryCloudSignInFailureError({ reason: 'http_error', ...context })
   return error
 }
 
@@ -206,24 +211,34 @@ function accessExpiresAt(expiresIn: number): number {
   return Date.now() + expiresIn * 1000
 }
 
+export class CherryCloudSignInFailureError extends Error {
+  readonly failure: SignInFailure
+
+  constructor(failure: SignInFailure, message = 'Cherry Cloud sign-in failed') {
+    super(message)
+    this.name = 'CherryCloudSignInFailureError'
+    this.failure = normalizeSignInFailure(failure) ?? { reason: 'unknown' }
+  }
+}
+
 /** The server refused a browser sign-in: expired, already used, or the account cannot sign in. */
-class CherryCloudAuthorizationRejectedError extends Error {
-  constructor() {
-    super('Cherry Cloud rejected the desktop authorization')
+class CherryCloudAuthorizationRejectedError extends CherryCloudSignInFailureError {
+  constructor(failure: SignInFailure) {
+    super(failure, 'Cherry Cloud rejected the desktop authorization')
     this.name = 'CherryCloudAuthorizationRejectedError'
   }
 }
 
-export class CherryCloudLoginUnavailableError extends Error {
-  constructor() {
-    super('Cherry Cloud login service is unavailable')
+export class CherryCloudLoginUnavailableError extends CherryCloudSignInFailureError {
+  constructor(failure: SignInFailure = { reason: 'service_unavailable' }) {
+    super(failure, 'Cherry Cloud login service is unavailable')
     this.name = 'CherryCloudLoginUnavailableError'
   }
 }
 
-export class CherryCloudUpgradeRequiredError extends Error {
-  constructor() {
-    super('Update Cherry Studio to sign in to Cherry Cloud')
+export class CherryCloudUpgradeRequiredError extends CherryCloudSignInFailureError {
+  constructor(failure: SignInFailure = { reason: 'upgrade_required' }) {
+    super(failure, 'Update Cherry Studio to sign in to Cherry Cloud')
     this.name = 'CherryCloudUpgradeRequiredError'
   }
 }
@@ -557,7 +572,7 @@ export class CherryCloudService extends BaseService {
     try {
       const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
       const started = await signIn.beginSignIn().catch((error: unknown) => {
-        throw cloudSignInError(error)
+        throw cloudSignInError(error, 'authorization')
       })
       this.assertLifecycleGeneration(lifecycleGeneration)
       this.assertAuthorizationOperation(operation)
@@ -568,7 +583,9 @@ export class CherryCloudService extends BaseService {
       this.schedulePendingExpiry(pending)
       this.emitStatus()
 
-      await shell.openExternal(started.url)
+      await shell.openExternal(started.url).catch(() => {
+        throw new CherryCloudSignInFailureError({ reason: 'browser_open_failed', phase: 'callback' })
+      })
       this.assertLifecycleGeneration(lifecycleGeneration)
       if (!operation.completion.isResolved) this.assertAuthorizationOperation(operation)
     } catch (error) {
@@ -597,7 +614,9 @@ export class CherryCloudService extends BaseService {
       const accountId = await this.handleCallback(url)
       if (this.loopbackCallback === receiver) this.loopbackCallback = null
       return accountId
-    }, apiOrigin)
+    }, apiOrigin).catch(() => {
+      throw new CherryCloudSignInFailureError({ reason: 'callback_unavailable', phase: 'authorization' })
+    })
     if (this.lifecycleGeneration !== lifecycleGeneration) {
       receiver.dispose()
       this.assertLifecycleGeneration(lifecycleGeneration)
@@ -686,7 +705,7 @@ export class CherryCloudService extends BaseService {
         this.clearPendingAuthorization(pending)
         return null
       }
-      this.failAuthorization(pending, cloudSignInError(error))
+      this.failAuthorization(pending, cloudSignInError(error, 'exchange'))
       return null
     }
     try {
@@ -706,7 +725,7 @@ export class CherryCloudService extends BaseService {
           clientVersion: app.getVersion().replace(/^v/, '')
         })
         .catch((error: unknown) => {
-          throw cloudSignInError(error)
+          throw cloudSignInError(error, 'exchange')
         })
       const exchanged = exchangeDesktopAuthorizationResponseSchema.parse({
         token_set: entry.tokenSet,

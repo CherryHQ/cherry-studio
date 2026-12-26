@@ -34,7 +34,10 @@ describe('openAmdRegistration', () => {
 
     await expect(openAmdRegistration('qwen3-8-27b')).resolves.toBeUndefined()
 
-    expect(toast.error).toHaveBeenCalledWith({ key: 'cherry-cloud-amd-entry', title: i18n.t(title) })
+    expect(toast.error).toHaveBeenCalledWith({
+      key: 'cherry-cloud-amd-entry',
+      title: i18n.t(title, { provider: i18n.t('settings.provider.cherry_cloud.title') })
+    })
   })
 })
 

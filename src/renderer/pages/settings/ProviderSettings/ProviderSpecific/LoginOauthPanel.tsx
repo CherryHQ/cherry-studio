@@ -9,6 +9,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { formatSignInFailure } from '@renderer/utils/signInFailure'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -17,7 +18,6 @@ const logger = loggerService.withContext('LoginOauthPanel')
 const loginKeys = {
   codex: {
     sign_in_success: 'settings.provider.codex.sign_in_success',
-    sign_in_failed: 'settings.provider.codex.sign_in_failed',
     logged_in: 'settings.provider.codex.logged_in',
     account: 'settings.provider.codex.account',
     description: 'settings.provider.codex.description',
@@ -27,7 +27,6 @@ const loginKeys = {
   },
   grok_cli: {
     sign_in_success: 'settings.provider.grok_cli.sign_in_success',
-    sign_in_failed: 'settings.provider.grok_cli.sign_in_failed',
     logged_in: 'settings.provider.grok_cli.logged_in',
     account: undefined,
     description: 'settings.provider.grok_cli.description',
@@ -106,7 +105,8 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
         if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
         if (!mountedRef.current) return
         logger.error(`${providerId} sign-in failed`, error as Error)
-        toast.error(t(keys.sign_in_failed))
+        const { title, description } = formatSignInFailure(t, i18nNs, error, 'login')
+        toast.error({ title, description })
       } finally {
         if (signInRequestRef.current === request) {
           signInRequestRef.current = null
@@ -117,7 +117,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     })
     signInRequestRef.current = request
     return request
-  }, [applySignInSuccess, providerId, keys, t])
+  }, [applySignInSuccess, providerId, i18nNs, t])
 
   const attachActiveSignIn = useCallback(async () => {
     const requestId = crypto.randomUUID()
@@ -144,14 +144,15 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
       if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
       if (!mountedRef.current) return
       logger.error(`${providerId} attached sign-in failed`, error as Error)
-      toast.error(t(keys.sign_in_failed))
+      const { title, description } = formatSignInFailure(t, i18nNs, error, 'login')
+      toast.error({ title, description })
     } finally {
       if (signInRequestIdRef.current === requestId) {
         signInRequestIdRef.current = null
         if (mountedRef.current) setSigningIn(false)
       }
     }
-  }, [applySignInSuccess, keys, providerId, showAccountId, t])
+  }, [applySignInSuccess, i18nNs, providerId, showAccountId, t])
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -184,11 +185,12 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
       await ipcApi.request('oauth.cancel_sign_in', { providerId, requestId })
     } catch (error) {
       logger.error(`Failed to cancel ${providerId} sign-in`, error as Error)
-      toast.error(t(keys.sign_in_failed))
+      const { title, description } = formatSignInFailure(t, i18nNs, error, 'cancel')
+      toast.error({ title, description })
     } finally {
       if (mountedRef.current) setCancellingSignIn(false)
     }
-  }, [keys, providerId, t])
+  }, [i18nNs, providerId, t])
 
   const handleLogout = useCallback(async () => {
     const confirmed = await popup.confirm({

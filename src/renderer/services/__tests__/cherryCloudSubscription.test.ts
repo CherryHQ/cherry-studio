@@ -46,6 +46,9 @@ describe('startCherryCloudSubscription', () => {
 
     await expect(startCherryCloudSubscription()).resolves.toBeUndefined()
 
-    expect(toast.error).toHaveBeenCalledWith({ key: 'cherry-cloud-subscription', title: i18n.t(title) })
+    expect(toast.error).toHaveBeenCalledWith({
+      key: 'cherry-cloud-subscription',
+      title: i18n.t(title, { provider: i18n.t('settings.provider.cherry_cloud.title') })
+    })
   })
 })
