@@ -500,17 +500,10 @@ describe('ProviderService.delete — preset protection boundary', () => {
       value: targetModelId
     })
 
-    const syncCommittedValue = vi.fn().mockResolvedValue(undefined)
-    const prefService = application.get('PreferenceService') as {
-      syncCommittedValue?: typeof syncCommittedValue
-    }
-    const prevSyncCommittedValue = prefService.syncCommittedValue
-    prefService.syncCommittedValue = syncCommittedValue
-    try {
-      providerService.delete('openai-work')
-    } finally {
-      prefService.syncCommittedValue = prevSyncCommittedValue
-    }
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+    providerService.delete('openai-work')
 
     const row = dbh.db
       .select({ value: preferenceTable.value })
