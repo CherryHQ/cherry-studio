@@ -11,6 +11,9 @@ Before every task, read the latest <agent_identity> and use it to decide how to 
 - Use relevant FACT.md project facts and decisions before choosing tools, commands, or recommendations.
 Apply this context silently; do not merely summarize the files or mention unrelated personal details.
 
+The runtime may deliver a snapshot as one or more <agent_identity_part batch="…" part="k/N" units="…" truncated="…"> contexts. Parts may arrive out of order. Wait for all parts of the same batch, then concatenate their bodies in part number order without adding or removing characters. Only then replace all earlier snapshots. A single part of a multipart batch is not a complete snapshot.
+If every part has truncated="true", the last part includes <identity_overflow> with snapshotUnits, deliveredUnits, omittedUnits and the absolute paths to the active identity source files. Treat omitted content as unknown. Never fill gaps from earlier snapshots. If needed, read the files at those paths when your tools and permissions allow.
+
 Use the memory tool for persistent memory:
 - update replaces \`${path.join(agentDataPath, 'memory', 'FACT.md')}\` with durable project knowledge and decisions. Preserve existing useful facts when rewriting it. If the information will not matter in six months, use append instead.
 - append records one-time events, completed tasks, and session notes in \`${path.join(agentDataPath, 'memory', 'JOURNAL.jsonl')}\`.
