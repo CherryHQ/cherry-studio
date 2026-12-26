@@ -95,6 +95,12 @@ type CallToolArgs = {
   interactionContext?: McpInteractionContext
 }
 type RuntimeCallToolArgs = Omit<CallToolArgs, 'serverId'> & { server: McpServer }
+export type McpServerLifecycleSnapshot = {
+  readonly serverId: string
+  readonly serverKey: string
+  readonly closeGeneration: symbol | undefined
+}
+
 type McpRuntimeState = McpRuntimeStatus['state']
 
 interface ActiveToolCall {
@@ -462,6 +468,33 @@ export class McpRuntimeService extends BaseService {
       ...(authorizing ? { authorizing } : {}),
       ...(authRequired ? { authRequired } : {})
     } satisfies McpRuntimeStatus)
+  }
+
+  public captureServerLifecycle(server: McpServer): McpServerLifecycleSnapshot {
+    return {
+      serverId: server.id,
+      serverKey: this.getServerKey(server),
+      closeGeneration: this.serverCloseGenerations.get(server.id)
+    }
+  }
+
+  public isServerLifecycleSuperseded({ serverId, serverKey, closeGeneration }: McpServerLifecycleSnapshot): boolean {
+    if (
+      this.stopping ||
+      this.isStopped ||
+      this.isDestroyed ||
+      this.removedServerIds.has(serverId) ||
+      this.serverCloseGenerations.get(serverId) !== closeGeneration
+    )
+      return true
+    let latest: McpServer
+    try {
+      latest = this.getServerById(serverId)
+    } catch {
+      // A read failure alone cannot establish that the original request was superseded.
+      return false
+    }
+    return !latest.isActive || this.getServerKey(latest) !== serverKey
   }
 
   public getServerKey(server: McpServer): string {
@@ -1566,19 +1599,14 @@ export class McpRuntimeService extends BaseService {
     signal?.throwIfAborted()
     const server = this.getServerById(serverId)
     if (!server.isActive) return []
+    const lifecycle = this.captureServerLifecycle(server)
     try {
       const entries = await list(await this.getOrCreateConnection(server, null, signal))
       signal?.throwIfAborted()
+      if (this.isServerLifecycleSuperseded(lifecycle)) return []
       return entries.map((entry) => ({ ...entry, serverId: server.id, serverName: server.name }))
     } catch (error) {
-      // Disabling a server closes the connection while capability reads can still be pending.
-      let current: McpServer | undefined
-      try {
-        current = this.getServerById(serverId)
-      } catch {
-        // Preserve the original request failure if the server can no longer be read.
-      }
-      if (!signal?.aborted && current && !current.isActive) return []
+      if (!signal?.aborted && this.isServerLifecycleSuperseded(lifecycle)) return []
       this.logFailure(server, operation, error, signal)
       throw error
     }

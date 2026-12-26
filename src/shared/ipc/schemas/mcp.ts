@@ -72,7 +72,7 @@ export const mcpRequestSchemas = {
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.authorize': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
-  'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.object({ superseded: z.boolean() }) }),
   'mcp.server.list_skills': defineRoute({
     input: serverIdNonEmpty.extend({ requestId: z.uuid(), includeDisabled: z.boolean().optional() }),
     output: McpSkillEntrySchema.array()

@@ -16,6 +16,7 @@ import {
   type Tool
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
@@ -2200,6 +2201,89 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: true })
   })
 
+  it.each(['replace', 'cancel authorization', 'fail'])('settles catalog startup on %s', async (action) => {
+    const { McpCatalogService } = await import('../McpCatalogService')
+    const service = new McpRuntimeService()
+    const catalog = new McpCatalogService()
+    MockApplicationUtils.setService('McpRuntimeService', service)
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    await (service as any).onInit()
+    const server = {
+      id: 'server-1',
+      name: 'docs',
+      type: 'streamableHttp',
+      baseUrl: 'https://old.example/mcp',
+      isActive: true
+    } as McpServer
+    getByIdMock.mockReturnValue(server)
+    const connecting = createDeferred<void>()
+    const failure = new Error('ECONNREFUSED')
+    vi.spyOn(service as any, 'createConnection').mockImplementation((target, _context, signal) => {
+      connecting.resolve()
+      if (action === 'fail') return Promise.reject(failure)
+      if ((target as McpServer).baseUrl === 'https://new.example/mcp') {
+        return Promise.resolve({
+          health: async () => {},
+          listTools: async () => [{ name: 'qa_new', inputSchema: { type: 'object' } }]
+        })
+      }
+      const abort = signal as AbortSignal
+      return new Promise((_resolve, reject) => abort.addEventListener('abort', () => reject(abort.reason)))
+    })
+    const startup = catalog.refreshToolsWithStatus(server.id)
+    await connecting.promise
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')
+    if (action === 'fail') {
+      await expect(startup).rejects.toBe(failure)
+      await expect(service.restartServer(server.id)).rejects.toBe(failure)
+      expect(status()).toMatchObject({ state: 'error', lastError: 'ECONNREFUSED' })
+    } else if (action === 'cancel authorization') {
+      service.cancelAuthorization(server.id)
+      await expect(startup).rejects.toBeInstanceOf(UnauthorizedError)
+      expect(status()).toMatchObject({ state: 'error', authRequired: true })
+    } else {
+      getByIdMock.mockReturnValue({ ...server, baseUrl: 'https://new.example/mcp' })
+      onServerChangedMock.mock.calls.at(-1)![0]({ serverId: server.id, kind: 'updated' })
+      const restart = service.restartServer(server.id)
+      await expect(Promise.all([startup, restart])).resolves.toEqual([{ superseded: true }, undefined])
+      expect(status()).toMatchObject({ state: 'connected' })
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.tools.server-1')).toMatchObject([{ name: 'qa_new' }])
+      expect(MockMainCacheServiceUtils.getCacheValue('mcp:tools-failed-backoff:server-1')).toBeUndefined()
+      expect((await service.getServerLogs(server.id)).some((entry) => entry.level === 'error')).toBe(false)
+    }
+  })
+
+  it.each(['listResources', 'listResourceTemplates'] as const)(
+    'discards %s failures after same-address restart',
+    async (method) => {
+      const service = new McpRuntimeService()
+      const started = createDeferred<void>()
+      const pending = createDeferred<[]>()
+      const failure = new Error('transport closed')
+      vi.spyOn(service as any, 'createConnection')
+        .mockResolvedValueOnce({
+          [method]: () => {
+            started.resolve()
+            return pending.promise
+          },
+          close: async () => {}
+        })
+        .mockResolvedValue({
+          health: async () => {},
+          [method]: async () => {
+            throw failure
+          }
+        })
+      const result = service[method]('server-1')
+      await started.promise
+      await service.restartServer('server-1')
+      pending.reject(failure)
+      await expect(result).resolves.toEqual([])
+      await expect(service[method]('server-1')).rejects.toBe(failure)
+    }
+  )
+
   // listTools is cache-only, so a failed restart must clear the shared tools cache —
   // otherwise the old config's tools would stay visible to agents/chat forever.
   it('clears the shared tools cache and does not refresh when restart fails', async () => {
@@ -2316,7 +2400,6 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     const secondRestart = service.restartServer('server-1', null)
     await expect(secondRestart).resolves.toBeUndefined()
 
-    // In production, McpCatalogService rethrows the stale refresh error when projectionRevision advanced.
     firstRefreshDone.reject(new Error('Connection closed'))
 
     await expect(firstRestart).resolves.toBeUndefined()
