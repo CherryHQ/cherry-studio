@@ -190,6 +190,17 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using DropRouter as a Custom AI Service Provider
+
+[DropRouter](https://droprouter.com/) is a prepaid API that serves models from several labs through one key. It sends each request to a third-party supplier and is not affiliated with the model makers. Its Anthropic-format endpoint works with every text model it lists, not only Claude.
+
+1.  **Get an API Key:** Sign in at [droprouter.com](https://droprouter.com/) and create a key.
+2.  **Add DropRouter in Cherry Studio:**
+    *   **Provider Name:** `DropRouter`
+    *   **API Key:** Paste your DropRouter key.
+    *   **Endpoint settings → Anthropic:** `https://droprouter.com` (Cherry Studio adds `/v1/messages`).
+3.  **Add Models:** Click **+** and enter an exact model ID, such as `claude-opus-5-6` or `glm-5.4`. The [model list](https://droprouter.com/models) shows current IDs and prices.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
