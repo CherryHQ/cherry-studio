@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { application } from '@application'
 
 import { decodeRemoteText } from './decodeRemoteText'
-import { type ResolvedRemoteFetchUrl, resolveRemoteFetchUrl } from './remoteUrlSafety'
+import { type ResolvedRemoteFetchTarget, resolveRemoteFetchTarget } from './remoteUrlSafety'
 
 export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 30000
 export const DEFAULT_REMOTE_FETCH_MAX_BYTES = 1024 * 1024
@@ -37,14 +37,15 @@ function buildRequestHeaders(headers: HeadersInit | undefined, host: string): Re
   return Object.fromEntries(resolvedHeaders.entries())
 }
 
-function createLookup(target: ResolvedRemoteFetchUrl): LookupFunction {
+function createLookup(target: ResolvedRemoteFetchTarget): LookupFunction {
   return (_hostname, options, callback) => {
     if (options.all) {
-      callback(null, [target.address])
+      callback(null, [...target.addresses])
       return
     }
 
-    callback(null, target.address.address, target.address.family)
+    const [address] = target.addresses
+    callback(null, address.address, address.family)
   }
 }
 
@@ -57,7 +58,7 @@ function isIpLiteralHostname(hostname: string): boolean {
 }
 
 function getRequestOptions(
-  target: ResolvedRemoteFetchUrl,
+  target: ResolvedRemoteFetchTarget,
   options: FetchRemoteTextOptions,
   signal: AbortSignal
 ): RequestOptions {
@@ -111,7 +112,7 @@ async function fetchRemoteResponse(
   redirectsRemaining: number,
   destination?: string
 ): Promise<{ body: Buffer; headers: IncomingHttpHeaders; url: string }> {
-  const target = await resolveRemoteFetchUrl(url, {
+  const target = await resolveRemoteFetchTarget(url, {
     signal,
     allowPrivateNetwork:
       options.allowPrivateNetwork ?? application.get('PreferenceService').get('app.fetch.allow_private_network')

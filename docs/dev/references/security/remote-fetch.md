@@ -31,7 +31,7 @@ blocked.
 
 ## The `app.fetch.allow_private_network` Preference
 
-`fetchRemoteText` reads this preference and passes it to `resolveRemoteFetchUrl` as
+`fetchRemoteText` reads this preference and passes it to `resolveRemoteFetchTarget` as
 `allowPrivateNetwork`. When on — the default — both the literal and the DNS private-address
 rejections are skipped, so `@cherry/fetch`, `web_fetch`, web search extraction, and citation previews
 can reach `localhost`, a LAN NAS, or a proxy-only host. Every other rule above still applies: scheme
