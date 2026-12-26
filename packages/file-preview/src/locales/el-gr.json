@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Άνοιγμα με προεπιλεγμένη εφαρμογή",
   "file_preview.unsupported.description": "Αυτός ο τύπος αρχείου δεν μπορεί να προεπισκοπηθεί ακόμα.",
   "file_preview.unsupported.title": "Η προεπισκόπηση δεν είναι διαθέσιμη",
+  "preview.dialog": "Άνοιγμα παραθύρου προεπισκόπησης",
   "preview.flip_horizontal": "Αναστροφή Οριζόντια",
   "preview.flip_vertical": "Αναστροφή Κάθετα",
   "preview.label": "Προεπισκόπηση",
