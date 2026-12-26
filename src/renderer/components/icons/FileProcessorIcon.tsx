@@ -1,6 +1,7 @@
 import { FileText } from 'lucide-react'
 
 import type { CompoundIcon } from '@cherrystudio/ui'
+import { modelIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { Application, Doc2x, Intel, Mineru, Mistral, Paddleocr, TesseractJs } from '@cherrystudio/ui/icons/providers'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { cn } from '@renderer/utils/style'
@@ -39,6 +40,7 @@ interface FileProcessorIconProps {
 }
 
 export const FileProcessorIcon = ({ processorId, size = 16, className }: FileProcessorIconProps) => {
+  const modelLogo = useIcon(processorId === 'minicpm' ? modelIconRef('minicpm') : undefined)
   if (processorId === 'local-document') {
     return (
       <img
@@ -51,7 +53,7 @@ export const FileProcessorIcon = ({ processorId, size = 16, className }: FilePro
     )
   }
 
-  const Logo = (PROCESSOR_LOGOS as Partial<Record<string, CompoundIcon>>)[processorId]
+  const Logo = modelLogo ?? (PROCESSOR_LOGOS as Partial<Record<string, CompoundIcon>>)[processorId]
 
   if (!Logo) {
     return <FileText size={size} className={cn('shrink-0 text-muted-foreground', className)} />

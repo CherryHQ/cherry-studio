@@ -7545,6 +7545,8 @@
   "settings.tool.file_processing.processors.local_paddleocr.status.local": "完全本地离线运行",
   "settings.tool.file_processing.processors.mineru.description": "OpenDataLab 开源的高质量 PDF 提取工具。",
   "settings.tool.file_processing.processors.mineru.name": "MinerU",
+  "settings.tool.file_processing.processors.minicpm.description": "图片会发送到你配置的 MiniCPM-OCR 服务器。API 密钥可选。",
+  "settings.tool.file_processing.processors.minicpm.name": "MiniCPM-OCR",
   "settings.tool.file_processing.processors.mistral.description": "文件解析与理解服务。",
   "settings.tool.file_processing.processors.mistral.name": "Mistral",
   "settings.tool.file_processing.processors.open_mineru.description": "可自部署的 MinerU 服务，适合希望自行控制处理链路的团队。",

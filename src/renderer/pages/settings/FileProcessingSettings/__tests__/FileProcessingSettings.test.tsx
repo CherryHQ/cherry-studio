@@ -283,7 +283,7 @@ describe('processing settings pages', () => {
     loggerWarnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
     ipcRequestMock.mockReset()
     ipcRequestMock.mockResolvedValue({
-      processorIds: ['system', 'tesseract', 'paddleocr', 'mineru', 'doc2x', 'mistral', 'open-mineru']
+      processorIds: ['system', 'tesseract', 'paddleocr', 'mineru', 'doc2x', 'minicpm', 'mistral', 'open-mineru']
     })
   })
 
@@ -314,6 +314,35 @@ describe('processing settings pages', () => {
       })
     })
     expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toBeInTheDocument()
+  })
+
+  it('saves a self-hosted MiniCPM endpoint and model without an API key', async () => {
+    const user = userEvent.setup()
+    render(<OcrSettings />)
+    await user.click(await screen.findByRole('button', { name: /processors.minicpm.name/ }))
+    expect(setPreferencesMock).toHaveBeenCalledWith({ defaultImageProcessor: 'minicpm' })
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('')
+
+    const host = screen.getByLabelText('settings.tool.file_processing.fields.api_base_url')
+    const model = screen.getByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('minicpm-ocr')
+    fireEvent.change(host, { target: { value: 'http://localhost:11434/v1' } })
+    fireEvent.blur(host)
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { apiHost: 'http://localhost:11434/v1' } } }
+      })
+    )
+    fireEvent.change(model, { target: { value: '  my-ocr  ' } })
+    fireEvent.blur(model)
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { modelId: 'my-ocr' } } }
+      })
+    )
+    fireEvent.change(model, { target: { value: ' ' } })
+    fireEvent.blur(model)
+    expect(model).toHaveValue('minicpm-ocr')
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
