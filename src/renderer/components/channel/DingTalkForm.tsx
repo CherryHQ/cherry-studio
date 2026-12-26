@@ -40,6 +40,7 @@ export function DingTalkForm(props: ChannelFormProps) {
                 autoComplete="off"
                 defaultValue={value}
                 className="h-8 text-sm"
+                onChange={() => props.onFieldEdit?.(field.key)}
                 onBlur={(event) => {
                   if (event.target.value === value) return
                   const next = field.list
