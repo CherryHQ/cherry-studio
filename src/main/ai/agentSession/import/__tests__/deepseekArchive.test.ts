@@ -49,7 +49,15 @@ it.each([
   await expect(openDeepseekArchive(await archiveFixture([[name, value]]))).rejects.toThrow()
 })
 it('rejects unsupported versions before creating data', async () => {
-  await expect(openDeepseekArchive(await archiveFixture([], 4))).rejects.toThrow()
+  await expect(openDeepseekArchive(await archiveFixture([], 2))).rejects.toThrow('Unsupported DeepSeek export version')
+  for (const version of [3, 4, '3']) {
+    const archive = await openDeepseekArchive(await archiveFixture([], version as number))
+    try {
+      expect((await archive.load('sample')).id).toBe('sample')
+    } finally {
+      await archive.close()
+    }
+  }
 })
 
 it('rejects link entries before reading any conversation', async () => {
@@ -97,32 +105,35 @@ it.each([false, true])('validates repeated attachment IDs across messages (confl
   }
 })
 
-it.each([
-  ['files/image.png', 'Missing or invalid DeepSeek attachment'],
-  ['files/directory/', 'Missing or invalid DeepSeek attachment'],
-  ['../image.png', 'Unsafe ZIP path']
-])('rejects an invalid attachment reference (%s)', async (exportPath, error) => {
-  const source = conversation()
-  source.messages[0].fragments.push({
-    type: 'FILE',
-    files: [{ id: 'image', file_name: 'image.png', file_size: 2, export_path: exportPath, is_image: true }]
-  })
-  const archive = await openDeepseekArchive(
-    await archiveFixture(
-      [
-        ['files/image.png', 'x'],
-        ['files/directory/', '']
-      ],
-      3,
-      source
+it.each([['files/image.png'], ['files/directory/'], ['../image.png']])(
+  'downgrades an invalid attachment reference to missing instead of aborting (%s)',
+  async (exportPath) => {
+    const source = conversation()
+    source.messages[0].fragments.push({
+      type: 'FILE',
+      files: [{ id: 'image', file_name: 'image.png', file_size: 2, export_path: exportPath, is_image: true }]
+    })
+    const archive = await openDeepseekArchive(
+      await archiveFixture(
+        [
+          ['files/image.png', 'x'],
+          ['files/directory/', '']
+        ],
+        3,
+        source
+      )
     )
-  )
-  try {
-    await expect(archive.load('sample')).rejects.toThrow(error)
-  } finally {
-    await archive.close()
+    try {
+      const result = await archive.load('sample')
+      const files = result.messages[0].fragments.flatMap((part) =>
+        part.type === 'FILE' && 'files' in part ? (part as { files: Array<{ export_path: string | null }> }).files : []
+      )
+      expect(files[0].export_path).toBeNull()
+    } finally {
+      await archive.close()
+    }
   }
-})
+)
 
 it.each([
   ['files/missing.png', true],
@@ -149,6 +160,69 @@ it.each([
     } else {
       await expect(archive.load('sample')).rejects.toThrow('Conflicting DeepSeek attachment ID')
     }
+  } finally {
+    await archive.close()
+  }
+})
+
+it('tolerates stale message counts and extra session files', async () => {
+  const { archiveFixtureMulti, conversation } = await import('./fixtures')
+  const first = conversation()
+  first.id = 'first'
+  const second = conversation()
+  second.id = 'second'
+  second.title = 'Second'
+  // Both sessions really have 3 messages; the index claims 999 and 0.
+  const file = await archiveFixtureMulti(
+    [first, second],
+    [['chat_sessions/extra.json', JSON.stringify(first)]],
+    3,
+    [999, 0]
+  )
+  const archive = await openDeepseekArchive(file)
+  try {
+    // Index IDs are the source of truth; extra files are ignored and stale counts do not abort or truncate.
+    expect(archive.index.map((item) => item.id)).toEqual(['first', 'second'])
+    expect((await archive.load('first')).messages).toHaveLength(3)
+    expect((await archive.load('first')).id).toBe('first')
+    expect((await archive.load('second')).title).toBe('Second')
+    expect((await archive.load('second')).messages).toHaveLength(3)
+  } finally {
+    await archive.close()
+  }
+
+  // Wrongly-typed counts are ignored too, not trusted or fatal.
+  const corruptFile = await archiveFixtureMulti([first, second], [], 3, ['corrupt', { count: 3 }])
+  const corruptArchive = await openDeepseekArchive(corruptFile)
+  try {
+    expect(corruptArchive.index.map((item) => item.id)).toEqual(['first', 'second'])
+    expect((await corruptArchive.load('first')).messages).toHaveLength(3)
+  } finally {
+    await corruptArchive.close()
+  }
+})
+
+it('preserves unknown fragments through ZIP loading for inert provenance', async () => {
+  const source = conversation()
+  source.messages[0].fragments.push({ type: 'PATTERN', stage: 'agent-run' })
+  const archive = await openDeepseekArchive(await archiveFixture([], 3, source))
+  try {
+    const loaded = await archive.load('sample')
+    expect(loaded.messages[0].fragments).toContainEqual({ type: 'PATTERN', stage: 'agent-run' })
+  } finally {
+    await archive.close()
+  }
+})
+
+it('rejects object-valued ids at the archive boundary before publication', async () => {
+  const source = conversation() as unknown as Record<string, unknown>
+  source['messages'] = [
+    { id: { value: 1 }, parent_id: null, role: 'USER', inserted_at: '2026-01-01T00:00:00Z', fragments: [] },
+    { id: { value: 2 }, parent_id: { value: 1 }, role: 'ASSISTANT', inserted_at: '2026-01-01T00:00:01Z', fragments: [] }
+  ]
+  const archive = await openDeepseekArchive(await archiveFixture([], 3, source as never))
+  try {
+    await expect(archive.load('sample')).rejects.toThrow()
   } finally {
     await archive.close()
   }
