@@ -35,6 +35,7 @@
   "changes.file_count": "Tệp đã thay đổi: {{count}}",
   "changes.push.branch_changed": "Nhánh đã thay đổi trước khi push; đã hủy push",
   "changes.push.detached_head": "Không thể push khi HEAD đang ở trạng thái tách rời",
+  "changes.push.local_target": "Không thể xuất bản vào kho hiện tại (\".\"). Hãy chọn một kho Git từ xa.",
   "changes.quick.publish": "Xuất bản nhánh",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",
