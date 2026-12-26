@@ -181,6 +181,9 @@ function customProviderImageExtensionPreset(
   model: Model
 ): (typeof IMAGE_EXTENSION_PRESETS)[number] | undefined {
   if (provider.presetProviderId != null || !isGenerateImageModel(model)) return undefined
+  // A provider that configured its own image-generation endpoint keeps that host; routing it
+  // through the qwencloud preset would replace the explicit image endpoint with the chat host.
+  if (provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl) return undefined
   let support: ReturnType<typeof providerRegistryService.getImageGenerationSupport>
   try {
     support = providerRegistryService.getImageGenerationSupport(provider.id, model.apiModelId ?? model.id)
