@@ -345,6 +345,28 @@ describe('Groq service-tier serialization', () => {
   })
 })
 
+describe('provider moderation rejection', () => {
+  it.each([
+    'This conversation was blocked by an upstream moderation rule. Start a new conversation and retry.',
+    '当前会话被上游审核规则拦截，请开启新会话后重试。'
+  ])('preserves the provider recovery instructions for %s', (message) => {
+    const error = new APICallError({
+      message: 'Response stream interrupted',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { type: 'server_error', code: 'bad_request', message } })
+    })
+    const serialized = serializeNestedProviderError(error) as SerializedError
+
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      message,
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
+    })
+  })
+})
+
 describe('nested Gateway failures', () => {
   it('keeps only safe HTTP diagnostics from a real Gateway error nested in RetryError', () => {
     const error = new GatewayInternalServerError({ message: '', statusCode: 504, cause: new Error('private prompt') })

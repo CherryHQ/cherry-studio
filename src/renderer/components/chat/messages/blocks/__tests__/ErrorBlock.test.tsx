@@ -11,6 +11,7 @@ import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -175,6 +176,26 @@ describe('ErrorBlock', () => {
       expect(screen.queryByText('error.diagnosis.stream')).not.toBeInTheDocument()
     }
   )
+
+  it.each([undefined, 524, 404])('shows the upstream error diagnosis with status %s', (statusCode) => {
+    const reason = 'Upstream model provider is temporarily unavailable. Please try again in a moment.'
+    const failure =
+      statusCode === undefined
+        ? new Error(reason)
+        : new APICallError({
+            message: reason,
+            url: 'https://relay.example/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode,
+            responseBody: JSON.stringify({ error: { message: reason, type: 'server_error', code: 'internal_error' } })
+          })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(
+      screen.getByText(statusCode === 404 ? 'error.diagnosis.model' : 'error.diagnosis.server')
+    ).toBeInTheDocument()
+  })
 
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
@@ -490,6 +511,29 @@ describe('ErrorBlock', () => {
       expect(screen.getByText(catalog['error.diagnosis.unknown'], { exact: true })).toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
       if (detail) expect(screen.getByText(detail, { exact: true })).toBeInTheDocument()
+    }
+  )
+
+  it.each(['en-US', 'zh-CN'] as const)(
+    'shows malformed codemode arguments without model-switch advice (%s)',
+    (language) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      const detail = 'Invalid input for tool codemode: JSON parsing failed: Text: {"code":"console.log(123'
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+
+      render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{ name: 'Error', message: detail, stack: null, streamStage: 'response-stream' }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'])).toBeInTheDocument()
+      expect(screen.getByText('Invalid input for tool codemode: JSON parsing failed')).toBeInTheDocument()
+      expect(screen.queryByText(/console\.log/)).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.parse'])).not.toBeInTheDocument()
     }
   )
 
@@ -2274,6 +2318,27 @@ required service tier.`
     render(<ErrorBlock partId="message-1-part-0" error={serializeError(new Error(detail))} message={message} />)
     expect(screen.getByText(enUS[key])).toBeVisible()
     expect(screen.getByText(/input\[9\]\.content\[1\]/)).toBeVisible()
+  })
+
+  it.each([
+    ['Error code: 429 - Provider rejected request.', undefined, 'error.diagnosis.rate_limit'],
+    ['Error code: 503 - Provider rejected request.', undefined, 'error.diagnosis.server'],
+    ['Error code: 503 - Provider rejected request.', 429, 'error.diagnosis.rate_limit'],
+    ['Provider rejected request. Upstream replied HTTP 503.', undefined, 'error.diagnosis.unknown']
+  ] as const)('shows the correct stream diagnosis for %s (structured status %s)', (detail, statusCode, key) => {
+    mocks.translations.set(key, enUS[key])
+    const error = {
+      name: 'StreamError',
+      message: detail,
+      stack: null,
+      streamStage: 'response-stream',
+      ...(statusCode !== undefined ? { statusCode } : {})
+    }
+    const persistedError = { ...error, executionFailure: toExecutionFailure(error, 'openai::gpt-test') }
+
+    render(<ErrorBlock partId="part-1" error={persistedError} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(enUS[key])).toBeVisible()
   })
 
   describe('image-fetch provider failures (#27372)', () => {

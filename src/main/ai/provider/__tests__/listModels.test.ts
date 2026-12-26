@@ -863,6 +863,30 @@ describe('listModels — openAIFetcher (official OpenAI provider, audio/video fi
 
     expect(models.map((m) => m.apiModelId)).toEqual(['gpt-4o'])
   })
+
+  it('excludes models the live catalog declares decision-only when the OpenAI preset points at a compatible host', async () => {
+    const compatibleOpenAIProvider = makeProvider({
+      id: 'f0a4d1c2-7b0e-4b64-9d8a-71c5f3d6e902',
+      presetProviderId: 'openai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8040/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          { id: 'mcv-chat', architecture: { output_modalities: ['text'] } },
+          { id: 'mcv-classifier', architecture: { output_modalities: ['decision'] } },
+          { id: 'mcv-router', output: [' Decision '] }
+        ]
+      })
+    })
+
+    const { models } = await listModels(compatibleOpenAIProvider)
+
+    expect(models.map((m) => m.apiModelId)).toEqual(['mcv-chat'])
+  })
 })
 
 describe('listModels — anthropicFetcher (x-api-key + anthropic-version transport)', () => {
