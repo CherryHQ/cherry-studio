@@ -39,8 +39,10 @@ import { agentWorkdirSessionLogos } from '../scenarios/agentWorkdirSessionLogos'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
+import { gitBranchReselectCurrentBranch } from '../scenarios/gitBranchReselectCurrentBranch'
 import { queuedTaskRunStatus } from '../scenarios/queuedTaskRunStatus'
 import { scheduledRunInPlaceOpen } from '../scenarios/scheduledRunInPlaceOpen'
+import { scheduledRunProcessTaskNameTooltip } from '../scenarios/scheduledRunProcessTaskNameTooltip'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -208,4 +210,14 @@ test(...caseDefinition('MP-199'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-201'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(8 * 60_000)
   await scheduledRunInPlaceOpen(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-204'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await scheduledRunProcessTaskNameTooltip(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-205'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await gitBranchReselectCurrentBranch(app, page, testInfo)
 })

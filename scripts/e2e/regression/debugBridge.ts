@@ -13,7 +13,8 @@ interface InspectorTarget {
 
 const MAIN_WINDOW_PATH = '/windows/main/index.html'
 
-const OWNED_APPLICATION_EXPRESSION = `(() => {
+/** The owned application singleton; production bundles may rename its export, so module exports are scanned. */
+export const OWNED_APPLICATION_EXPRESSION = `(() => {
   const modules = Object.values(process.mainModule.require('node:module')._cache)
   const isApplication = candidate =>
     typeof candidate?.getPath === 'function' && typeof candidate?.get === 'function'
@@ -83,6 +84,12 @@ async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
     throw new Error('Main-process inspector target is not loopback-owned')
   }
   return debuggerUrl.toString()
+}
+
+/** Evaluates `expression` in the owned main process and returns its JSON value. */
+export async function evaluateOwnedMainProcess<T>(record: AppRecord, expression: string): Promise<T> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  return evaluateCdpExpression<T>(await ownedMainInspectorUrl(record), expression)
 }
 
 export async function captureCherryInAuthorizationUrl(

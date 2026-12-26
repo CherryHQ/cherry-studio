@@ -1023,6 +1023,46 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'scheduled-tasks', 'daily-1225', 'daily-20261225'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-203',
+    title:
+      'Branch Management previews keep the text after an embedded NUL character and still truncate long text or stay empty',
+    tasks: ['chat-core', 'daily-1226', 'daily-20261226'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-204',
+    title:
+      'Scheduled run process dialog reveals a clipped task name on hover and keyboard focus, while a fitting name adds no tooltip or tab stop',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1226', 'daily-20261226'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-205',
+    title:
+      'Re-selecting the Current Git branch in the branch picker is a silent no-op while the Git index is unreadable, while other targets still report the real failure',
+    tasks: ['agents', 'daily-1226', 'daily-20261226'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-206',
+    title:
+      'Saved MCP event watches show built-in pause and circuit-breaker reasons in the interface language while transport errors stay verbatim across language switches and reopening',
+    tasks: ['mcp-skills', 'daily-1226', 'daily-20261226'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-202',
+    title:
+      'Launchpad tile with a truncated name keeps its tooltip hidden during a keyboard drag and restores it on drop or cancel while the tile stays focused',
+    tasks: ['mini-app', 'daily-1226', 'daily-20261226'],
+    phase: 'basicFeatures',
+    capabilities: []
   }
 ] as const
 
