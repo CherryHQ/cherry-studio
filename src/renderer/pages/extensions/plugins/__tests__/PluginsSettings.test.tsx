@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
@@ -563,6 +563,75 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(toggle()).toBeEnabled()
     error.mockRestore()
   })
+
+  it.each([
+    {
+      locale: 'en-US',
+      rows: [
+        ['agent_create', 'Create agent (Custom agents)', 'Allow custom agents to create new agents'],
+        ['assistant_create', 'Create assistant (Custom agents)', 'Allow custom agents to create new assistants'],
+        ['create_agent', 'Create agent (Cherry Assistant)', 'Allow Cherry Assistant to create new agents'],
+        ['create_assistant', 'Create assistant (Cherry Assistant)', 'Allow Cherry Assistant to create new assistants']
+      ]
+    },
+    {
+      locale: 'zh-CN',
+      rows: [
+        ['agent_create', '创建智能体（自定义智能体）', '允许自定义智能体创建新的智能体'],
+        ['assistant_create', '创建助手（自定义智能体）', '允许自定义智能体创建新的助手'],
+        ['create_agent', '创建智能体（Cherry 助手）', '允许 Cherry 助手创建新的智能体'],
+        ['create_assistant', '创建助手（Cherry 助手）', '允许 Cherry 助手创建新的助手']
+      ]
+    }
+  ])(
+    'distinguishes Workspace creation permissions and patches each independently in $locale',
+    async ({ locale, rows }) => {
+      await i18n.changeLanguage(locale)
+      const id = 'builtin.workspace'
+      const tools = rows.map(([name]) => name)
+      const item = {
+        id,
+        builtin: true,
+        source: 'builtin',
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        display: { displayName: 'Workspace' },
+        skills: [],
+        mcpServers: [{ key: 'mcp', name: 'workspace', type: 'inMemory', sourceFile: id, tools }]
+      }
+      const toolSettings = Object.fromEntries(tools.map((name) => [name, { enabled: true, autoApprove: false }]))
+      const changes: ComponentChange[] = []
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
+        if (route === 'plugin.get') return item
+        if (route === 'plugin.catalog') return [item]
+        if (route === 'plugin.access.patch') changes.push((input as { change: ComponentChange }).change)
+        if (route === 'plugin.access.get' || route === 'plugin.access.patch') {
+          return { disabledSkills: [], servers: { workspace: { enabled: true, toolSettings } } }
+        }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+      const user = userEvent.setup()
+      for (const [name, title, description] of rows) {
+        const row = within(await screen.findByRole('row', { name: new RegExp(name) }))
+        expect.soft(row.queryByText(title)).toBeVisible()
+        expect.soft(row.queryByText(description)).toBeVisible()
+        const [enable, approve] = row.getAllByRole('switch')
+        expect(enable).toBeChecked()
+        expect(approve).not.toBeChecked()
+        await user.click(approve)
+        const currentEnable = () =>
+          within(screen.getByRole('row', { name: new RegExp(name) })).getAllByRole('switch')[0]
+        await waitFor(() => expect(currentEnable()).toBeEnabled())
+        await user.click(currentEnable())
+        expect(changes.splice(0)).toEqual([
+          { kind: 'tool', server: 'workspace', name, field: 'autoApprove', value: true },
+          { kind: 'tool', server: 'workspace', name, field: 'enabled', value: false }
+        ])
+      }
+    }
+  )
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
     const settings = {

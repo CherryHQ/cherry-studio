@@ -65,7 +65,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
-import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
+import { builtinToolDescriptionKey, builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
@@ -904,7 +904,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         data={server.tools.map((name) => ({
                           id: name,
                           name,
-                          title: t(builtinToolLabelKey(name), { defaultValue: name })
+                          title: t(builtinToolLabelKey(name), { defaultValue: name }),
+                          description: t(builtinToolDescriptionKey(name), { defaultValue: '' }) || undefined
                         }))}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
