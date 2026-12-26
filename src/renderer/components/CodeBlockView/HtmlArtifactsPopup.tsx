@@ -11,7 +11,18 @@ import {
   SquareSplitHorizontal,
   X
 } from 'lucide-react'
-import { memo, type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -52,12 +63,41 @@ import HtmlArtifactPreviewSurface, { htmlArtifactPreviewRequiresInteractive } fr
 
 const logger = loggerService.withContext('HtmlArtifactsPopup')
 
+// Only the copy button should re-render when typing changes whether the draft is blank.
+function createDraftPresence(initialSource: string) {
+  let hasContent = initialSource.trim().length > 0
+  const listeners = new Set<() => void>()
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getSnapshot: () => hasContent,
+    update(nextSource: string) {
+      const next = nextSource.trim().length > 0
+      if (next === hasContent) return
+      hasContent = next
+      for (const listener of listeners) listener()
+    }
+  }
+}
+
+function PopupCopyButton({
+  draftPresence,
+  ...props
+}: React.ComponentProps<typeof HtmlArtifactCopyButton> & { draftPresence: ReturnType<typeof createDraftPresence> }) {
+  const hasContent = useSyncExternalStore(draftPresence.subscribe, draftPresence.getSnapshot, draftPresence.getSnapshot)
+  return <HtmlArtifactCopyButton {...props} disabled={!hasContent} />
+}
+
 interface CodePanelProps {
   codeEditorRef: React.RefObject<CodeEditorHandles | null>
   stateRef: NonNullable<CodeEditorProps['stateRef']>
   html: string
   theme: CodeEditorProps['theme']
   fontSize: number
+  onChange?: (html: string) => void
   onSave?: (html: string) => void
   editable: boolean
   saved: boolean
@@ -66,7 +106,7 @@ interface CodePanelProps {
 }
 
 const CodePanel = memo<CodePanelProps>(
-  ({ codeEditorRef, stateRef, html, theme, fontSize, onSave, editable, saved, onClickSave, saveLabel }) => {
+  ({ codeEditorRef, stateRef, html, theme, fontSize, onChange, onSave, editable, saved, onClickSave, saveLabel }) => {
     const viewer = (
       <CodeViewer
         value={html}
@@ -97,6 +137,7 @@ const CodePanel = memo<CodePanelProps>(
           fallback={viewer}
           fontSize={fontSize}
           editable={true}
+          onChange={onChange}
           onSave={onSave}
           height="100%"
           expanded={false}
@@ -164,6 +205,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
     accepted: html,
     open,
     stateRef: { current: null as EditorState | null },
+    draftPresence: createDraftPresence(html),
     epoch: 0
   }))
   if (session.accepted !== html || session.open !== open) {
@@ -172,6 +214,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
       accepted: html,
       open,
       stateRef: echoed ? session.stateRef : { current: null },
+      draftPresence: echoed ? session.draftPresence : createDraftPresence(html),
       epoch: session.epoch + Number(!echoed)
     })
   }
@@ -239,6 +282,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
       html={source}
       theme={isCodeThemeDark ? 'dark' : 'light'}
       fontSize={fontSize - 1}
+      onChange={session.draftPresence.update}
       onSave={handleSave}
       editable={editable}
       saved={saved}
@@ -440,7 +484,8 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              <HtmlArtifactCopyButton
+              <PopupCopyButton
+                draftPresence={session.draftPresence}
                 source={source}
                 getSource={() => codeEditorRef.current?.getContent?.() ?? session.stateRef.current?.sliceDoc() ?? html}
                 className="text-muted-foreground [-webkit-app-region:no-drag]"

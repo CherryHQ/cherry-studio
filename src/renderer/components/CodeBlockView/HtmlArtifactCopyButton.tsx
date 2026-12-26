@@ -12,10 +12,11 @@ const logger = loggerService.withContext('HtmlArtifactCopyButton')
 interface Props {
   source: string
   getSource?: () => string
+  disabled?: boolean
   className: string
 }
 
-export function HtmlArtifactCopyButton({ source, getSource, className }: Props) {
+export function HtmlArtifactCopyButton({ source, getSource, disabled, className }: Props) {
   const { t } = useTranslation()
   const [copied, setCopiedTemporarily] = useTemporaryValue(false)
   const label = t('code_block.copy.source')
@@ -40,7 +41,7 @@ export function HtmlArtifactCopyButton({ source, getSource, className }: Props) 
         size="icon-sm"
         className={className}
         aria-label={label}
-        disabled={!source.trim()}
+        disabled={disabled ?? !source.trim()}
         onClick={handleCopy}>
         {copied ? <Check className="lucide-custom size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
       </Button>
