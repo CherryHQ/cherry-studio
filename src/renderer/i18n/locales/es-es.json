@@ -7562,6 +7562,7 @@
   "settings.tool.websearch.check": "Comprobar",
   "settings.tool.websearch.check_failed": "Verificación fallida",
   "settings.tool.websearch.check_page_fetch_failed": "Querit respondió, pero no pudo obtener la página de prueba ({{url}}). No se verificó la obtención de URL.",
+  "settings.tool.websearch.check_querit_invalid_response": "Querit devolvió una respuesta con un formato no válido.",
   "settings.tool.websearch.check_success": "Verificación exitosa",
   "settings.tool.websearch.check_success_keyword_probe": "Conectado (búsqueda por palabras clave comprobada; la búsqueda de imágenes usa las mismas credenciales)",
   "settings.tool.websearch.compression.cutoff.limit.label": "Longitud de corte",

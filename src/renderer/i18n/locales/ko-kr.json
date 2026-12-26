@@ -7560,6 +7560,7 @@
   "settings.tool.websearch.check": "확인",
   "settings.tool.websearch.check_failed": "검증 실패",
   "settings.tool.websearch.check_page_fetch_failed": "Querit이 응답했지만 테스트 페이지({{url}})를 가져오지 못했습니다. URL 가져오기는 검증되지 않았습니다.",
+  "settings.tool.websearch.check_querit_invalid_response": "Querit에서 반환한 응답의 형식이 올바르지 않습니다.",
   "settings.tool.websearch.check_success": "검증 성공",
   "settings.tool.websearch.check_success_keyword_probe": "연결됨 (키워드 검색으로 확인됨; 이미지 검색도 동일한 인증 정보 사용)",
   "settings.tool.websearch.compression.cutoff.limit.label": "잘라내기 한도",

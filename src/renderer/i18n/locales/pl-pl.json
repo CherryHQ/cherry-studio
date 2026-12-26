@@ -7668,6 +7668,7 @@
   "settings.tool.websearch.check": "Sprawdź",
   "settings.tool.websearch.check_failed": "Weryfikacja nie powiodła się",
   "settings.tool.websearch.check_page_fetch_failed": "Querit odpowiedział, ale nie mógł pobrać strony testowej ({{url}}). Pobieranie URL nie zostało zweryfikowane.",
+  "settings.tool.websearch.check_querit_invalid_response": "Querit zwrócił odpowiedź w nieprawidłowym formacie.",
   "settings.tool.websearch.check_success": "Weryfikacja powiodła się",
   "settings.tool.websearch.check_success_keyword_probe": "Połączono (sprawdzono wyszukiwanie słów kluczowych; wyszukiwanie obrazów używa tych samych poświadczeń)",
   "settings.tool.websearch.compression.cutoff.limit.label": "Limit obcięcia",
