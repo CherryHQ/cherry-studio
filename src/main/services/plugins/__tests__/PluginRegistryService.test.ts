@@ -104,6 +104,67 @@ describe('PluginRegistryService', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
+  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
+    const id = 'cherry.demo'
+    const destroyed = new Emitter<{ id: string }>()
+    const pooled = new Emitter<{ id: string }>()
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'WindowManager')
+        return {
+          getWindow: () => ({ isDestroyed: () => false }),
+          onWindowDestroyed: destroyed.event,
+          onWindowReleasedToPool: pooled.event
+        } as never
+      return baseGet(name)
+    })
+    const read = vi.fn(async () => ({
+      summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
+      actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]
+    }))
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { summary: { id: 'list', label: 'Rows' }, routes: [{ id: 'detail', label: 'Detail' }] },
+          identity: async () => 'alice',
+          read
+        })
+      }
+    })
+    const signal = new AbortController().signal
+    const stage = await service.preparePlugin(mod, 4, signal)
+    const input = {
+      pluginId: id,
+      generation: 4,
+      instance: crypto.randomUUID(),
+      scope: { sessionId: 's', workspacePath: null, locale: 'en-us' }
+    }
+    const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
+    await expect(load('primary')).rejects.toThrow()
+    expect(read).not.toHaveBeenCalled()
+    stage.publish()
+    await expect(load(null)).rejects.toThrow()
+    const view = await load('primary')
+    expect(view.refs).toEqual(['open'])
+    await expect(load('other')).rejects.toThrow()
+    const owner = { windowId: 'primary', instance: input.instance }
+    const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
+    await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
+    pooled.fire({ id: 'primary' })
+    await expect(resolve()).rejects.toThrow()
+    await load('primary')
+    await stage.dispose()
+    await expect(load('primary')).rejects.toThrow()
+    const replacement = await service.preparePlugin(mod, 6, signal)
+    replacement.publish()
+    await expect(load('primary')).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
+    ).resolves.toMatchObject({ refs: ['open'] })
+    await replacement.dispose()
+  })
+
   it('keeps trial hooks, providers and writes private and fences a retired registration', async () => {
     const id = 'cherry.sample'
     let context!: ServerPluginContext

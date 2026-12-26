@@ -524,11 +524,19 @@ export class PluginManagerService extends BaseService {
     }))
   }
 
-  /** External packages supply only static data in the Cherry extension of the canonical manifest. */
+  /** Official contributions come from the active, verified server. Local manifests remain data-only. */
   async readUiManifest(pluginId: string) {
     if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..') || findBuiltin(pluginId)) return null
     const row = pluginInstallationService.getById(pluginId)
-    if (!row || row.id !== pluginId || row.source === 'official') return null
+    if (!row || row.id !== pluginId) return null
+    if (row.source === 'official') {
+      const state = this.activation?.state(pluginId)
+      if (row.installState !== 'installed-enabled' || state?.runtimeState !== 'active') return null
+      const publication = application.get('PluginRegistryService').getSurfaces(pluginId, state.generation)
+      return publication
+        ? { kind: 'surfaces', pluginId, generation: state.generation, declaration: publication.declaration }
+        : null
+    }
     return this.getPluginLock(pluginId).runExclusive(async () => {
       const current = pluginInstallationService.getById(pluginId)
       if (current?.source === 'official' || current?.installState !== 'installed-enabled') return null
