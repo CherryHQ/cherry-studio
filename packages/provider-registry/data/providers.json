@@ -1899,6 +1899,87 @@
     {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Qwen Token Plan - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          "reasoningFormat": {
+            "type": "anthropic",
+            "wire": {
+              "auto": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "enabled"
+                    }
+                  }
+                ]
+              },
+              "effort": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "enabled"
+                    }
+                  }
+                ]
+              },
+              "off": {
+                "operations": [
+                  {
+                    "target": "thinking.type",
+                    "value": {
+                      "source": "literal",
+                      "value": "disabled"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+          "reasoningFormat": {
+            "type": "openai-responses"
+          }
+        }
+      },
+      "id": "qwen-token-plan",
+      "metadata": {
+        "website": {
+          "apiKey": "https://bailian.console.aliyun.com/cn-beijing/subscription/token-plan",
+          "docs": "https://help.aliyun.com/zh/model-studio/token-plan-overview",
+          "models": "https://help.aliyun.com/zh/model-studio/token-plan-team-overview",
+          "official": "https://www.qianwenai.com/benefits/tokenplan"
+        }
+      },
+      "name": "Qwen Token Plan",
+      "presetProviderId": "qwencloud",
+      "serverTools": [
+        {
+          "endpointTypes": ["openai-chat-completions", "openai-responses"],
+          "id": "web-search",
+          "modelScope": "model-dependent"
+        }
+      ]
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
       "description": "StepFun - AI model provider",
       "endpointConfigs": {
         "anthropic-messages": {
@@ -2807,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3026,46 +3107,7 @@
         }
       },
       "name": "Command Code"
-    },
-    {
-      "availableInEditions": ["global"],
-      "defaultChatEndpoint": "openai-chat-completions",
-      "description": "Ace Data Cloud - AI model provider",
-      "endpointConfigs": {
-        "anthropic-messages": {
-          "adapterFamily": "anthropic",
-          "baseUrl": "https://api.acedata.cloud"
-        },
-        "openai-chat-completions": {
-          "adapterFamily": "openai-compatible",
-          "baseUrl": "https://api.acedata.cloud/v1"
-        },
-        "openai-responses": {
-          "adapterFamily": "open-responses",
-          "baseUrl": "https://api.acedata.cloud/v1"
-        }
-      },
-      "id": "acedatacloud",
-      "metadata": {
-        "website": {
-          "apiKey": "https://platform.acedata.cloud/console/applications?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_api_key",
-          "docs": "https://platform.acedata.cloud/documents/openai-chat-completions?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_docs",
-          "models": "https://platform.acedata.cloud/models?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_models",
-          "official": "https://platform.acedata.cloud?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_website"
-        }
-      },
-      "modelResolution": {
-        "defaults": {
-          "capabilities": [],
-          "endpointTypes": [],
-          "inputModalities": ["text"],
-          "outputModalities": ["text"],
-          "supportsStreaming": true
-        },
-        "source": "provider"
-      },
-      "name": "Ace Data Cloud"
     }
   ],
-  "version": "d0ebefa660509951"
+  "version": "58f620cbc1caf47f"
 }
