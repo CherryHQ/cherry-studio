@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
+import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 
 const mockWorkspaceStatus = vi.fn()
@@ -259,6 +260,8 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
+    clearAllGitHubUiCaches()
+    mockRpcClient.pr.artifacts.mockReset()
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -277,6 +280,8 @@ describe('GitHubPrRightPanel', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     cleanup()
+    vi.restoreAllMocks()
+    clearAllGitHubUiCaches()
   })
 
   it('surfaces prError instead of No open PR and initializes inline draft default from settings', async () => {
@@ -296,7 +301,7 @@ describe('GitHubPrRightPanel', () => {
     expect(draftCheckbox.checked).toBe(true)
   })
 
-  it('keeps artifact source open across detail refreshes and reloads only for a new GitHub.com revision', async () => {
+  describe('PR artifacts', () => {
     const target = {
       host: 'github.com',
       owner: 'CherryHQ',
@@ -304,35 +309,120 @@ describe('GitHubPrRightPanel', () => {
       number: 50,
       headRefOid: 'a'.repeat(40)
     }
-    mockWorkspaceStatus.mockResolvedValue(makeStatus())
-    mockPrDetail.mockResolvedValue(makeDetail(target))
-    const html = '<p>Verification</p>'
-    mockRpcClient.pr.artifacts
-      .mockResolvedValueOnce([
-        { number: 1, name: 'report', type: 'embedded_html', body: html, commitOid: target.headRefOid, author: null }
-      ])
-      .mockResolvedValue([])
-    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
-    fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
-    fireEvent.click(await screen.findByText('pr.artifacts.source'))
-    expect(mockRpcClient.pr.artifacts.mock.calls[0][0]).toEqual(target)
+    const old = {
+      number: 1,
+      name: 'verification',
+      type: 'generic',
+      body: 'Old report',
+      author: null,
+      commitOid: 'b'.repeat(40)
+    }
+    const current = { ...old, number: 2, name: 'current', body: 'Current report', commitOid: target.headRefOid }
+    const artifacts = mockRpcClient.pr.artifacts
 
-    mockPrDetail.mockResolvedValue(makeDetail({ ...target, title: 'Updated title' }))
-    await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
-    expect(screen.getByText('Updated title')).toBeTruthy()
-    expect(screen.getByText(html)).toBeTruthy()
-    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(1)
+    async function openArtifacts(viewerLogin: string | null = 'alice') {
+      mockWorkspaceStatus.mockResolvedValue(makeStatus())
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin }))
+      render(
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      )
+      fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+    }
 
-    const next = { ...target, headRefOid: 'b'.repeat(40) }
-    mockPrDetail.mockResolvedValue(makeDetail(next))
-    act(() => dispatchGitHubWorkspaceRefresh('/ws'))
-    expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
-    expect(mockRpcClient.pr.artifacts.mock.lastCall?.[0]).toEqual(next)
+    it('waits for the new viewer before requesting reports after an account switch', async () => {
+      const auth = { installed: true, authenticated: true, host: target.host, username: 'alice' }
+      syncGitHubIdentity(auth)
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockResolvedValue({ reports: [] })
+      await openArtifacts()
+      await screen.findByText(old.body)
+      const next = Promise.withResolvers<PullRequestDetail>()
+      mockPrDetail.mockReturnValueOnce(next.promise)
+      await act(async () => {
+        syncGitHubIdentity({ ...auth, username: 'bob' })
+      })
+      expect(screen.queryByText(old.body)).toBeNull()
+      expect(artifacts).toHaveBeenCalledTimes(1)
+      await act(async () => next.resolve(makeDetail({ ...target, viewerLogin: 'bob' })))
+      await screen.findByText('pr.artifacts.empty')
+      expect(artifacts).toHaveBeenCalledTimes(2)
+    })
 
-    mockPrDetail.mockResolvedValue(makeDetail({ ...target, host: 'github.example.org' }))
-    act(() => dispatchGitHubWorkspaceRefresh('/ws'))
-    await waitFor(() => expect(screen.queryByText('pr.tabs.artifacts')).toBeNull())
-    expect(screen.queryByText('pr.artifacts.empty')).toBeNull()
+    it('cancels an unshared request on exit', async () => {
+      artifacts.mockReturnValue(new Promise(() => {}))
+      await openArtifacts(null)
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      expect(artifacts.mock.calls[0][1]?.signal.aborted).toBe(true)
+    })
+
+    it('keeps partial results readable without replacing the complete cache', async () => {
+      artifacts
+        .mockResolvedValueOnce({ reports: [old], failedQuery: 'revision' })
+        .mockResolvedValueOnce({ reports: [current, old] })
+        .mockResolvedValueOnce({ reports: [{ ...current, body: 'Updated' }], failedQuery: 'all' })
+        .mockRejectedValueOnce(new Error('Offline'))
+      await openArtifacts()
+      await screen.findByText(old.body)
+      expect(screen.queryByText('pr.artifacts.no_current')).toBeNull()
+      expect(screen.getByText('pr.artifacts.partial')).toBeTruthy()
+      fireEvent.click(screen.getByText('common.retry'))
+      await screen.findByText(current.body)
+      expect(screen.getByRole('button', { name: /verification/, expanded: false })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'pr.artifacts.refresh' }))
+      await screen.findByText('Updated')
+      expect(screen.getByText(old.name)).toBeTruthy()
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.getByText(current.body)).toBeTruthy()
+      expect(screen.getByText(old.name)).toBeTruthy()
+    })
+
+    it('reuses reports within the TTL and keeps the report and SHA if refresh fails', async () => {
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockRejectedValueOnce(new Error('Offline'))
+      await openArtifacts()
+      await screen.findByText(old.body)
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(artifacts).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000)
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(screen.getByText(old.body)).toBeTruthy()
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.getByText(old.body)).toBeTruthy()
+      expect(screen.getByTitle(target.headRefOid)).toBeTruthy()
+      artifacts.mockResolvedValueOnce({ reports: [current] })
+      fireEvent.click(screen.getByText('common.retry'))
+      await screen.findByText(current.body)
+    })
+
+    it('keeps source open for the same SHA and labels older reports after a push', async () => {
+      artifacts.mockResolvedValue({ reports: [current] })
+      await openArtifacts()
+      fireEvent.click(await screen.findByText('pr.artifacts.source'))
+      expect(artifacts.mock.calls[0][0]).toEqual(target)
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin: 'alice', title: 'Updated title' }))
+      await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
+      expect(screen.getByText('Updated title')).toBeTruthy()
+      expect(screen.getByText('pr.artifacts.preview')).toBeTruthy()
+      expect(artifacts).toHaveBeenCalledTimes(1)
+
+      const next = { ...target, headRefOid: 'b'.repeat(40) }
+      mockPrDetail.mockResolvedValue(makeDetail({ ...next, viewerLogin: 'alice' }))
+      act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+      const status = await screen.findByText('pr.artifacts.no_current')
+      expect(within(status).getByTitle(next.headRefOid).textContent).toBe('bbbbbbb')
+      expect(artifacts.mock.lastCall?.[0]).toEqual(next)
+      const previous = screen.getByRole('button', { name: /current.*pr.artifacts.other_commit.*aaaaaaa/ })
+      fireEvent.click(previous)
+      expect(screen.queryByText(current.body)).toBeNull()
+      fireEvent.click(previous)
+      expect(screen.getByText(current.body)).toBeTruthy()
+
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, host: 'github.example.org' }))
+      act(() => dispatchGitHubWorkspaceRefresh('/ws'))
+      await waitFor(() => expect(screen.queryByText('pr.tabs.artifacts')).toBeNull())
+    })
   })
 
   it('orders default merge method first, disables unsupported methods, reports queued merge, sends expectedRepo, and reloads once per merge', async () => {

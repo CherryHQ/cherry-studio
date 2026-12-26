@@ -10,9 +10,11 @@ Reviewers had to leave the PR inbox or workspace panel to read a verification re
 
 ## Decision
 
-Both GitHub.com views load reports only while the Artifacts tab is active. The GitHub plugin uses the existing authenticated CLI to read all pages of the PR artifacts endpoint. The plugin requests the head commit shown in the review, even if a later push has changed the remote head. Without a known commit it uses GitHub’s current head. GitHub chooses the matching version or falls back to an unassociated version. Show that association alongside the report.
+Both GitHub.com views load reports only while the Artifacts tab is active. The GitHub plugin uses the existing authenticated CLI to read all pages of the PR artifacts endpoint. It reads the versions for the commit shown in the review and the newest retained version of each artifact. The matching versions appear first. Each remaining artifact appears once, and reports associated with a different commit show that distinction and their SHA. Without a known commit the plugin uses GitHub’s current head for selection.
 
 Render Markdown like PR comments. Preview HTML in a scriptless sandbox with a restrictive content security policy. Offer source and a link to the report on GitHub.
+
+Cache up to ten report lists in memory, including empty results. Both views use the account identified by the PR detail query, the repository, PR number and head SHA. Returning within two minutes reuses the result or joins a pending request. Later visits show the saved reports while checking for updates. Refresh checks immediately because reports can be published without a new commit. Unknown accounts or revisions bypass the cache.
 
 ## Alternatives considered
 
@@ -20,10 +22,13 @@ Requiring the publishing extension would add a dependency for readers. Loading r
 
 ## Consequences
 
-Interactive HTML and remote assets are unavailable in the static preview. A failed request can be retried without reloading the PR. Switching PRs discards pending results from the previous target.
+Interactive HTML and remote assets are unavailable in the static preview. If either query fails, reviewers can read the available reports and retry. Partial results can supplement the visible list but never replace the complete cache entry. A failed revision query cannot establish that the commit has no reports. A failed refresh keeps the previous list and its commit context visible.
+
+On account reset, the inbox drops the old PR tabs and the active workspace panel reloads details before fetching reports. Leaving a tab cancels unshared reads. Shared reads can finish for another consumer, but late results cannot replace the new target.
 
 ## Verification
 
 - AC1 — `githubAdapter.test.ts` checks paginated results, commit association and repository validation.
 - AC2 — `GitHubInboxAndIssues.test.tsx` checks lazy loading, retry, source view, HTML restrictions, report links and late responses after switching PRs.
 - AC3 — In Electron, open Review PR, select a GitHub.com PR with a verification report, open Artifacts and compare the heading and commit with Source.
+- AC4 — `GitHubPrRightPanel.test.tsx` checks reuse, changes of revision and account, cancellation, partial results, and retry after a failed background refresh.

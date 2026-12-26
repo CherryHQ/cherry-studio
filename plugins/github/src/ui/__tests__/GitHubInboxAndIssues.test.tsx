@@ -22,7 +22,7 @@ import type {
   GhAuthStatus,
   MergePullRequestOutput
 } from '../../server/rpcContract'
-import { clearAllGitHubUiCaches, prDetailCache, prDetailCacheKey } from '../githubDataCache'
+import { clearAllGitHubUiCaches, invalidatePrCaches, prDetailCache, prDetailCacheKey } from '../githubDataCache'
 import { GitHubIssuesPage } from '../GitHubIssuesPage'
 import { GitHubPrReviewPopover } from '../GitHubPrComposer'
 import { GitHubPrInboxPage } from '../GitHubPrInboxPage'
@@ -977,25 +977,35 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     const html = '<p>Demo</p><script>throw 1</script>'
     mockRpcClient.pr.artifacts
       .mockRejectedValueOnce(new Error('Forbidden'))
-      .mockResolvedValueOnce([
-        {
-          number: 1,
-          name: 'verification',
-          type: 'generic',
-          body: '# Results',
-          commitOid: 'a'.repeat(40),
-          author: 'alice'
-        },
-        { number: 2, name: 'demo', type: 'embedded_html', body: html, commitOid: null, author: null }
-      ])
-      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce({
+        reports: [
+          {
+            number: 1,
+            name: 'verification',
+            type: 'generic',
+            body: '# Results',
+            commitOid: 'a'.repeat(40),
+            author: 'alice'
+          },
+          { number: 2, name: 'demo', type: 'embedded_html', body: html, commitOid: null, author: null }
+        ]
+      })
+      .mockResolvedValueOnce({ reports: [] })
     render(<GitHubPrInboxPage />)
     const tab = await screen.findByText('pr.tabs.artifacts')
     expect(mockRpcClient.pr.artifacts).not.toHaveBeenCalled()
     await user.click(tab)
     expect(await screen.findByText('pr.artifacts.error')).toBeTruthy()
+    const artifacts = within(screen.getByRole('region', { name: 'pr.tabs.artifacts' }))
+    await user.click(artifacts.getByRole('button', { name: 'pr.open_in_browser' }))
+    expect(mockOpenExternalUrl).toHaveBeenCalledWith('https://github.com/CherryHQ/cherry-studio/pull/8/artifacts')
     await user.click(screen.getByText('common.retry'))
     expect(await screen.findByText('# Results')).toBeTruthy()
+    expect(artifacts.queryByText('Markdown')).toBeNull()
+    await user.click(artifacts.getByText('pr.artifacts.source'))
+    expect(artifacts.getByText('Markdown')).toBeTruthy()
+    await user.click(artifacts.getByText('pr.artifacts.preview'))
+    expect(artifacts.queryByText('Markdown')).toBeNull()
     expect(mockRpcClient.pr.artifacts.mock.lastCall?.[0]).toMatchObject({ number: 8, headRefOid: 'a'.repeat(40) })
     expect(screen.getByText('aaaaaaa')).toBeTruthy()
     await user.click(screen.getByText('demo'))
@@ -1005,11 +1015,19 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(preview?.getAttribute('srcdoc')).toContain("default-src 'none'")
     await user.click(screen.getByText('pr.artifacts.source'))
     expect(screen.getByText(html)).toBeTruthy()
-    await user.click(screen.getByLabelText('pr.open_in_browser'))
+    expect(artifacts.getByText('HTML')).toBeTruthy()
+    expect(artifacts.queryByRole('button', { name: 'pr.open_in_browser' })).toBeNull()
+    await user.click(artifacts.getByRole('button', { name: /pr.artifacts.open.*demo/ }))
     expect(mockOpenExternalUrl).toHaveBeenCalledWith('https://github.com/CherryHQ/cherry-studio/pull/8/artifacts/2')
-    await user.click(within(screen.getByRole('region', { name: 'pr.tabs.artifacts' })).getByText('common.refresh'))
+    await user.click(artifacts.getByRole('button', { name: 'pr.artifacts.refresh' }))
     expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
     expect(screen.queryByText(html)).toBeNull()
+    await user.click(screen.getByText('pr.tabs.overview'))
+    // Reactions and comments invalidate the PR detail without changing its revision.
+    invalidatePrCaches(prDetailCacheKey('github.com::alice', 'CherryHQ', 'cherry-studio', 8))
+    await user.click(screen.getByText('pr.tabs.artifacts'))
+    expect(screen.getByText('pr.artifacts.empty')).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(3)
   })
 
   it('keeps a late artifact response from replacing the next PR’s report', async () => {
@@ -1023,17 +1041,20 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
     })
     mockInboxDetail.mockImplementation(async ({ number }) => makePrDetail(Number(number), { host: 'github.com' }))
-    const first = Promise.withResolvers<unknown[]>()
+    const first = Promise.withResolvers<{ reports: unknown[] }>()
     const report = { number: 1, type: 'generic', name: 'verification', author: null, commitOid: null }
     mockRpcClient.pr.artifacts.mockImplementation(({ number }) =>
-      number === 1 ? first.promise : Promise.resolve([{ ...report, body: 'Second report' }])
+      number === 1 ? first.promise : Promise.resolve({ reports: [{ ...report, body: 'Second report' }] })
     )
     render(<GitHubPrInboxPage />)
     fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
     await screen.findByText('common.loading')
+    fireEvent.click(screen.getByText('pr.tabs.overview'))
+    fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText('Pull Request 2'))
     await screen.findByText('Second report')
-    await act(async () => first.resolve([{ ...report, body: 'First report' }]))
+    await act(async () => first.resolve({ reports: [{ ...report, body: 'First report' }] }))
     expect(screen.getByText('Second report')).toBeTruthy()
     expect(screen.queryByText('First report')).toBeNull()
   })

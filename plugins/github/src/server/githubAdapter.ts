@@ -15,6 +15,7 @@ import {
   type VcsRemoteInfo
 } from '@cherrystudio/plugin-vcs/contract'
 
+import { selectPrArtifacts } from '../prArtifacts'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -39,6 +40,7 @@ import type {
   MergePullRequestOutput,
   PrArtifact,
   PrArtifactsInput,
+  PrArtifactsResult,
   PrChangedFile,
   PrCommitSummary,
   PrDraftReviewComment,
@@ -339,7 +341,7 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
-  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifact[]>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -1008,6 +1010,7 @@ const MAX_REVIEW_THREAD_PAGES = 5
 
 const PR_REVIEW_THREADS_QUERY = `
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     viewerPermission
     mergeCommitAllowed
@@ -3906,6 +3909,7 @@ export function createGhCliGitHubAdapter(
       let reviewThreadsTruncated: boolean | undefined
       let allowedMergeMethods: PrMergeMethod[] | undefined
       let viewerIsAdmin = false
+      let viewerLogin: string | null = null
       try {
         let afterCursor: string | null = null
         let page = 0
@@ -3930,6 +3934,7 @@ export function createGhCliGitHubAdapter(
           }
           const gqlRes = await cli.runGh(gqlArgs, { cwd: repo.root, host, signal })
           const gqlPayload = parseGraphqlPayload<{
+            readonly viewer?: { readonly login?: string } | null
             readonly repository?: {
               readonly viewerPermission?: string | null
               readonly mergeCommitAllowed?: boolean
@@ -3948,6 +3953,7 @@ export function createGhCliGitHubAdapter(
             const gqlError = extractGraphqlErrorMessage(gqlPayload.errors)
             throw new Error(gqlError ?? 'GitHub GraphQL review thread response was empty')
           }
+          viewerLogin = gqlPayload.data?.viewer?.login ?? null
           if (repoData.viewerPermission === 'ADMIN') viewerIsAdmin = true
           if (
             allowedMergeMethods === undefined &&
@@ -4007,6 +4013,7 @@ export function createGhCliGitHubAdapter(
         ...(reviewThreadsTruncated ? { reviewThreadsTruncated } : {}),
         ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
         viewerIsAdmin,
+        viewerLogin,
         comments
       }
     },
@@ -4014,10 +4021,8 @@ export function createGhCliGitHubAdapter(
     async listPrArtifacts({ host, owner, repo, number, headRefOid }, signal) {
       assertValidOwnerRepo(owner, repo)
       const hostname = resolveNormalizedGitHubHost(host)
-      // Keep reports aligned with cached PR details even if the remote head advances.
-      const revision = headRefOid ? `&commit_oid=${encodeURIComponent(headRefOid)}` : ''
-      const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100${revision}`
-      try {
+      const listVersions = async (commitOid: string): Promise<PrArtifact[]> => {
+        const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100&commit_oid=${encodeURIComponent(commitOid)}`
         const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
           host: hostname,
           signal
@@ -4040,6 +4045,27 @@ export function createGhCliGitHubAdapter(
           commitOid: commit_oid ?? null,
           author: creator?.login ?? null
         }))
+      }
+
+      try {
+        // `all` returns one version per artifact, which may differ from the version for the displayed head.
+        const [revision, latest] = await Promise.allSettled([
+          listVersions(headRefOid ?? 'current'),
+          listVersions('all')
+        ])
+        const scoped = revision.status === 'fulfilled' ? revision.value : []
+        const all = latest.status === 'fulfilled' ? latest.value : []
+        if (revision.status === 'rejected' && !all.length) throw revision.reason
+        if (latest.status === 'rejected' && !scoped.length) throw latest.reason
+
+        // A commit-scoped read can include unlinked fallbacks. Prefer the latest version for those.
+        const preferred = scoped.filter((item) =>
+          headRefOid ? item.commitOid === headRefOid : item.commitOid !== null
+        )
+        return {
+          reports: selectPrArtifacts(headRefOid, preferred, latest.status === 'fulfilled' ? all : scoped),
+          failedQuery: revision.status === 'rejected' ? 'revision' : latest.status === 'rejected' ? 'all' : undefined
+        }
       } catch (err) {
         mapAdapterError(err, 'Failed to fetch pull request artifacts')
       }

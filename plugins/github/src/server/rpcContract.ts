@@ -218,6 +218,12 @@ const PrArtifactSchema = z.object({
 })
 export type PrArtifact = z.infer<typeof PrArtifactSchema>
 
+const PrArtifactsResultSchema = z.object({
+  reports: z.array(PrArtifactSchema),
+  failedQuery: z.enum(['revision', 'all']).optional()
+})
+export type PrArtifactsResult = z.infer<typeof PrArtifactsResultSchema>
+
 export const PullRequestDetailSchema = z.object({
   host: z.string().optional(),
   owner: z.string().optional(),
@@ -245,6 +251,7 @@ export const PullRequestDetailSchema = z.object({
   reviewThreadsTruncated: z.boolean().optional(),
   allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
   viewerIsAdmin: z.boolean().optional(),
+  viewerLogin: z.string().nullable().optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
@@ -525,7 +532,7 @@ export const githubRpcContract = {
         })
       )
       .output(PullRequestDetailSchema.nullable()),
-    artifacts: oc.input(PrArtifactsInputSchema).output(z.array(PrArtifactSchema)),
+    artifacts: oc.input(PrArtifactsInputSchema).output(PrArtifactsResultSchema),
     checkLog: oc
       .input(
         z.object({
