@@ -6,7 +6,8 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import type { UIMessageChunk } from 'ai'
+import type { FileUIPart, UIMessageChunk } from 'ai'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -15,11 +16,15 @@ import { artifactHandlers } from '@data/api/handlers/artifacts'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable as messageRows } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { artifactTable } from '@data/db/schemas/artifact'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentSessionMessageFileRefTable as fileRefs } from '@data/db/schemas/fileRelations'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { artifactService } from '@data/services/ArtifactService'
 import { incidentErrors, readIncidentMessage } from '@main/ai/agents/doctor/doctorIncident'
 import { DOCTOR_TOOLS } from '@main/ai/agents/doctor/doctorTools'
@@ -122,14 +127,14 @@ describe('personal assistant publication boundaries', () => {
     return messages.saveMessage({ sessionId, message: { role: 'user', data: { parts: [{ type: 'text', text }] } } })
   }
 
-  function startWork(sessionId = 'ordinary') {
+  function startWork(sessionId = 'ordinary', files: FileUIPart[] = []) {
     const request = messages.acceptCoordinatorDeliveryTx(dbh.db, {
       senderAgentId: 'assistant-agent',
       senderSessionId: 'coordinator',
       senderMessageId: saveText('coordinator', marker.sender).id,
       receiverSessionId: sessionId,
       receiverPurpose: sessionId === 'ordinary' ? 'ordinary' : 'worker',
-      content: marker.handoff
+      parts: [{ type: 'text', text: marker.handoff }, ...files]
     })
     const result = application.get('DbService').withWriteTx((tx) => {
       const result = messages.saveMessagesTx(tx, {
@@ -204,11 +209,111 @@ describe('personal assistant publication boundaries', () => {
     expect(() => readConversation({ ...params, messageId: result.id })).toThrow()
   })
 
+  it.each(['select', 'delete'] as const)(
+    'rejects a private reply as a desktop %s target without changing history',
+    async (action) => {
+      const sessionId = 'ordinary'
+      const first = saveText(sessionId, 'Before')
+      const work = startWork()
+      const hidden = finishWork(work)
+      const detail = agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId']
+      const select = (messageId: string) =>
+        agentSessionMessageHandlers['/agent-sessions/:sessionId/branch'].PUT({
+          params: { sessionId },
+          body: { messageId }
+        })
+      const params = { sessionId, messageId: hidden.id }
+      const unavailable = { code: 'NOT_FOUND' }
+      await expect(detail.GET({ params })).rejects.toMatchObject(unavailable)
+      await expect(detail.PATCH({ params, body: { data: { parts: [] } } })).rejects.toMatchObject(unavailable)
+      const alternate = messages.saveMessage({
+        sessionId,
+        parentId: first.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Another branch' }] } }
+      })
+      await select(alternate.id)
+      await expect(action === 'select' ? select(hidden.id) : detail.DELETE({ params })).rejects.toMatchObject(
+        unavailable
+      )
+      expect(getAgentSessionHead(dbh.db, sessionId)).toBe(alternate.id)
+      expect(messages.getSessionMessage(sessionId, hidden.id).data.parts).toMatchObject([
+        { text: marker.internal },
+        report
+      ])
+
+      await select(work.request.id)
+      expect(getAgentSessionHead(dbh.db, sessionId)).toBe(hidden.id)
+      await expect(detail.GET({ params })).rejects.toMatchObject(unavailable)
+    }
+  )
+
+  function attachment(id: string): FileUIPart {
+    dbh.db.insert(fileEntryTable).values({ id, origin: 'internal', name: 'quote', ext: 'csv', size: 10 }).run()
+    return {
+      type: 'file',
+      filename: 'quote.csv',
+      mediaType: 'text/csv',
+      url: 'file:///' + id,
+      providerMetadata: { cherry: { fileEntryId: id } }
+    }
+  }
+
+  it('allows desktop history to remove handoff files without adding or changing them', async () => {
+    const sessionId = 'ordinary'
+    const selected = attachment('selected')
+    const other = attachment('other')
+    const work = startWork(sessionId, [selected])
+    finishWork(work)
+    const detail = agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId']
+    const params = { sessionId, messageId: work.request.id }
+    const patch = (parts: CherryMessagePart[]) => detail.PATCH({ params, body: { data: { parts } } })
+    const text = { type: 'text' as const, text: marker.handoff }
+    const refs = () =>
+      dbh.db.select({ id: fileRefs.fileEntryId }).from(fileRefs).where(eq(fileRefs.sourceId, params.messageId)).all()
+    const locked = { code: 'RESOURCE_LOCKED' }
+    await expect(patch([{ type: 'text', text: 'Changed' }, selected])).rejects.toMatchObject(locked)
+    await expect(patch([text, selected, other])).rejects.toMatchObject(locked)
+    await expect(patch([text, { ...selected, providerMetadata: other.providerMetadata }])).rejects.toMatchObject(locked)
+    await expect(patch([text, { ...selected, url: other.url }])).rejects.toMatchObject(locked)
+    await expect(
+      patch([
+        text,
+        { ...selected, providerMetadata: { cherry: { fileEntryId: 'selected', workingFileEntryId: 'other' } } }
+      ])
+    ).rejects.toMatchObject(locked)
+    expect(refs()).toEqual([{ id: 'selected' }])
+    await expect(patch([text, selected])).resolves.toMatchObject({ data: { parts: [text, selected] } })
+    await patch([text])
+    expect(refs()).toEqual([])
+    await expect(patch([text, selected])).rejects.toMatchObject(locked)
+    await expect(detail.GET({ params })).resolves.toMatchObject({ data: { parts: [text] } })
+
+    const own = saveText(sessionId, 'Ordinary')
+    await expect(
+      detail.PATCH({ params: { sessionId, messageId: own.id }, body: { data: { parts: [other] } } })
+    ).resolves.toMatchObject({ data: { parts: [other] } })
+  })
+
+  it('does not recreate a removed handoff attachment reference from stale desktop history', async () => {
+    const selected = attachment('selected')
+    const work = startWork('ordinary', [selected])
+    finishWork(work)
+    const detail = agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId']
+    const params = { sessionId: 'ordinary', messageId: work.request.id }
+    const response = await detail.GET({ params })
+    const { data } = 'id' in response ? response : response.data
+    dbh.db.delete(fileRefs).where(eq(fileRefs.sourceId, params.messageId)).run()
+    await expect(detail.PATCH({ params, body: { data } })).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+    expect(dbh.db.select().from(fileRefs).where(eq(fileRefs.sourceId, params.messageId)).all()).toEqual([])
+  })
+
   it('preserves the private execution boundary after the reader removes the original handoff', async () => {
     const ordinary = saveText('ordinary', 'Read this public message')
     const work = startWork()
     const result = finishWork(work)
-    messages.deleteSessionMessage('ordinary', work.request.id)
+    await agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId'].DELETE({
+      params: { sessionId: 'ordinary', messageId: work.request.id }
+    })
     expect(messages.getSessionMessage('ordinary', result.id).data.parts).toMatchObject([
       { text: marker.internal },
       { toolCallId: 'secret-tool' }
@@ -216,6 +321,28 @@ describe('personal assistant publication boundaries', () => {
     const remote = listMessages('ordinary', revisionOf(getSession('ordinary').updatedAt))
     expect(remote.items.map(({ messageId }) => messageId)).toEqual([ordinary.id])
     expect(messages.search({ q: marker.internal }).items).toEqual([])
+  })
+
+  it('preserves inherited reply privacy when reparenting ordinary siblings', async () => {
+    const sessionId = 'ordinary'
+    const work = startWork()
+    const result = finishWork(work)
+    dbh.db
+      .update(messageRows)
+      .set({ data: sql`json_remove(${messageRows.data}, '$.coordinatedWork')` })
+      .where(eq(messageRows.id, result.id))
+      .run()
+    const sibling = messages.saveMessage({
+      sessionId,
+      parentId: work.request.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Public follow-up' }] } }
+    })
+    const detail = agentSessionMessageHandlers['/agent-sessions/:sessionId/messages/:messageId']
+    const read = (messageId: string) => detail.GET({ params: { sessionId, messageId } })
+    await expect(read(result.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await detail.DELETE({ params: { sessionId, messageId: work.request.id } })
+    await expect(read(result.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(read(sibling.id)).resolves.toMatchObject({ id: sibling.id })
   })
 
   it('retains the private boundary after crash reconciliation replaces the reserved assistant data', () => {

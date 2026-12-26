@@ -41,6 +41,7 @@ import {
   agentWorkspaceEnvironmentTable
 } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -664,6 +665,42 @@ export class AgentSessionService {
         .where(and(inArray(sessionsTable.id, idChunk), not(ordinarySessionPurposeFilter)))
         .get()
       if (protectedSession) throw DataApiErrorFactory.notFound('Session', protectedSession.id)
+    }
+  }
+
+  private assertSessionCascadeTx(tx: DbOrTx, roots: readonly string[], expanded: readonly string[]): void {
+    this.assertUnmanagedSessionsTx(tx, roots)
+    const requested = new Set(roots)
+    const descendants = expanded.filter((id) => !requested.has(id))
+    for (const idChunk of chunk(descendants, SQLITE_INARRAY_CHUNK)) {
+      // Only a native background archive owned directly by a requested root can follow it.
+      const children = tx
+        .select({
+          id: sessionsTable.id,
+          owner: sessionsTable.ownerSessionId,
+          type: sessionsTable.type,
+          purpose: sessionsTable.purpose,
+          taskId: sessionsTable.taskId,
+          global: personalAssistantTable.mainSessionId,
+          project: assistantProjectTable.mainSessionId
+        })
+        .from(sessionsTable)
+        .leftJoin(personalAssistantTable, eq(personalAssistantTable.mainSessionId, sessionsTable.id))
+        .leftJoin(assistantProjectTable, eq(assistantProjectTable.mainSessionId, sessionsTable.id))
+        .where(and(inArray(sessionsTable.id, idChunk), not(ordinarySessionPurposeFilter)))
+        .all()
+      for (const child of children) {
+        if (
+          child.purpose !== 'worker' ||
+          child.type !== 'background' ||
+          child.taskId !== null ||
+          child.global !== null ||
+          child.project !== null ||
+          !child.owner ||
+          !requested.has(child.owner)
+        )
+          throw DataApiErrorFactory.notFound('Session', child.id)
+      }
     }
   }
 
@@ -1910,7 +1947,7 @@ export class AgentSessionService {
     )
     const uniqueIds = Array.from(new Set([...ids, ...children.map((row) => row.id)]))
     if (uniqueIds.length === 0) return { trashedIds: [], taskScheduleIds: [], deliveryResults: [] }
-    this.assertUnmanagedSessionsTx(tx, uniqueIds)
+    this.assertSessionCascadeTx(tx, ids, uniqueIds)
 
     const rows = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
@@ -2095,7 +2132,7 @@ export class AgentSessionService {
     const purgedIds = rows.map((row) => row.session.id)
     const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
     const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
-    this.assertUnmanagedSessionsTx(tx, allPurgedIds)
+    this.assertSessionCascadeTx(tx, purgedIds, allPurgedIds)
     assertNoOpenAssignmentSessionsTx(tx, allPurgedIds)
     if (this.linkedToRunsTx(tx, allPurgedIds)) out.touchedRunReports = true
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
@@ -2531,7 +2568,7 @@ export class AgentSessionService {
 
     const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
     const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
-    this.assertUnmanagedSessionsTx(tx, allDeletedIds)
+    this.assertSessionCascadeTx(tx, existingRootIds, allDeletedIds)
     assertNoOpenAssignmentSessionsTx(tx, allDeletedIds)
 
     for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {

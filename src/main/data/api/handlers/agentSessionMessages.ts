@@ -39,7 +39,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionService.getConversationById(params.sessionId)
       const parsed = SelectAgentSessionBranchSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      agentSessionMessageService.selectBranch(params.sessionId, parsed.data.messageId)
+      agentSessionMessageService.selectBranch(params.sessionId, parsed.data.messageId, 'desktop')
     }
   },
   '/agent-sessions/:sessionId/messages': {
@@ -88,7 +88,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
 
     DELETE: async ({ params }) => {
       agentSessionService.getConversationById(params.sessionId)
-      agentSessionMessageService.deleteSessionMessage(params.sessionId, params.messageId)
+      agentSessionMessageService.deleteSessionMessage(params.sessionId, params.messageId, 'desktop')
       return undefined
     }
   }

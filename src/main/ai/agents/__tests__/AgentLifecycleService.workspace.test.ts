@@ -680,6 +680,69 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     }
   )
 
+  it.each(['purge', 'retention'] as const)(
+    'keeps private child archives tied to their ordinary owner through restore and %s',
+    async (mode) => {
+      const messages = agentSessionMessageService
+      const parent = 'user'
+      const global = personalAssistantService.ensureGlobal()
+      const source = messages.saveMessage({
+        sessionId: global.mainSessionId,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Prepare a report' }] } }
+      })
+      const request = dbh.db.transaction((tx) =>
+        messages.acceptCoordinatorDeliveryTx(tx, {
+          senderAgentId: global.agentId,
+          senderSessionId: global.mainSessionId,
+          senderMessageId: source.id,
+          receiverSessionId: parent,
+          receiverPurpose: 'ordinary',
+          content: 'Prepare a report'
+        })
+      )
+      const answer = messages.saveMessage({
+        sessionId: parent,
+        parentId: request.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, parent, request.id, answer.id))
+      const child = createChild(parent)
+      messages.saveMessage({
+        sessionId: parent,
+        message: { id: answer.id, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      expect(
+        messages.finalizeSessionDelivery({
+          requestSessionId: parent,
+          requestMessageId: request.id,
+          assistantMessageId: answer.id,
+          outcome: 'success'
+        })?.delivery?.coordinated
+      ).toBe(true)
+
+      const row = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+      const hidden = { code: 'NOT_FOUND' }
+      await expect(lifecycle.archiveSessions([parent, child])).rejects.toMatchObject(hidden)
+      expect(row(parent)?.deletedAt).toBeNull()
+      await lifecycle.archiveSessions([parent])
+      expect(row(parent)?.deletedAt).toEqual(expect.any(Number))
+      expect(row(child)?.deletedAt).toBe(row(parent)?.deletedAt)
+      await expect(lifecycle.restoreSession(child)).rejects.toMatchObject(hidden)
+      await expect(lifecycle.purgeSessions([child])).rejects.toMatchObject(hidden)
+      await lifecycle.restoreSession(parent)
+      expect(row(child)?.deletedAt).toBeNull()
+      expect(messages.getSessionMessage(child, `${child}-result`).data.parts).toMatchObject([{ text: 'Child result' }])
+      await expect(lifecycle.archiveSessions([child])).rejects.toMatchObject(hidden)
+
+      await lifecycle.archiveSessions([parent])
+      if (mode === 'purge') await lifecycle.purgeSessions([parent])
+      else await lifecycle.purgeExpiredSessions(Number.MAX_SAFE_INTEGER, 10)
+      expect(row(parent)).toBeUndefined()
+      expect(row(child)).toBeUndefined()
+      expect(row(global.mainSessionId)?.deletedAt).toBeNull()
+    }
+  )
+
   it('restores the shared workspace once and restores child history with the agent', async () => {
     const childIds = ['system', 'user'].map(createChild)
     await lifecycle.archiveAgent('agent', { archiveSessions: true })

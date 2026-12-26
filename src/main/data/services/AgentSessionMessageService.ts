@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { isDataUIPart, isToolUIPart } from 'ai'
 import {
@@ -194,7 +195,7 @@ import {
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { assertNoOpenAssignmentSessionsTx, changesOpenAssignmentHistoryTx } from './assistantAssignmentAnchors'
-import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
+import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx, hasMaterialFileRefTx } from './assistantMaterials'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { assistantPublicationService as publications } from './AssistantPublicationService'
 import { assistantWorkService } from './AssistantWorkService'
@@ -685,6 +686,24 @@ function isArchivedProviderMetadataEnvelope(
 
 function unwrapArchivedToolOutput(storedOutput: unknown, partPayload?: CherryMessagePart): unknown {
   return isArchivedProviderMetadataEnvelope(storedOutput, partPayload) ? storedOutput.output : storedOutput
+}
+
+// A desktop edit may drop attachments, but cannot grant new material to a later revision of this work.
+function preservesHandoffTx(tx: DbOrTx, existing: SessionMessage, parts: readonly CherryMessagePart[]): boolean {
+  let next = 0
+  for (const original of existing.data.parts ?? []) {
+    if (!isDeepStrictEqual(original, parts[next])) {
+      if (original.type === 'file') continue
+      return false
+    }
+    if (original.type === 'file') {
+      const meta = readCherryMeta(original)
+      if (!meta?.fileEntryId || !hasMaterialFileRefTx(tx, existing.id, meta.fileEntryId)) return false
+      if (meta.workingFileEntryId && !hasMaterialFileRefTx(tx, existing.id, meta.workingFileEntryId)) return false
+    }
+    next++
+  }
+  return next === parts.length
 }
 
 function replaceAgentSessionMessageFileRefsTx(
@@ -2008,9 +2027,27 @@ export class AgentSessionMessageService {
     return leaf.id
   }
 
-  selectBranch(sessionId: string, messageId: string): void {
+  private assertMessageTargetTx(tx: DbOrTx, sessionId: string, messageId: string, visibility?: HistoryVisibility) {
+    this.assertActiveSession(tx, sessionId)
+    if (!visibility) return
+    // Only the selected target must be visible. Its branch can include private execution steps.
+    const row = tx
+      .select({ role: sessionMessagesTable.role })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.id, messageId),
+          historyVisibilitySql(visibility)
+        )
+      )
+      .get()
+    if (!row || row.role === 'root') throw DataApiErrorFactory.notFound('Message', messageId)
+  }
+
+  selectBranch(sessionId: string, messageId: string, visibility?: HistoryVisibility): void {
     const head = application.get('DbService').withWriteTx((tx) => {
-      this.assertActiveSession(tx, sessionId)
+      this.assertMessageTargetTx(tx, sessionId, messageId, visibility)
       const head = this.branchTip(sessionId, messageId, tx)
       tx.update(sessionTable).set({ activeNodeId: head }).where(eq(sessionTable.id, sessionId)).run()
       return head
@@ -3740,14 +3777,16 @@ export class AgentSessionMessageService {
     )
   }
 
-  deleteSessionMessage(sessionId: string, messageId: string): void {
+  deleteSessionMessage(sessionId: string, messageId: string, visibility?: HistoryVisibility): void {
     if (!messageId) {
       throw DataApiErrorFactory.validation({ messageId: ['must not be empty'] })
     }
-    this.assertActiveSession(application.get('DbService').getDb(), sessionId)
-
     const result = withSqliteErrors(
-      () => application.get('DbService').withWriteTx((tx) => this.deleteSessionMessageTx(tx, sessionId, messageId)),
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          this.assertMessageTargetTx(tx, sessionId, messageId, visibility)
+          return this.deleteSessionMessageTx(tx, sessionId, messageId)
+        }),
       defaultHandlersFor('Message', messageId)
     )
     if (result.rowsAffected === 0) {
@@ -4070,6 +4109,12 @@ export class AgentSessionMessageService {
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
       const mergedData: AgentSessionMessageData = publicMessageData({ ...existing.data, ...dto.data })
+      if (
+        visibility === 'desktop' &&
+        existing.delivery?.coordinated &&
+        !preservesHandoffTx(tx, existing, mergedData.parts ?? [])
+      )
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'coordinated delivery content')
       delete mergedData.localTurnUsage
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost
@@ -4121,6 +4166,7 @@ export class AgentSessionMessageService {
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        coordinated: coordinatedDeliverySql(sessionMessagesTable.delivery),
         managedSchedule: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
@@ -4154,7 +4200,15 @@ export class AgentSessionMessageService {
     if (existing) {
       agentSessionContextService.removeRootMessagesTx(tx, sessionId, [messageId])
       tx.update(sessionMessagesTable)
-        .set({ parentId: existing.parentId })
+        .set({
+          parentId: existing.parentId,
+          // A reply may inherit its privacy solely from the handoff being removed.
+          data: existing.coordinated
+            ? sql`CASE WHEN ${sessionMessagesTable.role} = 'assistant'
+                THEN json_set(${sessionMessagesTable.data}, '$.coordinatedWork', json('true'))
+                ELSE ${sessionMessagesTable.data} END`
+            : undefined
+        })
         .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.parentId, messageId)))
         .run()
       tx.update(sessionTable)
