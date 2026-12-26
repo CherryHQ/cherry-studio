@@ -100,6 +100,19 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(3)
   })
 
+  it('does not reuse a tab that navigated to another page inside the webview after loading', () => {
+    const tab = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, tab)
+
+    // User follows a hyperlink inside the loaded webview to another page.
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.get('one', tab)?.url).toBe('https://developer.mozilla.org/en-US/docs/Web/HTML')
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {

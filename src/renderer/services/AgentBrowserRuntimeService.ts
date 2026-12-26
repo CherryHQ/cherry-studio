@@ -12,6 +12,7 @@ export interface AgentBrowserResource {
   sessionId: string
   pageId: string
   sourceUrl: string
+  entryUrl?: string
   securityProfile: WebviewSecurityProfile
   anchor: HTMLElement | null
   overlays: HTMLElement | null
@@ -97,7 +98,7 @@ export class AgentBrowserRuntimeService {
           ? page.previewKey === options.previewKey
           : options.reuse !== false &&
             url !== 'about:blank' &&
-            (page.url === url || page.sourceUrl === url) &&
+            (page.url === url || page.entryUrl === url) &&
             page.securityProfile === securityProfile
     )
     const activate = options.activate ?? true
@@ -115,6 +116,7 @@ export class AgentBrowserRuntimeService {
           sessionId,
           pageId,
           sourceUrl: url,
+          entryUrl: url,
           securityProfile,
           url,
           title: '',
@@ -145,7 +147,7 @@ export class AgentBrowserRuntimeService {
         (existing.securityProfile === WebviewSecurityProfile.AgentHtmlArtifact
           ? WebviewSecurityProfile.AgentBrowser
           : existing.securityProfile))
-    this.update(sessionId, { sourceUrl: url, securityProfile }, pageId)
+    this.update(sessionId, { sourceUrl: url, entryUrl: url, securityProfile }, pageId)
   }
 
   activate(sessionId: string, pageId: string): void {
@@ -194,9 +196,17 @@ export class AgentBrowserRuntimeService {
       session.activePageId === existing.pageId
     )
       rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
+    const nextPatch =
+      existing.ready &&
+      patch.url !== undefined &&
+      patch.url !== existing.url &&
+      patch.url !== existing.entryUrl &&
+      patch.entryUrl === undefined
+        ? { ...patch, entryUrl: undefined }
+        : patch
     this.sessions.set(sessionId, {
       ...session,
-      pages: session.pages.map((page) => (page === existing ? { ...page, ...patch } : page))
+      pages: session.pages.map((page) => (page === existing ? { ...page, ...nextPatch } : page))
     })
     this.emit()
   }
