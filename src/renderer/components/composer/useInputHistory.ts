@@ -17,7 +17,7 @@ interface UseInputHistoryOptions {
 
 export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
   const [historyIndex, setHistoryIndex] = useState(-1)
-  const draftBeforeHistoryRef = useRef<ComposerSerializedDraft | null>(null)
+  const temporaryDraftRef = useRef<ComposerSerializedDraft | null>(null)
   const navigationHistoryRef = useRef<string[] | null>(null)
   const [history, setHistory] = usePersistCache('ui.composer.input_history')
 
@@ -25,8 +25,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     (nextIndex: number) => {
       setHistoryIndex(nextIndex)
       if (nextIndex === -1) {
-        applyDraft(draftBeforeHistoryRef.current ?? { text: '', tokens: [] }, { source: 'draft' })
-        draftBeforeHistoryRef.current = null
+        applyDraft(temporaryDraftRef.current ?? { text: '', tokens: [] }, { source: 'draft' })
+        temporaryDraftRef.current = null
         navigationHistoryRef.current = null
         return
       }
@@ -34,8 +34,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
       const activeHistory = navigationHistoryRef.current ?? history
       const historyItem = activeHistory[nextIndex]
       if (!historyItem) {
-        applyDraft(draftBeforeHistoryRef.current ?? { text: '', tokens: [] }, { source: 'draft' })
-        draftBeforeHistoryRef.current = null
+        applyDraft(temporaryDraftRef.current ?? { text: '', tokens: [] }, { source: 'draft' })
+        temporaryDraftRef.current = null
         navigationHistoryRef.current = null
         setHistoryIndex(-1)
         return
@@ -47,7 +47,7 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
   )
 
   const navigateHistory = useCallback(
-    (direction: InputHistoryDirection, currentDraft: ComposerSerializedDraft) => {
+    (direction: InputHistoryDirection, currentDraft: ComposerSerializedDraft | null) => {
       const activeHistory = navigationHistoryRef.current ?? history
       const nextIndex = getNextInputHistoryIndex({
         currentIndex: historyIndex,
@@ -60,7 +60,7 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
       }
 
       if (historyIndex === -1 && nextIndex !== -1) {
-        draftBeforeHistoryRef.current = currentDraft
+        temporaryDraftRef.current = currentDraft
         navigationHistoryRef.current = history
       }
       applyHistoryIndex(nextIndex)
@@ -71,18 +71,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
 
   const resetHistoryIndex = useCallback(() => {
     setHistoryIndex(-1)
-    draftBeforeHistoryRef.current = null
+    temporaryDraftRef.current = null
     navigationHistoryRef.current = null
-  }, [])
-
-  const takeDraftBeforeHistory = useCallback(() => {
-    // Consumers that replace the whole composer (for example message editing)
-    // need the live draft captured before the currently visible history preview.
-    const draft = draftBeforeHistoryRef.current
-    setHistoryIndex(-1)
-    draftBeforeHistoryRef.current = null
-    navigationHistoryRef.current = null
-    return draft
   }, [])
 
   const saveHistory = useCallback(
@@ -103,7 +93,6 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     isInputHistoryActive: historyIndex !== -1,
     navigateHistory,
     resetHistoryIndex,
-    takeDraftBeforeHistory,
     saveHistory
   }
 }

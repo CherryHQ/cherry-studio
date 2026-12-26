@@ -1,10 +1,6 @@
-import { cacheService } from '@data/CacheService'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import { isUniqueModelId } from '@shared/data/types/model'
-
-import { chatDraftPresenceManager } from './ChatDraftPresenceManager'
-
-const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
 export const getChatDraftCacheKey = (topicId: string) => `chat.composer_draft.${topicId}` as const
 
@@ -24,7 +20,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
-  const cached = cacheService.get(getChatDraftCacheKey(topicId))
+  return restoreChatDraft(composerDraftService.read(getChatDraftCacheKey(topicId)))
+}
+
+export function restoreChatDraft(cached: ChatComposerDraftCache | undefined): ChatComposerDraftCache {
   if (!isRecord(cached)) return EMPTY_DRAFT_CACHE
 
   return {
@@ -49,27 +48,13 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   )
 }
 
-export const registerChatDraftPresence = chatDraftPresenceManager.register
-
 export function readChatDraftPresence(topicId: string): boolean {
-  return chatDraftPresenceManager.read(topicId) ?? hasChatDraftContent(readChatDraftCache(topicId))
+  return hasChatDraftContent(readChatDraftCache(topicId))
 }
-
 export function subscribeChatDraftCache(topicId: string, listener: () => void): () => void {
-  return cacheService.subscribe(getChatDraftCacheKey(topicId), listener)
+  return composerDraftService.subscribe(getChatDraftCacheKey(topicId), listener)
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {
-  cacheService.set(
-    getChatDraftCacheKey(topicId),
-    {
-      text: draft.text,
-      tokens: [...draft.tokens],
-      files: [...draft.files],
-      knowledgeBaseIds: [...draft.knowledgeBaseIds],
-      mentionedModelIds: [...draft.mentionedModelIds],
-      modelMultiSelectMode: draft.modelMultiSelectMode
-    },
-    DRAFT_CACHE_TTL
-  )
+  return composerDraftService.write(getChatDraftCacheKey(topicId), draft)
 }

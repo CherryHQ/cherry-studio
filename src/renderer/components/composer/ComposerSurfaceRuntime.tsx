@@ -302,14 +302,14 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
           aria-controls={contentId}
           title={reasoning.actionLabel}
           onClick={() => setExpanded((value) => !value)}
-          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50">
+          className="flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-accent/50">
           <ChevronRight
             aria-hidden="true"
             className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')}
           />
           <span className="font-medium">{reasoning.label}</span>
         </button>
-        <span className="text-muted-foreground truncate text-[11px]">{reasoning.title}</span>
+        <span className="truncate text-[11px] text-muted-foreground">{reasoning.title}</span>
       </div>
       {expanded ? (
         <div id={contentId} className="mt-2">
@@ -323,9 +323,9 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
             aria-label={reasoning.label}
             disabled={reasoning.disabled}
             rows={6}
-            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground placeholder:text-muted-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
           />
-          <p className="text-muted-foreground mt-1 text-[11px] leading-4">{reasoning.hint}</p>
+          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{reasoning.hint}</p>
         </div>
       ) : null}
     </div>
@@ -340,6 +340,8 @@ type ComposerSurfaceSendAccessoryRenderer = (
 export interface ComposerSurfaceProps {
   text: string
   onTextChange: (text: string) => void
+  onDraftChange?: (draft: ComposerSerializedDraft) => void
+  onCompositionChange?: (composing: boolean) => void
   tokens: readonly ComposerDraftToken[]
   draftTokens?: readonly ComposerSerializedToken[]
   managedTokenKinds: readonly ComposerDraftToken['kind'][]
@@ -685,6 +687,8 @@ const COMPOSER_EDITING_BORDER_HIGHLIGHT_TIMER_KEY = 'composerEditingBorderHighli
 export default function ComposerSurfaceRuntime({
   text,
   onTextChange,
+  onDraftChange,
+  onCompositionChange,
   tokens,
   draftTokens,
   managedTokenKinds,
@@ -771,6 +775,7 @@ export default function ComposerSurfaceRuntime({
   const pinnedLauncherIds = useComposerPinnedTools()
   const pinnedLauncherIdSet = useMemo(() => new Set(pinnedLauncherIds), [pinnedLauncherIds])
   const [composing, setComposing] = useState(false)
+  const compositionChangeRef = useLatest(onCompositionChange)
   const promptSuggestionRef = useRef({ text: promptSuggestion, dismiss: onDismissPromptSuggestion })
   promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
@@ -898,11 +903,14 @@ export default function ComposerSurfaceRuntime({
       if (nextText === currentText) return
       textRef.current = nextText
       pendingLocalTextEchoRef.current = nextText
-      onTextChange(nextText)
       const nextContent = createPromptVariableContent(nextText)
-      if (editor) setComposerEditorContent(editor, lastSerializedDraftRef, nextContent)
+      const draft = serializeComposerDocument(nextContent)
+      lastSerializedDraftRef.current = draft
+      if (onDraftChange) onDraftChange(draft)
+      else onTextChange(nextText)
+      editor?.commands.setContent(nextContent, { emitUpdate: false })
     },
-    [onTextChange]
+    [onDraftChange, onTextChange]
   )
 
   const insertFolderToken = useCallback((path: string) => {
@@ -1704,7 +1712,7 @@ export default function ComposerSurfaceRuntime({
                 type="button"
                 variant="link"
                 size="sm"
-                className="text-link hover:text-link focus-visible:text-link h-auto min-h-0 w-fit justify-start gap-0 border-0 p-0 text-left text-xs leading-4 font-medium shadow-none focus-visible:border-0 focus-visible:underline focus-visible:ring-0 focus-visible:ring-offset-0"
+                className="h-auto min-h-0 w-fit justify-start gap-0 border-0 p-0 text-left text-xs leading-4 font-medium text-link shadow-none hover:text-link focus-visible:border-0 focus-visible:text-link focus-visible:underline focus-visible:ring-0 focus-visible:ring-offset-0"
                 onMouseDown={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
@@ -1746,13 +1754,14 @@ export default function ComposerSurfaceRuntime({
         // Typing fast enough starts the next composition before this fires; announcing "not composing"
         // then would run the close checks against a half-typed pinyin.
         if (editor.view.composing) return
+        compositionChangeRef.current?.(false)
         inputListenersRef.current.forEach((listener) =>
           listener({ isComposing: false, cause: isSyncingTokensRef.current ? 'state-sync' : 'user-input' })
         )
       },
       COMPOSITION_END_SETTLE_MS
     )
-  }, [setTimeoutTimer])
+  }, [compositionChangeRef, setTimeoutTimer])
 
   const memoizedEditorProps = useMemo(
     () => ({
@@ -1959,6 +1968,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionstart: () => {
+          compositionChangeRef.current?.(true)
           setComposing(true)
           const editor = editorRef.current
           if (!editor || editor.isDestroyed) return false
@@ -2002,7 +2012,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
+    [compositionChangeRef, getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(
@@ -2132,10 +2142,12 @@ export default function ComposerSurfaceRuntime({
       const nextText = draft.text
       textRef.current = nextText
       pendingLocalTextEchoRef.current = nextText
-      onTextChange(nextText)
+      if (onDraftChange) onDraftChange(draft)
+      else onTextChange(nextText)
       const inputEventCause = isSyncingTokensRef.current ? 'state-sync' : 'user-input'
       if (!updatedEditor.view.composing && inputEventCause === 'user-input') {
         clearTimeoutTimer(COMPOSITION_END_NOTIFY_TIMER_KEY)
+        compositionChangeRef.current?.(false)
       }
       inputListenersRef.current.forEach((listener) =>
         listener({ isComposing: updatedEditor.view.composing, cause: inputEventCause })
@@ -2538,7 +2550,7 @@ export default function ComposerSurfaceRuntime({
     <button
       data-ui="chat.composer.action.pause"
       type="button"
-      className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+      className="flex size-7.5 shrink-0 items-center justify-center rounded-full text-error hover:bg-accent"
       aria-label={t('chat.input.pause')}
       onClick={() => void onPause()}>
       <CirclePause size={20} />
@@ -2559,7 +2571,7 @@ export default function ComposerSurfaceRuntime({
       aria-live="polite"
       aria-label={editingState.description ?? t('chat.input.editing_message')}
       data-composer-editing-header=""
-      className="text-muted-foreground flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-transparent px-3 text-xs">
+      className="flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-transparent px-3 text-xs text-muted-foreground">
       <div className="flex min-w-0 items-center gap-1.5">
         <Pencil aria-hidden="true" data-composer-editing-icon="" className="size-3.5 shrink-0" />
         <span className="min-w-0 font-medium">{editingState.description ?? t('chat.input.editing')}</span>
@@ -2572,7 +2584,7 @@ export default function ComposerSurfaceRuntime({
               onClick={editingState.onLocate}
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+              className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
               aria-label={t('chat.input.locate_editing_message')}>
               <LocateFixed size={14} />
             </Button>
@@ -2584,7 +2596,7 @@ export default function ComposerSurfaceRuntime({
             onClick={saveEditingDraft}
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+            className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
             aria-label={t('common.save')}>
             <Check size={14} />
           </Button>
@@ -2595,7 +2607,7 @@ export default function ComposerSurfaceRuntime({
           disabled={editingState.cancelDisabled}
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+          className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
           aria-label={t('chat.input.cancel_editing')}>
           <X size={14} />
         </Button>
@@ -2637,7 +2649,7 @@ export default function ComposerSurfaceRuntime({
             onMouseDown={startEditorResize}
             onKeyDown={handleResizeKeyDown}
             className="group/composer-resize-handle absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none focus-visible:before:pointer-events-none focus-visible:before:absolute focus-visible:before:-inset-x-[16.5px] focus-visible:before:-top-[0.5px] focus-visible:before:h-5 focus-visible:before:rounded-t-[20px] focus-visible:before:border-t-2 focus-visible:before:border-ring">
-            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
+            <div className="absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:bg-border-strong group-data-[resizing=true]/composer-resize-handle:opacity-100" />
           </div>
           {!editingState ? (
             <div data-composer-expand-corner="" className="group/expand-corner absolute top-px right-px z-4 size-8">
@@ -2651,7 +2663,7 @@ export default function ComposerSurfaceRuntime({
                 onClick={handleExpandControlClick}
                 variant="ghost"
                 size="icon-sm"
-                className="text-muted-foreground pointer-events-none absolute top-1 right-1 size-5.5 translate-x-2.5 -translate-y-2.5 scale-80 rotate-[-8deg] rounded-full bg-transparent opacity-0 shadow-none transition-[opacity,translate,scale,rotate,color,background-color] duration-300 ease-out group-focus-within/expand-corner:pointer-events-auto group-focus-within/expand-corner:translate-x-0 group-focus-within/expand-corner:translate-y-0 group-focus-within/expand-corner:scale-100 group-focus-within/expand-corner:rotate-0 group-focus-within/expand-corner:bg-accent/80 group-focus-within/expand-corner:text-foreground group-focus-within/expand-corner:opacity-100 group-hover/expand-corner:pointer-events-auto group-hover/expand-corner:translate-x-0 group-hover/expand-corner:translate-y-0 group-hover/expand-corner:scale-100 group-hover/expand-corner:rotate-0 group-hover/expand-corner:bg-accent/80 group-hover/expand-corner:text-foreground group-hover/expand-corner:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:translate-y-0 focus-visible:scale-100 focus-visible:rotate-0 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 [&_svg]:!size-3"
+                className="pointer-events-none absolute top-1 right-1 size-5.5 translate-x-2.5 -translate-y-2.5 scale-80 rotate-[-8deg] rounded-full bg-transparent text-muted-foreground opacity-0 shadow-none transition-[opacity,translate,scale,rotate,color,background-color] duration-300 ease-out group-focus-within/expand-corner:pointer-events-auto group-focus-within/expand-corner:translate-x-0 group-focus-within/expand-corner:translate-y-0 group-focus-within/expand-corner:scale-100 group-focus-within/expand-corner:rotate-0 group-focus-within/expand-corner:bg-accent/80 group-focus-within/expand-corner:text-foreground group-focus-within/expand-corner:opacity-100 group-hover/expand-corner:pointer-events-auto group-hover/expand-corner:translate-x-0 group-hover/expand-corner:translate-y-0 group-hover/expand-corner:scale-100 group-hover/expand-corner:rotate-0 group-hover/expand-corner:bg-accent/80 group-hover/expand-corner:text-foreground group-hover/expand-corner:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:translate-y-0 focus-visible:scale-100 focus-visible:rotate-0 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 [&_svg]:!size-3"
                 aria-pressed={hasCustomHeight}
                 aria-label={hasCustomHeight ? t('chat.input.restore') : t('chat.input.expand')}>
                 <ExpandIcon className="transition-[scale] duration-300 ease-out group-focus-within/expand-corner:scale-110 group-hover/expand-corner:scale-110" />

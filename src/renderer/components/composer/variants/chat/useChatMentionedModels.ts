@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { Model } from '@shared/data/types/model'
 
@@ -22,6 +22,7 @@ interface UseMentionedModelSelectorParams {
 interface UseMentionedModelSelectorResult {
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
+  mentionedModelMultiSelectModeRef: RefObject<boolean>
   handleMentionedModelsSelect: (models: Model[]) => void
   handleMentionedModelMultiSelectModeChange: (enabled: boolean) => void
   handleMentionedModelSelectorRestore: () => void
@@ -192,6 +193,7 @@ export function useChatMentionedModels({
   return {
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
+    mentionedModelMultiSelectModeRef,
     handleMentionedModelsSelect,
     handleMentionedModelMultiSelectModeChange,
     handleMentionedModelSelectorRestore,
