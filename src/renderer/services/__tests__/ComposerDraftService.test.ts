@@ -1,9 +1,11 @@
-import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 
 import { composerDraftService as drafts } from '../ComposerDraftService'
+
+vi.unmock('@data/CacheService')
 
 const key = 'chat.composer_draft.first'
 const other = 'chat.composer_draft.second'
@@ -14,7 +16,20 @@ function draft(text: string): CacheChatComposerDraft {
 }
 
 describe('ComposerDraftService', () => {
-  beforeEach(() => MockCacheUtils.resetMocks())
+  afterEach(() => {
+    cacheService.delete(key)
+    cacheService.delete(other)
+  })
+
+  it('returns the stored revision without notifying editors for an equal write', ({ onTestFinished }) => {
+    const stored = drafts.write(key, draft('unchanged'))
+    const notify = vi.fn()
+    onTestFinished(drafts.subscribe(key, notify))
+    expect(drafts.write(key, draft('unchanged'))).toBe(stored)
+    expect(notify).not.toHaveBeenCalled()
+    drafts.beginChatSubmission(key)(true)
+    expect(drafts.read(key)?.text).toBe('')
+  })
 
   it('starts the idle lifetime at the last editor release even with a subscribed topic row', ({ onTestFinished }) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(hour)

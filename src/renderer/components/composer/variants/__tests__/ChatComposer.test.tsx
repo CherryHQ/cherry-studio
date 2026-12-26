@@ -298,6 +298,7 @@ vi.mock('@renderer/services/EventService', () => ({
     ADD_CHAT_COMPOSER_IMAGE_REFERENCE: 'ADD_CHAT_COMPOSER_IMAGE_REFERENCE',
     FOCUS_CHAT_COMPOSER: 'FOCUS_CHAT_COMPOSER',
     LOCATE_MESSAGE: 'LOCATE_MESSAGE',
+    PREFILL_COMPOSER: 'PREFILL_COMPOSER',
     SEND_MESSAGE: 'SEND_MESSAGE'
   },
   EventEmitter: {
@@ -1787,6 +1788,31 @@ describe('ChatComposer', () => {
       }
     ])
     expect(mocks.files?.[0].blob).toBeInstanceOf(Blob)
+  })
+
+  it('adds a generated image to the edited message without changing the ordinary draft', async () => {
+    mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'Edited' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    act(() => mocks.surfaceProps?.onTextChange('Unsent'))
+    fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+    expect(mocks.surfaceProps?.text).toBe('Edited')
+    await act(async () =>
+      mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')?.({
+        topicId: topic.id,
+        url: 'data:image/png;base64,AAAA',
+        name: 'generated.png'
+      })
+    )
+    expect(mocks.files).toMatchObject([{ origin_name: 'generated.png' }])
+    act(() => mocks.surfaceProps?.editingState?.onCancel())
+    expect(mocks.surfaceProps?.text).toBe('Unsent')
+    expect(mocks.files).toEqual([])
   })
 
   it('inserts quoted selected text as a quote token from the main-window quote IPC', async () => {
@@ -6949,6 +6975,45 @@ describe('ChatComposer', () => {
       }
       return { dock, originals, edit, view, component, send }
     }
+
+    it('keeps a confirmed prefill after releasing a queued edit', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      expect(mocks.surfaceProps?.text).toBe('queued')
+      await act(async () => {
+        mocks.eventListeners.get('PREFILL_COMPOSER')?.({ topicId: topic.id, text: 'suggestion' })
+      })
+      expect(mocks.surfaceProps?.text).toBe('suggestion')
+      expect(cacheService.get('chat.composer_draft.topic-1')?.text).toBe('suggestion')
+      expect(dock().items).toEqual(originals)
+    })
+
+    it('discards a generated image when its queued edit has been replaced during the read', async () => {
+      mocks.model = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+      const { originals, edit } = await setup()
+      await edit(originals[0].id)
+      const read = createDeferred<{ content: Uint8Array; mime: string }>()
+      const handleRequest = ipcRequestMock.getMockImplementation()
+      ipcRequestMock.mockImplementation((route: string, input: unknown) =>
+        route === 'file.read' ? read.promise : handleRequest?.(route, input)
+      )
+      const addReference = mocks.eventListeners.get('ADD_CHAT_COMPOSER_IMAGE_REFERENCE')! as (
+        payload: unknown
+      ) => Promise<void>
+      const pending = addReference({
+        topicId: topic.id,
+        url: 'file:///tmp/generated.png',
+        name: 'generated.png'
+      })
+      await edit(originals[1].id)
+      await act(async () => {
+        read.resolve({ content: new Uint8Array([137, 80, 78, 71]), mime: 'image/png' })
+        await pending
+      })
+      expect(mocks.surfaceProps?.text).toBe('B')
+      expect(mocks.files).toEqual([])
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+    })
 
     it('rebuilds live controls without reviving removed Fast mode', async () => {
       mocks.model = { ...model, supportsFastMode: true }

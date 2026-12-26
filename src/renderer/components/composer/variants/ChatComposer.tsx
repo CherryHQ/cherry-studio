@@ -803,6 +803,7 @@ const ChatComposerInner = ({
     }
   }, [isMentionedModelDraftHydrated, mentionedModelMultiSelectMode, mentionedModels, useMentionedModelSelector])
 
+  const ordinaryDraftActive = !editingMessage && !isInputHistoryActive && !queuedEditId
   const selectedKnowledgeBasesScopeKey = `${scopeKey}:${selectedAssistantId ?? 'no-assistant'}`
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const {
@@ -824,7 +825,7 @@ const ChatComposerInner = ({
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     knowledgeBaseRetrievalLabel,
-    initialKnowledgeBaseIds: ordinaryDraft.knowledgeBaseIds
+    initialKnowledgeBaseIds: ordinaryDraftActive ? ordinaryDraft.knowledgeBaseIds : []
   })
 
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
@@ -876,7 +877,7 @@ const ChatComposerInner = ({
   const draftBinding = useComposerDraftBinding(
     draftCacheKey,
     revision,
-    !editingMessage && !isInputHistoryActive && !queuedEditId,
+    ordinaryDraftActive,
     temporaryDraft !== null,
     () => {
       projectDraft(readChatDraftCache(draftCacheScopeKey))
@@ -1572,9 +1573,13 @@ const ChatComposerInner = ({
     })
   }, [actionsRef, layerActive, streamScopeKey])
 
-  useEffect(() => {
+  const imageEditTarget = isInputHistoryActive
+    ? temporaryDraft
+    : (editingMessageForCurrentTopic?.editingSessionId ?? queuedEditId)
+  useLayoutEffect(() => {
     if (!layerActive) return
-    return EventEmitter.on(EVENT_NAMES.ADD_CHAT_COMPOSER_IMAGE_REFERENCE, async (payload: unknown) => {
+    let active = true
+    const unsubscribe = EventEmitter.on(EVENT_NAMES.ADD_CHAT_COMPOSER_IMAGE_REFERENCE, async (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
       const reference = payload as { topicId?: unknown; url?: unknown; name?: unknown }
       if (
@@ -1585,8 +1590,6 @@ const ChatComposerInner = ({
       ) {
         return
       }
-      const targetDraftScopeKey = draftCacheScopeKey
-
       try {
         const blob = await getImageBlobFromSource(reference.url)
         const extension = mime.getExtension(blob.type)
@@ -1608,15 +1611,20 @@ const ChatComposerInner = ({
           ext: `.${extension}`,
           type: 'image'
         }
-        composerDraftService.afterComposition(getChatDraftCacheKey(targetDraftScopeKey), () => {
-          const current = readChatDraftCache(targetDraftScopeKey)
+        composerDraftService.afterComposition(draftCacheKey, () => {
+          // Temporary edits expire with their editor. Ordinary images still follow their originating topic.
+          if (imageEditTarget != null) {
+            if (active) setFiles((files) => [...files, attachment])
+            return
+          }
+          const current = readChatDraftCache(draftCacheScopeKey)
           const token = {
             ...fileToComposerToken(attachment),
             index: current.tokens.length,
             textOffset: current.text.length
           }
           composerDraftService.appendChatImage(
-            getChatDraftCacheKey(targetDraftScopeKey),
+            draftCacheKey,
             {
               ...current,
               files: [...current.files, attachment],
@@ -1630,7 +1638,20 @@ const ChatComposerInner = ({
         toast.error(t('common.error'))
       }
     })
-  }, [draftCacheScopeKey, layerActive, streamScopeKey, supportsImageInputRef, t])
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [
+    draftCacheKey,
+    draftCacheScopeKey,
+    imageEditTarget,
+    layerActive,
+    setFiles,
+    streamScopeKey,
+    supportsImageInputRef,
+    t
+  ])
 
   useEffect(() => {
     Object.assign(actionsRef.current, { addNewTopic })
@@ -1642,6 +1663,19 @@ const ChatComposerInner = ({
     topicId: streamScopeKey,
     enabled: !editingMessageForCurrentTopic,
     replaceDraft: (nextText) => {
+      if (queuedEditId) {
+        if (composerDraftService.read(draftCacheKey) !== revision) return
+        releaseFollowupEditRef.current()
+        exitInputHistoryPreview()
+        writeChatDraftCache(draftCacheScopeKey, {
+          ...ordinaryDraft,
+          text: nextText,
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: []
+        })
+        return
+      }
       releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
       handleDocumentChange({ text: nextText, tokens: [] })

@@ -3922,6 +3922,44 @@ describe('AgentComposer', () => {
       expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
     })
 
+    it('sends the knowledge scope from a handoff that arrives before the catalog loads', async () => {
+      mocks.useRealToolState = true
+      mocks.knowledgeBasesLoading = true
+      const view = renderComposer()
+      const token = knowledgeBaseToken(knowledgeBaseOne)
+      act(() =>
+        handOffAgentDraft('session-1', {
+          text: 'Look this up',
+          tokens: [token],
+          files: [],
+          knowledgeBaseIds: [knowledgeBaseOne.id]
+        })
+      )
+
+      expect(mocks.surfaceProps?.draftTokens).toMatchObject([{ id: token.id }])
+      expect(mocks.surfaceProps?.managedTokenKinds).not.toContain('knowledge')
+      mocks.knowledgeBases = [knowledgeBaseOne]
+      mocks.knowledgeBasesLoading = false
+      view.rerender(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      expect(mocks.surfaceProps?.tokens).toMatchObject([{ id: token.id }])
+      const { text, draftTokens, onSendDraft } = mocks.surfaceProps!
+      await act(async () => {
+        await onSendDraft({ text, tokens: [...draftTokens!] })
+      })
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual({
+        type: 'data-knowledge-scope',
+        data: { baseIds: [knowledgeBaseOne.id] }
+      })
+    })
+
     it('waits for committed IME text before appending a handoff', () => {
       renderComposer()
       act(() => mocks.surfaceProps?.onCompositionChange?.(true))
@@ -7791,6 +7829,44 @@ describe('AgentComposer', () => {
       }
       return { dock, originals, edit, view, component, send }
     }
+
+    it('keeps a cold knowledge handoff out of a queued edit until the ordinary draft returns', async () => {
+      mocks.useRealToolState = true
+      const { originals, edit, dock, view, component } = await setup(['queued'])
+      await edit(originals[0].id)
+      mocks.knowledgeBasesLoading = true
+      act(() =>
+        handOffAgentDraft('session-1', {
+          text: 'Look this up',
+          tokens: [knowledgeBaseToken(knowledgeBaseOne)],
+          files: [],
+          knowledgeBaseIds: [knowledgeBaseOne.id]
+        })
+      )
+      mocks.knowledgeBases = [knowledgeBaseOne]
+      mocks.knowledgeBasesLoading = false
+      view.rerender(component())
+      expect(mocks.surfaceProps?.text).toBe('queued')
+      expect(mocks.surfaceProps?.tokens).toEqual([])
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('Look this up')
+      expect(mocks.surfaceProps?.tokens).toMatchObject([{ id: `knowledge:${knowledgeBaseOne.id}` }])
+    })
+
+    it('keeps a confirmed prefill after releasing a queued edit', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      expect(mocks.surfaceProps?.text).toBe('queued')
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+          topicId: 'agent-session:session-1',
+          text: 'suggestion'
+        })
+      })
+      expect(mocks.surfaceProps?.text).toBe('suggestion')
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('suggestion')
+      expect(dock().items).toEqual(originals)
+    })
 
     it('rebuilds live controls without reviving removed Fast mode', async () => {
       mocks.modelResult = { ...model, supportsFastMode: true }

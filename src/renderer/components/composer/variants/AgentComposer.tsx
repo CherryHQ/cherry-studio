@@ -1085,6 +1085,7 @@ const AgentComposerInner = ({
   const knowledgeBasesDataEnabled =
     supportsKnowledgeBases &&
     (selectedKnowledgeBases.length > 0 ||
+      initialDraft.knowledgeBaseIds.length > 0 ||
       getAgentComposerTokenIds(draftTokens, 'knowledge').size > 0 ||
       rootPanelVisible ||
       knowledgeBasePanelVisible)
@@ -1298,13 +1299,13 @@ const AgentComposerInner = ({
     configuredKnowledgeBaseIds: supportsKnowledgeBases ? agent?.knowledgeBaseIds : undefined,
     allKnowledgeBases,
     isKnowledgeBasesLoading,
+    isKnowledgeBasesEnabled: knowledgeBasesDataEnabled,
     scopeKey: selectedKnowledgeBasesScopeKey,
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     knowledgeBaseRetrievalLabel,
-    initialKnowledgeBaseIds: supportsKnowledgeBases
-      ? (draftPersistenceEnabled ? ordinaryDraft : initialDraft).knowledgeBaseIds
-      : [],
+    initialKnowledgeBaseIds:
+      supportsKnowledgeBases && !queuedEditOwnership && !isInputHistoryActive ? initialDraft.knowledgeBaseIds : [],
     // The tool provider above is keyed by agent + session + workspace, so this hook remounts with the scope.
     remountsOnScopeChange: true
   })
@@ -1687,6 +1688,21 @@ const AgentComposerInner = ({
     topicId: sessionTopicId,
     enabled: !launchOptions?.editing,
     replaceDraft: (nextText) => {
+      if (queuedEditOwnership && draftPersistenceEnabled) {
+        if (composerDraftService.read(draftCacheKey) !== revision) return
+        releaseFollowupEditRef.current()
+        resetHistoryIndex()
+        writeAgentDraftCache(draftCacheKey, {
+          text: nextText,
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          commandIntent: commandIntentFor(nextText),
+          agentId,
+          workspaceKey
+        })
+        return
+      }
       releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
       handleDocumentChange({ text: nextText, tokens: [] })

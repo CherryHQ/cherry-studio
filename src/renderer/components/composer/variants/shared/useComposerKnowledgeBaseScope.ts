@@ -86,16 +86,17 @@ export function useComposerKnowledgeBaseScope({
     draftScopeKey: effectiveDraftScopeKey,
     hydrated: initialKnowledgeBaseIds.length === 0
   }))
-  if (hydrationState.draftScopeKey !== effectiveDraftScopeKey) {
+  // A handoff can introduce saved IDs into an already mounted, previously empty composer.
+  const awaitingCatalog = initialKnowledgeBaseIds.length > 0 && (!isKnowledgeBasesEnabled || isKnowledgeBasesLoading)
+  if (hydrationState.draftScopeKey !== effectiveDraftScopeKey || (hydrationState.hydrated && awaitingCatalog)) {
     setHydrationState({
       draftScopeKey: effectiveDraftScopeKey,
       hydrated: initialKnowledgeBaseIds.length === 0
     })
   }
   const isKnowledgeBaseDraftHydrated =
-    hydrationState.draftScopeKey === effectiveDraftScopeKey
-      ? hydrationState.hydrated
-      : initialKnowledgeBaseIds.length === 0
+    initialKnowledgeBaseIds.length === 0 ||
+    (hydrationState.draftScopeKey === effectiveDraftScopeKey && hydrationState.hydrated)
 
   const configuredKnowledgeBaseIdsKey = (configuredKnowledgeBaseIds ?? []).join(KNOWLEDGE_BASE_IDS_KEY_SEPARATOR)
   const configuredKnowledgeBaseIdSet = useMemo(

@@ -5,6 +5,7 @@ sources:
   - packages/aiCore/src/core/context
   - src/renderer/components/chat
   - src/renderer/components/composer
+  - src/renderer/services/ComposerDraftService.ts
   - src/renderer/pages/home/messages
   - src/renderer/pages/agents/messages
   - src/main/data/services/MessageService.ts
