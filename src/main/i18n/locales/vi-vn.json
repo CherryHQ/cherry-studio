@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "Mục đã chọn hoặc thư mục chứa mục đó vẫn đang được lập chỉ mục lại. Hãy buộc lập chỉ mục lại sau khi quá trình đó hoàn tất.",
   "knowledge.reindex.schedule_failed": "Không thể lên lịch lập chỉ mục lại sau khi đặt lại: {{message}}",
   "knowledge.source.invalid_url": "Nhập URL hợp lệ bắt đầu bằng http:// hoặc https://.",
+  "knowledge.source.target_http_error": "Không thể nhập từ {{host}} (HTTP {{status}}). Hãy dùng liên kết truy cập công khai hoặc dán nội dung vào ghi chú.",
   "local_agent.configuration_required": "Hãy cấu hình mô hình và khóa API trong terminal của tác tử rồi thử lại.",
   "local_agent.host_required": "{{agent}} yêu cầu cài đặt {{host}} và khả dụng trong PATH.",
   "local_agent.host_required_with_env": "{{agent}} yêu cầu cài đặt {{host}} (hoặc cấu hình qua {{envVar}}).",

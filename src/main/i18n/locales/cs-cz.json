@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "Vybraná položka nebo složka, která ji obsahuje, se stále znovu indexuje. Nové indexování vynuťte až po dokončení.",
   "knowledge.reindex.schedule_failed": "Po resetování se nepodařilo naplánovat nové indexování: {{message}}",
   "knowledge.source.invalid_url": "Zadejte platnou URL začínající na http:// nebo https://.",
+  "knowledge.source.target_http_error": "Import z {{host}} se nezdařil (HTTP {{status}}). Použijte veřejně dostupný odkaz nebo vložte obsah do poznámky.",
   "local_agent.configuration_required": "Nakonfigurujte model a klíč API v terminálu agenta a zkuste to znovu.",
   "local_agent.host_required": "{{agent}} vyžaduje instalaci {{host}} a jeho dostupnost v PATH.",
   "local_agent.host_required_with_env": "{{agent}} vyžaduje instalaci {{host}} (nebo nastavení přes proměnnou prostředí {{envVar}}).",

@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "Seçilen öğe veya onu içeren bir klasör hâlâ yeniden dizine ekleniyor. Tamamlandıktan sonra yeniden dizine eklemeyi zorlayın.",
   "knowledge.reindex.schedule_failed": "Sıfırlamadan sonra yeniden dizine ekleme planlanamadı: {{message}}",
   "knowledge.source.invalid_url": "http:// veya https:// ile başlayan geçerli bir URL girin.",
+  "knowledge.source.target_http_error": "{{host}} adresinden içe aktarılamadı (HTTP {{status}}). Herkese açık bir bağlantı kullanın veya içeriği bir nota yapıştırın.",
   "local_agent.configuration_required": "Aracı terminalinde bir model ve API anahtarı yapılandırıp tekrar deneyin.",
   "local_agent.host_required": "{{agent}} için {{host}} kurulu olmalı ve PATH üzerinde bulunmalıdır.",
   "local_agent.host_required_with_env": "{{agent}} için {{host}} kurulu olmalıdır (veya {{envVar}} ile yapılandırılmalıdır).",

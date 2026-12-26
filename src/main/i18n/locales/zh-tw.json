@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "所選項目或其所在資料夾仍在重新索引，請等它完成後再強制重新索引。",
   "knowledge.reindex.schedule_failed": "重設後無法排程重新索引：{{message}}",
   "knowledge.source.invalid_url": "請輸入以 http:// 或 https:// 開頭的有效 URL。",
+  "knowledge.source.target_http_error": "無法從 {{host}} 匯入（HTTP {{status}}）。請使用可公開存取的連結，或將內文貼到筆記中。",
   "local_agent.configuration_required": "請先在智慧體終端中設定模型和 API 金鑰，然後重試。",
   "local_agent.host_required": "{{agent}} 需要先安裝 {{host}} 並確保其在 PATH 中可用。",
   "local_agent.host_required_with_env": "{{agent}} 需要先安裝 {{host}}（或透過 {{envVar}} 環境變數指定路徑）。",

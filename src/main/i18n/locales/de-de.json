@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "Das ausgewählte Element oder ein übergeordneter Ordner wird noch neu indiziert. Erzwingen Sie die Neuindizierung erst, wenn dieser Vorgang abgeschlossen ist.",
   "knowledge.reindex.schedule_failed": "Die erneute Indexierung konnte nach dem Zurücksetzen nicht eingeplant werden: {{message}}",
   "knowledge.source.invalid_url": "Geben Sie eine gültige URL ein, die mit http:// oder https:// beginnt.",
+  "knowledge.source.target_http_error": "Der Import von {{host}} ist fehlgeschlagen (HTTP {{status}}). Verwende einen öffentlich zugänglichen Link oder füge den Inhalt in eine Notiz ein.",
   "local_agent.configuration_required": "Konfigurieren Sie im Agent-Terminal ein Modell und einen API-Schlüssel und versuchen Sie es erneut.",
   "local_agent.host_required": "Für {{agent}} muss {{host}} installiert und in PATH verfügbar sein.",
   "local_agent.host_required_with_env": "Für {{agent}} muss {{host}} installiert sein (oder über {{envVar}} konfiguriert werden).",

@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { bearer, invalidResponse, requestJson } from '../protocols/http'
 import type { WebSearchProviderModule } from '../types'
+import { WebSearchError } from '../WebSearchError'
 
 export const JINA_MIRROR_HOSTS: Readonly<Record<string, string>> = Object.freeze({
   'https://s.jina.ai': 'https://s.jinaai.cn',
@@ -25,7 +26,8 @@ const searchSchema = z.looseObject({
   data: z.array(itemSchema).optional(),
   results: z.array(itemSchema).optional()
 })
-const readerSchema = itemSchema.extend({ data: itemSchema.optional() })
+const readerPageSchema = itemSchema.extend({ warning: z.string().nullish() })
+const readerSchema = readerPageSchema.extend({ data: readerPageSchema.optional() })
 
 export const jina: WebSearchProviderModule = {
   metadata: WEB_SEARCH_PROVIDER_CATALOG.jina,
@@ -59,6 +61,16 @@ export const jina: WebSearchProviderModule = {
       readerSchema
     )
     const data = payload.data || payload
+    const targetStatus = /^Target URL returned error ([45]\d{2})(?::|$)/m.exec(data.warning ?? '')?.[1]
+    if (targetStatus) {
+      throw new WebSearchError({
+        ...call,
+        kind: 'provider',
+        code: 'target_http_error',
+        status: Number(targetStatus),
+        message: `Jina Reader could not fetch the target page (HTTP ${targetStatus})`
+      })
+    }
     const content = data.content?.trim() || data.text?.trim()
     if (!content) throw invalidResponse(context, 'empty_content', 'Jina Reader returned empty content')
     return [{ title: data.title?.trim() || call.input, content, url: data.url || call.input, sourceInput: call.input }]

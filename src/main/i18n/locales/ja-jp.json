@@ -320,6 +320,7 @@
   "knowledge.reindex.force_pending": "選択した項目、またはそれを含むフォルダーはまだ再インデックス中です。完了してから強制的に再インデックスしてください。",
   "knowledge.reindex.schedule_failed": "リセット後に再インデックス作成をスケジュールできませんでした：{{message}}",
   "knowledge.source.invalid_url": "http:// または https:// で始まる有効な URL を入力してください。",
+  "knowledge.source.target_http_error": "{{host}} からインポートできませんでした（HTTP {{status}}）。公開リンクを使用するか、内容をノートに貼り付けてください。",
   "local_agent.configuration_required": "エージェントのターミナルでモデルと API キーを設定してから、再試行してください。",
   "local_agent.host_required": "{{agent}} を使用するには {{host}} をインストールし、PATH に含める必要があります。",
   "local_agent.host_required_with_env": "{{agent}} を使用するには {{host}} をインストール（または {{envVar}} で指定）する必要があります。",
