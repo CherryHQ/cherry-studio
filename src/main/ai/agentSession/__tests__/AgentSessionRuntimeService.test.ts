@@ -165,6 +165,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       onBranchSelected: () => () => {},
       saveMessage: mocks.saveMessage,
       lastTimelinePosition: () => 0,
+      pendingReplyInputs: agentSessionMessageService.pendingReplyInputs.bind(agentSessionMessageService),
       replaceMessageParts: mocks.replaceMessageParts,
       markAssistantMessageTerminalError: vi.fn(),
       getSessionMessage: mocks.getSessionMessage,
@@ -1693,6 +1694,44 @@ describe('AgentSessionRuntimeService', () => {
     })
 
     afterEach(() => registration.mockRestore())
+
+    it('does not start activity for an empty recovery scan', async () => {
+      const service = new AgentSessionRuntimeService()
+      await service._doAllReady()
+      await service.recoverPendingReplies({ sessionId: 'session-1', runId: 'missing' })
+      expect(registration).not.toHaveBeenCalled()
+    })
+
+    it.each(['success', 'failure', 'startup'] as const)(
+      'releases the last session activity when overlapping reply recovery ends with %s',
+      async (outcome) => {
+        const service = new AgentSessionRuntimeService()
+        const recovery = await import('../../runtime/piDurable/recoverDurableReplies')
+        const last = createDeferred<void>()
+        const recover = vi.spyOn(recovery, 'recoverDurableReplies').mockReturnValueOnce(last.promise)
+        try {
+          service.beginTurn(baseTurnInput)
+          const pending =
+            outcome === 'startup'
+              ? service._doAllReady()
+              : service.recoverPendingReplies({ sessionId: 'session-1', runId: 'assistant-1' })
+          await service.closeSession('session-1')
+          await service.recoverPendingReplies({ sessionId: 'session-2', runId: 'missing' })
+          expect(activities.size).toBe(1)
+          if (outcome === 'failure') {
+            last.reject(new Error('recovery failed'))
+            await expect(pending).rejects.toThrow('recovery failed')
+          } else {
+            last.resolve()
+            await pending
+          }
+          expect(service.hasBusySessions()).toBe(false)
+          expect(activities.size).toBe(0)
+        } finally {
+          recover.mockRestore()
+        }
+      }
+    )
 
     it.each(['success', 'failure', 'cancellation'] as const)(
       'holds activity until an idle-source fork settles with %s',

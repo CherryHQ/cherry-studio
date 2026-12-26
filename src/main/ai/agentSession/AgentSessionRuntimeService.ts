@@ -801,6 +801,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.recoveryDue = false
     this.recovery = this.recoverNativeWork().finally(() => {
       this.recovery = undefined
+      if (this.runtimeActivity) this.syncRuntimeActivity()
       if (this.recoveryDue) void this.resumeRecovery().catch((error) => logger.warn('Agent recovery failed', { error }))
     })
     return this.recovery
@@ -838,7 +839,11 @@ export class AgentSessionRuntimeService extends BaseService {
       (sessionId) => this.liveTimeline(sessionId)
     )
     this.replyRecoveries.add(work)
-    return work.finally(() => this.replyRecoveries.delete(work))
+    return work.finally(() => {
+      this.replyRecoveries.delete(work)
+      // Recovery can outlast the session that held activity. An empty scan must not start a new hold.
+      if (this.runtimeActivity) this.syncRuntimeActivity()
+    })
   }
 
   protected async onInit(): Promise<void> {
