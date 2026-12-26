@@ -5,7 +5,15 @@ import { type ComponentType, createContext, createElement, type ReactNode, use, 
 import type { DiffLineAnnotation, DiffLineRange, DiffViewSource } from '@cherrystudio/protocol/ui/diff'
 
 import type { PluginApi } from '../api'
-import { isDefinedPluginEvent, PluginError, PluginErrorCode, type PluginEventToken } from '../shared'
+import {
+  isDefinedPluginEvent,
+  PluginError,
+  PluginErrorCode,
+  type PluginEventMeta,
+  type PluginEventToken,
+  validatePluginEventPayload
+} from '../shared'
+import type { PluginQueryOptions, PluginQueryResult } from './query'
 
 export interface PluginDiffViewProps<TAnnotation = unknown> {
   readonly source: DiffViewSource
@@ -33,12 +41,19 @@ export interface PluginUiHostBridge {
   subscribeEvent<TPayload>(
     pluginId: string,
     event: string,
-    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void,
     options?: { readonly requirePublic?: boolean }
   ): () => void
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useSharedCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useQuery<T>(
+    pluginId: string,
+    options: PluginQueryOptions<T>,
+    subscribeEvent: BoundPluginScope['subscribeEvent']
+  ): PluginQueryResult<T>
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  readonly wrapScope?: (children: ReactNode) => ReactNode
   readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
 }
 
@@ -48,11 +63,19 @@ export interface BoundPluginScope {
   getApi(): PluginApi | null
   subscribeApi(listener: () => void): () => void
   invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
-  subscribeEvent<TPayload>(
-    event: string | PluginEventToken<TPayload>,
-    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
-  ): () => void
+  subscribeEvent: {
+    <TPayload>(
+      event: PluginEventToken<TPayload>,
+      listener: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+    ): () => void
+    <TPayload = unknown>(
+      event: string,
+      listener: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+    ): () => void
+  }
   usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
+  useQuery<T>(options: PluginQueryOptions<T>): PluginQueryResult<T>
   useContextKey(key: string, value: boolean | number | string | undefined): void
   useTranslation(): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
   readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
@@ -103,6 +126,45 @@ export function PluginScopeProvider({
       }
       return bridge
     }
+    const subscribeEvent: BoundPluginScope['subscribeEvent'] = <TPayload = unknown>(
+      event: string | PluginEventToken<TPayload>,
+      listener: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
+    ) => {
+      const activeBridge = requireBridge()
+      if (typeof event === 'string') {
+        return activeBridge.subscribeEvent<TPayload>(pluginId, event, listener)
+      }
+      if (isDefinedPluginEvent(event)) {
+        const wrapped = (payload: unknown, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta): void => {
+          let validated: TPayload
+          try {
+            validated = validatePluginEventPayload(event, payload)
+          } catch {
+            // Drop payloads that do not satisfy the token's runtime wire schema.
+            return
+          }
+          // Invoke subscriber outside the validation try/catch so listener throws are never swallowed.
+          listener(validated, scope, meta)
+        }
+        if (event.pluginId === pluginId) {
+          return activeBridge.subscribeEvent<TPayload>(pluginId, event.event, wrapped)
+        }
+        if (event.visibility !== 'public') {
+          throw new PluginError(
+            PluginErrorCode.PERMISSION_DENIED,
+            'Cross-plugin event subscriptions require a public token from defineEvent()',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        return activeBridge.subscribeEvent<TPayload>(event.pluginId, event.event, wrapped, { requirePublic: true })
+      }
+      throw new PluginError(
+        PluginErrorCode.PERMISSION_DENIED,
+        'Cross-plugin event subscriptions require a public token from defineEvent()',
+        { outcome: 'not-dispatched' }
+      )
+    }
+
     return Object.freeze({
       pluginId,
       assertBridge() {
@@ -117,35 +179,15 @@ export function PluginScopeProvider({
       invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal) {
         return requireBridge().invokeRpc(pluginId, path, input, signal)
       },
-      subscribeEvent<TPayload>(
-        event: string | PluginEventToken<TPayload>,
-        listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
-      ) {
-        const activeBridge = requireBridge()
-        if (typeof event === 'string') {
-          return activeBridge.subscribeEvent<TPayload>(pluginId, event, listener)
-        }
-        if (isDefinedPluginEvent(event)) {
-          if (event.pluginId === pluginId) {
-            return activeBridge.subscribeEvent<TPayload>(pluginId, event.event, listener)
-          }
-          if (event.visibility !== 'public') {
-            throw new PluginError(
-              PluginErrorCode.PERMISSION_DENIED,
-              'Cross-plugin event subscriptions require a public token from defineEvent()',
-              { outcome: 'not-dispatched' }
-            )
-          }
-          return activeBridge.subscribeEvent<TPayload>(event.pluginId, event.event, listener, { requirePublic: true })
-        }
-        throw new PluginError(
-          PluginErrorCode.PERMISSION_DENIED,
-          'Cross-plugin event subscriptions require a public token from defineEvent()',
-          { outcome: 'not-dispatched' }
-        )
-      },
+      subscribeEvent,
       usePersistCache<T>(key: string, initialValue: T) {
         return requireBridge().usePersistCache(pluginId, key, initialValue)
+      },
+      useSharedCache<T>(key: string, initialValue: T) {
+        return requireBridge().useSharedCache(pluginId, key, initialValue)
+      },
+      useQuery<T>(options: PluginQueryOptions<T>) {
+        return requireBridge().useQuery(pluginId, options, subscribeEvent)
       },
       useContextKey(key: string, value: boolean | number | string | undefined) {
         requireBridge().useContextKey(getPluginContextKey(pluginId, key), value)
@@ -159,7 +201,8 @@ export function PluginScopeProvider({
     })
   }, [bridge, pluginId])
 
-  return createElement(BoundPluginScopeContext, { value: scope }, children)
+  const content = createElement(BoundPluginScopeContext, { value: scope }, children)
+  return bridge?.wrapScope ? bridge.wrapScope(content) : content
 }
 
 export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {

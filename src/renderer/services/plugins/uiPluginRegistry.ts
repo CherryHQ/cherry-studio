@@ -26,10 +26,19 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
+import { clearPluginUiPersistCache as clearIsolatedPluginUiPersistCache } from './pluginUiPersistCache'
+import { clearPluginUiSharedCache } from './pluginUiSharedCache'
 import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
+
+export interface PluginBarrierSnapshot {
+  readonly registered: boolean
+  readonly active: boolean
+  readonly generation: number
+  readonly cacheEpoch: number
+}
 
 const logger = loggerService.withContext('UiPluginRegistry')
 const FALLBACK_LOCALE = 'en-US'
@@ -48,6 +57,9 @@ export class UiPluginRegistry {
   private snapshot = projectUi(this.modules, 0)
   private readonly listeners = new Set<() => void>()
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
+  private readonly barrierListeners = new Map<string, Set<(barrier: PluginBarrierSnapshot) => void>>()
+  private readonly barrierSnapshots = new Map<string, PluginBarrierSnapshot>()
+  private readonly cacheEpochs = new Map<string, number>()
   private readonly revisions = new Map<string, { revision: number }>()
 
   constructor(
@@ -94,7 +106,71 @@ export class UiPluginRegistry {
   isEnabled(id: string) {
     return !!this.modules.get(id)?.active
   }
-  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache'): void {
+
+  getBarrier(id: string): PluginBarrierSnapshot {
+    const registration = this.modules.get(id)
+    const registered = !!registration
+    const active = !!registration?.active
+    const generation = registration?.active?.generation ?? 0
+    const cacheEpoch = this.cacheEpochs.get(id) ?? 0
+    const cached = this.barrierSnapshots.get(id)
+    if (
+      cached &&
+      cached.registered === registered &&
+      cached.active === active &&
+      cached.generation === generation &&
+      cached.cacheEpoch === cacheEpoch
+    ) {
+      return cached
+    }
+    const next: PluginBarrierSnapshot = Object.freeze({ registered, active, generation, cacheEpoch })
+    this.barrierSnapshots.set(id, next)
+    return next
+  }
+
+  isBarrierCurrent(id: string, expected: PluginBarrierSnapshot): boolean {
+    const current = this.getBarrier(id)
+    if (current.registered !== expected.registered) return false
+    if (current.registered) {
+      return current.active && current.generation === expected.generation && current.cacheEpoch === expected.cacheEpoch
+    }
+    return current.cacheEpoch === expected.cacheEpoch
+  }
+
+  onBarrierChange(id: string, listener: (barrier: PluginBarrierSnapshot) => void): () => void {
+    let bucket = this.barrierListeners.get(id)
+    if (!bucket) {
+      bucket = new Set()
+      this.barrierListeners.set(id, bucket)
+    }
+    bucket.add(listener)
+    return () => {
+      const current = this.barrierListeners.get(id)
+      if (!current) return
+      current.delete(listener)
+      if (current.size === 0) this.barrierListeners.delete(id)
+    }
+  }
+
+  private emitBarrier(id: string): void {
+    const bucket = this.barrierListeners.get(id)
+    if (!bucket || bucket.size === 0) return
+    const snapshot = this.getBarrier(id)
+    for (const listener of [...bucket]) {
+      notify(() => listener(snapshot))
+    }
+  }
+
+  advanceCacheEpoch(id: string, incomingEpoch?: number): number {
+    const prev = this.cacheEpochs.get(id) ?? 0
+    const next = Math.max(prev + 1, incomingEpoch ?? 0)
+    this.cacheEpochs.set(id, next)
+    this.emitBarrier(id)
+    return next
+  }
+
+  notifyStorageCleared(id: string, scope: 'cache' | 'data' = 'cache', cacheEpoch?: number): void {
+    this.advanceCacheEpoch(id, cacheEpoch)
     const listeners = this.modules.get(id)?.active?.cacheClearListeners
     if (!listeners) return
     for (const listener of [...listeners]) {
@@ -129,7 +205,15 @@ export class UiPluginRegistry {
     if (event || hadLocale)
       for (const listener of this.i18nListeners) notify(() => listener(event ?? { type: 'dispose', pluginId: id }))
     for (const listener of this.listeners) notify(listener)
-    if (previous?.active !== next?.active) previous?.active?.store.dispose()
+    if (previous?.active !== next?.active) {
+      // Fence barriers before disposal so synchronous onDispose callbacks cannot repopulate caches.
+      if (previous?.active && !next?.active) {
+        this.advanceCacheEpoch(id)
+      } else {
+        this.emitBarrier(id)
+      }
+      previous?.active?.store.dispose()
+    }
   }
 
   private activate(module: UiModule, generation = 0) {
@@ -238,11 +322,16 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
-/** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
-export function clearPluginUiPersistCache(
+/** Removes all renderer cache entries owned by `pluginId`, advances cacheEpoch, and notifies UI listeners. */
+export function clearPluginUiCaches(
   pluginId: string,
   scope: 'cache' | 'data' = 'cache',
-  registry: UiPluginRegistry = uiPluginRegistry
+  registry: UiPluginRegistry = uiPluginRegistry,
+  cacheEpoch?: number,
+  options?: {
+    readonly broadcast?: boolean
+    readonly clearToken?: { readonly bootId?: string; readonly cacheEpoch?: number }
+  }
 ): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
@@ -250,8 +339,13 @@ export function clearPluginUiPersistCache(
     delete next[pluginId]
     return next
   })
-  registry.notifyStorageCleared(pluginId, scope)
+  clearIsolatedPluginUiPersistCache(pluginId, options)
+  clearPluginUiSharedCache(pluginId, options)
+  registry.notifyStorageCleared(pluginId, scope, cacheEpoch)
 }
+
+/** @deprecated Use `clearPluginUiCaches` instead. */
+export const clearPluginUiPersistCache = clearPluginUiCaches
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
   if ('default' in loaded && typeof loaded.default === 'object' && loaded.default !== null) {

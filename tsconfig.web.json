@@ -34,6 +34,7 @@
       "@cherrystudio/protocol/domain/agent-session": ["./packages/protocol/src/domain/agentSession.ts"],
       "@cherrystudio/protocol/domain/command-target": ["./packages/protocol/src/domain/commandTarget.ts"],
       "@cherrystudio/protocol/domain/entity": ["./packages/protocol/src/domain/entity.ts"],
+      "@cherrystudio/protocol/domain/plugin-event": ["./packages/protocol/src/domain/pluginEvent.ts"],
       "@cherrystudio/protocol/ui/diff": ["./packages/protocol/src/ui/diff.ts"],
       "@cherrystudio/protocol/ui/menu": ["./packages/protocol/src/ui/menu.ts"],
       "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],

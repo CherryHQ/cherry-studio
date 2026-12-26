@@ -888,7 +888,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByRole('textbox')).toHaveValue('keep me')
       act(() => {
         emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.other', scope: 'data', generation: 2 })
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache', cacheEpoch: 1 })
         emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
       })
       expect(screen.getByRole('textbox')).toHaveValue('keep me')

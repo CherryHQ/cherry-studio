@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
 import { defineRoute } from '../define'
@@ -274,8 +275,19 @@ export const pluginRequestSchemas = {
 }
 
 export type PluginStorageClearedEvent =
-  | { readonly pluginId: string; readonly scope: 'data'; readonly generation: number }
-  | { readonly pluginId: string; readonly scope: 'cache' }
+  | {
+      readonly pluginId: string
+      readonly scope: 'data'
+      readonly generation: number
+      readonly cacheEpoch?: number
+      readonly bootId?: string
+    }
+  | {
+      readonly pluginId: string
+      readonly scope: 'cache'
+      readonly cacheEpoch: number
+      readonly bootId?: string
+    }
 
 export type PluginEventSchemas = {
   'plugin.host.progress': {
@@ -288,7 +300,7 @@ export type PluginEventSchemas = {
     readonly visibility?: 'private' | 'public'
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
-  }
+  } & PluginEventMeta
   'plugin.access_changed': { readonly pluginId?: string }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }

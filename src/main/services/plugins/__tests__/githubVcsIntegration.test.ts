@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import {
   type CallContext,
+  createPluginCache,
   invokePluginRpc,
   type AnyRouter,
   type ProviderToken,
@@ -185,65 +186,70 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
     const routers = new Map<string, AnyRouter>()
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
-    const makeCtx = (pluginId: string): ServerPluginContext => ({
-      pluginId,
-      api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
-      version: '0.0.1',
-      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
-      memoryCache: { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} },
-      persistCache: { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} },
-      storage: {
-        kv: {
-          get: async () => undefined,
-          set: async () => ({ revision: 1 }),
-          delete: async () => {},
-          list: async () => []
+    const makeCtx = (pluginId: string): ServerPluginContext => {
+      const memoryCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
+      const persistCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
+      return {
+        pluginId,
+        api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
+        version: '0.0.1',
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+        memoryCache,
+        persistCache,
+        cache: createPluginCache({ memoryCache, persistCache }),
+        storage: {
+          kv: {
+            get: async () => undefined,
+            set: async () => ({ revision: 1 }),
+            delete: async () => {},
+            list: async () => []
+          },
+          entity: {
+            get: async () => undefined,
+            set: async () => ({ revision: 1 }),
+            delete: async () => {},
+            listByEntity: async () => [],
+            listByEntities: async () => ({})
+          },
+          batch: async () => {}
         },
-        entity: {
+        secrets: {
           get: async () => undefined,
-          set: async () => ({ revision: 1 }),
+          set: async () => {},
           delete: async () => {},
-          listByEntity: async () => [],
-          listByEntities: async () => ({})
+          has: async () => false,
+          listKeys: async () => []
         },
-        batch: async () => {}
-      },
-      secrets: {
-        get: async () => undefined,
-        set: async () => {},
-        delete: async () => {},
-        has: async () => false,
-        listKeys: async () => []
-      },
-      paths: {
-        cache: baseTmp,
-        data: baseTmp,
-        userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
-      },
-      system: {
-        shellEnv: async () => envStrings,
-        findExecutable: async (name) => {
-          if (name === 'git') return gitExecutable
-          if (name === 'gh') return mockGhState.fakeGhPath
-          return null
-        }
-      },
-      events: { emit: () => {} },
-      hooks: { tap: () => noopDispose },
-      registerRpcRouter: (router) => {
-        routers.set(pluginId, router)
-        return noopDispose
-      },
-      registerProvider: <TProvider>(token: ProviderToken<TProvider>, instance: TProvider) => {
-        const list = providers.get(token.id) ?? []
-        list.push(instance)
-        providers.set(token.id, list)
-        return noopDispose
-      },
-      getProviders: <TProvider>(token: ProviderToken<TProvider>) =>
-        (providers.get(token.id) ?? []) as readonly TProvider[],
-      onDispose: () => noopDispose
-    })
+        paths: {
+          cache: baseTmp,
+          data: baseTmp,
+          userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
+        },
+        system: {
+          shellEnv: async () => envStrings,
+          findExecutable: async (name) => {
+            if (name === 'git') return gitExecutable
+            if (name === 'gh') return mockGhState.fakeGhPath
+            return null
+          }
+        },
+        events: { emit: () => {} },
+        hooks: { tap: () => noopDispose },
+        registerRpcRouter: (router) => {
+          routers.set(pluginId, router)
+          return noopDispose
+        },
+        registerProvider: <TProvider>(token: ProviderToken<TProvider>, instance: TProvider) => {
+          const list = providers.get(token.id) ?? []
+          list.push(instance)
+          providers.set(token.id, list)
+          return noopDispose
+        },
+        getProviders: <TProvider>(token: ProviderToken<TProvider>) =>
+          (providers.get(token.id) ?? []) as readonly TProvider[],
+        onDispose: () => noopDispose
+      }
+    }
 
     for (const mod of getBuiltinServerPlugins()) {
       await mod.setup?.(makeCtx(mod.id))

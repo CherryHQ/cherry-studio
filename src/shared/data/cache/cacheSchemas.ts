@@ -462,6 +462,8 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Per-key disposable cross-window memory cache partitioned by hex-encoded pluginId and entryKey.
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': unknown
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -533,7 +535,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
-  'agent.workbench.tab_groups.${sessionId}': null
+  'agent.workbench.tab_groups.${sessionId}': null,
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': undefined
 }
 
 /**
@@ -755,8 +758,6 @@ export type MainPersistCacheSchema = {
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
-  // Disposable main-process plugin persist cache partitioned by pluginId.
-  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
   'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
@@ -773,7 +774,6 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'window.bounds': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {},
   'agent.workbench.tab_groups': {}
 }
 
