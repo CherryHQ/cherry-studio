@@ -11,6 +11,7 @@ import { delay } from 'es-toolkit'
 
 import { loggerService } from '@logger'
 import type { FeishuDomain } from '@shared/data/types/channel'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('FeishuAppRegistration')
 
@@ -54,7 +55,7 @@ async function postRegistration(
   try {
     return JSON.parse(text) as Record<string, unknown>
   } catch {
-    throw new Error(`Invalid JSON from Feishu registration API: ${text.slice(0, 200)}`)
+    throw new Error(`Invalid JSON from Feishu registration API: ${text.slice(0, clampSurrogateBoundary(text, 200))}`)
   }
 }
 
