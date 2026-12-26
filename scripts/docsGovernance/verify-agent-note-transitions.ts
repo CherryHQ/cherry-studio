@@ -4,11 +4,12 @@ import { parseArgs } from 'node:util'
 
 import { collectChangeScope } from './change-scope.mjs'
 import { parseAgentNote } from './verify-agent-note-format'
+import { ARCHIVE_MANIFEST_REL, parseArchiveManifest, sha256Hex } from './verify-archived-agent-notes'
 
 const NOTE_PATH =
-  /^\.agents\/notes\/(proposed|implemented|rejected)\/(feature|bug-fix|simplification|architecture|process|testing)\/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/u
+  /^\.agents\/notes\/(proposed|implemented|rejected|archived)\/(feature|bug-fix|simplification|architecture|process|testing)\/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/u
 
-type Lifecycle = 'proposed' | 'implemented' | 'rejected'
+type Lifecycle = 'proposed' | 'implemented' | 'rejected' | 'archived'
 
 interface NoteLocation {
   lifecycle: Lifecycle
@@ -62,10 +63,13 @@ export const checkAgentNoteTransition = (
   const transition = { identity: noteIdentity(from), from, to, acceptanceCriteria, verification }
   const errors: string[] = []
 
-  if (from.lifecycle !== 'proposed' || !['implemented', 'rejected'].includes(to.lifecycle)) {
+  const validActiveTransition = from.lifecycle === 'proposed' && ['implemented', 'rejected'].includes(to.lifecycle)
+  const validArchiveTransition = ['implemented', 'rejected'].includes(from.lifecycle) && to.lifecycle === 'archived'
+
+  if (!validActiveTransition && !validArchiveTransition) {
     errors.push(`unsupported lifecycle transition: ${from.lifecycle} → ${to.lifecycle}`)
   }
-  if (to.lifecycle === 'implemented') {
+  if (from.lifecycle === 'proposed' && to.lifecycle === 'implemented') {
     if (proposedNote.acceptanceCriteria.malformed.length)
       errors.push(
         `the proposed note has malformed acceptance criteria: ${proposedNote.acceptanceCriteria.malformed.join(', ')}`
@@ -91,7 +95,7 @@ export const checkAgentNoteTransition = (
     const repeatedVerification = repeatedIds(verification)
     if (repeatedVerification.length) errors.push(`Verification repeats criteria: ${repeatedVerification.join(', ')}`)
   }
-  if (to.lifecycle === 'rejected' && !/^Status: rejected — \S/mu.test(after)) {
+  if (from.lifecycle === 'proposed' && to.lifecycle === 'rejected' && !/^Status: rejected — \S/mu.test(after)) {
     errors.push('a rejected transition requires a one-line rejection reason')
   }
   return { transition, errors }
@@ -104,18 +108,27 @@ const git = (root: string, args: string[]): string =>
     maxBuffer: 64 * 1024 * 1024
   })
 
+const gitBuffer = (root: string, args: string[]): Buffer =>
+  execFileSync('git', ['-C', root, '-c', 'core.fsmonitor=false', ...args], {
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LANG: 'C', LC_ALL: 'C' },
+    maxBuffer: 64 * 1024 * 1024
+  })
+
 const treePaths = (root: string, ref: string): Set<string> =>
   new Set(git(root, ['ls-tree', '-r', '--name-only', '-z', ref, '--', '.agents/notes']).split('\0').filter(Boolean))
 
-const noteMap = (paths: Set<string>): Map<string, NoteLocation> => {
-  const notes = new Map<string, NoteLocation>()
+const noteLocationsMap = (paths: Set<string>): Map<string, NoteLocation[]> => {
+  const notes = new Map<string, NoteLocation[]>()
   for (const file of paths) {
     const note = noteLocation(file)
     if (!note) continue
     const identity = noteIdentity(note)
-    const existing = notes.get(identity)
-    if (existing) throw new Error(`${identity} exists in both ${existing.lifecycle} and ${note.lifecycle}`)
-    notes.set(identity, note)
+    const list = notes.get(identity) ?? []
+    list.push(note)
+    notes.set(identity, list)
+  }
+  for (const list of notes.values()) {
+    list.sort((a, b) => a.lifecycle.localeCompare(b.lifecycle))
   }
   return notes
 }
@@ -133,28 +146,92 @@ export const collectAgentNoteTransitionReport = (
   const root = scope.repositoryRoot
   const beforePaths = treePaths(root, scope.resolved.mergeBaseSha)
   const afterPaths = treePaths(root, scope.resolved.headSha)
-  const beforeNotes = noteMap(beforePaths)
-  const afterNotes = noteMap(afterPaths)
+  const beforeNotes = noteLocationsMap(beforePaths)
+  const afterNotes = noteLocationsMap(afterPaths)
   const transitions: NoteTransition[] = []
   const errors: string[] = []
 
+  // Detect NEW cross-lifecycle duplicate identities introduced between merge-base and head,
+  // while tolerating untouched historical duplicates already present in merge-base (INV-CTX-09).
+  for (const [identity, afterList] of [...afterNotes.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (afterList.length <= 1) continue
+    const beforeLifecycles = new Set((beforeNotes.get(identity) ?? []).map((n) => n.lifecycle))
+    const afterLifecycles = afterList.map((n) => n.lifecycle)
+    const introducedNewOverlap = beforeLifecycles.size <= 1 || afterLifecycles.some((lc) => !beforeLifecycles.has(lc))
+    if (introducedNewOverlap) {
+      errors.push(`${identity}: introduces cross-lifecycle duplicate (${afterLifecycles.join(', ')})`)
+    }
+  }
+
+  let headArchiveManifest: ReturnType<typeof parseArchiveManifest> | undefined
+  const getHeadArchiveManifest = (): ReturnType<typeof parseArchiveManifest> => {
+    if (headArchiveManifest) return headArchiveManifest
+    if (!afterPaths.has(ARCHIVE_MANIFEST_REL)) {
+      headArchiveManifest = { errors: [`${ARCHIVE_MANIFEST_REL}: missing at head`] }
+      return headArchiveManifest
+    }
+    headArchiveManifest = parseArchiveManifest(git(root, ['show', `${scope.resolved.headSha}:${ARCHIVE_MANIFEST_REL}`]))
+    return headArchiveManifest
+  }
+
   for (const identity of [...beforeNotes.keys()].sort()) {
-    const from = beforeNotes.get(identity)!
-    const to = afterNotes.get(identity)
-    if (!to) {
+    const beforeList = beforeNotes.get(identity)!
+    const afterList = afterNotes.get(identity) ?? []
+    // Untouched historical duplicate in base: do not fabricate a transition.
+    if (beforeList.length > 1) continue
+    const from = beforeList[0]
+    if (afterList.length === 0) {
       if (from.lifecycle === 'proposed')
         errors.push(`${identity}: proposed note was removed without an implemented or rejected successor`)
       continue
     }
+    // If head introduced a duplicate, that error was already reported above; skip transition check.
+    if (afterList.length > 1) continue
+    const to = afterList[0]
     if (from.lifecycle === to.lifecycle) continue
+
     for (const pairPath of pairPaths(from.path)) {
       if (beforePaths.has(pairPath) && afterPaths.has(pairPath))
         errors.push(`${from.path}: head still contains ${pairPath}`)
     }
-    for (const pairPath of pairPaths(to.path)) {
-      if (beforePaths.has(pairPath)) errors.push(`${to.path}: base already contains ${pairPath}`)
-      if (!afterPaths.has(pairPath)) errors.push(`${to.path}: head is missing ${pairPath}`)
+
+    if (to.lifecycle === 'archived') {
+      const zhFromPath = from.path.replace(/\.md$/u, '.zh.md')
+      const zhToPath = to.path.replace(/\.md$/u, '.zh.md')
+      const requiredArchivedPaths = [to.path]
+      if (beforePaths.has(zhFromPath)) {
+        requiredArchivedPaths.push(zhToPath)
+      }
+
+      for (const archivedTarget of requiredArchivedPaths) {
+        if (beforePaths.has(archivedTarget)) errors.push(`${archivedTarget}: base already contains ${archivedTarget}`)
+        if (!afterPaths.has(archivedTarget)) errors.push(`${archivedTarget}: head is missing ${archivedTarget}`)
+      }
+
+      const manifestResult = getHeadArchiveManifest()
+      if (manifestResult.errors.length) {
+        errors.push(...manifestResult.errors.map((e) => `${identity}: ${e}`))
+      } else {
+        for (const archivedTarget of requiredArchivedPaths) {
+          if (!afterPaths.has(archivedTarget)) continue
+          const entry = manifestResult.manifest?.entries.find((item) => item.path === archivedTarget)
+          if (!entry) {
+            errors.push(`${identity}: archived note ${archivedTarget} is missing from ${ARCHIVE_MANIFEST_REL}`)
+          } else {
+            const actualSha = sha256Hex(gitBuffer(root, ['show', `${scope.resolved.headSha}:${archivedTarget}`]))
+            if (actualSha !== entry.sha256) {
+              errors.push(`${identity}: archived note ${archivedTarget} SHA-256 does not match ${ARCHIVE_MANIFEST_REL}`)
+            }
+          }
+        }
+      }
+    } else {
+      for (const pairPath of pairPaths(to.path)) {
+        if (beforePaths.has(pairPath)) errors.push(`${to.path}: base already contains ${pairPath}`)
+        if (!afterPaths.has(pairPath)) errors.push(`${to.path}: head is missing ${pairPath}`)
+      }
     }
+
     const checked = checkAgentNoteTransition(
       from.path,
       git(root, ['show', `${scope.resolved.mergeBaseSha}:${from.path}`]),

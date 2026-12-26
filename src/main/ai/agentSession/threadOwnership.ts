@@ -5,8 +5,10 @@ import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
-import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { agentSessionContextService, type BranchContextRow } from '@data/services/AgentSessionContextService'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
+import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import type { MessageSnapshot } from '@shared/data/types/message'
 
 declare const idKind: unique symbol
 type Brand<K extends string> = string & { readonly [idKind]: K }
@@ -176,13 +178,18 @@ export function toHarnessContext(
   }
 }
 
-export interface TargetAgentRuntime {
+export interface RuntimeIdentity {
   readonly kind: LiveRuntimeKind
-  readonly agentId: string
-  readonly agentUpdatedAt: string
   readonly localProviderId?: string | null
   readonly claudeConfigDir?: string | null
 }
+
+export interface TargetAgentRuntime extends RuntimeIdentity {
+  readonly agentId: string
+  readonly agentUpdatedAt: string
+}
+
+export type ExecutionPlanTarget = RuntimeIdentity | TargetAgentRuntime
 
 export interface HistoricalProvenance {
   readonly contextId: HarnessContextId
@@ -197,13 +204,21 @@ export type ExecutionPlan =
   | {
       readonly [executionPlanProof]: true
       readonly kind: 'reuse'
-      readonly target: TargetAgentRuntime
+      readonly target: ExecutionPlanTarget
       readonly context: ActiveHarnessContext
     }
   | {
       readonly [executionPlanProof]: true
+      readonly kind: 'resume_with_delta'
+      readonly target: ExecutionPlanTarget
+      readonly context: ActiveHarnessContext
+      readonly lastSeenMessageId: ProductMessageId
+      readonly deltaMessageCount: number
+    }
+  | {
+      readonly [executionPlanProof]: true
       readonly kind: 'create_fresh'
-      readonly target: TargetAgentRuntime
+      readonly target: ExecutionPlanTarget
       readonly handoffCutoffMessageId: ProductMessageId | null
       readonly supersedesPriorSessionContexts: boolean
     }
@@ -372,11 +387,217 @@ export function resolveBranchOwnership(
 }
 
 export interface ExecutionTransitionInput {
-  readonly target: TargetAgentRuntime
+  readonly target: ExecutionPlanTarget
   readonly branchContext: ResolvedBranchContext | undefined
   readonly branchHead: ProductMessageId
   readonly hasVisibleHistory: boolean
   readonly unavailableContextId?: HarnessContextId
+}
+
+export interface SessionTransitionPlanResult {
+  readonly plan: ExecutionPlan
+  readonly latestContext?: ResolvedBranchContext
+  readonly hasVisibleHistory: boolean
+  readonly lastCommittedAgent: MessageSnapshot | null
+  readonly preTurnBranchHead: ProductMessageId
+}
+
+function toResolvedBranchContext(branchContext: BranchContextRow | undefined): ResolvedBranchContext | undefined {
+  if (!branchContext) return undefined
+  return {
+    ...branchContext,
+    context: toHarnessContext(branchContext.row)
+  }
+}
+
+function matchesTargetRuntime(context: HarnessContext, target: ExecutionPlanTarget): boolean {
+  if (context.kind !== target.kind) return false
+  if (target.kind === 'local' && (context.localProviderId ?? null) !== (target.localProviderId ?? null)) {
+    return false
+  }
+  if (target.kind === 'claude-code' && (context.configDir ?? null) !== (target.claudeConfigDir ?? null)) {
+    return false
+  }
+  return true
+}
+
+/** Plan reuse, resume-with-delta, or fresh-context handoff for the target agent runtime. */
+export function planSessionTransitionTx(
+  tx: DbOrTx,
+  sessionId: string,
+  target: ExecutionPlanTarget,
+  branchHeadId?: string
+): SessionTransitionPlanResult {
+  const rawHead = branchHeadId ?? getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
+  const view = inspectTurnBranchTx(tx, sessionId, rawHead, target.kind)
+  const preTurnBranchHead = view.settledHead
+  if (
+    view.kind === 'reserved_pending' &&
+    view.branchContext.context.status === 'active' &&
+    !view.branchContext.row.projectionState?.nativePrefixDiverged &&
+    matchesTargetRuntime(view.branchContext.context, target)
+  ) {
+    return {
+      plan: { [executionPlanProof]: true, kind: 'reuse', target, context: view.branchContext.context },
+      latestContext: view.branchContext,
+      hasVisibleHistory: view.hasVisibleHistory,
+      lastCommittedAgent: agentSessionContextService.findLastCommittedAgentTx(tx, sessionId, preTurnBranchHead),
+      preTurnBranchHead
+    }
+  }
+  const resolution = agentSessionContextService.resolveBranchContextsTx(tx, sessionId, preTurnBranchHead, {
+    runtimeKind: target.kind,
+    localProviderId: target.localProviderId ?? null,
+    configDir: target.claudeConfigDir ?? null
+  })
+  const latestContext = toResolvedBranchContext(resolution.latestContext)
+  const matchingActive = toResolvedBranchContext(resolution.matchingActiveContext)
+  const activeMatch = matchingActive?.context.status === 'active' ? matchingActive.context : undefined
+
+  let plan: ExecutionPlan
+  if (!resolution.hasVisibleHistory) {
+    plan =
+      activeMatch && !resolution.hasDivergedOutsideBranch
+        ? { [executionPlanProof]: true, kind: 'reuse', target, context: activeMatch }
+        : {
+            [executionPlanProof]: true,
+            kind: 'create_fresh',
+            target,
+            handoffCutoffMessageId: null,
+            supersedesPriorSessionContexts: false
+          }
+  } else if (
+    latestContext?.context.status === 'active' &&
+    matchesTargetRuntime(latestContext.context, target) &&
+    !resolution.hasDivergedOutsideBranch
+  ) {
+    plan = { [executionPlanProof]: true, kind: 'reuse', target, context: latestContext.context }
+  } else if (
+    activeMatch &&
+    !resolution.hasDivergedOutsideBranch &&
+    resolution.lastSeenMessageId !== null &&
+    resolution.deltaMessageCount > 0
+  ) {
+    plan = {
+      [executionPlanProof]: true,
+      kind: 'resume_with_delta',
+      target,
+      context: activeMatch,
+      lastSeenMessageId: asProductMessageId(resolution.lastSeenMessageId),
+      deltaMessageCount: resolution.deltaMessageCount
+    }
+  } else if (activeMatch && !resolution.hasDivergedOutsideBranch && resolution.deltaMessageCount === 0) {
+    plan = { [executionPlanProof]: true, kind: 'reuse', target, context: activeMatch }
+  } else {
+    plan = {
+      [executionPlanProof]: true,
+      kind: 'create_fresh',
+      target,
+      handoffCutoffMessageId: preTurnBranchHead,
+      supersedesPriorSessionContexts: false
+    }
+  }
+
+  return {
+    plan,
+    ...(latestContext ? { latestContext } : {}),
+    hasVisibleHistory: resolution.hasVisibleHistory,
+    lastCommittedAgent: resolution.lastCommittedAgent,
+    preTurnBranchHead
+  }
+}
+
+export function planSessionTransition(
+  sessionId: string,
+  target: ExecutionPlanTarget,
+  branchHeadId?: string
+): SessionTransitionPlanResult {
+  return planSessionTransitionTx(application.get('DbService').getDb(), sessionId, target, branchHeadId)
+}
+
+export type BranchContextAllocation =
+  | { readonly kind: 'reuse'; readonly context: AgentSessionContextRow; readonly detached?: AgentSessionContextRow }
+  | {
+      readonly kind: 'create_fresh'
+      readonly cutoffMessageId: ProductMessageId | null
+      readonly preTurnBranchHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext?: ResolvedBranchContext
+      readonly latestContext?: ResolvedBranchContext
+      readonly detached?: AgentSessionContextRow
+    }
+
+/** Resolve whether a runtime driver should reuse a healthy branch/session context or allocate a fresh one. */
+export function resolveBranchContextAllocationTx(
+  tx: DbOrTx,
+  sessionId: string,
+  target: ExecutionPlanTarget,
+  branchHeadId: string,
+  options?: {
+    replaceContextId?: string
+    canReuse?: (row: AgentSessionContextRow) => boolean
+  }
+): BranchContextAllocation {
+  const view = inspectTurnBranchTx(tx, sessionId, branchHeadId, target.kind)
+  const existing = view.branchContext?.row
+  let detached: AgentSessionContextRow | undefined
+  if (existing) {
+    if (existing.id === options?.replaceContextId) {
+      detached = agentSessionContextService.detachBranchTx(tx, existing.id)
+      return {
+        kind: 'create_fresh',
+        cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+        preTurnBranchHead: view.settledHead,
+        hasVisibleHistory: view.hasVisibleHistory,
+        branchContext: view.branchContext,
+        detached
+      }
+    } else if (
+      existing.status !== 'reclaimable' &&
+      !existing.projectionState?.nativePrefixDiverged &&
+      matchesTargetRuntime(toHarnessContext(existing), target) &&
+      (!options?.canReuse || options.canReuse(existing))
+    ) {
+      return { kind: 'reuse', context: existing }
+    }
+  }
+
+  const transition = planSessionTransitionTx(tx, sessionId, target, view.settledHead)
+  if (
+    (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') &&
+    transition.plan.context.id === options?.replaceContextId
+  ) {
+    detached = agentSessionContextService.detachBranchTx(tx, options.replaceContextId)
+    return {
+      kind: 'create_fresh',
+      cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+      preTurnBranchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory,
+      ...(view.branchContext ? { branchContext: view.branchContext } : {}),
+      ...(transition.latestContext ? { latestContext: transition.latestContext } : {}),
+      detached
+    }
+  }
+  if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {
+    const matched = agentSessionContextService.contextTx(tx, transition.plan.context.id)
+    if (!options?.canReuse || options.canReuse(matched)) {
+      return {
+        kind: 'reuse',
+        context: matched,
+        ...(detached ? { detached } : {})
+      }
+    }
+  }
+
+  return {
+    kind: 'create_fresh',
+    cutoffMessageId: transition.plan.kind === 'create_fresh' ? transition.plan.handoffCutoffMessageId : null,
+    preTurnBranchHead: transition.preTurnBranchHead,
+    hasVisibleHistory: transition.hasVisibleHistory,
+    ...(view.branchContext ? { branchContext: view.branchContext } : {}),
+    ...(transition.latestContext ? { latestContext: transition.latestContext } : {}),
+    ...(detached ? { detached } : {})
+  }
 }
 
 /** Pure transition policy deciding reuse vs. fresh-context handoff across all runtimes. */
@@ -399,27 +620,7 @@ export function resolveExecutionTransition(input: ExecutionTransitionInput): Exe
   }
 
   const active = branchContext.context
-  if (active.kind !== target.kind) {
-    return {
-      [executionPlanProof]: true,
-      kind: 'create_fresh',
-      target,
-      handoffCutoffMessageId: cutoff,
-      supersedesPriorSessionContexts: true
-    }
-  }
-
-  if (target.kind === 'local' && (active.localProviderId ?? null) !== (target.localProviderId ?? null)) {
-    return {
-      [executionPlanProof]: true,
-      kind: 'create_fresh',
-      target,
-      handoffCutoffMessageId: cutoff,
-      supersedesPriorSessionContexts: true
-    }
-  }
-
-  if (target.kind === 'claude-code' && (active.configDir ?? null) !== (target.claudeConfigDir ?? null)) {
+  if (!matchesTargetRuntime(active, target)) {
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',

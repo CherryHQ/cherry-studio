@@ -11,6 +11,7 @@ import { jobScheduleTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import '@data/services/AgentTaskService'
 import { ErrorCode } from '@shared/data/api/errors'
 
@@ -189,7 +190,7 @@ describe('background session isolation', () => {
       })
       const page = 'data' in response ? response.data : response
       for (const row of page.items) {
-        expect(row.linkedSource).toBe(row.id === ordinary.id ? undefined : 'scheduled')
+        expect(row.linkedSource).toBe(row.id === perRun.id || row.id === legacy.id ? 'scheduled' : undefined)
       }
       ids.push(...page.items.map((row) => row.id))
       cursor = page.nextCursor
@@ -207,6 +208,35 @@ describe('background session isolation', () => {
     }
     agentSessionService.delete(perRun.id)
     expect(agentSessionService.listByCursor({ inTrash: true }).items.map((row) => row.id)).toEqual([perRun.id])
+  })
+
+  // Catches a conversation vanishing from Work, which hides the scheduled source, once a task binds it.
+  it('classifies a conversation as scheduled only while no task binds it', () => {
+    const conversation = create('follow-up')
+    dbh.db
+      .insert(jobScheduleTable)
+      .values(
+        ['binding', 'reporting'].map((id) => ({
+          id,
+          type: 'agent.task',
+          name: id,
+          trigger: { kind: 'interval' as const, ms: 60_000 },
+          jobInputTemplate: {},
+          catchUpPolicy: { kind: 'skip-missed' as const }
+        }))
+      )
+      .run()
+    const source = () => agentSessionService.listByCursor({ ids: [conversation.id] }).items[0].linkedSource
+
+    agentTaskConversationService.bindTx(dbh.db, 'binding', conversation.id)
+    expect(source()).toBeUndefined()
+
+    agentTaskConversationService.linkTx(dbh.db, 'binding', conversation.id)
+    agentTaskConversationService.linkTx(dbh.db, 'reporting', conversation.id)
+    expect(source()).toBeUndefined()
+
+    agentTaskConversationService.unbindTaskTx(dbh.db, 'binding')
+    expect(source()).toBe('scheduled')
   })
 
   it('keeps background sessions out of both active and trash conversation lists', () => {

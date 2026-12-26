@@ -29,3 +29,8 @@ export type HostModules<Side extends PluginSide> = Record<(typeof hostImports)[S
 export function allowedImports(side: PluginSide): ReadonlySet<string> {
   return new Set(hostImports[side])
 }
+
+/** Prefix document-wide CSS names. Plugin IDs cannot contain underscores. */
+export function pluginCssPrefix(pluginId: string) {
+  return pluginId.replaceAll('.', '_') + '__'
+}

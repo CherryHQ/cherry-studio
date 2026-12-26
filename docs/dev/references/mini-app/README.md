@@ -8,9 +8,32 @@ sources:
 
 # Mini App Reference
 
+English | [中文](README.zh.md)
+
 A **mini app** is a static web app shipped as a `.miniapp` package (a zip with a `manifest.json` at its root). Cherry Studio installs it locally, serves it from `cherry-miniapp://<appId>/` inside a sandboxed `<webview>`, and exposes host capabilities through one global: `window.cherry`.
 
 This is the author-facing contract. It describes what you can call, what is enforced, and what will not work — not how the host implements it.
+
+## Ownership & ACL
+
+- **Runtime & sandbox isolation (`src/main/features/miniApp/runtime/MiniAppRuntimeService.ts`, `protocol.ts`, `network.ts`, `navigation.ts`, `webviewHost.ts`)**: `Phase.WhenReady` lifecycle service owning per-app `<webview>` partitions, the `cherry-miniapp://<appId>/` protocol handler, default-deny network and navigation filters, `withAppQuiesced` coordination, and the authoritative `webContentsId -> appId` caller map.
+- **Capability bridge & preload ACL (`src/preload/miniAppBridge.ts`, `src/main/features/miniApp/runtime/bridge.ts`, `src/main/features/miniApp/capabilities/`)**: Exposes `window.cherry` over `MINI_APP_BRIDGE_CHANNEL` / `MINI_APP_STREAM_CHANNEL` and enforces `MINI_APP_METHODS` routing, hidden-pane allowances, quotas, and `CallLease` generation checks.
+- **Manifest, grants & installation (`src/shared/types/miniAppManifest.ts`, `src/main/features/miniApp/grants.ts`, `src/main/features/miniApp/install/`)**: Owns `MiniAppManifestSchema`, `MINI_APP_METHODS`, pre-extraction zip checks, install/upgrade/rollback consent diffs, and transactional install + grant commits.
+- **Activity log & frozen error contract (`src/main/features/miniApp/activityLog.ts`, `src/shared/ipc/schemas/miniAppBridge.ts`)**: Tracks user-visible capability metadata and freezes `CherryErrorName` in lockstep with `cherry.d.ts`.
+
+## Invariants
+
+- `INV-MINI-APP-01` — Mini apps execute inside an opaque-origin `<webview>` whose network policy allows only the app's own `cherry-miniapp://<appId>/` origin (plus guest DevTools frontend), blocks all direct external hosts, and cancels all browser downloads. (Enforced by: `src/main/features/miniApp/runtime/__tests__/network.test.ts`, `src/main/features/miniApp/runtime/__tests__/protocol.test.ts`)
+- `INV-MINI-APP-02` — `cherry.d.ts`, `MINI_APP_METHODS`, and the guest preload bridge expose the exact same routed method set and frozen `CherryErrorName` error set without drift. (Enforced by: `src/main/features/miniApp/runtime/__tests__/apiSurface.test.ts`, `src/preload/__tests__/miniAppBridge.test.ts`)
+- `INV-MINI-APP-03` — Every gated `window.cherry.*` capability requires a matching manifest declaration and active user grant; permission diffs surface newly required capabilities and added network hosts before updates apply. (Enforced by: `src/main/features/miniApp/__tests__/grants.test.ts`, `src/main/features/miniApp/runtime/__tests__/bridge.test.ts`)
+- `INV-MINI-APP-04` — Permission changes, updates, and uninstalls run under `withAppQuiesced`, which marks the app quiescing first, rejects new capability calls and re-attaches, evicts or destroys active guests, and always clears the quiescing mark in cleanup. (Enforced by: `src/main/features/miniApp/runtime/__tests__/MiniAppRuntimeService.quiesce.test.ts`)
+
+## Deprecated & Anti-patterns
+
+- **Browser storage, direct network, or Node/Electron globals in guests**: `localStorage`, `sessionStorage`, `indexedDB`, cookies, direct external `fetch`/`WebSocket`/`XMLHttpRequest`, `<iframe>`, `<webview>`, `window.open`, and Node globals are blocked or absent; use `cherry.storage`, `cherry.file`, and `cherry.network.fetch`.
+- **Relying on Page Visibility or unload hooks**: `beforeunload`, `pagehide`, `unload`, `document.visibilityState`, and `navigator.language` do not reflect host teardown or keep-alive state; persist state on every change and subscribe to `app.visibilityChange` and `app.localeChange`.
+- **Trusting guest-supplied `appId` or bypassing `withAppQuiesced`**: Main-process bridge handlers must always authenticate callers via `webContentsId -> appId`, and updates, data wipes, or uninstalls must quiesce active guests first.
+- **Shipping redirects, symlinks, or top-level `__cherry` paths**: Distribution manifest and package URLs reject HTTP redirects, and `.miniapp` archives containing symlinks, path escapes, or a top-level `__cherry` directory are refused at install.
 
 ## Documents
 

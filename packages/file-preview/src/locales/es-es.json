@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Abrir con la aplicación predeterminada",
   "file_preview.unsupported.description": "Este tipo de archivo aún no se puede previsualizar.",
   "file_preview.unsupported.title": "Vista previa no disponible",
+  "preview.dialog": "Abrir la ventana de vista previa",
   "preview.flip_horizontal": "Voltear horizontalmente",
   "preview.flip_vertical": "Voltear verticalmente",
   "preview.label": "Vista previa",

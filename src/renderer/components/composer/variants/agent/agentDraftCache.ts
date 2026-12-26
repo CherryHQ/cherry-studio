@@ -99,14 +99,7 @@ export function readAgentDraftCache(
   }
 
   const cachedAgentId = typeof cached.agentId === 'string' ? cached.agentId : ''
-  if (cachedAgentId && cachedAgentId !== scope.agentId) {
-    return {
-      ...EMPTY_DRAFT_CACHE,
-      workspaceKey: scope.workspaceKey,
-      agentId: scope.agentId,
-      shouldValidateSkills: false
-    }
-  }
+  const agentMatches = cachedAgentId === '' || cachedAgentId === scope.agentId
 
   const draft = getCacheableAgentDraft({
     text: typeof cached.text === 'string' ? cached.text : '',
@@ -115,10 +108,12 @@ export function readAgentDraftCache(
   const cachedWorkspaceKey = typeof cached.workspaceKey === 'string' ? cached.workspaceKey : ''
   const workspaceMatches = cachedWorkspaceKey === '' || cachedWorkspaceKey === scope.workspaceKey
   const shouldValidateSkills =
-    (cached.shouldValidateSkills === true || !workspaceMatches) && getCachedSkillTokens(draft.tokens).length > 0
+    (cached.shouldValidateSkills === true || !workspaceMatches || !agentMatches) &&
+    getCachedSkillTokens(draft.tokens).length > 0
 
   const intent = cached.commandIntent
   const commandIntent =
+    agentMatches &&
     isRecord(intent) &&
     typeof intent.name === 'string' &&
     typeof intent.textName === 'string' &&
@@ -165,7 +160,11 @@ export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft
   return revision
 }
 
-/** Writes only while no other composer has persisted this session since expectedRevision. */
+/**
+ * @quirk react-activity-draft-revision-guard: Stale composers check monotonic revision before unmount flush
+ * @why React Activity reconnects passive effects with unchanged deps on tab resume, risking older drafts overwriting newer ones
+ * @revisit React Activity avoids passive effect replay on resume or cross-tab drafts move to main-owned state
+ */
 export function writeAgentDraftCacheIfCurrent(
   cacheKey: AgentComposerDraftCacheKey,
   draft: AgentComposerDraftCache,

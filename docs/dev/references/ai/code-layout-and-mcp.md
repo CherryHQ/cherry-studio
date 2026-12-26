@@ -1,0 +1,71 @@
+---
+description: Complete src/main/ai directory layout, chat-turn execution sequence, and MCP runtime compatibility notes
+sources:
+  - src/main/ai
+  - src/renderer/services/aiTransport
+---
+
+# AI Code Layout, Turn Flow, and MCP Compatibility
+
+This companion reference holds the detailed directory map, end-to-end turn sequence, and MCP runtime compatibility notes moved out of the concise [AI Reference](./README.md) contract.
+
+## Directory map (`src/main/ai/`)
+
+> **Scope note.** Focused subsystem references map the chat / stream pipeline, agent runtimes, and local models. Channel designs cover WeCom and proposed DingTalk integrations; `channels/`, `skills/`, and `mcp/` are mapped below.
+
+```
+src/main/ai/
+├── AiService.ts                  ← provider operations, built-in tool init, approval decisions
+├── runtime/                      ← AI execution backends + agent-session runtime registry
+│   ├── aiSdk/                    ← Agent class, loop, observers, params/features
+│   ├── claudeCode/               ← Claude Code driver, warm query, SDK adapter
+│   ├── piDurable/                ← Durable native storage, execution and child projection wiring
+│   ├── registerDrivers.ts        ← driver registration and lazy Claude Code wrapper + scoped GC
+│   └── verifiedStorageUnlink.ts  ← capability-gated native storage unlinking
+├── agentSession/                 ← agent-session topic host and thread-ownership model
+│   ├── AgentSessionRuntimeService.ts
+│   ├── threadOwnership.ts        ← branded IDs, narrowed HarnessContext state, pure transition policy
+│   ├── sessionHistory.ts         ← clamped pre-admission reference-history handoff reader
+│   ├── nativeSubmission.ts       ← input-to-context admission and outcome state transitions
+│   ├── fork/                     ← independent fork publication & edit/fork action resolution
+│   └── persistence/              ← AgentSessionMessageBackend (reply + checkpoint writes)
+├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, builtin/
+├── channels/                     ← ChannelManager + IM adapters + security/
+├── streamManager/                ← AiStreamManager + listeners + persistence backends
+│   ├── AiStreamManager.ts        ← active-stream registry and dispatch owner
+│   ├── context/                  ← ChatContextProvider implementations + dispatch
+│   ├── lifecycle/                ← chat / prompt-only stream lifecycles
+│   ├── listeners/                ← WebContents / Persistence / SSE / channel-adapter
+│   ├── persistence/              ← MessageService / TemporaryChat backends
+│   └── pipeStreamLoop.ts         ← shared chunk-pipe primitive
+├── provider/                     ← provider config, endpoint resolution, custom providers
+├── mcp/                          ← McpRuntimeService / McpCatalogService, oauth/, built-in servers
+├── skills/                       ← SkillService, SkillInstaller
+├── contextBuild/                 ← context-window policy, compression, persisted tool output
+├── localModel/                   ← local model catalog, acquisition, installation, utility-process inference
+├── tokens/                       ← token estimation and modality profiles
+├── tools/                        ← unified tool registry (aiSdk & claudeCode adapters)
+├── observability/                ← AI trace adapters (aiSdk / claudeCode), local projection, sinks
+├── messages/                     ← UI part → AI SDK part conversion
+├── types/                        ← AppProviderId, merged extension types, request types
+└── utils/                        ← reasoning / model parameters / options / websearch helpers
+```
+
+## How a chat turn flows
+
+1. Renderer command hook or conversation controller sends input via IpcApi `ai.stream.open` (`{ topicId, trigger, userMessageParts, parentAnchorId?, mentionedModelIds? }`).
+2. `src/main/ipc/handlers/ai.ts` resolves the caller's managed window and delegates to `AiStreamManager.dispatchCommand`.
+3. `dispatchStreamRequest` selects the matching `ChatContextProvider` (persistent chat / temporary / agent session) and returns a `PreparedDispatch`.
+4. `AiStreamManager.send(input)` starts a turn (`ActiveStream` + one `StreamExecution` per model) or injects a steer/follow-up into a live turn.
+5. Each execution calls `AiService.streamText(request, signal)`, composing `RequestFeature[]` hooks and `Agent.stream(...)`, or routing agent-session requests to `AgentSessionRuntimeService.openTurnStream()`.
+6. Executions publish `CherryUIMessage` projections via either `chunks` (`pipeStreamLoop`) or native `messages` (`pipeMessageStream`). See [Stream Manager](./stream-manager.md).
+7. On terminal (`done` / `error` / `aborted` / `paused-for-approval`), `PersistenceListener` writes the final message through its `PersistenceBackend`.
+8. Renderer reads persisted rows through `useQuery('/topics/:topicId/messages')` and disposes its overlay.
+
+## MCP runtime compatibility
+
+The MCP runtime uses SDK v2 and keeps upstream schemas in its catalog. Input validation honors an explicit `$schema` dialect and otherwise uses JSON Schema 2020-12. Model adapters include any JSON `structuredContent` in text without duplicating an equivalent server-provided JSON block; stored results retain their original content and media. V1 bridges used by existing Agent SDKs omit output schemas and expose non-object structured results through JSON text; Main validates original upstream output schemas.
+
+Tools, prompts, and resources share request-scoped interaction hosts and cancellation. Modern stdio responses restore their caller's context by JSON-RPC ID before continuing an MRTR exchange. Interactive Agent sessions resolve a live desktop window at request time; headless turns have no consent host. Main validates form responses and closes pending dialogs on cancellation, timeout, or window closure. URL elicitation requires separate open and confirm actions. OAuth can resume a request rejected by an authentication challenge; unknown network outcomes are not replayed. Catalog/background reads cannot start browser authorization.
+
+The built-in sequential-thinking tool creates a `chainId` for thought 1. Subsequent thoughts must provide that ID; completed chains and closed server instances release their histories, isolated per chain.

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-19-sidebar-basic-experience.md
+2026-10-19-sidebar-basic-experience.md: 24400e548ca9c145ff6a83f8501102a81d4365ac
+2026-10-19-sidebar-basic-experience.zh.md: 1f33092738af0c0b0afa1725813ed282b316ceb7

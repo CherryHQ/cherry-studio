@@ -173,6 +173,7 @@ export class AgentSessionForkOperations {
       agentSessionForkService.readBindingsTx(tx, sessionId, target.messageId)
     )
     let nativeSessionId: string = randomUUID()
+    let editedDurableStoreId: string | null | undefined
     let nativeContextId: string | undefined
     let resources: AgentSessionForkResources | undefined
     let orphanedContexts: AgentSessionContextRow[] = []
@@ -193,6 +194,7 @@ export class AgentSessionForkOperations {
         if (!group || group.context.runtimeKind !== driver?.type)
           throw new AgentSessionEditError('checkpoint_unsupported')
         const checkpoints = group.rows.map((row) => RuntimeForkAnchorSchema.parse(row.forkAnchor).checkpoint)
+        if (group.context.runtimeKind === 'pi-durable') editedDurableStoreId = group.context.durableStoreId
         const groupBackendId = group.context.durableStoreId ?? group.context.id
         remappedGroupRowIds = new Set(group.rows.map((item) => item.id))
         resources = {
@@ -276,6 +278,10 @@ export class AgentSessionForkOperations {
         return result
       })
       if (orphanedContexts.length) agentSessionContextService.notifyReclaimable(orphanedContexts)
+      if (editedDurableStoreId)
+        await driver
+          ?.compactDurableBackend?.(editedDurableStoreId, operationId)
+          .catch((error) => logger.warn('Durable compaction deferred after edit', { editedDurableStoreId, error }))
       return editResult
     } catch (error) {
       if (resources && !this.hasPublishedResources(resources)) {

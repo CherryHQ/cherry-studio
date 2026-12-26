@@ -41,7 +41,7 @@ import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
 import { useRightPaneTransparency } from '@renderer/components/chat/shell/RightPaneHost'
 import type { MenuAction } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
-import type { LineComment } from '@renderer/components/FileEditor'
+import type { CommittedLineComment, LineComment } from '@renderer/components/FileEditor'
 import { canProduceSelectionReference, FilePreview, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 import { buildOpenTargetMenuItems, loadOpenTargetMenuItems, OpenTargetButton } from '@renderer/components/OpenTarget'
@@ -196,6 +196,10 @@ interface ArtifactPaneViewProps {
    * quote affordance is offered.
    */
   onInsertSelectionReference?: (reference: ComposerFileReference) => void
+  /** Committed line-range comments indexed by normalized absolute file path. */
+  committedLineCommentsByPath?: Readonly<Record<string, readonly CommittedLineComment[]>>
+  onRemoveCommittedLineComment?: (path: string, id: string) => void
+  onUpdateCommittedLineComments?: (path: string, comments: readonly CommittedLineComment[]) => void
   /** Open file tabs; `previewFileSelection` is the active one. */
   fileTabs: ArtifactPaneFileSelection[]
   onActivateFileTab?: (tab: ArtifactPaneFileSelection) => void
@@ -232,6 +236,9 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     editMode = 'preview',
     onEditModeChange,
     onInsertSelectionReference,
+    committedLineCommentsByPath,
+    onRemoveCommittedLineComment,
+    onUpdateCommittedLineComments,
     fileTabs,
     onActivateFileTab,
     onCloseFileTab,
@@ -766,6 +773,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   )
 
   const lineCommentPath = overlaySelection ? getArtifactPaneSelectionPath(overlaySelection) : null
+  const currentCommittedComments = lineCommentPath ? committedLineCommentsByPath?.[lineCommentPath] : undefined
   const handleLineComment = useCallback(
     ({ startLine, endLine, lines, comment }: LineComment) => {
       if (!lineCommentPath) return
@@ -774,6 +782,20 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       onInsertSelectionReference?.({ path: lineCommentPath, startLine, endLine, excerpt, comment })
     },
     [lineCommentPath, onInsertSelectionReference]
+  )
+  const handleRemoveCommittedComment = useCallback(
+    (id: string) => {
+      if (!lineCommentPath) return
+      onRemoveCommittedLineComment?.(lineCommentPath, id)
+    },
+    [lineCommentPath, onRemoveCommittedLineComment]
+  )
+  const handleUpdateCommittedComments = useCallback(
+    (comments: readonly CommittedLineComment[]) => {
+      if (!lineCommentPath) return
+      onUpdateCommittedLineComments?.(lineCommentPath, comments)
+    },
+    [lineCommentPath, onUpdateCommittedLineComments]
   )
 
   // The box belongs to the selection it opened on, so picking another region closes it.
@@ -798,6 +820,8 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
       type={overlaySelection.previewType ?? 'artifact'}
       onSelectionReference={onInsertSelectionReference && pickerActive ? setSelectionReference : undefined}
       onLineComment={onInsertSelectionReference ? handleLineComment : undefined}
+      committedComments={currentCommittedComments}
+      onRemoveCommittedComment={onRemoveCommittedLineComment ? handleRemoveCommittedComment : undefined}
     />
   ) : null
 
@@ -977,6 +1001,9 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
                   showWhitespace={paneSettings.showWhitespace}
                   scrollPastEnd={paneSettings.scrollPastEnd}
                   onLineComment={onInsertSelectionReference ? handleLineComment : undefined}
+                  committedComments={currentCommittedComments}
+                  onRemoveCommittedComment={onRemoveCommittedLineComment ? handleRemoveCommittedComment : undefined}
+                  onUpdateCommittedComments={onUpdateCommittedLineComments ? handleUpdateCommittedComments : undefined}
                   className="h-full"
                 />
               </Suspense>

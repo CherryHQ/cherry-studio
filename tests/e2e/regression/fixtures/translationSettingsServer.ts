@@ -15,15 +15,20 @@ export async function startTranslationSettingsServer() {
   ]
   const server = await startAimockServer()
   for (const [index, input] of inputs.entries()) {
-    for (const detection of [true, false]) {
-      server.addFixture({
-        match: detection ? { systemMessage: [input, 'precisely identify the language'] } : { userMessage: input },
-        response: {
-          content: detection ? 'zh-cn' : answers[index],
-          usage: detection ? { prompt_tokens: 17, completion_tokens: 3 } : { prompt_tokens: 29, completion_tokens: 11 }
-        }
-      })
-    }
+    const detection = { content: 'zh-cn', usage: { prompt_tokens: 17, completion_tokens: 3 } }
+    server.addFixture({
+      match: { systemMessage: 'Detect the language in the user message.', userMessage: input },
+      response: detection
+    })
+    // The regression controller can also run against released builds.
+    server.addFixture({
+      match: { systemMessage: [input, 'precisely identify the language'], userMessage: 'follow system prompt' },
+      response: detection
+    })
+    server.addFixture({
+      match: { userMessage: input },
+      response: { content: answers[index], usage: { prompt_tokens: 29, completion_tokens: 11 } }
+    })
   }
   return {
     baseUrl: server.baseUrl,

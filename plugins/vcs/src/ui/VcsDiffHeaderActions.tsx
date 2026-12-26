@@ -5,7 +5,7 @@ import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/age
 
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../events'
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { GitRefPicker } from './GitRefPickerPopover'
 import { formatRefDisplayName } from './groupGitRefs'
 import { notifyVcsChangesUpdated } from './vcsChangesEvents'
 import { parseVcsTargetScopeId } from './vcsDiffScopeIds'
@@ -118,15 +118,28 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
   return (
     <div className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
       <span className="shrink-0 text-[11px]">{t('changes.compare_prefix')}</span>
-      <GitRefPickerPopover
-        compare
-        parentPath={workspacePath}
-        activeRef={activeRef}
-        triggerText={formatRefDisplayName(activeRef)}
-        triggerTestId="vcs-diff-base-ref-picker"
-        triggerClassName="h-7 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-        onSelect={handleSelectTargetRef}
-      />
+      <GitRefPicker.Root parentPath={workspacePath} activeRef={activeRef} onSelect={handleSelectTargetRef}>
+        <GitRefPicker.Trigger
+          text={formatRefDisplayName(activeRef)}
+          testId="vcs-diff-base-ref-picker"
+          className="h-7 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+        />
+        <GitRefPicker.Content>
+          <GitRefPicker.List>
+            {(row) => (
+              <GitRefPicker.BranchRow
+                row={row}
+                trailing={
+                  <GitRefPicker.RemoteMenu
+                    alternatives={row.local ? row.remotes : row.remotes.slice(1)}
+                    activeRef={activeRef}
+                  />
+                }
+              />
+            )}
+          </GitRefPicker.List>
+        </GitRefPicker.Content>
+      </GitRefPicker.Root>
     </div>
   )
 }

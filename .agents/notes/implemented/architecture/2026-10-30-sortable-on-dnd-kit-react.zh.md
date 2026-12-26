@@ -14,7 +14,7 @@ PR #23117 暴露了这个代价。移除 `@hello-pangea/dnd` 后，内置的交�
 
 ## 决策
 
-`Sortable` 和 `ReorderableList` 运行在 `@dnd-kit/react` 上，`@dnd-kit/react`、`dom`、`abstract`、`collision`、`helpers` 都精确锁定 0.5.1。`ReorderableList` 保留原有 props，并新增 `isItemDragDisabled`：禁止拖动某一行，但该行仍可接收放置，并把该行移出 Tab 顺序。划词助手也一并迁入，它所属的单一拖拽库变更记录在 [保留 dnd-kit 作为唯一的拖拽库](../simplification/2026-10-30-single-drag-and-drop-library.md)。
+`Sortable` 和 `ReorderableList` 运行在 `@dnd-kit/react` 上，`@dnd-kit/react`、`dom`、`abstract`、`collision`、`helpers` 都精确锁定 0.5.1。`ReorderableList` 保留原有 props，并新增 `isItemDragDisabled`：禁止拖动某一行，但该行仍可接收放置，并把该行移出 Tab 顺序。划词助手也一并迁入，它所属的单一拖拽库变更记录在 [保留 dnd-kit 作为唯一的拖拽库](../../archived/simplification/2026-10-30-single-drag-and-drop-library.md)。
 
 | 原 `Sortable` 能力 | 上线后的能力 |
 | --- | --- |
@@ -39,7 +39,7 @@ PR #23117 暴露了这个代价。移除 `@hello-pangea/dnd` 后，内置的交�
 - 第一次触摸移动和放下时，都在激活元素上派发一个合成的 `pointermove`。`<body>` 上的指针捕获让行看不到手势，Radix `ContextMenu` 的长按计时器因此不会被清除，会在手指移动或抬起后打开模态菜单，并让 `<body>` 停留在 `pointer-events: none`。手指按住不动超过 700 ms 时长按菜单仍可打开。
 - 窗口失焦时通过拖拽管理器停止操作，再对每个 sensor 调用 `destroy()`。外部停止后 sensor 仍保持附着，而且只有 sensor 知道尚未激活的按压。
 
-sensor、窗口失焦取消和长按释放现在位于 `DragDropRoot`，由 `Sortable` 和分组拖拽列表共用；[把分组拖拽列表迁到 @dnd-kit/react](../../proposed/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) 迁走了剩余的 `@dnd-kit/core` 调用方，并移除了 `BlurCancelPointerSensor` 和 `useDndState`。
+sensor、窗口失焦取消和长按释放现在位于 `DragDropRoot`，由 `Sortable` 和分组拖拽列表共用；[把分组拖拽列表迁到 @dnd-kit/react](../../implemented/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md) 迁走了剩余的 `@dnd-kit/core` 调用方，并移除了 `BlurCancelPointerSensor` 和 `useDndState`。
 
 ## 考虑过的替代方案
 

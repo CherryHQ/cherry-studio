@@ -50,12 +50,14 @@ const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServe
  */
 function rowToMcpServer(
   row: typeof mcpServerTable.$inferSelect,
-  component: PluginComponentRow | null = null
+  component: PluginComponentRow | null = null,
+  sourcePluginEnabled: boolean | null = null
 ): McpServer {
   const clean = nullsToUndefined(omit(row, ['isSession']))
   return {
     ...clean,
     sourcePluginId: component?.pluginId,
+    sourcePluginEnabled: component || clean.installSource === 'plugin' ? sourcePluginEnabled === true : undefined,
     type: clean.type as McpServer['type'],
     installSource: clean.installSource as McpServer['installSource'],
     createdAt: timestampToISO(row.createdAt),
@@ -65,11 +67,15 @@ function rowToMcpServer(
 
 function serversFromRowsTx(
   tx: DbOrTx,
-  rows: { server: typeof mcpServerTable.$inferSelect; component: PluginComponentRow | null }[]
+  rows: {
+    server: typeof mcpServerTable.$inferSelect
+    component: PluginComponentRow | null
+    sourcePluginEnabled: boolean | null
+  }[]
 ) {
   return mcpToolService.hydrateTx(
     tx,
-    rows.map(({ server, component }) => rowToMcpServer(server, component))
+    rows.map(({ server, component, sourcePluginEnabled }) => rowToMcpServer(server, component, sourcePluginEnabled))
   )
 }
 
@@ -91,9 +97,11 @@ export interface PluginProjectedMcpServerInput {
   readonly reference?: string | null
 }
 
-function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omit<T, 'sourcePluginId'> {
-  if (!('sourcePluginId' in dto)) return dto
+function sanitizeClientServerDto<T extends Record<string, unknown>>(
+  dto: T
+): Omit<T, 'sourcePluginId' | 'sourcePluginEnabled'> {
   const copy = { ...dto }
+  delete copy.sourcePluginEnabled
   delete copy.sourcePluginId
   return copy
 }
@@ -216,7 +224,8 @@ export class McpServerService {
           ...getTableColumns(mcpServerTable),
           isActive: effectiveActive
         },
-        component: pluginComponentTable
+        component: pluginComponentTable,
+        sourcePluginEnabled: pluginTable.enabled
       })
       .from(mcpServerTable)
       .leftJoin(
