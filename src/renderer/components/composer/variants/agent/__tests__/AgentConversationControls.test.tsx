@@ -234,6 +234,33 @@ describe('locked conversation workspace', () => {
     expect(screen.getByRole('button', { name: 'Select Model' })).toBeInTheDocument()
   })
 
+  it('disables the agent selector and surfaces agentDisabledTooltip on hover when locked', async () => {
+    const user = userEvent.setup()
+    renderControls(
+      workspace,
+      {
+        id: 'agent-1',
+        name: 'Researcher',
+        type: 'pi-durable',
+        model: 'openai::gpt-4o',
+        modelName: 'gpt-4o',
+        orderKey: 'a0',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      },
+      {
+        agentTriggerMode: 'selector',
+        agentDisabled: true,
+        agentDisabledTooltip: 'Cannot switch Agent while busy'
+      }
+    )
+
+    const trigger = screen.getByRole('button', { name: /Researcher/ })
+    expect(trigger).toBeDisabled()
+    await user.hover(trigger.closest('[data-slot="tooltip-trigger"]')!)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Cannot switch Agent while busy')
+  })
+
   it('sizes url and folder workspace icons identically at 16px in the top bar and 14px in compact mode', () => {
     const urlWorkspace = {
       ...workspace,

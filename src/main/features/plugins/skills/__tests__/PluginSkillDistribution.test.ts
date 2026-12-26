@@ -104,6 +104,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
     persistStore = {}
 
     registry = new PluginRegistryService()
+    registry.registerProtectedDataPathsProvider(() => [])
     manager = new PluginManagerService()
 
     const actualSkillInstallArchive = await vi.importActual<typeof skillInstallArchive>('../skillInstallArchive')

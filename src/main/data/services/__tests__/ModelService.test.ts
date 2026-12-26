@@ -21,7 +21,12 @@ import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelServic
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
-import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
+import {
+  encodeReasoningInvocation,
+  resolveReasoningInvocation,
+  resolveSelection
+} from '@main/ai/utils/reasoningSerializers'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { ErrorCode } from '@shared/data/api/errors'
 import { MODELS_DELETE_MAX_IDS, type UpdateModelDto } from '@shared/data/api/schemas/models'
 import {
@@ -30,7 +35,7 @@ import {
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
-import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
+import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -717,6 +722,93 @@ describe('ModelService.create', () => {
       expect(model.reasoning?.controls).toEqual(controls)
       expect(model.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
     }
+  })
+
+  it('persists providerReasoning controls without turning catalog defaultEffort into a user override (#24476)', () => {
+    const registryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const controls: NonNullable<RuntimeReasoning['controls']> = [
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ]
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          providerReasoning: { controls: [...controls] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.presetModelId).toBeNull()
+    expect(stored.reasoning?.controls).toEqual(controls)
+    expect(stored.reasoning?.defaultEffort).toBeUndefined()
+    expect(created.userDefaultReasoningEffort).toBeUndefined()
+    expect(created.reasoning?.selectableEfforts).toEqual(['max', 'xhigh', 'high', 'medium', 'low', 'minimal'])
+    expect(created.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', created)).toBe('default')
+
+    // Saving and clearing a user override round-trips without losing the stored provider controls.
+    const updated = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: 'low' } })
+    expect(updated.userDefaultReasoningEffort).toBe('low')
+    expect(updated.reasoning?.controls).toEqual(controls)
+    expect(resolveSelection('default', updated)).toBe('low')
+
+    const cleared = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: null } })
+    expect(cleared.userDefaultReasoningEffort).toBeUndefined()
+    expect(cleared.reasoning?.controls).toEqual(controls)
+    expect(cleared.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', cleared)).toBe('default')
+  })
+
+  it('leaves the descriptor to the catalog when the registry authors the model', () => {
+    const registryReasoning: RuntimeReasoning = {
+      controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+      selectableEfforts: ['low', 'medium', 'high']
+    }
+    const registryData = {
+      providerModel: {
+        id: createUniqueModelId('openrouter', 'acme/thinker'),
+        providerId: 'openrouter',
+        apiModelId: 'acme/thinker',
+        name: 'Acme Thinker',
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false,
+        reasoning: registryReasoning
+      },
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'acme/thinker',
+          providerReasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.reasoning).toBeNull()
+    expect(created.reasoning?.controls).toEqual(registryReasoning.controls)
   })
 
   it('null DTO fields do not clobber preset during merge', async () => {
@@ -3199,4 +3291,72 @@ describe('local chat model registration', () => {
       expect(row().capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     }
   )
+
+  it('projects runtime selectableEfforts for thinking-toggle local models without querying the cloud registry', () => {
+    const seeder = new LocalModelSeeder()
+    seeder.run(dbh.db)
+
+    const thinkingModelId = 'qwen3.6-35b-a3b-iq4_xs'
+    const plainModelId = 'lfm2.5-1.2b-q4_k_m'
+    modelService.syncLocalChatModels([
+      {
+        bundleId: thinkingModelId,
+        name: 'Qwen3.6 35B A3B',
+        group: 'Qwen',
+        contextWindow: 262_144,
+        inputModalities: ['text', 'image', 'video'],
+        thinkingToggle: true
+      },
+      {
+        bundleId: plainModelId,
+        name: 'LFM2.5-1.2B-Instruct',
+        group: 'LiquidAI',
+        contextWindow: 32_768,
+        inputModalities: ['text']
+      }
+    ])
+
+    resolveModelMock.mockClear()
+
+    const listed = modelService.list({ providerId })
+    const thinkingFromList = listed.find((model) => model.apiModelId === thinkingModelId)!
+    const plainFromList = listed.find((model) => model.apiModelId === plainModelId)!
+    const thinkingFromGetByKey = modelService.getByKey(providerId, thinkingModelId)
+    const thinkingFromFindById = modelService.findByIdTx(dbh.db, localLlmUniqueModelId(thinkingModelId))!
+
+    for (const model of [thinkingFromList, thinkingFromGetByKey, thinkingFromFindById]) {
+      expect(model.reasoning).toMatchObject({
+        controls: [{ kind: 'toggle', default: false }],
+        selectableEfforts: ['none', 'auto']
+      })
+      expect(deriveThinkingOptions(model)).toEqual(['default', 'none', 'auto'])
+    }
+
+    const wire = REASONING_FORMAT_PROFILES['openai-chat'].wire
+    expect(
+      resolveReasoningInvocation({ selection: 'auto', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'medium' })
+    expect(
+      resolveReasoningInvocation({ selection: 'none', model: thinkingFromList, profile: wire }).emissions
+    ).toContainEqual({ target: 'reasoningEffort', value: 'none' })
+    expect(
+      resolveReasoningInvocation({ selection: 'default', model: thinkingFromList, profile: wire }).emissions
+    ).toEqual([])
+
+    expect(plainFromList.reasoning).toBeUndefined()
+    expect(deriveThinkingOptions(plainFromList)).toBeUndefined()
+    expect(resolveModelMock).not.toHaveBeenCalled()
+
+    // Persisted user defaultEffort survives runtime projection.
+    dbh.db
+      .update(userModelTable)
+      .set({ reasoning: { controls: [{ kind: 'toggle', default: false }], defaultEffort: 'auto' } })
+      .where(eq(userModelTable.id, localLlmUniqueModelId(thinkingModelId)))
+      .run()
+    expect(modelService.getByKey(providerId, thinkingModelId).reasoning).toMatchObject({
+      controls: [{ kind: 'toggle', default: false }],
+      selectableEfforts: ['none', 'auto'],
+      defaultEffort: 'auto'
+    })
+  })
 })

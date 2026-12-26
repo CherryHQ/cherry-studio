@@ -151,7 +151,36 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
+`chat-row-layout.mjs` guards conditional row slots:
+- `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
+
+`composer-boundaries.mjs` enforces compositional isolation on conversation and composer hot paths instead of prop-drilling behind `React.memo`:
+- `composer-boundaries/no-volatile-composer-props` rejects drilling volatile streaming, context-usage, quota/suggestion, per-turn target, or local-session props (`messages`, `uiMessages`, `liveAssistants`, `activeLiveReply`, `partsByMessageId`, `streamingLayers`, `contextUsage`, `localView`, `providerQuotaExhausted`, `suggestSubscriptionModel`, `lastUsedModelId`, `lastUsedModelPending`, `chatTarget`, `queuedSessionDeliveries`, `promptSuggestionMessages`) into composer slots, variants, or `ComposerSurface`, and also rejects passing whole business-entity or resolved-query props (`topic`, `session`, `activeAgent`, `activeModel`, `assistantContext`, `providers`, `workspaceWarning`) into `ChatComposerSlot` or `AgentComposerSlot`. Pass primitive IDs and subscribe inside leaf islands via `ChatComposerStateProvider`, `AgentComposerStateProvider`, or selector hooks instead.
+- `composer-boundaries/no-inline-surface-render-props` rejects inline functions passed to `ComposerSurface` render props (`sendAccessory`, `renderLeftControls`, `renderAboveControls`, `renderBelowControls`, `renderCompactControls`, `renderPrimaryAction`) so fresh closures cannot trigger redundant surface re-renders.
+- `composer-boundaries/no-memo-defeated-props` rejects inline functions, objects, or arrays passed directly to memoized conversation/composer slots (`ChatComposerSlot`, `AgentComposerSlot`, `ChatMain`, `AgentChatMain`), where fresh references silently defeat `React.memo`.
+- `composer-boundaries/no-unselected-volatile-subscriptions` rejects calling whole-snapshot volatile hooks (`useLocalAgentSessionInfo`, `useCherryCloudReceipt`) directly inside conversation/composer shell components (`ChatContentInner`, `AgentChat`, `AgentComposerInner`, `ChatComposerInner`, `ComposerSurface`, `ComposerSurfaceRuntime`); use narrow selector hooks or move the subscription into a leaf island component.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/composer-boundaries.test.ts`.
+
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+
+## Derived state
+
+`derived-state.mjs` rejects effect bodies that call a `useState` setter whose state was initialized from a prop when the effect depends on that prop, including components wrapped in `memo(...)`. Derive the value during render (for example `const active = activated || selected`) or reset the state with a `key`; keep `useEffect` for external synchronization. Existing occurrences are recorded in `derived-state-baseline.mjs`; remove entries when their owner migrates.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
+
+## Tool media persistence boundary
+
+`tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
+
+- `tool-media/no-raw-message-write` rejects direct calls to `saveMessage`, `saveMessagesTx`, `saveMessageTx`, `saveCompletedMessageParts`, and `replaceMessageParts` outside `AgentSessionMessageService` and the writer. Use either a `*WithDeferredToolMedia` writer (synchronous save plus post-save externalization) or `preparePersistedMessageParts` + `savePreparedMessagesTx` (pre-save externalization).
+- `tool-media/no-persisted-parts-cast` rejects casting to `PersistedMessageParts` outside the writer; the brand is only produced by the writer's preparation helpers.
+- `tool-media/no-raw-message-table-sql` rejects raw SQL against `agent_session_message*` / `agent_session_tool_output` outside `src/main/data/`. Add a method to `AgentSessionMessageService` instead.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/tool-media-boundary.test.ts`.
 
 ## Import layout
 
@@ -182,3 +211,13 @@ Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule f
 - Rejects untyped escape hatches across Main and Renderer: direct or statically resolved (`const`, template literal, concatenation, object property) `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` member/destructuring/import access anywhere in `src/main/**` or `src/renderer/**` outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
 
 Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.
+
+## Session readiness boundaries
+
+`session-readiness-boundary.mjs` keeps agent-session busy and idle checks routed through the single owner (`AgentSessionRuntimeService.getSessionBusyState(sessionId, { scope })` in Main and `useAgentSessionReadiness(sessionId)` in Renderer):
+
+- `session-readiness/no-deprecated-busy-shorthand` rejects `.isSessionBusy(...)` and `.isSessionBusyForArchive(...)` in production Main modules outside `AgentSessionRuntimeService.ts`.
+- `session-readiness/no-ad-hoc-busy-primitives` rejects direct calls to `isAgentSessionRuntimeBusy`, `hasAgentSessionRuntimeBackgroundWork`, `toolApprovalRegistry.hasSession`, and `.hasQueuedItemsForSession` outside their owning modules.
+- `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
+
+Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.

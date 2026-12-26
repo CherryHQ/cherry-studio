@@ -32,6 +32,7 @@ import type {
 } from '@shared/data/types/message'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
@@ -215,6 +216,8 @@ export interface OpenAgentToolFlowInput {
   toolCallId: string
   toolName?: string
   title?: string
+  agentId?: string
+  role?: string
 }
 
 export type MessageInputFilePreview = InputFilePreview
@@ -246,7 +249,7 @@ export interface MessageListItem {
   updatedAt?: string
   status: MessageStatus
   modelId?: string
-  /** Resolved model identity (from the author snapshot or the topic fallback). */
+  /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
   messageSnapshot?: MessageSnapshot
@@ -268,6 +271,8 @@ export interface MessageListItem {
   }>
   /** Derived from the message's hidden `data-clear` part. */
   isContextBoundary?: boolean
+  /** Derived from the message's hidden `data-handoff` part on agent switches. */
+  contextHandoff?: ContextHandoffPartData
 }
 
 /**
@@ -291,6 +296,7 @@ export interface AnchorMessage {
 
 export interface MessageRenderConfig {
   subagentListTitle?: string
+  presentation?: 'standard' | 'simplified'
   userName: string
   narrowMode: boolean
   messageStyle: ChatMessageStyle
@@ -475,7 +481,7 @@ export interface MessageListActions {
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
   openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
-  openExternalUrl?: (url: string) => void | Promise<void>
+  openExternalUrl?: (url: string, options?: { preserveDefaultRouting?: boolean }) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
   openUserProfile?: () => void | Promise<void>
   /** Opens or closes the profile of the conversation's current Assistant or Agent. */
@@ -524,6 +530,10 @@ export interface MessageListActions {
   deleteSelectedMessages?: (messageIds?: readonly string[]) => void | Promise<void>
   updateMessageUiState?: (messageId: string, updates: MessageUiState) => void
   updateRenderConfig?: (updates: MessageRenderConfigUpdate) => void
+  messagePermissions?: {
+    subscribe: (message: MessageListItem, listener: () => void) => () => void
+    getSnapshot: (message: MessageListItem) => boolean | string | null | undefined
+  }
   canEditMessage?: (message: MessageListItem) => boolean
   editLabel?: string
   editMessage?: (messageId: string, parts: CherryMessagePart[]) => void | Promise<void>

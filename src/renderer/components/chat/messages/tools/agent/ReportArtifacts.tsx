@@ -255,7 +255,7 @@ function ReportArtifactFileCard({
   diffEntry?: ArtifactDiffEntry
 }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const openArtifactFile = actions?.openArtifactFile
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
@@ -459,7 +459,7 @@ export function MessageReportArtifacts({
   changedPaths?: readonly string[]
 }) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const openDiffReview = actions?.openDiffReview
   const resolvePath = actions?.resolvePath
   const turnDiff = useMessageTurnDiff(messageId)

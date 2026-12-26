@@ -9,7 +9,8 @@ import {
   type MessagePartLayoutItem,
   type PartEntry,
   projectCompletedMessageParts,
-  projectLiveMessageParts
+  projectLiveMessageParts,
+  projectResultsOnly
 } from '../messagePartLayouts'
 
 function entries(parts: readonly Record<string, unknown>[]): PartEntry[] {
@@ -1073,3 +1074,232 @@ describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpda
     })
   }
 )
+
+describe('message phase classification', () => {
+  it.each([
+    ['codex', { codex: { itemId: 'c1', kind: 'agentMessage', phase: 'commentary' } }],
+    ['openai', { openai: { itemId: 'msg_1', phase: 'commentary' } }],
+    ['pi textSignature', { pi: { textSignature: JSON.stringify({ v: 1, id: 'msg_1', phase: 'commentary' }) } }]
+  ] as const)(
+    'folds %s commentary before final_answer even without an intervening tool call',
+    (_label, commentaryMeta) => {
+      const parts = entries([
+        { type: 'text', text: 'Checking config.', providerMetadata: commentaryMeta },
+        { type: 'text', text: 'Updated the config.', providerMetadata: { codex: { phase: 'final_answer' } } }
+      ])
+
+      expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: false })).toEqual([
+        { kind: 'process', key: 0, entries: [parts[0]] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectLiveMessageParts(parts, { keepIntermediateAssistantText: true })).toEqual([
+        { kind: 'part', key: 0, entry: parts[0] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+      expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: true }).items).toEqual([
+        { kind: 'part', key: 0, entry: parts[0] },
+        { kind: 'part', key: 1, entry: parts[1] }
+      ])
+    }
+  )
+
+  it('keeps commentary-only messages in process and out of simplified results', () => {
+    const parts = entries([
+      { type: 'text', text: 'Inspecting workspace.', providerMetadata: { codex: { phase: 'commentary' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0]] }
+    ])
+    expect(projectResultsOnly(parts, false)).toEqual([])
+  })
+
+  it('does not promote commentary before an inline image result as an introduction', () => {
+    const parts = entries([
+      { type: 'text', text: 'Generating the image now.', providerMetadata: { openai: { phase: 'commentary' } } },
+      generatedImagePart,
+      { type: 'text', text: 'Here is the image.', providerMetadata: { openai: { phase: 'final_answer' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'process', key: 0, entries: [parts[0]] },
+      { kind: 'part', key: 1, entry: parts[1] },
+      { kind: 'part', key: 2, entry: parts[2] }
+    ])
+  })
+
+  it('keeps partial_answer visible outside process groups even when intermediate text folding is on', () => {
+    const parts = entries([
+      { type: 'text', text: 'First section of answer.', providerMetadata: { codex: { phase: 'partial_answer' } } },
+      { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' },
+      { type: 'text', text: 'Remaining answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+    ])
+
+    expect(projectCompletedMessageParts(parts, { keepIntermediateAssistantText: false }).items).toEqual([
+      { kind: 'part', key: 0, entry: parts[0] },
+      { kind: 'process', key: 1, entries: [parts[1]] },
+      { kind: 'part', key: 2, entry: parts[2] }
+    ])
+  })
+})
+
+describe('Read image inline layout', () => {
+  it.each([
+    [
+      'inline Pi PNG',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-img-1',
+        toolName: 'read',
+        state: 'output-available',
+        input: { path: '/workspace/a.png' },
+        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }], isError: false },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'read', filePath: '/workspace/a.png' } } }
+      }
+    ],
+    [
+      'resource_link JPEG',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-img-2',
+        toolName: 'read',
+        state: 'output-available',
+        input: { path: '/workspace/a.jpg' },
+        output: {
+          content: [
+            {
+              type: 'resource_link',
+              uri: 'cherry-media://tool-result/agent-session%3As1/m/read-img-2/0',
+              name: 'image',
+              mimeType: 'image/jpeg'
+            }
+          ],
+          isError: false
+        },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'read', filePath: '/workspace/a.jpg' } } }
+      }
+    ],
+    [
+      'deferred with hasToolMedia',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-img-3',
+        toolName: 'read',
+        state: 'output-available',
+        input: { path: '/workspace/no-ext' },
+        output: {
+          $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'm', toolCallId: 'read-img-3' },
+          hasToolMedia: true
+        },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'read', filePath: '/workspace/no-ext' } } }
+      }
+    ],
+    [
+      'legacy deferred image path',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-img-4',
+        toolName: 'Read',
+        state: 'output-available',
+        input: { file_path: '/workspace/legacy.png' },
+        output: {
+          $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'm', toolCallId: 'read-img-4' }
+        }
+      }
+    ]
+  ])('keeps %s outside the collapsed process group in live and completed layouts', (_label, readPart) => {
+    const parts = entries([
+      { type: 'reasoning', text: 'Checking', state: 'done' },
+      readPart,
+      { type: 'text', text: 'Done.' }
+    ])
+    const completed = projectCompletedMessageParts(parts)
+    const live = projectLiveMessageParts(parts)
+    expect(indexes(inlineEntries(completed.items))).toContain(1)
+    expect(indexes(historyEntries(completed.items))).not.toContain(1)
+    expect(indexes(inlineEntries(live))).toContain(1)
+    expect(indexes(historyEntries(live))).not.toContain(1)
+  })
+
+  it.each([
+    [
+      'text Read',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-txt',
+        toolName: 'Read',
+        state: 'output-available',
+        input: { file_path: '/workspace/a.ts' },
+        output: 'const x = 1'
+      }
+    ],
+    [
+      'deferred text Read',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-txt-def',
+        toolName: 'Read',
+        state: 'output-available',
+        input: { file_path: '/workspace/a.ts' },
+        output: { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: 'read-txt-def' } }
+      }
+    ],
+    [
+      'failed image Read (output-error)',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-err',
+        toolName: 'Read',
+        state: 'output-error',
+        input: { file_path: '/workspace/a.png' },
+        errorText: 'ENOENT'
+      }
+    ],
+    [
+      'failed image Read (isError: true)',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-err-2',
+        toolName: 'read',
+        state: 'output-available',
+        input: { path: '/workspace/a.png' },
+        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }], isError: true },
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'read', filePath: '/workspace/a.png' } } }
+      }
+    ],
+    [
+      'SVG Read',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'read-svg',
+        toolName: 'Read',
+        state: 'output-available',
+        input: { file_path: '/workspace/icon.svg' },
+        output: { content: [{ type: 'image', data: 'PHN2Zz4=', mimeType: 'image/svg+xml' }] }
+      }
+    ],
+    [
+      'third-party MCP read',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-read',
+        toolName: 'mcp__other__read',
+        state: 'output-available',
+        input: { path: '/workspace/a.png' },
+        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }] }
+      }
+    ]
+  ])('keeps %s folded inside process history', (_label, readPart) => {
+    const parts = entries([readPart, { type: 'text', text: 'Done.' }])
+    const completed = projectCompletedMessageParts(parts)
+    const live = projectLiveMessageParts(parts)
+    expect(indexes(historyEntries(completed.items))).toContain(0)
+    expect(indexes(inlineEntries(completed.items))).not.toContain(0)
+    expect(indexes(historyEntries(live))).toContain(0)
+    expect(indexes(inlineEntries(live))).not.toContain(0)
+  })
+})

@@ -855,6 +855,18 @@ it.each(['acp', 'codex'] as const)(
   }
 )
 
+it('allows changeWorkspace while an automatic ACP connection is still connecting and discards the stale connection', async () => {
+  setup('acp', true)
+  const primed = service.refreshSessionCommands('session')
+  await vi.waitFor(() => expect(connections).toHaveLength(1))
+  await service.changeWorkspace('session', async () => {
+    agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })
+  })
+  release!()
+  await primed
+  await assertFirstInputUsesB('acp')
+})
+
 it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')
@@ -1126,8 +1138,20 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
     })
   }
 
-  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(true)
   expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  const replacementClaude = agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', directory, 'cc-after-clear', clearMsg.id).id,
+    'cc-after-clear'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(replacementClaude.superseded).toEqual([])
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(false)
 })
 
 it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
@@ -1243,9 +1267,19 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
     })
   }
 
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(true)
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', '', 'cc-after-review', clearMsg.id).id,
+    'cc-after-review'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
-  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })
 
 it('resolves, matches, and isolates per-session localModel overrides from Agent default changes', () => {

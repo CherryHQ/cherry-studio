@@ -2888,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3141,5 +3141,5 @@
       "name": "Uttapen"
     }
   ],
-  "version": "b9a3bd1548bd747d"
+  "version": "386046a6437f9b39"
 }

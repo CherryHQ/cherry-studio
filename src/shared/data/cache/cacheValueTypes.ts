@@ -12,6 +12,7 @@ import type { AgentSessionBackgroundTasks, AgentSessionTaskEvents } from '../../
 import type { AgentSessionCompactionState } from '../../ai/agentSessionCompaction'
 import type { AgentSessionContextUsage } from '../../ai/agentSessionContextUsage'
 import type { AgentSessionCostSnapshot } from '../../ai/agentSessionCost'
+import type { AgentSessionReadinessSnapshot } from '../../ai/agentSessionReadiness'
 import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
@@ -226,6 +227,7 @@ export type CacheAgentSessionCompactionState = AgentSessionCompactionState | nul
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
 export type CacheAgentSessionSlashCommands = AgentSessionSlashCommand[] | null
 export type CacheAgentSessionBackgroundTasks = AgentSessionBackgroundTasks
+export type CacheAgentSessionReadiness = AgentSessionReadinessSnapshot
 export type CacheAgentSessionTaskEvents = AgentSessionTaskEvents
 export type CacheAgentSessionTurnOrigin = AutonomousTurnOrigin | null
 
@@ -283,4 +285,10 @@ export interface AgentWorkbenchSessionTabGroups {
   bottomActiveKey?: string | null
   rightOpen?: boolean
   bottomOpen?: boolean
+}
+
+/** Session-scoped workbench maximized state cached in renderer memory (discarded on restart). */
+export interface AgentWorkbenchSessionMaximizedState {
+  maximizedGroup: 'right' | 'bottom' | null
+  conversationSelected: boolean
 }

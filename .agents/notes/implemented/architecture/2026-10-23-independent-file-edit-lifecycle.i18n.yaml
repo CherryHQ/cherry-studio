@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md
+2026-10-23-independent-file-edit-lifecycle.md: afdf2e162cd9e452e1fd9018e27f7a6232018f90
+2026-10-23-independent-file-edit-lifecycle.zh.md: 5ba4484abe041fcd7867e1bce88b6d8a52c250be

@@ -59,6 +59,7 @@ import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
+import { parseOpenRouterReasoningMetadata } from './listModels/openRouterReasoning'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -665,10 +666,8 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
     values
       .map((value) => {
         const normalized = value.trim().toLowerCase()
-        return (
-          ENDPOINT_TYPE_ALIASES[normalized] ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
-        )
+        const alias = Object.hasOwn(ENDPOINT_TYPE_ALIASES, normalized) ? ENDPOINT_TYPE_ALIASES[normalized] : undefined
+        return alias ?? (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
       })
       .filter((value): value is EndpointType => Boolean(value)),
     (value) => value
@@ -862,9 +861,13 @@ const openRouterFetcher: ModelFetcher = {
         // A different OpenRouter endpoint may still list this ID as usable.
         excluded.delete(m.id.trim())
         const imageModel = imageModelsById.get(m.id)
+        // Keep OpenRouter's inline reasoning declaration so registry-missed models retain controls.
+        const openRouterReasoning = imageModel ? undefined : parseOpenRouterReasoningMetadata(m)
         const model = toModel(m.id, provider, {
           name: imageModel?.name ?? m.name,
           ownedBy: m.owned_by,
+          ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+          ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
           ...(imageModel
             ? {
                 capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
@@ -1087,7 +1090,8 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }
@@ -1144,13 +1148,17 @@ async function listOpenAICompatibleModels(
     provider,
     dedup(response.data, (m) => m.id)
   )
+  const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
-    supported.map((m) =>
-      toModel(m.id, provider, {
+    supported.map((m) => {
+      const openRouterReasoning = isOpenRouterPreset ? parseOpenRouterReasoningMetadata(m) : undefined
+      return toModel(m.id, provider, {
         name: m.name || m.id,
-        ownedBy: m.owned_by
+        ownedBy: m.owned_by,
+        ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
       })
-    ),
+    }),
     excluded
   )
 }

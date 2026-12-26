@@ -103,7 +103,7 @@ export function createQwen3SpeechModel(options: SpeechOptions): SpeechModelV3 {
       if (
         !voice ||
         !language ||
-        !LANGUAGES[language] ||
+        !Object.hasOwn(LANGUAGES, language) ||
         !Number.isFinite(speed) ||
         speed < MIN_SPEECH_SPEED ||
         speed > MAX_SPEECH_SPEED ||
@@ -158,7 +158,7 @@ function startPcmSpeech(
     if (
       !voice ||
       !language ||
-      !LANGUAGES[language] ||
+      !Object.hasOwn(LANGUAGES, language) ||
       !Number.isFinite(speed) ||
       speed < MIN_SPEECH_SPEED ||
       speed > MAX_SPEECH_SPEED
@@ -213,16 +213,30 @@ function startPcmSpeech(
         format: { sampleRate, channels },
         chunks: {
           async *[Symbol.asyncIterator]() {
-            while (true) {
-              const item = await iterator.next()
-              if (item.done) return
-              if (item.value.metadata.type !== 'pcm' || !('payload' in item.value))
-                throw new VoiceRuntimeError('invalid_audio')
-              const bytes = item.value.payload
-              if (bytes.byteLength % 4) throw new VoiceRuntimeError('invalid_audio')
-              yield {
-                startFrame: item.value.metadata.startFrame,
-                samples: new Float32Array(bytes.slice().buffer)
+            let done = false
+            try {
+              while (true) {
+                const item = await iterator.next()
+                if (item.done) {
+                  done = true
+                  return
+                }
+                if (item.value.metadata.type !== 'pcm' || !('payload' in item.value))
+                  throw new VoiceRuntimeError('invalid_audio')
+                const bytes = item.value.payload
+                if (bytes.byteLength % 4) throw new VoiceRuntimeError('invalid_audio')
+                yield {
+                  startFrame: item.value.metadata.startFrame,
+                  samples: new Float32Array(bytes.slice().buffer)
+                }
+              }
+            } finally {
+              if (!done) {
+                try {
+                  void Promise.resolve(iterator.return?.()).catch(() => undefined)
+                } catch {
+                  // Ignore synchronous teardown errors from an already-closing iterator.
+                }
               }
             }
           }
@@ -276,7 +290,7 @@ export const qwen3SpeechDefinition: SpeechModelDefinition = {
   },
   getDefaultVoice: async (language, signal) => {
     checkAbort(signal)
-    if (language && !LANGUAGES[language]) return null
+    if (language && !Object.hasOwn(LANGUAGES, language)) return null
     return VOICES.find((voice) => voice.locale === language) ?? VOICES[0]
   },
   download: () =>

@@ -26,7 +26,18 @@ const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
 type MarkdownFileLoadState =
   | { status: 'error'; error: Error }
   | { status: 'loading' }
-  | { status: 'ready'; content: string; renderVersion: number }
+  | { status: 'ready'; content: string; renderVersion: number; preferSource: boolean }
+
+// Thousands of synchronous KaTeX renders can stall the whole window. Count potential
+// delimiters without parsing the document, stopping once the reader should opt in.
+function hasHeavyMath(content: string): boolean {
+  const delimiters = /\$+|\\(?:[()[\]]|(?:begin|end)\{)/g
+  let count = 0
+  while (delimiters.test(content)) {
+    if (++count >= 4096) return true
+  }
+  return false
+}
 
 function MarkdownPreviewLoading() {
   const { t } = useTranslation()
@@ -164,15 +175,17 @@ export default function MarkdownFilePreview({
   location
 }: FilePreviewPluginProps) {
   const markdownId = useId()
-  const [mode, setMode] = useState<MarkdownFilePreviewMode>(location ? 'source' : 'preview')
+  const [selectedMode, setMode] = useState<MarkdownFilePreviewMode>()
   const [loadState, setLoadState] = useState<MarkdownFileLoadState>({ status: 'loading' })
   const sourceMetadata = metadataRequest ?? metadata.size
   const [previousLocation, setPreviousLocation] = useState(location)
   if (previousLocation !== location) {
     setPreviousLocation(location)
-    setMode(location ? 'source' : 'preview')
+    setMode(undefined)
   }
-  const effectiveMode = type === 'artifact' ? (location ? 'source' : 'preview') : mode
+  const preferSource = !!location || (type === 'file' && loadState.status === 'ready' && loadState.preferSource)
+  const defaultMode = preferSource ? 'source' : 'preview'
+  const effectiveMode = type === 'artifact' ? defaultMode : (selectedMode ?? defaultMode)
 
   // Layout cleanup invalidates reads before promise callbacks can beat passive cleanup.
   // Read metadata after ancestor layout setup, including Activity reconnections.
@@ -191,9 +204,11 @@ export default function MarkdownFilePreview({
         const content = await readTextFile(filePath, { detectEncoding: true })
         if (!cancelled) {
           // A completed read resets document-derived renderer state, including failed images.
+          const preferSource = hasHeavyMath(content)
           setLoadState((current) => ({
             status: 'ready',
             content,
+            preferSource,
             renderVersion: current.status === 'ready' ? current.renderVersion + 1 : 0
           }))
         }
@@ -213,7 +228,11 @@ export default function MarkdownFilePreview({
   return (
     <FilePreviewLayout.Frame>
       {type === 'file' ? (
-        <MarkdownFilePreviewToolbar disabled={loadState.status !== 'ready'} mode={mode} onModeChange={setMode} />
+        <MarkdownFilePreviewToolbar
+          disabled={loadState.status !== 'ready'}
+          mode={effectiveMode}
+          onModeChange={setMode}
+        />
       ) : null}
       <FilePreviewLayout.Content>
         <MarkdownPreviewContent

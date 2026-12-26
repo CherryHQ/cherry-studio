@@ -92,7 +92,7 @@ const MessageGroup = ({
   const messageLength = messages.length
 
   // Hooks
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()

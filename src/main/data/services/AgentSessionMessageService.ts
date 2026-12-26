@@ -13,6 +13,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   ne,
   not,
@@ -48,7 +49,11 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
-import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
+import {
+  resolveAgentSessionRunHistory,
+  type RunEditPlan,
+  type RunHistoryRow
+} from '@data/services/agentSessionRunHistory'
 import {
   agentSessionReadModelEffects,
   agentSessionService,
@@ -67,7 +72,11 @@ import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
-import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
+import {
+  projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
+  projectMessagePartsForRenderer
+} from '@main/utils/messageOutputProjection'
 import {
   asMessagePartId,
   MessagePartBody,
@@ -135,9 +144,14 @@ import {
   type MessageStatus,
   type CherryMessagePart,
   coerceSearchRole,
-  type MessageRuntimeStatsInput
+  type MessageRuntimeStatsInput,
+  type ModelSnapshot,
+  withAnsweredModel
 } from '@shared/data/types/message'
 import {
+  type ContextHandoffPartData,
+  ContextHandoffPartDataSchema,
+  createContextHandoffPart,
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
@@ -160,22 +174,29 @@ import {
   attachAgentSessionMessagePartsTx,
   ensureAgentSessionRootTx,
   getAgentSessionHead,
+  getVerifiedBranchEntry,
   hydrateAgentSessionMessageDataTx,
   hydrateAgentSessionMessagePartRefsTx,
   hydrateAgentSessionMessageRowsTx,
+  isAncestorOnAgentSessionPath,
   orderAgentSessionPath,
   readAgentSessionAncestry,
   readAgentSessionMessagePartIdsTx,
   readAgentSessionPath,
+  readBranchCacheToken,
+  recordVerifiedBranchAncestors,
+  recordVerifiedPosSuffix,
   replaceAgentSessionMessagePartsTx,
   splitAgentSessionMessageData,
   validateAgentSessionParent,
+  walkAgentSessionPathOrderChunk,
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
+  inspectSessionProvenance,
   isCodexSetupMessageSql,
   messageProvenanceSql,
   setMessageProvenanceTx,
@@ -219,6 +240,110 @@ const LEGACY_INCREMENTAL_TASK_STATIC_TYPES = LEGACY_INCREMENTAL_TASK_DYNAMIC_NAM
 
 const isIncrementalTaskPlanPart = (part: CherryMessagePart): boolean => hasTaskPlanToolPart([part]).hasIncrementalLedger
 
+function mapRunHistoryRow(row: {
+  id: string
+  parentId: string | null
+  role: string
+  status: string
+  replyId: string | null
+  pos: number | null
+  contextId: string | null
+  inputContextId: string | null
+  nativeInputId: string | null
+  hasDelivery: number
+  nativePlaced: number | null
+  locallyHandled: number | null
+  importedHistory: number | null
+}): RunHistoryRow {
+  return {
+    id: row.id,
+    parentId: row.parentId,
+    role: row.role,
+    status: row.status,
+    replyId: row.replyId,
+    pos: row.pos,
+    contextId: row.contextId,
+    inputContextId: row.inputContextId,
+    nativeInputId: row.nativeInputId,
+    delivery: row.hasDelivery ? true : null,
+    data: {
+      nativePlaced: row.nativePlaced ? true : undefined,
+      locallyHandled: row.locallyHandled ? true : undefined,
+      importedHistory: row.importedHistory ? true : undefined
+    }
+  }
+}
+
+function runHistoryRowColumns() {
+  return {
+    id: sessionMessagesTable.id,
+    parentId: sessionMessagesTable.parentId,
+    role: sessionMessagesTable.role,
+    status: sessionMessagesTable.status,
+    replyId: sessionMessagesTable.replyId,
+    pos: sessionMessagesTable.pos,
+    contextId: sessionMessagesTable.contextId,
+    inputContextId: sessionMessagesTable.inputContextId,
+    nativeInputId: sessionMessagesTable.nativeInputId,
+    hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
+    nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
+    locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
+    importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+  }
+}
+
+function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
+  return (
+    row.role === 'user' &&
+    row.pos === null &&
+    !row.data.nativePlaced &&
+    !row.data.locallyHandled &&
+    !row.data.importedHistory &&
+    (row.inputContextId !== null || row.nativeInputId !== null)
+  )
+}
+
+function buildRunHistoryCheckpoints(
+  ordered: readonly RunHistoryRow[],
+  branchContext: AgentSessionContextRow | undefined,
+  checkpointEntries: ReadonlyArray<{
+    contextId: string
+    messageId: string
+    checkpoint: unknown
+    contextStatus: string
+  }>
+) {
+  const checkpointByPair = new Map<string, unknown>()
+  const statusByContext = new Map<string, string>()
+  for (const entry of checkpointEntries) {
+    checkpointByPair.set(`${entry.contextId}:${entry.messageId}`, entry.checkpoint)
+    statusByContext.set(entry.contextId, entry.contextStatus)
+  }
+  const checkpoints = new Map<string, unknown>()
+  const settledCheckpointIds = new Set<string>()
+  for (const row of ordered) {
+    const branchCp =
+      branchContext && statusByContext.get(branchContext.id) === 'active'
+        ? checkpointByPair.get(`${branchContext.id}:${row.id}`)
+        : undefined
+    if (branchCp !== undefined) {
+      checkpoints.set(row.id, branchCp)
+    } else if (row.contextId) {
+      const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
+      if (cp !== undefined) {
+        if (statusByContext.get(row.contextId) === 'active') checkpoints.set(row.id, cp)
+        else if (statusByContext.get(row.contextId) === 'reclaimable') settledCheckpointIds.add(row.id)
+      }
+    }
+  }
+  return { checkpoints, settledCheckpointIds }
+}
+
+function compareCreatedIdAsc(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }): number {
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
 const MESSAGE_CURSOR_CONFIG = {
   fieldMessage: 'must be a valid message cursor',
   errorMessage: 'Invalid message cursor'
@@ -229,6 +354,17 @@ export interface AgentSessionMessageRangeMetadata {
   readonly entityJsonBytes: number
   readonly id: string
   readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaTarget {
+  readonly id: string
+  readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaBatch {
+  readonly targets: AgentSessionInlineToolMediaTarget[]
+  readonly nextCursor: string | null
+  readonly scanned: number
 }
 
 function canRepairAfterCrash(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): SQL {
@@ -272,6 +408,19 @@ function storedToolOutput(partId?: string): SQL {
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
   ) then ${t.output} -> '$.output' else ${t.output} end`
+}
+
+/** SQL predicate: serialized tool content still carries an inline tool-media block. */
+function hasInlineToolMediaSql(column: SQL): SQL {
+  return sql`(
+    (
+      (instr(${column}, '"type":"image"') > 0
+        OR instr(${column}, '"type":"audio"') > 0
+        OR instr(${column}, '"type":"video"') > 0)
+      AND instr(${column}, '"data":"') > 0
+    )
+    OR (instr(${column}, '"type":"resource"') > 0 AND instr(${column}, '"blob":"') > 0)
+  )`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -390,6 +539,8 @@ type SaveAgentSessionMessageBaseParams = {
   localSessionCost?: AgentSessionCostSnapshot
   localTurnUsage?: LocalAgentTurnUsage
   nativeContextId?: string
+  /** The real model a routed (Cherry Cloud Auto) turn answered on; recorded in the saved snapshot. */
+  answeredModel?: ModelSnapshot
 }
 
 type SaveAgentSessionMessageParams = SaveAgentSessionMessageBaseParams &
@@ -660,7 +811,7 @@ function extractMessageToolOutputs(
     let serialized = cacheHit ? cached.serialized : (JSON.stringify(result) ?? 'null')
     const projected = cacheHit
       ? cached.projected
-      : projectMessagePartForRenderer(part, topicId, messageId, serialized, partId)
+      : projectMessagePartForStorageOffload(part, topicId, messageId, serialized, partId)
     if (
       projected === part ||
       !isToolUIPart(projected) ||
@@ -1611,6 +1762,52 @@ export class AgentSessionMessageService {
     return row
   }
 
+  /** Persist a `data-handoff` part onto an existing user message without duplicating it. */
+  attachContextHandoffPartTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    handoff: ContextHandoffPartData
+  ): boolean {
+    const parsed = ContextHandoffPartDataSchema.parse(handoff)
+    this.assertActiveSession(tx, sessionId)
+    const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+    if (!row) throw DataApiErrorFactory.notFound('Message', messageId)
+    if (row.role !== 'user') throw new Error('Context handoff attachment requires a user message')
+    if (row.data.parts.some((part) => part.type === 'data-handoff')) return false
+
+    const updatedAt = Date.now()
+    const body = MessagePartBody.fromParallel(row.data.parts, row.partIds, undefined, {
+      sessionId,
+      messageId
+    }).appendIfAbsent([[newMessagePartId(), { payload: createContextHandoffPart(parsed), pos: null }]])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  attachContextHandoffPart(sessionId: string, messageId: string, handoff: ContextHandoffPartData): boolean {
+    const attached = application
+      .get('DbService')
+      .withWriteTx((tx) => this.attachContextHandoffPartTx(tx, sessionId, messageId, handoff))
+    if (attached) {
+      agentSessionService.notifyReadModelChange([sessionId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }
+      ])
+    }
+    return attached
+  }
+
   releaseInputBindingTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): boolean {
     const result = tx
       .update(sessionMessagesTable)
@@ -1789,7 +1986,20 @@ export class AgentSessionMessageService {
       eq(sessionMessagesTable.sessionId, sessionId),
       inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, plan.targetInputId))
     )
-    const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+    const rows = tx
+      .select({
+        id: sessionMessagesTable.id,
+        contextId: sessionMessagesTable.contextId,
+        inputContextId: sessionMessagesTable.inputContextId
+      })
+      .from(sessionMessagesTable)
+      .where(replaced)
+      .all()
+    const truncatedContextIds = new Set<string>()
+    for (const row of rows) {
+      if (row.contextId) truncatedContextIds.add(row.contextId)
+      if (row.inputContextId) truncatedContextIds.add(row.inputContextId)
+    }
     agentSessionContextService.removeRootMessagesTx(
       tx,
       sessionId,
@@ -1806,6 +2016,7 @@ export class AgentSessionMessageService {
       rows.map((row) => row.id)
     )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
 
@@ -1866,26 +2077,490 @@ export class AgentSessionMessageService {
     return this.applyForkCheckpointsTx(tx, sessionId, messageId, messages).rows
   }
 
+  private fetchRunHistoryRowsByIdsTx(tx: DbOrTx, sessionId: string, ids: readonly string[]): RunHistoryRow[] {
+    if (ids.length === 0) return []
+    const rows: RunHistoryRow[] = []
+    for (let i = 0; i < ids.length; i += SQLITE_INARRAY_CHUNK) {
+      const batch = tx
+        .select(runHistoryRowColumns())
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, ids.slice(i, i + SQLITE_INARRAY_CHUNK)),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+          )
+        )
+        .all()
+      for (const row of batch) rows.push(mapRunHistoryRow(row))
+    }
+    return rows
+  }
+
+  private walkRunHistoryParentsTx(
+    tx: DbOrTx,
+    sessionId: string,
+    startId: string,
+    maxNodes: number
+  ): { rows: RunHistoryRow[]; reachedEnd: boolean } {
+    if (maxNodes <= 0) return { rows: [], reachedEnd: false }
+    const raw = tx.all<{
+      id: string
+      parentId: string | null
+      role: string
+      status: string
+      replyId: string | null
+      pos: number | null
+      contextId: string | null
+      inputContextId: string | null
+      nativeInputId: string | null
+      hasDelivery: number
+      nativePlaced: number | null
+      locallyHandled: number | null
+      importedHistory: number | null
+    }>(sql`
+      WITH RECURSIVE walk(
+        id,
+        parent_id,
+        role,
+        status,
+        reply_id,
+        pos,
+        context_id,
+        input_context_id,
+        native_input_id,
+        has_delivery,
+        native_placed,
+        locally_handled,
+        imported_history,
+        depth
+      ) AS (
+        SELECT
+          id,
+          parent_id,
+          role,
+          status,
+          reply_id,
+          pos,
+          context_id,
+          input_context_id,
+          native_input_id,
+          CASE WHEN delivery IS NOT NULL THEN 1 ELSE 0 END,
+          json_extract(data, '$.nativePlaced'),
+          json_extract(data, '$.locallyHandled'),
+          json_extract(data, '$.importedHistory'),
+          0
+        FROM agent_session_message
+        WHERE session_id = ${sessionId} AND id = ${startId}
+          AND json_extract(data, '$.stagedFollowup') IS NULL
+        UNION ALL
+        SELECT
+          m.id,
+          m.parent_id,
+          m.role,
+          m.status,
+          m.reply_id,
+          m.pos,
+          m.context_id,
+          m.input_context_id,
+          m.native_input_id,
+          CASE WHEN m.delivery IS NOT NULL THEN 1 ELSE 0 END,
+          json_extract(m.data, '$.nativePlaced'),
+          json_extract(m.data, '$.locallyHandled'),
+          json_extract(m.data, '$.importedHistory'),
+          w.depth + 1
+        FROM walk w
+        JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = w.parent_id
+        WHERE w.parent_id IS NOT NULL AND w.depth < ${maxNodes - 1}
+      )
+      SELECT
+        id,
+        parent_id AS parentId,
+        role,
+        status,
+        reply_id AS replyId,
+        pos,
+        context_id AS contextId,
+        input_context_id AS inputContextId,
+        native_input_id AS nativeInputId,
+        has_delivery AS hasDelivery,
+        native_placed AS nativePlaced,
+        locally_handled AS locallyHandled,
+        imported_history AS importedHistory
+      FROM walk
+    `)
+    if (raw.length === 0) return { rows: [], reachedEnd: true }
+    const seen = new Set<string>()
+    const rows: RunHistoryRow[] = []
+    let hitCycle = false
+    for (const row of raw) {
+      if (seen.has(row.id)) {
+        hitCycle = true
+        break
+      }
+      seen.add(row.id)
+      rows.push(mapRunHistoryRow(row))
+    }
+    const last = rows.at(-1)
+    const reachedEnd = hitCycle || !last || last.parentId === null || raw.length < maxNodes
+    return { rows, reachedEnd }
+  }
+
+  /**
+   * Resolves fork/edit history boundaries for `messageIds` using a closed local window on the active
+   * branch when provably isolated, falling back to full `readRunHistoryTx` for inactive branches or
+   * globally reordered timelines.
+   */
+  readHistoryBoundariesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]) {
+    if (messageIds.length === 0) return []
+    const uniqueIds = [...new Set(messageIds)]
+    const activeHead = getAgentSessionHead(tx, sessionId)
+    const targetRows = this.fetchRunHistoryRowsByIdsTx(tx, sessionId, uniqueIds)
+    if (targetRows.length === 0) return []
+
+    const windowed = activeHead
+      ? this.tryReadActiveWindowHistoryBoundariesTx(tx, sessionId, activeHead, targetRows, messageIds)
+      : undefined
+    if (windowed) return windowed
+
+    const histories = [this.readRunHistoryTx(tx, sessionId)]
+    return messageIds.flatMap((id) => {
+      for (const history of histories) {
+        const resolved = history.inspect(id)
+        if (resolved) return [resolved]
+      }
+      const history = this.readRunHistoryTx(tx, sessionId, id)
+      histories.push(history)
+      const resolved = history.inspect(id)
+      return resolved ? [resolved] : []
+    })
+  }
+
+  private tryReadActiveWindowHistoryBoundariesTx(
+    tx: DbOrTx,
+    sessionId: string,
+    activeHead: string,
+    targetRows: readonly RunHistoryRow[],
+    messageIds: readonly string[]
+  ) {
+    const token = readBranchCacheToken(tx)
+    const targetIdSet = new Set(targetRows.map((row) => row.id))
+    const windowMap = new Map<string, RunHistoryRow>(targetRows.map((row) => [row.id, row]))
+
+    const findWindowTops = () => {
+      const referencedParents = new Set<string>()
+      for (const row of windowMap.values()) {
+        if (row.parentId && windowMap.has(row.parentId)) referencedParents.add(row.parentId)
+      }
+      return [...windowMap.values()].filter((row) => !referencedParents.has(row.id))
+    }
+
+    // Bridge small parent gaps (e.g. non-adjacent messages in a batch) before locating the window top.
+    for (let gapRound = 0; gapRound < 2; gapRound += 1) {
+      if (findWindowTops().length <= 1) break
+      const missingParents = [
+        ...new Set(
+          [...windowMap.values()].flatMap((row) => (row.parentId && !windowMap.has(row.parentId) ? [row.parentId] : []))
+        )
+      ]
+      if (missingParents.length === 0) break
+      for (const parent of this.fetchRunHistoryRowsByIdsTx(tx, sessionId, missingParents)) {
+        windowMap.set(parent.id, parent)
+      }
+    }
+
+    const initialTops = findWindowTops()
+    if (initialTops.length !== 1) return undefined
+    let topRow = initialTops[0]
+
+    // Verify the window lies on `activeHead`'s branch (0 queries when already verified by pagination).
+    const onActive =
+      topRow.id === activeHead
+        ? 'ancestor'
+        : isAncestorOnAgentSessionPath(tx, sessionId, activeHead, topRow.id, 200, token)
+    if (onActive !== 'ancestor') return undefined
+
+    const traceChainFromTop = (): { ordered: RunHistoryRow[]; complete: boolean } => {
+      const chain: RunHistoryRow[] = []
+      const seen = new Set<string>()
+      let cursor: RunHistoryRow | undefined = topRow
+      while (cursor && !seen.has(cursor.id)) {
+        seen.add(cursor.id)
+        chain.push(cursor)
+        cursor = cursor.parentId ? windowMap.get(cursor.parentId) : undefined
+      }
+      return { ordered: chain.reverse(), complete: chain.length === windowMap.size }
+    }
+
+    if (!traceChainFromTop().complete) return undefined
+
+    // If the newest row is an unplaced-candidate user row without `replyId`, pull its direct branch
+    // child so `legacyInputs` resolution matches the full branch.
+    if (topRow.id !== activeHead && isUnplacedRunInputCandidate(topRow) && !topRow.replyId) {
+      const children = tx
+        .select(runHistoryRowColumns())
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            eq(sessionMessagesTable.parentId, topRow.id),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+          )
+        )
+        .all()
+        .map(mapRunHistoryRow)
+      if (children.length === 1) {
+        if (isAncestorOnAgentSessionPath(tx, sessionId, activeHead, children[0].id, 200, token) !== 'ancestor') {
+          return undefined
+        }
+        windowMap.set(children[0].id, children[0])
+        topRow = children[0]
+      } else if (children.length > 1) {
+        const cached = getVerifiedBranchEntry(tx, sessionId, activeHead, token)
+        const onBranch = children.filter((child) => cached?.ancestors.has(child.id))
+        if (onBranch.length !== 1) return undefined
+        windowMap.set(onBranch[0].id, onBranch[0])
+        topRow = onBranch[0]
+      }
+    }
+
+    const queriedReplyOwners = new Set<string>()
+    let reachedBranchStart = false
+    const MAX_GAP_CONNECT = 64
+
+    for (let round = 0; round < 4; round += 1) {
+      let changed = false
+
+      const missingReplyIds = [
+        ...new Set(
+          [...windowMap.values()].flatMap((row) => (row.replyId && !windowMap.has(row.replyId) ? [row.replyId] : []))
+        )
+      ]
+      if (missingReplyIds.length > 0) {
+        for (const row of this.fetchRunHistoryRowsByIdsTx(tx, sessionId, missingReplyIds)) {
+          windowMap.set(row.id, row)
+          changed = true
+        }
+      }
+
+      const unqueriedAssistants = [...windowMap.values()]
+        .filter((row) => row.role === 'assistant' && !queriedReplyOwners.has(row.id))
+        .map((row) => row.id)
+      if (unqueriedAssistants.length > 0) {
+        for (const id of unqueriedAssistants) queriedReplyOwners.add(id)
+        for (let i = 0; i < unqueriedAssistants.length; i += SQLITE_INARRAY_CHUNK) {
+          const claimers = tx
+            .select(runHistoryRowColumns())
+            .from(sessionMessagesTable)
+            .where(
+              and(
+                eq(sessionMessagesTable.sessionId, sessionId),
+                inArray(sessionMessagesTable.replyId, unqueriedAssistants.slice(i, i + SQLITE_INARRAY_CHUNK)),
+                sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
+              )
+            )
+            .all()
+            .map(mapRunHistoryRow)
+          for (const claimer of claimers) {
+            if (windowMap.has(claimer.id)) continue
+            // Skip claimers belonging to inactive sibling branches.
+            if (
+              isAncestorOnAgentSessionPath(tx, sessionId, activeHead, claimer.id, MAX_GAP_CONNECT, token) !== 'ancestor'
+            ) {
+              continue
+            }
+            windowMap.set(claimer.id, claimer)
+            changed = true
+          }
+        }
+      }
+
+      let tops = findWindowTops()
+      if (tops.length > 1) {
+        for (const candidateTop of tops) {
+          if (candidateTop.id === topRow.id) continue
+          const walk = this.walkRunHistoryParentsTx(tx, sessionId, candidateTop.id, MAX_GAP_CONNECT)
+          let connected = false
+          for (const row of walk.rows) {
+            if (windowMap.has(row.id) && row.id !== candidateTop.id) {
+              connected = true
+              break
+            }
+            windowMap.set(row.id, row)
+          }
+          if (!connected) return undefined
+          changed = true
+        }
+        tops = findWindowTops()
+        if (tops.length !== 1) return undefined
+        topRow = tops[0]
+      } else if (tops.length === 1 && tops[0].id !== topRow.id) {
+        topRow = tops[0]
+      }
+
+      const traced = traceChainFromTop()
+      if (!traced.complete) {
+        const chainIds = new Set(traced.ordered.map((row) => row.id))
+        const oldestOnChain = traced.ordered[0]
+        if (!oldestOnChain?.parentId) return undefined
+        const bridge = this.walkRunHistoryParentsTx(tx, sessionId, oldestOnChain.parentId, MAX_GAP_CONNECT)
+        for (const row of bridge.rows) {
+          windowMap.set(row.id, row)
+          if (!chainIds.has(row.id)) changed = true
+          if (traceChainFromTop().complete) break
+        }
+        if (!traceChainFromTop().complete) return undefined
+      }
+
+      const currentOrdered = traceChainFromTop().ordered
+      const protectedIds = new Set<string>(targetIdSet)
+      const targetReplyIds = new Set<string>()
+      for (const row of currentOrdered) {
+        if (targetIdSet.has(row.id)) {
+          if (row.replyId) targetReplyIds.add(row.replyId)
+          if (row.role === 'assistant') targetReplyIds.add(row.id)
+        }
+      }
+      for (const row of currentOrdered) {
+        if (targetReplyIds.has(row.id) || (row.replyId && targetReplyIds.has(row.replyId))) {
+          protectedIds.add(row.id)
+        }
+      }
+      const firstProtectedIndex = currentOrdered.findIndex((row) => protectedIds.has(row.id))
+      const hasPlacedBefore = currentOrdered
+        .slice(0, Math.max(0, firstProtectedIndex))
+        .some((row) => row.role === 'root' || !isUnplacedRunInputCandidate(row))
+
+      const oldest = currentOrdered[0]
+      if (!hasPlacedBefore && !reachedBranchStart && oldest) {
+        if (!oldest.parentId || oldest.role === 'root') {
+          reachedBranchStart = true
+        } else {
+          const walk = this.walkRunHistoryParentsTx(tx, sessionId, oldest.parentId, 16)
+          if (walk.rows.length === 0) {
+            reachedBranchStart = true
+          } else {
+            let foundPlaced = false
+            for (const row of walk.rows) {
+              windowMap.set(row.id, row)
+              changed = true
+              if (row.role === 'root' || !isUnplacedRunInputCandidate(row)) {
+                foundPlaced = true
+                break
+              }
+            }
+            if (walk.reachedEnd && !foundPlaced) {
+              reachedBranchStart = true
+            }
+          }
+        }
+      }
+
+      if (!changed) break
+      if (round === 3) return undefined
+    }
+
+    const finalTrace = traceChainFromTop()
+    if (!finalTrace.complete) return undefined
+    const orderedWindow = finalTrace.ordered
+
+    // Verify `pos` isolation so global `placed.sort` in `orderAgentSessionRuns` cannot move rows across the window.
+    const posRows = orderedWindow.filter((row) => row.pos !== null)
+    const cachedBranch = getVerifiedBranchEntry(tx, sessionId, activeHead, token)
+    const minPosStrictlyAboveTop: number | undefined =
+      topRow.id === activeHead ? Infinity : cachedBranch?.posSuffixMinByBoundary.get(topRow.id)
+
+    if (posRows.length > 0) {
+      if (minPosStrictlyAboveTop === undefined) return undefined
+      let minWinPos = Infinity
+      let maxWinPos = -Infinity
+      for (const row of posRows) {
+        if (row.pos! < minWinPos) minWinPos = row.pos!
+        if (row.pos! > maxWinPos) maxWinPos = row.pos!
+      }
+      if (maxWinPos >= minPosStrictlyAboveTop) return undefined
+
+      const windowIdSet = new Set(orderedWindow.map((row) => row.id))
+      const posRangeFilters = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        isNotNull(sessionMessagesTable.pos),
+        gte(sessionMessagesTable.pos, minWinPos)
+      ]
+      if (Number.isFinite(minPosStrictlyAboveTop)) {
+        posRangeFilters.push(lt(sessionMessagesTable.pos, minPosStrictlyAboveTop))
+      }
+      const inRange = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...posRangeFilters))
+        .limit(posRows.length + 1)
+        .all()
+      if (inRange.length > posRows.length || inRange.some((row) => !windowIdSet.has(row.id))) {
+        return undefined
+      }
+    }
+
+    if (minPosStrictlyAboveTop !== undefined) {
+      recordVerifiedBranchAncestors(
+        tx,
+        sessionId,
+        activeHead,
+        orderedWindow.map((row) => row.id),
+        token
+      )
+      const prefixMax: number[] = new Array(orderedWindow.length)
+      let runningMax = -Infinity
+      for (let i = 0; i < orderedWindow.length; i += 1) {
+        const pos = orderedWindow[i].pos
+        if (pos !== null && pos > runningMax) runningMax = pos
+        prefixMax[i] = runningMax
+      }
+      let runningSuffixMin = minPosStrictlyAboveTop
+      const recordLimit = Math.min(orderedWindow.length - 1, 4)
+      for (let i = orderedWindow.length - 1; i >= 0; i -= 1) {
+        if (i <= recordLimit && prefixMax[i] < runningSuffixMin) {
+          recordVerifiedPosSuffix(tx, sessionId, activeHead, orderedWindow[i].id, runningSuffixMin, token)
+        }
+        const pos = orderedWindow[i].pos
+        if (pos !== null && pos < runningSuffixMin) runningSuffixMin = pos
+      }
+    }
+
+    const sessionContextStatuses = tx
+      .select({ id: agentSessionContextTable.id, status: agentSessionContextTable.status })
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+    const hasActiveContext = sessionContextStatuses.some((ctx) => ctx.status === 'active')
+    const branchContext = hasActiveContext
+      ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, activeHead).branchContext?.row
+      : undefined
+    const windowCheckpoints =
+      sessionContextStatuses.length > 0
+        ? agentSessionContextService.listCheckpointsByMessagesTx(
+            tx,
+            sessionId,
+            orderedWindow.map((row) => row.id)
+          )
+        : []
+    const { checkpoints, settledCheckpointIds } = buildRunHistoryCheckpoints(
+      orderedWindow,
+      branchContext,
+      windowCheckpoints
+    )
+    const history = resolveAgentSessionRunHistory(orderedWindow, checkpoints, settledCheckpointIds)
+    return messageIds.flatMap((id) => {
+      const resolved = history.inspect(id)
+      return resolved ? [resolved] : []
+    })
+  }
+
   readRunHistoryTx(tx: DbOrTx, sessionId: string, messageId?: string) {
     const activeHead = getAgentSessionHead(tx, sessionId)
     // Project only the narrow fields resolveAgentSessionRunHistory inspects (omit searchableText, stats, snapshots, full data/delivery JSON).
     const metadata = (head: string) =>
       tx
-        .select({
-          id: sessionMessagesTable.id,
-          parentId: sessionMessagesTable.parentId,
-          role: sessionMessagesTable.role,
-          status: sessionMessagesTable.status,
-          replyId: sessionMessagesTable.replyId,
-          pos: sessionMessagesTable.pos,
-          contextId: sessionMessagesTable.contextId,
-          inputContextId: sessionMessagesTable.inputContextId,
-          nativeInputId: sessionMessagesTable.nativeInputId,
-          hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
-          nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
-          locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
-          importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
-        })
+        .select(runHistoryRowColumns())
         .from(sessionMessagesTable)
         .where(
           and(
@@ -1894,23 +2569,7 @@ export class AgentSessionMessageService {
           )
         )
         .all()
-        .map((row) => ({
-          id: row.id,
-          parentId: row.parentId,
-          role: row.role,
-          status: row.status,
-          replyId: row.replyId,
-          pos: row.pos,
-          contextId: row.contextId,
-          inputContextId: row.inputContextId,
-          nativeInputId: row.nativeInputId,
-          delivery: row.hasDelivery ? true : null,
-          data: {
-            nativePlaced: row.nativePlaced ? (true as const) : undefined,
-            locallyHandled: row.locallyHandled ? true : undefined,
-            importedHistory: row.importedHistory ? true : undefined
-          }
-        }))
+        .map(mapRunHistoryRow)
     let head = activeHead
     let rows = head ? metadata(head) : []
     if (messageId && !rows.some((row) => row.id === messageId)) {
@@ -1923,29 +2582,7 @@ export class AgentSessionMessageService {
       ? agentSessionContextService.resolveBranchContextTx(tx, sessionId, head).branchContext?.row
       : undefined
     const sessionCheckpoints = agentSessionContextService.listCheckpointsBySessionTx(tx, sessionId)
-    const checkpointByPair = new Map<string, unknown>()
-    const statusByContext = new Map<string, string>()
-    for (const entry of sessionCheckpoints) {
-      checkpointByPair.set(`${entry.contextId}:${entry.messageId}`, entry.checkpoint)
-      statusByContext.set(entry.contextId, entry.contextStatus)
-    }
-    const checkpoints = new Map<string, unknown>()
-    const settledCheckpointIds = new Set<string>()
-    for (const row of ordered) {
-      const branchCp =
-        branchContext && statusByContext.get(branchContext.id) === 'active'
-          ? checkpointByPair.get(`${branchContext.id}:${row.id}`)
-          : undefined
-      if (branchCp !== undefined) {
-        checkpoints.set(row.id, branchCp)
-      } else if (row.contextId) {
-        const cp = checkpointByPair.get(`${row.contextId}:${row.id}`)
-        if (cp !== undefined) {
-          if (statusByContext.get(row.contextId) === 'active') checkpoints.set(row.id, cp)
-          else if (statusByContext.get(row.contextId) === 'reclaimable') settledCheckpointIds.add(row.id)
-        }
-      }
-    }
+    const { checkpoints, settledCheckpointIds } = buildRunHistoryCheckpoints(ordered, branchContext, sessionCheckpoints)
     return resolveAgentSessionRunHistory(ordered, checkpoints, settledCheckpointIds)
   }
 
@@ -2475,6 +3112,146 @@ export class AgentSessionMessageService {
   }
 
   /**
+   * Bounded O(limit) page reader for non-imported sessions. Walks only `limit + 2` parent links
+   * and verifies via `session_created_id_idx` that no unwalked row can precede the page cutoff;
+   * returns `undefined` to fall back to the full recursive CTE if ordering or branching diverges.
+   */
+  private tryListOrdinaryPageFast(
+    database: DbOrTx,
+    sessionId: string,
+    head: string,
+    limit: number,
+    ordinaryCursor: { key: number; id: string } | null,
+    anchor?: { id: string; createdAt: number }
+  ): { pageRows: Array<{ id: string; parentId: string | null; createdAt: number }>; hasNext: boolean } | undefined {
+    const token = readBranchCacheToken(database)
+
+    if (!ordinaryCursor) {
+      const walk = walkAgentSessionPathOrderChunk(database, sessionId, head, limit + 2, true)
+      if (walk.rows.length === 0) return { pageRows: [], hasNext: false }
+      const walkedIds = new Set(walk.rows.map((row) => row.id))
+      const matching = walk.rows
+        .filter((row) => row.role !== 'root' && (!anchor || compareCreatedIdAsc(row, anchor) <= 0))
+        .sort((a, b) => compareCreatedIdAsc(b, a))
+
+      if (walk.reachedEnd) {
+        recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+        return { pageRows: matching.slice(0, limit), hasNext: matching.length > limit }
+      }
+      if (matching.length <= limit) return undefined
+
+      const pageRows = matching.slice(0, limit)
+      const cutoff = pageRows[limit - 1]
+      const verifyFilters = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        ne(sessionMessagesTable.role, 'root'),
+        gte(sessionMessagesTable.createdAt, cutoff.createdAt),
+        or(
+          gt(sessionMessagesTable.createdAt, cutoff.createdAt),
+          and(eq(sessionMessagesTable.createdAt, cutoff.createdAt), gt(sessionMessagesTable.id, cutoff.id))
+        )!
+      ]
+      if (anchor) {
+        verifyFilters.push(
+          lte(sessionMessagesTable.createdAt, anchor.createdAt),
+          or(
+            lt(sessionMessagesTable.createdAt, anchor.createdAt),
+            and(eq(sessionMessagesTable.createdAt, anchor.createdAt), lte(sessionMessagesTable.id, anchor.id))
+          )!
+        )
+      }
+      const higherRows = database
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...verifyFilters))
+        .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+        .limit(walkedIds.size + 1)
+        .all()
+      if (higherRows.length > walkedIds.size || higherRows.some((row) => !walkedIds.has(row.id))) {
+        return undefined
+      }
+      recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+      return { pageRows, hasNext: true }
+    }
+
+    const cursorRow = database
+      .select({
+        id: sessionMessagesTable.id,
+        parentId: sessionMessagesTable.parentId,
+        role: sessionMessagesTable.role,
+        createdAt: sessionMessagesTable.createdAt
+      })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, ordinaryCursor.id)))
+      .get()
+    if (!cursorRow || cursorRow.role === 'root' || cursorRow.createdAt !== ordinaryCursor.key) {
+      return undefined
+    }
+
+    const ancestry = isAncestorOnAgentSessionPath(database, sessionId, head, cursorRow.id, 2000, token)
+    if (ancestry !== 'ancestor') return undefined
+
+    const walk = cursorRow.parentId
+      ? walkAgentSessionPathOrderChunk(database, sessionId, cursorRow.parentId, limit + 2, false)
+      : { rows: [], reachedEnd: true }
+    const walkedIds = new Set(walk.rows.map((row) => row.id))
+    const cursorBoundary = { createdAt: ordinaryCursor.key, id: ordinaryCursor.id }
+    const matching = walk.rows
+      .filter((row) => row.role !== 'root' && compareCreatedIdAsc(row, cursorBoundary) < 0)
+      .sort((a, b) => compareCreatedIdAsc(b, a))
+
+    const upperFilters = [
+      eq(sessionMessagesTable.sessionId, sessionId),
+      ne(sessionMessagesTable.role, 'root'),
+      lte(sessionMessagesTable.createdAt, ordinaryCursor.key),
+      or(
+        lt(sessionMessagesTable.createdAt, ordinaryCursor.key),
+        and(eq(sessionMessagesTable.createdAt, ordinaryCursor.key), lt(sessionMessagesTable.id, ordinaryCursor.id))
+      )!
+    ]
+
+    if (walk.reachedEnd) {
+      const belowCursor = database
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(...upperFilters))
+        .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+        .limit(walkedIds.size + 1)
+        .all()
+      if (belowCursor.length > walkedIds.size || belowCursor.some((row) => !walkedIds.has(row.id))) {
+        return undefined
+      }
+      recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+      return { pageRows: matching.slice(0, limit), hasNext: matching.length > limit }
+    }
+    if (matching.length <= limit) return undefined
+
+    const pageRows = matching.slice(0, limit)
+    const cutoff = pageRows[limit - 1]
+    const inBand = database
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          ...upperFilters,
+          gte(sessionMessagesTable.createdAt, cutoff.createdAt),
+          or(
+            gt(sessionMessagesTable.createdAt, cutoff.createdAt),
+            and(eq(sessionMessagesTable.createdAt, cutoff.createdAt), gt(sessionMessagesTable.id, cutoff.id))
+          )
+        )
+      )
+      .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
+      .limit(walkedIds.size + 1)
+      .all()
+    if (inBand.length > walkedIds.size || inBand.some((row) => !walkedIds.has(row.id))) {
+      return undefined
+    }
+    recordVerifiedBranchAncestors(database, sessionId, head, walkedIds, token)
+    return { pageRows, hasNext: true }
+  }
+
+  /**
    * Cursor-paginated message read. Walks newest-first; an absent cursor
    * returns the most recent page, each `nextCursor` walks one page older.
    * WorkBuddy cursors preserve the imported prefix independently of timestamps.
@@ -2488,14 +3265,20 @@ export class AgentSessionMessageService {
     this.assertActiveSession(database, sessionId)
 
     const limit = Math.min(options.limit ?? AGENT_SESSION_MESSAGES_DEFAULT_LIMIT, AGENT_SESSION_MESSAGES_MAX_LIMIT)
-    const ordering = sessionMessageOrdering(database, sessionId, 'desc')
-    const cursor = ordering.fromCursor(options.cursor)
+    const provenanceInfo = inspectSessionProvenance(database, sessionId)
+    const ordering = sessionMessageOrdering(database, sessionId, 'desc', provenanceInfo.hasOrdered)
+    const ordinaryCursor = !ordering.hasHistory ? ordering.decodeOrdinaryCursor(options.cursor) : null
+    const cursor = ordering.hasHistory
+      ? ordering.fromCursor(options.cursor)
+      : ordinaryCursor
+        ? ordering.whereOrdinaryCursor(ordinaryCursor)
+        : undefined
     const [anchor] = options.messageId
       ? database
           .select({
             id: sessionMessagesTable.id,
             createdAt: sessionMessagesTable.createdAt,
-            provenance: messageProvenanceSql()
+            ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
           })
           .from(sessionMessagesTable)
           .where(
@@ -2516,73 +3299,127 @@ export class AgentSessionMessageService {
     }
 
     const head = anchor?.id ?? getAgentSessionHead(database, sessionId)
-    const filters = [
-      eq(sessionMessagesTable.sessionId, sessionId),
-      ne(sessionMessagesTable.role, 'root'),
-      head ? inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)) : sql`0`
-    ]
-    if (cursor) {
-      filters.push(cursor)
-    } else if (anchor) {
-      filters.push(ordering.whereRow(anchor, true))
+    if (!head) return { items: [], nextCursor: undefined }
+
+    const buildPathFilters = () => {
+      const result = [
+        eq(sessionMessagesTable.sessionId, sessionId),
+        ne(sessionMessagesTable.role, 'root'),
+        inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head))
+      ]
+      if (cursor) {
+        result.push(cursor)
+      } else if (anchor) {
+        result.push(ordering.whereRow(anchor, true))
+      }
+      return result
     }
 
-    const rows = database
-      .select({
-        id: sessionMessagesTable.id,
-        parentId: sessionMessagesTable.parentId,
-        createdAt: sessionMessagesTable.createdAt,
-        provenance: messageProvenanceSql()
-      })
-      .from(sessionMessagesTable)
-      .where(and(...filters))
-      .orderBy(...ordering.orderBy)
-      .limit(limit + 1)
-      .all()
+    let pageRows: Array<{
+      id: string
+      parentId: string | null
+      createdAt: number
+      provenance?: MessageProvenance | null
+    }>
+    let hasNext: boolean
 
-    const hasNext = rows.length > limit
-    const pageRows = hasNext ? rows.slice(0, limit) : rows
+    const fastPage = !ordering.hasHistory
+      ? this.tryListOrdinaryPageFast(database, sessionId, head, limit, ordinaryCursor, anchor)
+      : undefined
+    if (fastPage) {
+      pageRows = fastPage.pageRows
+      hasNext = fastPage.hasNext
+    } else {
+      const filters = buildPathFilters()
+      const rows = database
+        .select({
+          id: sessionMessagesTable.id,
+          parentId: sessionMessagesTable.parentId,
+          createdAt: sessionMessagesTable.createdAt,
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
+        .from(sessionMessagesTable)
+        .where(and(...filters))
+        .orderBy(...ordering.orderBy)
+        .limit(limit + 1)
+        .all()
+      hasNext = rows.length > limit
+      pageRows = hasNext ? rows.slice(0, limit) : rows
+    }
+
     const pageRowIds = pageRows.map(({ id }) => id)
     const rowsById = new Map<string, SessionMessageRow>()
     for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
       const batch = database
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .select({
+          ...getTableColumns(sessionMessagesTable),
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
         .from(sessionMessagesTable)
         .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
         .all()
       for (const row of batch) rowsById.set(row.id, row)
     }
     let selectedRows = pageRows.map(({ id }) => rowsById.get(id)!)
-    const ownerIds = [...new Set(selectedRows.flatMap((row) => (row.replyId ? [row.replyId] : [])))]
+    const missingOwnerIds = [
+      ...new Set(selectedRows.flatMap((row) => (row.replyId && !rowsById.has(row.replyId) ? [row.replyId] : [])))
+    ]
     const pageTail = pageRows.at(-1)
-    const owner =
-      hasNext && pageTail && ownerIds.length
-        ? database
+    let owner: { id: string; createdAt: number; provenance?: MessageProvenance | null } | undefined
+    if (hasNext && pageTail && missingOwnerIds.length > 0) {
+      const ascOrder = sessionMessageOrdering(database, sessionId, 'asc', provenanceInfo.hasOrdered).orderBy
+      // Pre-check missing replyId rows by PK so pages whose replies are newer (or off-page) skip the path CTE.
+      const candidateOwner = database
+        .select({
+          id: sessionMessagesTable.id,
+          createdAt: sessionMessagesTable.createdAt,
+          ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+        })
+        .from(sessionMessagesTable)
+        .where(
+          and(
+            eq(sessionMessagesTable.sessionId, sessionId),
+            inArray(sessionMessagesTable.id, missingOwnerIds),
+            eq(sessionMessagesTable.role, 'assistant'),
+            ordering.whereRow(pageTail),
+            ...(cursor ? [cursor] : anchor ? [ordering.whereRow(anchor, true)] : [])
+          )
+        )
+        .orderBy(...ascOrder)
+        .limit(1)
+        .get()
+      if (candidateOwner) {
+        const filters = buildPathFilters()
+        owner = database
+          .select({
+            id: sessionMessagesTable.id,
+            createdAt: sessionMessagesTable.createdAt,
+            ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              ...filters,
+              inArray(sessionMessagesTable.id, missingOwnerIds),
+              eq(sessionMessagesTable.role, 'assistant'),
+              ordering.whereRow(pageTail)
+            )
+          )
+          .orderBy(...ascOrder)
+          .limit(1)
+          .get()
+        if (owner) {
+          selectedRows = database
             .select({
-              id: sessionMessagesTable.id,
-              createdAt: sessionMessagesTable.createdAt,
-              provenance: messageProvenanceSql()
+              ...getTableColumns(sessionMessagesTable),
+              ...(provenanceInfo.hasAny ? { provenance: messageProvenanceSql() } : {})
             })
             .from(sessionMessagesTable)
-            .where(
-              and(
-                ...filters,
-                inArray(sessionMessagesTable.id, ownerIds),
-                eq(sessionMessagesTable.role, 'assistant'),
-                ordering.whereRow(pageTail)
-              )
-            )
-            .orderBy(...sessionMessageOrdering(database, sessionId, 'asc').orderBy)
-            .limit(1)
-            .get()
-        : undefined
-    if (owner) {
-      selectedRows = database
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(and(...filters, not(ordering.whereRow(owner))))
-        .orderBy(...ordering.orderBy)
-        .all()
+            .where(and(...filters, not(ordering.whereRow(owner))))
+            .orderBy(...ordering.orderBy)
+            .all()
+        }
+      }
     }
     const storedRows = attachAgentSessionMessagePartsTx(database, selectedRows, options.deferToolOutputs)
     const tail = selectedRows.at(-1)
@@ -2886,6 +3723,9 @@ export class AgentSessionMessageService {
         state: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.state') END`,
         approvalId: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.id') END`,
         approved: sql<0 | 1 | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.approved') END`,
+        approvalReason: sql<
+          string | null
+        >`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.reason') END`,
         taskToolUseId: sql<
           string | null
         >`CASE WHEN ${task} THEN json_extract(${parts.payload}, '$.data.toolUseId') END`,
@@ -3516,12 +4356,18 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
+  getLastRuntimeResumeToken(
+    sessionId: string,
+    messageId?: string,
+    runtimeKind?: AgentSessionContextRuntimeKind
+  ): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null
     const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
-    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
+    if (!branchContext || branchContext.status !== 'active') return null
+    if (runtimeKind && branchContext.runtimeKind !== runtimeKind) return null
+    return branchContext.nativeThreadId
   }
 
   /**
@@ -3763,8 +4609,10 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const messageSnapshot =
+      const savedSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
+      const messageSnapshot =
+        params.answeredModel && savedSnapshot ? withAnsweredModel(savedSnapshot, params.answeredModel) : savedSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
       const delivery = message.delivery === undefined ? existingRow.delivery : message.delivery
       const deliveryStatus = message.deliveryStatus === undefined ? existingRow.deliveryStatus : message.deliveryStatus
@@ -5374,6 +6222,48 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  countAllMessages(): number {
+    const db = application.get('DbService').getDb()
+    return db.select({ total: count() }).from(sessionMessagesTable).get()!.total
+  }
+
+  /**
+   * Scans one id-ordered page of persisted messages and returns those whose tool output
+   * still holds inline media. `nextCursor` advances over scanned messages even when they
+   * are not candidates, so callers can resume without a full-table scan in one query.
+   */
+  listInlineToolMediaMessageBatch(afterId: string | null, limit: number): AgentSessionInlineToolMediaBatch {
+    const db = application.get('DbService').getDb()
+    const rows = db.all<{ id: string; sessionId: string; hasInlineMedia: number }>(sql`
+      SELECT
+        m.id AS id,
+        m.session_id AS "sessionId",
+        (
+          EXISTS (
+            SELECT 1 FROM agent_session_tool_output t
+            WHERE t.message_id = m.id AND ${hasInlineToolMediaSql(sql`t.output`)}
+          )
+          OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
+              AND ${hasInlineToolMediaSql(sql`p.payload`)}
+          )
+        ) AS "hasInlineMedia"
+      FROM agent_session_message m
+      WHERE m.id > ${afterId ?? ''}
+      ORDER BY m.id
+      LIMIT ${limit}
+    `)
+    const targets = rows.filter((row) => Boolean(row.hasInlineMedia)).map(({ id, sessionId }) => ({ id, sessionId }))
+    const last = rows[rows.length - 1]
+    return {
+      targets,
+      nextCursor: rows.length === limit && last ? last.id : null,
+      scanned: rows.length
+    }
   }
 
   /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */

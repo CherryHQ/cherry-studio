@@ -42,7 +42,7 @@ The header shows the current view's title. Recent runs adds a filter: All, Compl
 
 Unbinding a task closes its embedded conversation and returns the view to task details. If the tab was hidden while the task was unbound and rebound to the same conversation, it still shows task details when you return. Renaming the task alone keeps the conversation open.
 
-The desktop session lists hide task-linked conversations by default. Select Scheduled tasks under Filters to include bound conversations, report recipients and legacy per-run conversations. This also applies when a user chooses an existing conversation. Background run sessions always stay out of the lists. A task links a conversation while bound or after delivering output (`agent_task_conversation`). Several tasks can bind one conversation. Unbinding retains links with delivered output for remote discovery and removes unused links. An archived conversation leaves the list like any other and returns unbound when restored. Deleting a task removes its links. Restoring a conversation from the Recycle Bin does not recreate a task or change its historical run records.
+The desktop session lists show a conversation while any task binds it, like any other. They hide conversations with only unbound task links by default. Select Scheduled tasks under Filters to include these report recipients and legacy per-run conversations. Background run sessions always stay out of the lists. A task links a conversation while bound or after delivering output (`agent_task_conversation`). Several tasks can bind one conversation. Unbinding retains links with delivered output for remote discovery and removes unused links. An archived conversation leaves the list like any other and returns unbound when restored. Deleting a task removes its links. Restoring a conversation from the Recycle Bin does not recreate a task or change its historical run records.
 
 ## Runs, reports, and run process
 
@@ -79,4 +79,4 @@ The [remote Task API](../../../../packages/remote-protocol/README.md#task-querie
 
 New installations do not pin the `core.app` shortcut. Pinning it from the Launchpad inserts it after Chat when present. Upgrades leave existing `ui.sidebar_shortcut` lists unchanged, including a task shortcut added by an earlier version. [Sidebar default core entries](../../../../.agents/notes/implemented/feature/2026-12-22-sidebar-default-core-entries.md) owns this default.
 
-The [Spec](../../../../.agents/notes/proposed/feature/2026-10-31-scheduled-tasks-page.md) owns the rationale and acceptance criteria.
+The [Spec](../../../../.agents/notes/implemented/feature/2026-10-31-scheduled-tasks-page.md) owns the rationale and acceptance criteria.

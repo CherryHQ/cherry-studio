@@ -4,6 +4,8 @@ description: Developer environment setup covering IDE configuration, Windows sym
 
 # 🖥️ Develop
 
+English | [中文](development.zh.md)
+
 ## IDE Setup
 
 ### VSCode like

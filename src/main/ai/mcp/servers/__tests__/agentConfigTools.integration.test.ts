@@ -331,6 +331,18 @@ describe('Agent create and configure tools', () => {
       expect(liveAgents()).toEqual([])
     })
 
+    it('accepts built-in plugin tool ids in disabledTools', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Reviewer',
+        instructions: 'Review.',
+        disabledTools: ['mcp__gen-ui__render_ui', 'mcp__web-search__web_search']
+      })
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const agent = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
+      expect(agent.disabledTools).toEqual(['mcp__gen-ui__render_ui', 'mcp__web-search__web_search'])
+    })
+
     it('refuses bypassPermissions', async () => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Reviewer',
@@ -568,6 +580,21 @@ describe('Agent create and configure tools', () => {
       expect(result.isError).toBe(true)
       expect(toolText(result)).toContain('built-in Agent')
       expect(agentService.getAgent(id)?.description).toBe('Original description')
+    })
+
+    it.each(['create_agent', 'update_agent'])('explains missing skills in the %s approval', (tool) => {
+      seedAgent('target')
+      seedAgent('caller')
+      const session = createSession('caller')
+      const input = tool === 'create_agent' ? { name: 'Reviewer', instructions: 'Review.' } : { agentId: 'target' }
+      const approvalId = pendingApproval(
+        `mcp__assistant__${tool}`,
+        { ...input, skillIds: [USER_SKILL, 'missing-skill'] },
+        session.id
+      )
+
+      expect(previewAgentConfigChange(approvalId)).toEqual({ ok: false, unknownSkillIds: ['missing-skill'] })
+      expect(prepareAgentConfigApproval(approvalId, { approved: true }).decision.approved).toBe(false)
     })
 
     it('previews the approval summary without writing', () => {
