@@ -71,7 +71,7 @@ Goal (#22987): JobManager is invisible to any service that depends on FileProces
   - Knowledge passes no `parentId` or restart option, and names no FileProcessing job type. For a direct add, the check job's own id scopes the indexing idempotency key.
 - **Exports.** `startJob`, `getFileProcessingFailureMessage`, `getFileProcessingMarkdownArtifactPath`, `FileProcessingJobPayload`, and `FileProcessingJobOutput` are removed. `file_processing.start_task` replaces the IPC route `file_processing.start_job`.
 
-This note partly supersedes [the Knowledge completion-callback note](../../proposed/architecture/2026-10-25-knowledge-file-processing-completion-callback.md). Its wait registry and single check job stand. The item now waits on a task's `done` instead of a `JobHandle`, takes progress from `onDidChangeTask` instead of a 5-second poll, and cancels through `cancelTask`.
+This note partly supersedes [the Knowledge completion-callback note](../../rejected/architecture/2026-10-25-knowledge-file-processing-completion-callback.md). Its wait registry and single check job stand. The item now waits on a task's `done` instead of a `JobHandle`, takes progress from `onDidChangeTask` instead of a 5-second poll, and cancels through `cancelTask`.
 
 ## Alternatives considered
 

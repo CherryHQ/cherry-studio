@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-claude-code
 
+## 0.3.1
+
+### Patch Changes
+
+- [#30044](https://github.com/CherryHQ/cherry-studio/pull/30044) [`a930ed7`](https://github.com/CherryHQ/cherry-studio/commit/a930ed7fb9ebd94b6768396b7d2a7d3629e55f86) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving context usage category IDs.
+
 ## 0.3.0
 
 ### Minor Changes

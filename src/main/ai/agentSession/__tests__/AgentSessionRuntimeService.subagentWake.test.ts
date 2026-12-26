@@ -128,6 +128,9 @@ beforeEach(() => {
     if (name === 'ClaudeCodeWarmQueryManager') {
       return { closeAll: mocks.closeWarmQueries }
     }
+    if (name === 'ComposerFollowupQueueService') {
+      return { hasQueuedItemsForSession: () => false }
+    }
     throw new Error(`Unexpected application.get(${name})`)
   })
 })

@@ -151,6 +151,29 @@ A rejected note retains `Problem`, `Proposal`, and `Alternatives considered`, ad
 Status: rejected — <one-line decisive reason>
 ```
 
+### Architecture Spec format
+
+New `proposed/architecture/` Specs dated `2026-12-26` or later must use the Domain-First Architecture Spec section order; notes in other classes may opt in by including any Architecture Spec section. Domain modeling, ownership, invariants, failure handling, and falsifiable assumptions precede `## Alternatives considered` and `## Proposal`:
+
+```markdown
+## Problem
+## Current behavior and evidence
+## Bounded context and domain model
+## Ownership and boundaries
+## Invariants
+## Lifecycle, failure, and recovery
+## Falsifiable assumptions and revisit conditions
+## Alternatives considered
+## Proposal
+## Compatibility and migration
+## Acceptance criteria
+## Risks
+```
+
+- When transitioning an Architecture Spec to `implemented`, rewrite `## Proposal` as `## Decision`, replace `## Acceptance criteria` and `## Risks` with `## Consequences` and `## Verification`, and either omit or keep `## Current behavior and evidence` and `## Compatibility and migration` in their canonical slots.
+- When transitioning an Architecture Spec to `rejected`, keep the domain sections, `## Alternatives considered`, and `## Proposal`, and replace `## Acceptance criteria` and `## Risks` with `## Rejection rationale`.
+- `verify-agent-note-format.ts` rejects missing required sections, empty sections, duplicate headings, and any out-of-order section placement.
+
 ## Rejection and deletion
 
 Only an explicit human decision moves `proposed` to `rejected`. A partial rejection amends the proposed note and updates the affected implementation layers; a discussion alternative stays inside `Alternatives considered`.
@@ -168,26 +191,24 @@ Before adding a note, search active notes by domain terms, mechanism names, path
 
 Do not rewrite a note into a different decision or use Git history as the only remaining rationale.
 
-## Archived notes (deferred)
+## Archived notes
 
-Cherry Studio does not currently have an `archived/` lifecycle, directory, or valid status. Age, a merged PR, moved code, or stale wording never archives a note automatically. An implemented note that still owns a current decision stays active and is updated in place.
+Cherry Studio maintains a sealed `archived/` lifecycle under `.agents/notes/archived/<class>/` backed by `.agents/notes/archived/manifest.json` (SHA-256 hash, `archivedAt`, `disposition`, and `successor` for every archived file) and excluded from default search via root `.rgignore`.
 
-Introduce an archive only when all of these repository-level conditions hold:
+Only an `implemented` or `rejected` note is eligible for archival, and only when:
 
-1. Fully superseded or removed-domain notes have accumulated enough to measurably weaken active-tree search.
-2. Active-first and historical fallback search behavior is defined for agents.
-3. An archive index or equivalent owner mapping keeps successors discoverable.
-4. Pairing, format, supersession, and inbound-link gates understand the new lifecycle.
-5. The change is approved as a repository process decision rather than inferred from note age.
+- it is fully superseded, its single-point quirk has been sunk into source `/** @quirk ... */` + a regression test (`B1`), its domain invariant has been promoted to `INV-<DOMAIN>-NN` in `docs/dev/references/<domain>/README.md` (`B2`), its incident was promoted to `docs/dev/postmortem/` (`B3`), or it was a mechanical/UI fix without durable architectural tradeoff (`B4`);
+- every unique rationale, alternative, consequence, and verification fact has been absorbed by the active successor;
+- inbound links from active docs have been updated to the active owner or archived path; and
+- a human confirms the disposition.
 
-Once that lifecycle exists, only an implemented or rejected note is eligible, and only when:
+A `proposed` note never enters `archived/` directly. To archive a settled note, run:
 
-- it is fully superseded or its entire owning system has been removed;
-- a current owner has absorbed every unique rationale, alternative, consequence, and verification fact;
-- successor and inbound links identify the active owner; and
-- a human explicitly confirms the supersession and archive move.
+```bash
+pnpm agent-notes:archive --note <implemented|rejected path> --disposition <B1|B2|B3|B4|superseded> --successor "<active doc / INV-* / @quirk / test>"
+```
 
-A proposed note never enters archived. An explicitly declined proposal becomes rejected when its rationale has durable value; an unmerged exploration without durable value is closed without adding a repository record. Until archive support is implemented, fully superseded notes remain active and cross-linked, and deleting one still requires explicit human approval.
+The CLI moves both the English note and any existing `.zh.md` counterpart together into `.agents/notes/archived/<class>/`, removes the active `.i18n.yaml` pairing sidecar, and records SHA-256 seal entries for every moved file in `.agents/notes/archived/manifest.json`. Archived files are read-only and exempt from ongoing translation/format/link maintenance, while `pnpm docs:check-archived` verifies every seal against disk.
 
 ## Lifecycle transitions
 
@@ -195,19 +216,22 @@ A proposed note never enters archived. An explicitly declined proposal becomes r
 
 `proposed → rejected` preserves what was considered, adds the explicit verdict and evidence, and stops every implementation layer. A later proposal with new evidence links the rejected record rather than erasing it.
 
+`implemented|rejected → archived` seals a settled or superseded note via `pnpm agent-notes:archive`, preserving any existing `.zh.md` counterpart and recording matching SHA-256 entries in `.agents/notes/archived/manifest.json`.
+
 Implemented notes keep paths, names, defaults, ownership, failures, and verification current. When implementation and a note disagree, determine whether the code is wrong or the factual realization changed; do not preserve a worse implementation merely to satisfy stale prose.
 
-Before publishing a lifecycle move, run `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`. The checker requires a complete English/Chinese/sidecar move, permits only `proposed → implemented|rejected`, maps every AC in the Spec exactly once for implementation, and requires an explicit rejection reason. It validates a declared transition; it never decides that a proposal was rejected or that a stack is complete.
+Before publishing a lifecycle move, run `pnpm agent-notes:check-transition --base <verified-spec-ref> [--head <ref>]`. The checker permits `proposed → implemented|rejected` (requiring a complete English/Chinese/sidecar move, exact 1:1 AC-to-verification mapping for implementation, and an explicit rejection reason for rejection) and `implemented|rejected → archived` (requiring archived counterparts for every language present before the move plus matching SHA-256 entries in `archived/manifest.json`). It validates a declared transition; it never decides that a proposal was rejected or that a stack is complete.
 
 ## Pairing and gates
 
-Every note and this README follow [the bilingual pairing contract](../../docs/dev/i18n/README.md). Agent instruction files remain English-only.
+Every active note (`proposed/`, `implemented/`, `rejected/`) and this README follow [the bilingual pairing contract](../../docs/dev/i18n/README.md). Sealed files under `.agents/notes/archived/` are exempt from ongoing pairing updates. Agent instruction files remain English-only.
 
 Run:
 
 - `pnpm docs:check-notes` for format and lifecycle structure.
+- `pnpm docs:check-archived` for SHA-256 archive manifest seal integrity.
 - `pnpm agent-notes:check-transition --base <verified-spec-ref>` for a lifecycle move.
 - `pnpm docs:check-pairing <pair>` while editing a pair.
 - `pnpm docs:check` before publishing documentation changes.
 
-The [implemented documentation-governance decision](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md) owns this workflow.
+The [implemented documentation-governance decision](implemented/process/2026-08-18-docs-governance-and-spec-workflow.md) and [agent context engineering architecture decision](implemented/architecture/2026-12-25-agent-context-engineering-architecture.md) own this workflow.

@@ -72,7 +72,11 @@ import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
-import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
+import {
+  projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
+  projectMessagePartsForRenderer
+} from '@main/utils/messageOutputProjection'
 import {
   asMessagePartId,
   MessagePartBody,
@@ -804,7 +808,7 @@ function extractMessageToolOutputs(
     let serialized = cacheHit ? cached.serialized : (JSON.stringify(result) ?? 'null')
     const projected = cacheHit
       ? cached.projected
-      : projectMessagePartForRenderer(part, topicId, messageId, serialized, partId)
+      : projectMessagePartForStorageOffload(part, topicId, messageId, serialized, partId)
     if (
       projected === part ||
       !isToolUIPart(projected) ||
@@ -3656,6 +3660,9 @@ export class AgentSessionMessageService {
         state: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.state') END`,
         approvalId: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.id') END`,
         approved: sql<0 | 1 | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.approved') END`,
+        approvalReason: sql<
+          string | null
+        >`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.reason') END`,
         taskToolUseId: sql<
           string | null
         >`CASE WHEN ${task} THEN json_extract(${parts.payload}, '$.data.toolUseId') END`,

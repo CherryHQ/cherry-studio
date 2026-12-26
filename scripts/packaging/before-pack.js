@@ -245,6 +245,18 @@ function prepareSystemSpeechHelper(
 }
 exports.prepareSystemSpeechHelper = prepareSystemSpeechHelper
 
+function prepareInferenceMetricsHelper(
+  context,
+  buildNativeHelper = require('../../native/inference-metrics/scripts/build-native.cjs').buildNativeHelper
+) {
+  const platform = platformToArch[context.packager.platform.name]
+  const arch = Arch[context.arch]
+  if (platform === 'darwin') {
+    buildNativeHelper(arch, platform)
+  }
+}
+exports.prepareInferenceMetricsHelper = prepareInferenceMetricsHelper
+
 function stripMacMiseSymbols(projectDir, arch) {
   const binaryPath = path.join(projectDir, 'resources', 'binaries', `darwin-${arch}`, 'mise')
   const temporaryDir = fs.mkdtempSync(path.join(projectDir, '.mise-'))
@@ -341,6 +353,7 @@ exports.default = async function (context) {
   const platform = platformToArch[platformName]
 
   prepareSystemSpeechHelper(context)
+  prepareInferenceMetricsHelper(context)
 
   await prepareNativeModulesForElectron(context)
   buildSelectionPanel({ platform, arch })

@@ -28,6 +28,11 @@ function newestKnownVersion(): string {
  * repeated in the background and applies to later requests.
  */
 export function getCodexClientVersion(): string {
+  /**
+   * @quirk codex-backend-version-header: Send latest npm @openai/codex release in the version header on every Codex request
+   * @why ChatGPT Codex backend rejects newer models with HTTP 400 and omits them from /models when the client version header is absent or stale
+   * @revisit When the ChatGPT Codex backend decouples model eligibility from the CLI version header
+   */
   const { checkedAt } = application.get('CacheService').getPersist(CACHE_KEY)
   if (checkedAt === null || Date.now() - checkedAt >= CHECK_INTERVAL_MS) void refreshCodexClientVersion()
   return newestKnownVersion()

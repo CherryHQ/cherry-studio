@@ -177,4 +177,12 @@ describe('estimateAnthropicRequestTokens', () => {
     expect(Number.isFinite(count)).toBe(true)
     expect(count).toBeGreaterThan(0)
   })
+
+  it('prices a mixed-case data URL as media when malformed blocks trigger the raw-body fallback', async () => {
+    resolveTo(textModel)
+    const url = `DATA:IMAGE/PNG;BASE64,${'A'.repeat(100_000)}`
+    const messages = [{ role: 'user', content: [null, { type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBeLessThan(3000)
+  })
 })

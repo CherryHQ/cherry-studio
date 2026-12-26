@@ -1,7 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import {
   type LucideIcon,
-  Boxes,
   Check,
   CircleAlert,
   CircleHelp,
@@ -9,23 +8,19 @@ import {
   Download,
   Ellipsis,
   ExternalLink,
+  FolderOpen,
   MessageSquareText,
-  Mic,
   Minus,
   RefreshCw,
-  ScanText,
-  Search,
   SlidersHorizontal,
   ThumbsUp,
   Trash2,
-  Volume2,
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { ModelTask } from '@cherrystudio/provider-registry'
 import {
   Badge,
   Button,
@@ -35,28 +30,22 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
   Progress,
-  SegmentedControl,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  ScrollArea,
   Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
-import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
-import { useSharedCacheValue } from '@data/hooks/useCache'
+import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitle,
-  SettingsPageHeader
-} from '@renderer/components/SettingsPrimitives'
-import { ModelTag } from '@renderer/components/tags/Model'
-import { useLocalModel } from '@renderer/hooks/useLocalModel'
+import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useLocalModelSnapshot } from '@renderer/hooks/useLocalModel'
+import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
+import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -64,12 +53,9 @@ import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSetti
 import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
-import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
-import { LOCAL_EMBEDDING_MODEL_NAME } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
-  LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId
@@ -78,38 +64,26 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { useUninstallLocalModel } from '../useUninstallLocalModel'
-import { MachineButton } from './MachineButton'
+import { LocalModelBrowser, LocalModelDetail } from './LocalModelBrowser'
+import {
+  filterCatalog,
+  rankCatalog,
+  normalizeSearchText,
+  resolveLocalizedText,
+  type CategoryTab,
+  type ListedModel
+} from './localModelCatalog'
+import { AdvancedPanel, DownloadHostAvatar, Monitor } from './LocalModelPanels'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
-const flatGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-0')
 const standaloneGroupClassName = cn(settingsFlatGroupClassName, 'mt-0')
 const rowDividerClassName = 'my-0 border-t-0 bg-border/70'
-
-const GROUP_TITLE_KEYS = {
-  embedding: 'settings.dependencies.localModels.group.embedding',
-  ocr: 'settings.dependencies.localModels.group.ocr',
-  asr: 'settings.dependencies.localModels.group.asr',
-  tts: 'settings.dependencies.localModels.group.tts',
-  llm: 'settings.dependencies.localModels.group.llm'
-} as const satisfies Record<ModelTask, string>
-
-const SECTION_ORDER: readonly ModelTask[] = ['llm', 'embedding', 'ocr', 'asr', 'tts']
-
-/** The page's tabs: speech recognition and synthesis share one audio tab. */
-const CATEGORY_LABEL_KEYS = {
-  llm: 'settings.dependencies.localModels.category.llm',
-  embedding: 'settings.dependencies.localModels.category.embedding',
-  ocr: 'settings.dependencies.localModels.category.ocr',
-  audio: 'settings.dependencies.localModels.category.audio'
-} as const
-type Category = keyof typeof CATEGORY_LABEL_KEYS
-const categoryOf = (task: ModelTask): Category => (task === 'asr' || task === 'tts' ? 'audio' : task)
 
 /** Spec AC1: each fit keeps its icon and label; the Badge variant carries the tone. */
 const FIT_BADGES = {
   recommended: { Icon: ThumbsUp, labelKey: 'settings.dependencies.localModels.fit.recommended', variant: 'info' },
-  runnable: { Icon: Minus, labelKey: 'settings.dependencies.localModels.fit.runnable', variant: 'warning' },
+  runnable: { Icon: Minus, labelKey: 'settings.dependencies.localModels.fit.runnable', variant: 'secondary' },
   unverified: { Icon: CircleHelp, labelKey: 'settings.dependencies.localModels.fit.unverified', variant: 'secondary' },
   not_recommended: {
     Icon: CircleAlert,
@@ -148,6 +122,11 @@ const CARD_NOTICES = {
     fullKey: 'settings.dependencies.localModels.notice.partial',
     actionKey: 'settings.dependencies.localModels.resume'
   },
+  missingAccelerator: {
+    shortKey: 'settings.dependencies.localModels.notice.short.missingAccelerator',
+    fullKey: 'settings.dependencies.localModels.notice.missingAccelerator',
+    actionKey: 'settings.dependencies.localModels.repair'
+  },
   missingRuntime: {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -175,174 +154,19 @@ function formatEta(seconds: number): string {
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
 }
 
-/** Display metadata belongs to the installed model, not its task. */
-const MODEL_CARDS = {
-  'qwen3-asr-1.7b-8bit': {
-    icon: <Mic className="size-4" />,
-    nameKey: 'settings.voice.model.qwen3_asr',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-asr-1.7b-8bit',
-    sources: ['Qwen/Qwen3-ASR-1.7B-hf']
-  },
-  'lfm2.5-1.2b-q4_k_m': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'LFM2.5-1.2B-Instruct',
-    vendor: 'Liquid AI',
-    logo: modelIconRef('liquid'),
-    quant: 'Q4_K_M',
-    summaryKey: 'settings.dependencies.localModels.summary.lfm2.5-1.2b-q4_k_m',
-    sources: ['LiquidAI/LFM2.5-1.2B-Instruct-GGUF']
-  },
-  'gemma-4-e4b-it-q4_0': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Gemma 4 E4B IT',
-    vendor: 'Google',
-    quant: 'Q4_0',
-    summaryKey: 'settings.dependencies.localModels.summary.gemma-4-e4b-it-q4_0',
-    sources: ['ggml-org/gemma-4-E4B-it-GGUF']
-  },
-  'gpt-oss-20b-mxfp4': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'gpt-oss-20b',
-    vendor: 'OpenAI',
-    quant: 'MXFP4',
-    summaryKey: 'settings.dependencies.localModels.summary.gpt-oss-20b-mxfp4',
-    sources: ['ggml-org/gpt-oss-20b-GGUF']
-  },
-  'qwen3.8-flash-next-iq4_nl': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.8-Flash-Next',
-    vendor: 'Qwen',
-    quant: 'IQ4_NL',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.8-flash-next-iq4_nl',
-    sources: ['ggml-org/Qwen3.8-Flash-Next-GGUF']
-  },
-  'kokoro-multi-lang-v1.1': {
-    icon: <Volume2 className="size-4" />,
-    nameKey: 'settings.voice.model.kokoro_tts',
-    summaryKey: 'settings.dependencies.localModels.summary.kokoro-multi-lang-v1.1',
-    sources: ['csukuangfj/kokoro-multi-lang-v1_1']
-  },
-  'qwen3-tts-0.6b-customvoice-8bit': {
-    icon: <Volume2 className="size-4" />,
-    nameKey: 'settings.voice.model.qwen3_tts',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-tts-0.6b-customvoice-8bit',
-    sources: ['Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice']
-  },
-  'funasr-nano-int8': {
-    icon: <Mic className="size-4" />,
-    nameKey: 'settings.voice.model.funasr',
-    logo: providerIconRef('modelscope'),
-    summaryKey: 'settings.dependencies.localModels.summary.funasr-nano-int8',
-    sources: ['csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30']
-  },
-  'qwen3-embedding-0.6b': {
-    icon: <Boxes className="size-4" />,
-    name: LOCAL_EMBEDDING_MODEL_NAME,
-    searchAliasKey: 'settings.dependencies.localModels.embedding.name',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3-embedding-0.6b',
-    sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
-  },
-  'pp-ocrv6-medium': {
-    icon: <ScanText className="size-4" />,
-    name: 'PP-OCRv6 medium',
-    searchAliasKey: 'settings.dependencies.localModels.ocr.name',
-    logo: providerIconRef('paddleocr'),
-    summaryKey: 'settings.dependencies.localModels.summary.pp-ocrv6-medium',
-    sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
-  },
-  'qwen3.5-4b-q4_k_m': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.5 4B',
-    vendor: 'Qwen',
-    quant: 'Q4_K_M',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-4b-q4_k_m',
-    sources: ['unsloth/Qwen3.5-4B-GGUF']
-  },
-  'qwen3.5-9b-q4_k_m': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.5 9B',
-    vendor: 'Qwen',
-    quant: 'Q4_K_M',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-9b-q4_k_m',
-    sources: ['unsloth/Qwen3.5-9B-GGUF']
-  },
-  'qwen3.5-4b-q4_0': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.5 4B',
-    vendor: 'Qwen',
-    quant: 'Q4_0',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-4b-q4_0',
-    sources: ['unsloth/Qwen3.5-4B-GGUF']
-  },
-  'qwen3.5-9b-q4_0': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.5 9B',
-    vendor: 'Qwen',
-    quant: 'Q4_0',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.5-9b-q4_0',
-    sources: ['unsloth/Qwen3.5-9B-GGUF']
-  },
-  'qwen3.6-35b-a3b-iq4_xs': {
-    icon: <MessageSquareText className="size-4" />,
-    name: 'Qwen3.6 35B A3B',
-    vendor: 'Qwen',
-    quant: 'IQ4_XS',
-    summaryKey: 'settings.dependencies.localModels.summary.qwen3.6-35b-a3b-iq4_xs',
-    sources: ['unsloth/Qwen3.6-35B-A3B-GGUF']
-  }
-} as const satisfies Record<
-  string,
-  {
-    icon: ReactNode
-    /** Only when the model's id does not resolve to its vendor's logo. */
-    logo?: IconRef
-    nameKey?: string
-    searchAliasKey?: string
-    name?: string
-    vendor?: string
-    quant?: string
-    summaryKey?: string
-    sources: readonly string[]
-  }
->
-
-type ListedModels = OutputFor<'local_model.list'>
-type ListedModel = ListedModels['models'][number]
-type Host = ListedModels['host']
-type CategoryTab = 'all' | Category
-type BuiltinCard = (typeof MODEL_CARDS)[keyof typeof MODEL_CARDS]
-
-function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
-  return Object.hasOwn(MODEL_CARDS, id) ? (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id] : undefined
-}
-
-function normalizeSearchText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[-_\s]+/g, ' ')
-    .trim()
-}
-
-function resolveLocalizedText(
-  value: string | Record<string, string> | undefined,
-  language: string
-): string | undefined {
-  if (typeof value === 'string') return value
-  if (!value) return undefined
-  const lower = language.toLowerCase()
-  const prefix = lower.split(/[-_]/)[0]
-  const exact = Object.entries(value).find(([key]) => key.toLowerCase() === lower)?.[1]
-  if (exact) return exact
-  const prefixed = prefix ? Object.entries(value).find(([key]) => key.toLowerCase().startsWith(prefix))?.[1] : undefined
-  return prefixed ?? value['zh-CN'] ?? value['en-US'] ?? Object.values(value)[0]
-}
+const EMPTY_CATALOG: ListedModel[] = []
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
  */
-function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: (modelId: UniqueModelId) => void) {
+function useLocalModelRow(
+  id: LocalModelBundleId,
+  name: string,
+  refresh: ModelRowProps['refresh'],
+  onCreateAgent?: ModelRowProps['onCreateAgent']
+) {
   const { t } = useTranslation()
-  const localModel = useLocalModel(id)
+  const localModel = useLocalModelSnapshot(id)
   const { enableProvider } = useProviderMutations(LOCAL_LLM_PROVIDER_ID)
   const { updateModel } = useModelMutations()
   const [notice, setNotice] = useState<CardNotice | null>(null)
@@ -362,15 +186,25 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
     setNotice(null)
     let checkingModel = false
     try {
-      const installed =
-        onCreateAgent &&
-        localModel.status === 'ready' &&
-        (await ipcApi.request('local_model.get_status', { id })).status === 'ready'
-      if (!installed && !(await localModel.download())) return
+      const current =
+        onCreateAgent && localModel.status === 'ready'
+          ? await ipcApi.request('local_model.get_status', { id })
+          : undefined
+      if (current?.missingAccelerator && current.status === 'ready') {
+        const repaired = await ipcApi.request('local_model.download', { id, repairAccelerator: true })
+        if (repaired.result !== 'ready') return
+      } else if (current?.status !== 'ready' && !(await localModel.download())) return
+      if (current?.missingAccelerator || current?.status !== 'ready') refresh('installation')
       if (!onCreateAgent) {
         toast.success(t('settings.dependencies.localModels.toast.ready', { name }))
         return
       }
+      if (intent.signal.aborted) return
+      if (
+        (!current || current.missingAccelerator || current.status !== 'ready') &&
+        (await ipcApi.request('local_model.get_status', { id })).missingAccelerator
+      )
+        return
       if (intent.signal.aborted) return
       checkingModel = true
       const modelId = localLlmUniqueModelId(id)
@@ -379,7 +213,7 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
         dataApiService.get(`/providers/${LOCAL_LLM_PROVIDER_ID}`)
       ])
       if (intent.signal.aborted) return
-      if (model?.isEnabled && provider?.isEnabled) onCreateAgent(modelId)
+      if (model?.isEnabled && provider?.isEnabled) onCreateAgent(modelId, name)
       else setNotice('modelUnavailable')
     } catch {
       if (!intent.signal.aborted) setNotice(checkingModel ? 'modelUnavailable' : 'downloadFailed')
@@ -401,7 +235,12 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
     await download()
   }
 
-  const currentNotice = notice === 'modelUnavailable' && localModel.status !== 'ready' ? null : notice
+  const currentNotice =
+    localModel.status === 'ready' && localModel.missingAccelerator
+      ? 'missingAccelerator'
+      : notice === 'modelUnavailable' && localModel.status !== 'ready'
+        ? null
+        : notice
   return {
     ...localModel,
     enable,
@@ -428,25 +267,47 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
   }
 }
 
-function useDisplayName() {
+function useModelRows(models: ListedModel[]) {
   const { t, i18n } = useTranslation()
-  return (id: LocalModelBundleId, display?: ListedModel['display']) => {
-    const card = builtinCardFor(id)
-    if (card) return 'name' in card ? card.name : t(card.nameKey)
-    return resolveLocalizedText(display?.name, i18n?.language ?? 'en-US') ?? id
-  }
-}
-
-const ModelLogo: FC<{ id: LocalModelBundleId; name: string }> = ({ id, name }) => {
-  const card = builtinCardFor(id)
-  const Icon = useIcon((card && 'logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
-  if (Icon) return <Icon.Avatar size={32} className="rounded-lg" />
-  return (
-    <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-      {card?.icon ?? <MessageSquareText className="size-4" />}
-    </div>
+  const language = i18n?.language ?? 'en-US'
+  return useMemo(
+    () =>
+      models.map((model) => {
+        const { id, display } = model
+        const title = display?.nameKey ? t(display.nameKey) : (resolveLocalizedText(display?.name, language) ?? id)
+        const suffix = display?.quant && ` ${display.quant}`
+        const name = suffix && title.endsWith(suffix) ? title.slice(0, -suffix.length) : title
+        // Only use bundled translations when the catalog lacks the current language.
+        const summaryKey = `settings.dependencies.localModels.summary.${id}`
+        const summary = resolveLocalizedText(
+          display?.summary,
+          language,
+          i18n?.exists(summaryKey) ? t(summaryKey) : undefined
+        )
+        const alias = `settings.dependencies.localModels.${model.task}.name`
+        const search = [
+          id,
+          name,
+          i18n?.exists(alias) ? t(alias) : '',
+          display?.vendor,
+          display?.format,
+          display?.engine,
+          ...(display?.repoLinks ?? []),
+          display?.quant,
+          display?.repository,
+          model.versions?.available?.engine,
+          model.versions?.installed?.engine,
+          summary
+        ]
+          .join(' ')
+          .toLowerCase()
+        return { ...model, name, summary, search, normalizedSearch: normalizeSearchText(search) }
+      }),
+    [models, language, t, i18n]
   )
 }
+
+type ModelEntry = ReturnType<typeof useModelRows>[number]
 
 const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   const { t } = useTranslation()
@@ -460,40 +321,46 @@ const FitBadge: FC<{ fit: LocalChatModelFit }> = ({ fit }) => {
   )
 }
 
-interface ModelRowProps extends ListedModel {
-  /** Shown as the row's subtitle when the group mixes capabilities. */
-  showTask: boolean
-  onCreateAgent: (modelId: UniqueModelId) => void
+type Residency = OutputFor<'local_model.get_loaded_models'>
+interface ModelRowProps extends ModelEntry {
+  state?: NonNullable<Residency>['state']
+  busy: boolean
+  refresh: (target: 'catalog' | 'installation' | 'session') => void
+  variants: ModelEntry[]
+  select: (id: string) => void
+  onCreateAgent: (modelId: UniqueModelId, name: string) => void
   onFreeSpace: () => void
 }
 
-const ModelRow: FC<ModelRowProps> = ({
+const ModelRow = memo(function ModelRow({
   id,
   task,
   weightBytes,
+  updateBytes,
   versions,
+  name,
+  summary,
+  state,
+  busy,
+  refresh,
   display,
   memory,
-  showTask,
+
+  variants,
+  select,
   onCreateAgent,
   onFreeSpace
-}) => {
-  const { t, i18n } = useTranslation()
+}: ModelRowProps) {
+  const { t } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const card = builtinCardFor(id)
-  const name = useDisplayName()(id, display)
   const { removing, uninstall } = useUninstallLocalModel(id, name)
-  const vendor = (card && 'vendor' in card ? card.vendor : undefined) ?? display?.vendor
-  const quant = (card && 'quant' in card ? card.quant : undefined) ?? display?.quant
-  const summary =
-    card && 'summaryKey' in card
-      ? t(card.summaryKey)
-      : resolveLocalizedText(display?.summary, i18n?.language ?? 'en-US')
-  const sources = card ? card.sources : (display?.repoLinks ?? [])
+
+  const sources = display?.repoLinks ?? []
   const {
     status,
     isStatusResolved,
     percent,
+    runtimePercent,
     remainingDownloadBytes,
     keptBytes,
     stage,
@@ -505,27 +372,61 @@ const ModelRow: FC<ModelRowProps> = ({
     download,
     cancel,
     enable
-  } = useLocalModelRow(id, name, task === 'llm' ? onCreateAgent : undefined)
+  } = useLocalModelRow(id, name, refresh, task === 'llm' ? onCreateAgent : undefined)
   // Uninstall updates live status before the next catalog fetch.
   const release =
     isStatusResolved && status === 'not_downloaded' && !keptBytes
       ? versions?.available
       : (versions?.installed ?? versions?.pending ?? versions?.available)
+  const downloadProgress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
+  const [pending, setPending] = useState(false)
+  const manage = async (
+    route: 'local_model.load' | 'local_model.unload' | 'local_model.cancel_load' | 'local_model.update_runtime'
+  ) => {
+    setPending(true)
+    try {
+      await ipcApi.request(route, { id })
+    } catch (error) {
+      logger.warn('Local model operation failed', error as Error)
+      toast.error(t('common.error'))
+    } finally {
+      setPending(false)
+      refresh(route === 'local_model.update_runtime' ? 'installation' : 'session')
+    }
+  }
+  const openFolder = async () => {
+    try {
+      await ipcApi.request('local_model.open_folder', { id })
+    } catch (error) {
+      logger.warn('Failed to open local model folder', error as Error)
+      toast.error(t('library.skill_detail.open_folder_failed'))
+    }
+  }
+  const updateRelease = async () => {
+    const releaseId = versions?.available?.releaseId
+    if (!releaseId) return
+    try {
+      const { result } = await ipcApi.request('local_model.download', { id, releaseId })
+      if (result === 'ready') toast.success(t('common.update_success'))
+    } catch {
+      toast.error(t('settings.dependencies.localModels.notice.downloadFailed'))
+      refresh('catalog')
+    }
+  }
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
-  const subtitle = vendor ?? (showTask ? t(GROUP_TITLE_KEYS[task]) : null)
 
-  // Before the first status scan reports what is missing, the catalog size is the best estimate.
-  const pendingBytes = remainingDownloadBytes ?? weightBytes
-  const sizeText = ready
-    ? weightBytes !== undefined &&
-      t('settings.dependencies.localModels.occupied', { size: formatFileSize(weightBytes) })
-    : pendingBytes !== undefined &&
-      pendingBytes > 0 &&
-      t('settings.dependencies.localModels.remainingDownload', { size: formatFileSize(pendingBytes) })
+  const remainingSize =
+    !ready && remainingDownloadBytes != null && remainingDownloadBytes > 0
+      ? formatFileSize(remainingDownloadBytes)
+      : undefined
+  const remainingText =
+    remainingSize &&
+    (weightBytes == null || remainingSize !== formatFileSize(weightBytes)) &&
+    t('settings.dependencies.localModels.remainingDownload', { size: remainingSize })
   const memoryText =
     isChat &&
     !ready &&
@@ -555,14 +456,22 @@ const ModelRow: FC<ModelRowProps> = ({
     statusLine = (
       <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
         <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
-        <span className="text-success-subtle-foreground">{t('settings.dependencies.localModels.status.ready')}</span>
-        {sizeText && <span className="truncate text-muted-foreground">· {sizeText}</span>}
+        <span className="text-success-subtle-foreground">
+          {state === 'loading'
+            ? t('common.loading')
+            : state === 'running'
+              ? t('settings.dependencies.localModels.running')
+              : state === 'loaded'
+                ? t('settings.dependencies.localModels.loaded')
+                : t('settings.dependencies.localModels.status.ready')}
+        </span>
+        {versions?.installed?.runtimeVersion && <span>v{versions.installed.runtimeVersion}</span>}
       </span>
     )
   } else {
-    const facts = [sizeText, memoryText].filter(Boolean)
+    const facts = [memoryText, remainingText].filter(Boolean)
     if (facts.length > 0) {
-      statusLine = <span className="block truncate text-muted-foreground">{facts.join(' · ')}</span>
+      statusLine = <span className="block truncate text-muted-foreground">{facts.join('  ')}</span>
     }
   }
 
@@ -589,7 +498,7 @@ const ModelRow: FC<ModelRowProps> = ({
     action = (
       <Button
         type="button"
-        variant="outline"
+        variant="default"
         size="sm"
         className="h-8"
         disabled={removing || status === 'unsupported'}
@@ -606,285 +515,294 @@ const ModelRow: FC<ModelRowProps> = ({
     )
   }
 
-  return (
+  const progress = (
     <>
-      <SettingRow
-        id={id === 'funasr-nano-int8' ? 'voice-resources' : id}
-        role="listitem"
-        className={cn(
-          'scroll-mt-6 flex-nowrap items-start gap-x-3 py-3.5',
-          fit === 'not_recommended' && !ready && '[&_[data-dim]]:opacity-60'
-        )}>
-        <div className="relative mt-0.5 shrink-0" data-dim>
-          <ModelLogo id={id} name={name} />
-          {ready && (
-            <span className="absolute -right-0.5 -bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-success text-white ring-2 ring-background">
-              <Check className="size-2.5 text-current" strokeWidth={3.5} aria-hidden="true" />
-            </span>
-          )}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-1" data-dim>
-          <SettingRowTitle className="gap-x-2 gap-y-1 font-medium">
-            <span className="min-w-0 truncate">{name}</span>
-            {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
-            {quant && <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{quant}</span>}
-            {release && (
-              <span className="inline-flex shrink-0 items-center gap-1">
-                <Tooltip
-                  title={`${t('common.default')} · ${t('models.selection.context_window', { count: release.contextSize })}`}
-                  asChild>
-                  <span className="mr-1 text-xs font-normal text-muted-foreground tabular-nums">
-                    {release.contextSize % 1024 === 0 ? `${release.contextSize / 1024}K` : release.contextSize}
-                  </span>
-                </Tooltip>
-                {getModelDisplayCapabilityTags(release).map((tag) => (
-                  <ModelTag key={tag} tag={tag} size={12} showTooltip />
-                ))}
+      {downloading ? (
+        <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
+          <Progress value={downloadProgress} className="h-1.5" />
+          <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
+            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+              <span className="truncate">
+                {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
               </span>
-            )}
-            {fit && !ready && <FitBadge fit={fit} />}
-          </SettingRowTitle>
-
-          {summary && <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{summary}</p>}
-
-          {downloading ? (
-            <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
-              <Progress value={percent} className="h-1.5" />
-              <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
-                <span className="truncate">
-                  {t(stage ? DOWNLOAD_STAGE_KEYS[stage] : 'settings.dependencies.localModels.status.downloading')}
-                  {stage === 'weights' && source && <span> · {source}</span>}
+              {(stage === 'weights' || (stage === 'runtime' && runtimePercent !== undefined)) && source && (
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  {'·'}
+                  <DownloadHostAvatar host={source} size={14} />
+                  <span>{source}</span>
                 </span>
-                <span className="shrink-0">
-                  {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
-                    <>
-                      {formatFileSize(bytesPerSecond)}/s
-                      {etaSeconds !== undefined && etaSeconds > 0 && ` · ${formatEta(etaSeconds)}`}
-                      {' · '}
-                    </>
-                  )}
-                  {percent}%
+              )}
+            </span>
+            <span className="shrink-0">
+              {stage !== 'verifying' && bytesPerSecond !== undefined && bytesPerSecond > 0 && (
+                <>
+                  {formatFileSize(bytesPerSecond)}/s
+                  {etaSeconds !== undefined && etaSeconds > 0 && ` · ${formatEta(etaSeconds)}`}
+                  {' · '}
+                </>
+              )}
+              {downloadProgress}%
+            </span>
+          </div>
+        </div>
+      ) : (
+        statusLine && (
+          <div className="text-xs leading-5 tabular-nums">
+            {statusLine}
+            {notice === 'downloadFailed' &&
+              errorDetail?.attempts.map(({ url, reason }) => (
+                <span key={url} className="block font-mono break-all text-muted-foreground">
+                  {reason} · {url}
                 </span>
-              </div>
-            </div>
-          ) : (
-            statusLine && (
-              <div className="text-xs leading-5 tabular-nums">
-                {statusLine}
-                {notice === 'downloadFailed' &&
-                  errorDetail?.attempts.map(({ url, reason }) => (
-                    <span key={url} className="block font-mono break-all text-muted-foreground">
-                      {reason} · {url}
-                    </span>
-                  ))}
-              </div>
-            )
-          )}
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5 self-center">
-          {downloading ? (
-            <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
-              <X className="size-3.5" aria-hidden="true" />
-              {t('settings.dependencies.localModels.cancel')}
-            </Button>
-          ) : (
-            action
-          )}
-          {(ready || sources.length > 0) && (
-            <DropdownMenu modal={false}>
-              <Tooltip title={t('common.more')} asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-8 text-muted-foreground"
-                    disabled={removing}
-                    aria-label={`${name} · ${t('common.more')}`}>
-                    <Ellipsis className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Tooltip>
-              <DropdownMenuContent align="end">
-                {ready && isChat && (
-                  <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                    <SlidersHorizontal />
-                    {t('common.settings')}
-                  </DropdownMenuItem>
-                )}
-                {sources.length > 0 && (
-                  <>
-                    <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
-                      {t('settings.dependencies.localModels.sources')}
-                    </DropdownMenuLabel>
-                    {sources.map((repo) => (
-                      <DropdownMenuItem key={repo} asChild>
-                        <a href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer" title={repo}>
-                          <ExternalLink />
-                          <span className="truncate">{repo}</span>
-                        </a>
-                      </DropdownMenuItem>
-                    ))}
-                  </>
-                )}
-                {ready && (
-                  <>
-                    {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => void uninstall({ speechRecognition: task === 'asr' })}>
-                      <Trash2 />
-                      {t('settings.dependencies.localModels.uninstall')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {settingsOpen && ready && (
-            <LocalModelSettingsDrawer modelId={id} name={name} onClose={() => setSettingsOpen(false)} />
-          )}
-        </div>
-      </SettingRow>
-      <SettingDivider aria-hidden="true" className={rowDividerClassName} />
+              ))}
+          </div>
+        )
+      )}
     </>
   )
-}
+  const actions = (
+    <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 self-center">
+      {ready && isChat && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8"
+          disabled={removing || (state !== 'loading' && (busy || pending))}
+          onClick={() =>
+            void manage(
+              state === 'loading'
+                ? 'local_model.cancel_load'
+                : state === 'loaded'
+                  ? 'local_model.unload'
+                  : 'local_model.load'
+            )
+          }>
+          {state === 'loading'
+            ? t('common.cancel')
+            : state === 'loaded' || state === 'running'
+              ? t('settings.dependencies.localModels.unload')
+              : t('settings.dependencies.localModels.load')}
+        </Button>
+      )}
+      {downloading ? (
+        <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancel()}>
+          <X className="size-3.5" aria-hidden="true" />
+          {t('settings.dependencies.localModels.cancel')}
+        </Button>
+      ) : (
+        action
+      )}
+      {(ready || isChat || sources.length > 0) && (
+        <DropdownMenu modal={false}>
+          <Tooltip title={t('common.more')} asChild>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-8 text-muted-foreground"
+                disabled={removing}
+                aria-label={`${name} · ${t('common.more')}`}>
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="end">
+            {ready && versions?.runtimeUpdate && (
+              <DropdownMenuItem disabled={busy || pending} onSelect={() => void manage('local_model.update_runtime')}>
+                <RefreshCw />
+                {t('settings.dependencies.localModels.updateRuntime')} · v
+                {versions.runtimeUpdateVersion ?? versions.available?.runtimeVersion}
+              </DropdownMenuItem>
+            )}
+            {isChat && !downloading && status !== 'unsupported' && (
+              <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                <SlidersHorizontal />
+                {t('common.settings')}
+              </DropdownMenuItem>
+            )}
+            {ready && updateBytes !== undefined && (
+              <DropdownMenuItem onSelect={() => void updateRelease()}>
+                <RefreshCw />
+                {t('settings.dependencies.update')}
+                {updateBytes > 0 && (
+                  <span className="text-muted-foreground text-xs">{formatFileSize(updateBytes)}</span>
+                )}
+              </DropdownMenuItem>
+            )}
+            {ready && (
+              <DropdownMenuItem onSelect={() => void openFolder()}>
+                <FolderOpen />
+                {t('library.skill_detail.open_folder')}
+              </DropdownMenuItem>
+            )}
+            {sources.length > 0 && (
+              <>
+                <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                  {t('settings.dependencies.localModels.sources')}
+                </DropdownMenuLabel>
+                {sources.map((repo) => (
+                  <DropdownMenuItem key={repo} asChild>
+                    <a href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer" title={repo}>
+                      <ExternalLink />
+                      <span className="truncate">{repo}</span>
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+              </>
+            )}
+            {ready && (
+              <>
+                {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
+                <DropdownMenuItem
+                  disabled={isChat && (pending || Boolean(state && busy))}
+                  variant="destructive"
+                  onSelect={async () => {
+                    if (await uninstall({ speechRecognition: task === 'asr' })) refresh('installation')
+                  }}>
+                  <Trash2 />
+                  {t('settings.dependencies.localModels.uninstall')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {settingsOpen && (
+        <LocalModelSettingsDrawer
+          installed={ready}
+          modelId={id}
+          name={name}
+          onClose={() => {
+            setSettingsOpen(false)
+            refresh('catalog')
+          }}
+        />
+      )}
+    </div>
+  )
+  return (
+    <LocalModelDetail
+      model={{ id, task, display, name, summary, versions, weightBytes }}
+      release={release}
+      variants={variants}
+      actions={actions}
+      select={select}>
+      <div className="flex flex-wrap items-center gap-2">
+        {fit && !ready && <FitBadge fit={fit} />}
+        <div className="min-w-0 grow">{progress}</div>
+      </div>
+    </LocalModelDetail>
+  )
+})
 
-/**
- * Local model download rows, one per installable bundle as reported by the registry.
- * Language models come first; each remaining task renders in its own group.
- */
-const LocalModelsSection: FC = () => {
-  const { t, i18n } = useTranslation()
+const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string }> = ({
+  initialCategory = 'llm',
+  initialId
+}) => {
+  const { t } = useTranslation()
   const navigate = useNavigate()
-  const displayName = useDisplayName()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
-  const [loading, setLoading] = useState(true)
-  const [models, setModels] = useState<ListedModel[]>([])
-  const [host, setHost] = useState<Host>()
-  const [tab, setTab] = useState<CategoryTab>('all')
+  const { data, error, isLoading, reload, refreshInstallation } = useLocalModelCatalog()
+  const { data: residency, mutate: refreshSession } = useLocalModelResidency()
+  const host = data?.host
+  const models = useModelRows(data?.models ?? EMPTY_CATALOG)
+  const refresh = useCallback<ModelRowProps['refresh']>(
+    (target) => {
+      if (target === 'catalog') return void reload()
+      if (target === 'installation') refreshInstallation()
+      void refreshSession()
+    },
+    [reload, refreshInstallation, refreshSession]
+  )
+  const [tab, setTab] = useState<CategoryTab>(initialCategory)
+  const [view, setView] = useState('discover')
+  const local = view === 'local'
+  function changeView(value: string) {
+    setView(value)
+    if (value === 'monitor' || value === 'advanced') return
+    setShowIncompatible(false)
+    setQuery('')
+    setTab(value === 'local' ? 'all' : 'llm')
+    select(undefined)
+  }
+  const [selected, select] = useState<string | undefined>(
+    initialId === 'voice-resources' ? 'funasr-nano-int8' : initialId
+  )
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
-  const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
-  const registryRevision = useSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY) ?? 0
-  const statusOf = (id: LocalModelBundleId) => snapshots?.[id]?.status ?? 'not_downloaded'
-
-  useEffect(() => {
-    let mounted = true
-    void ipcApi
-      .request('local_model.list')
-      .then((result) => {
-        if (!mounted) return
-        setModels(result.models)
-        setHost(result.host)
-        // Hidden cards still need a fresh status for the filters and counts.
-        for (const { id } of result.models) void ipcApi.request('local_model.get_status', { id }).catch(() => {})
-      })
-      .catch((error) => logger.warn('Failed to list local models', error as Error))
-      .finally(() => {
-        if (mounted) setLoading(false)
-      })
-    return () => {
-      mounted = false
-    }
-  }, [registryRevision])
-
-  const unsupported =
-    models.length > 0 && models.every((model) => model.task !== 'llm' && statusOf(model.id) === 'unsupported')
-  const isDownloaded = (model: ListedModel) => statusOf(model.id) === 'ready'
-  const available = models
-    .filter((model) => model.task === 'llm' || statusOf(model.id) !== 'unsupported')
-    .sort((a, b) => {
-      const aDownloaded = Number(isDownloaded(a))
-      const bDownloaded = Number(isDownloaded(b))
-      if (aDownloaded !== bDownloaded) return bDownloaded - aDownloaded
-      const aPriority = a.priority ?? Infinity
-      const bPriority = b.priority ?? Infinity
-      if (aPriority !== bPriority) return aPriority - bPriority
-      return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
-    })
-  // Language models come first: they are what most people open this page for.
-  const categories = (Object.keys(CATEGORY_LABEL_KEYS) as Category[]).filter((category) =>
-    available.some((model) => categoryOf(model.task) === category)
+  const statuses = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
+    Object.fromEntries(models.map(({ id }) => [id, snapshots?.[id]?.status ?? 'not_downloaded']))
   )
-  const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
-  const rawQuery = query.trim().toLowerCase()
-  const normalizedQuery = normalizeSearchText(rawQuery)
-  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
-  const scoped = rawQuery
-    ? available
-    : available.filter(
-        (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === host?.gpuVendor || isDownloaded(model)
-      )
-  const inTab = scoped.filter((model) => activeTab === 'all' || categoryOf(model.task) === activeTab)
-  const incompatible = (model: ListedModel) =>
-    model.task === 'llm' &&
-    !isDownloaded(model) &&
-    (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
-  const matchesQuery = (model: ListedModel) => {
-    if (!rawQuery) return true
-    const card = builtinCardFor(model.id)
-    const haystack = [
-      model.id,
-      displayName(model.id, model.display),
-      card && 'searchAliasKey' in card ? t(card.searchAliasKey) : '',
-      (card && 'vendor' in card ? card.vendor : undefined) ?? model.display?.vendor ?? '',
-      (card && 'quant' in card ? card.quant : undefined) ?? model.display?.quant ?? '',
-      card && 'summaryKey' in card
-        ? t(card.summaryKey)
-        : (resolveLocalizedText(model.display?.summary, i18n?.language ?? 'en-US') ?? '')
-    ].join(' ')
-    return (
-      haystack.toLowerCase().includes(rawQuery) ||
-      (normalizedQuery.length > 0 && normalizeSearchText(haystack).includes(normalizedQuery))
-    )
-  }
-  const filtered = inTab.filter(matchesQuery)
-  // Searching is an explicit ask, so it never hides incompatible models.
-  const hidesIncompatible = !showIncompatible && !rawQuery
-  const hiddenCount = hidesIncompatible ? filtered.filter(incompatible).length : 0
-  const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
-  const anyIncompatible = filtered.some(incompatible)
+  const localIds = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
+    local
+      ? models
+          .filter(({ id, versions }) => {
+            const snapshot = snapshots?.[id]
+            return snapshot
+              ? snapshot.status === 'ready' ||
+                  snapshot.status === 'downloading' ||
+                  Boolean(snapshot.keptBytes) ||
+                  Boolean(snapshot.hintCode)
+              : versions?.installed || versions?.pending
+          })
+          .map((m) => m.id)
+      : undefined
+  )
+  const available = useMemo(
+    () => rankCatalog(localIds ? models.filter((m) => localIds.includes(m.id)) : models, statuses),
+    [models, statuses, localIds]
+  )
+  const {
+    categories,
+    activeTab,
+    models: visibleModels,
+    hiddenCount,
+    showReveal,
+    empty,
+    firstDownloaded
+  } = useMemo(
+    () => filterCatalog(available, statuses, tab, query, local || showIncompatible, host?.gpuVendor, local),
+    [available, statuses, tab, query, local, showIncompatible, host?.gpuVendor]
+  )
+  const unsupported = !local && models.length > 0 && available.length === 0
 
-  const renderRows = (list: ListedModel[]) =>
-    list.map((model) => (
-      <ModelRow
-        key={model.id}
-        {...model}
-        showTask={activeTab === 'audio'}
-        onCreateAgent={(modelId) => {
-          // One wizard at a time: a download finishing meanwhile only reports that it is ready.
-          if (agentModel) {
-            toast.success(
-              t('settings.dependencies.localModels.toast.readyToUse', {
-                name: displayName(model.id, model.display)
-              })
-            )
-            return
-          }
-          agentCreated.current = false
-          setAgentModel(modelId)
-        }}
-        onFreeSpace={() => {
-          setTab('all')
-          setQuery('')
-          const firstDownloaded = available.find(isDownloaded)
-          if (firstDownloaded) {
-            const targetId = firstDownloaded.id === 'funasr-nano-int8' ? 'voice-resources' : firstDownloaded.id
-            requestAnimationFrame(() => {
-              document.getElementById(targetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-            })
-          }
-        }}
-      />
-    ))
+  const onCreateAgent = useCallback(
+    (modelId: UniqueModelId, name: string) => {
+      if (agentModel) {
+        toast.success(t('settings.dependencies.localModels.toast.readyToUse', { name }))
+        return
+      }
+      agentCreated.current = false
+      setAgentModel(modelId)
+    },
+    [agentModel, t]
+  )
+  const onFreeSpace = useCallback(() => {
+    setTab('all')
+    setQuery('')
+    if (!firstDownloaded) return
+    setView('local')
+    select(firstDownloaded)
+  }, [firstDownloaded])
+  const renderRow = (model: ModelEntry, variants: ModelEntry[]) => (
+    <ModelRow
+      key={model.id}
+      {...model}
+      variants={variants}
+      select={select}
+      state={residency?.id === model.id ? residency.state : undefined}
+      busy={model.task === 'llm' && (residency?.state === 'loading' || residency?.state === 'running')}
+      refresh={refresh}
+      onCreateAgent={onCreateAgent}
+      onFreeSpace={onFreeSpace}
+    />
+  )
 
-  const revealRow = (hiddenCount > 0 || (showIncompatible && anyIncompatible && !normalizedQuery)) && (
-    <div className="flex items-center justify-center gap-2 py-3 text-muted-foreground text-xs">
+  const revealRow = !local && showReveal && (
+    <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-muted-foreground text-xs">
       {hiddenCount > 0 && (
         <span>{t('settings.dependencies.localModels.hiddenIncompatible', { count: hiddenCount })}</span>
       )}
@@ -903,24 +821,37 @@ const LocalModelsSection: FC = () => {
     </div>
   )
 
-  const sections =
-    activeTab === 'all'
-      ? SECTION_ORDER.map((task) => ({
-          key: task,
-          title: t(GROUP_TITLE_KEYS[task]),
-          models: visible.filter((model) => model.task === task)
-        }))
-      : [{ key: activeTab, title: null, models: visible }]
-
   return (
-    <div className="min-w-0">
-      <SettingsPageHeader
-        title={t('settings.dependencies.localModels.title')}
-        help={t('settings.dependencies.localModels.description')}
-        action={host && !unsupported ? <MachineButton host={host} /> : null}
-        actionLayout="toolbar"
-      />
-      {loading ? (
+    <div className="flex h-full min-w-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-start gap-x-4 pe-4">
+        <SettingsPageHeader
+          actionLayout="toolbar"
+          title={t('settings.dependencies.localModels.title')}
+          help={t('settings.dependencies.localModels.description')}
+          action={
+            data &&
+            !unsupported && (
+              <Tabs variant="underline" value={view} onValueChange={changeView} className="shrink-0">
+                <TabsList>
+                  <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
+                  <TabsTrigger value="local">{t('settings.skills.source.local')}</TabsTrigger>
+                  <TabsTrigger value="monitor">{t('settings.dependencies.localModels.machine.monitor')}</TabsTrigger>
+                  <TabsTrigger value="advanced">{t('settings.dependencies.localModels.machine.advanced')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )
+          }
+        />
+      </div>
+      {error && (
+        <div role="alert" className="flex items-center gap-2 px-4 py-2">
+          {t('common.error')}
+          <Button variant="outline" size="sm" onClick={() => void reload()}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      )}
+      {isLoading && !data ? (
         <div aria-busy="true" className="min-w-0">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 px-4">
             <Skeleton className="h-8 w-80 max-w-full" />
@@ -943,87 +874,49 @@ const LocalModelsSection: FC = () => {
             ))}
           </SettingGroup>
         </div>
-      ) : unsupported ? (
-        <SettingGroup variant="plain" className={standaloneGroupClassName}>
-          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-          <p role="status" className="py-8 text-center text-muted-foreground text-sm">
-            {t('settings.dependencies.localModels.unsupported')}
+      ) : !data ? null : unsupported ? (
+        <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+          {t('settings.dependencies.localModels.unsupported')}
+        </p>
+      ) : view === 'monitor' || view === 'advanced' ? (
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'pe-4 pb-6 space-y-7' }}>
+          {view === 'monitor' ? (
+            <Monitor host={data.host} residency={residency} models={models} />
+          ) : (
+            <AdvancedPanel session={residency?.session} onUpdated={() => refresh('installation')} />
+          )}
+        </ScrollArea>
+      ) : local && !available.length ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <p role="status" className="text-muted-foreground text-sm">
+            {t('settings.dependencies.localModels.emptyLocal')}
           </p>
-          <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-        </SettingGroup>
+          <Button variant="outline" onClick={() => changeView('discover')}>
+            {t('extensions.nav.discover')}
+          </Button>
+        </div>
       ) : (
         <>
-          <div className="mb-5 flex flex-wrap items-center gap-2 px-4">
-            <SegmentedControl<CategoryTab>
-              size="sm"
-              value={activeTab}
-              onValueChange={setTab}
-              options={[
-                {
-                  value: 'all',
-                  label: (
-                    <>
-                      {t('common.all')}
-                      <span className="ml-1 text-foreground-tertiary tabular-nums">{scoped.length}</span>
-                    </>
-                  )
-                },
-                ...categories.map((category) => ({
-                  value: category,
-                  label: (
-                    <>
-                      {t(CATEGORY_LABEL_KEYS[category])}
-                      <span className="ml-1 text-foreground-tertiary tabular-nums">
-                        {scoped.filter((model) => categoryOf(model.task) === category).length}
-                      </span>
-                    </>
-                  )
-                }))
-              ]}
-            />
-            <InputGroup className="ml-auto h-8 w-56 max-w-full min-w-0">
-              <InputGroupAddon>
-                <Search className="size-3.5" aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                placeholder={t('models.search.placeholder')}
-                aria-label={t('models.search.placeholder')}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </InputGroup>
-          </div>
-          {visible.length === 0 && hiddenCount === 0 ? (
-            <SettingGroup variant="plain" className={standaloneGroupClassName}>
-              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-              <p className="py-10 text-center text-muted-foreground text-sm">
-                {t('settings.dependencies.localModels.noMatches')}
-              </p>
-              <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-            </SettingGroup>
-          ) : (
-            <div>
-              {sections.map((section) => {
-                const showReveal = section.key === 'llm' && Boolean(revealRow)
-                if (section.models.length === 0 && !showReveal) return null
-                return (
-                  <SettingGroup key={section.key} variant="plain" className={flatGroupClassName}>
-                    {section.title && (
-                      <h3 className="mb-2 font-semibold text-foreground text-sm leading-5">{section.title}</h3>
-                    )}
-                    <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-                    {section.models.length > 0 && <div role="list">{renderRows(section.models)}</div>}
-                    {showReveal && (
-                      <>
-                        {revealRow}
-                        <SettingDivider aria-hidden="true" className={rowDividerClassName} />
-                      </>
-                    )}
-                  </SettingGroup>
-                )
-              })}
-            </div>
+          <LocalModelBrowser
+            models={visibleModels}
+            statuses={statuses}
+            local={local}
+            searching={!!query.trim() || showIncompatible}
+            loaded={residency?.id}
+            selected={selected}
+            select={select}
+            query={query}
+            setQuery={setQuery}
+            categories={categories}
+            category={activeTab}
+            setCategory={setTab}
+            footer={revealRow}
+            renderDetail={renderRow}
+          />
+          {empty && (
+            <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+              {t('settings.dependencies.localModels.noMatches')}
+            </p>
           )}
         </>
       )}
@@ -1041,7 +934,7 @@ const LocalModelsSection: FC = () => {
               if (bundle) {
                 toast.info(
                   t('settings.dependencies.localModels.toast.notCreated', {
-                    name: displayName(bundle.id, bundle.display)
+                    name: bundle.name
                   })
                 )
               }

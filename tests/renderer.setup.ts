@@ -223,6 +223,7 @@ vi.mock('@cherrystudio/ui', async () => {
     withFullMarkdown: (plugins) => plugins ?? [],
     defaultMarkdownPlugins: [],
     useMarkdownBlockContext: () => ({ content: '' }),
+    useMarkdownCodeFenceIncomplete: () => undefined,
     createSlugger: () => ({ slug: (value) => String(value ?? '') }),
     extractTextFromNode: () => '',
     BUTTON_HANDLE_DRAG_SENSORS,

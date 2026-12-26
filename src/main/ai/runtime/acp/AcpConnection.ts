@@ -422,6 +422,8 @@ export class AcpConnection extends LocalConnection {
   private hasContextUsageReading = false
   private contextUsageModel?: string
   private usageRevision = 0
+  private lastPublishedUsage?: { model: string; used: number; contextWindow?: number }
+  private lastPublishedCost?: { nativeSessionId: string; amount: number; currency: string }
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
@@ -1756,6 +1758,7 @@ export class AcpConnection extends LocalConnection {
       model.activeModel.id !== this.contextUsageModel
     ) {
       this.contextUsageModel = undefined
+      this.lastPublishedUsage = undefined
       this.hasContextUsageReading = false
       this.events.push({
         type: 'context-usage',
@@ -2405,12 +2408,27 @@ export class AcpConnection extends LocalConnection {
     commands: (commands) => this.publishCommands(commands),
     usage: ({ used, size, cost }) => {
       if (cost && this.session) {
-        const snapshot = AgentSessionCostSnapshotSchema.safeParse({
+        const nextCost = {
           nativeSessionId: this.session.thread.id,
-          reportedAt: Date.now(),
-          cost: { amount: cost.amount, currency: cost.currency }
-        })
-        if (snapshot.success) this.events.push({ type: 'session-cost', snapshot: snapshot.data })
+          amount: cost.amount,
+          currency: cost.currency
+        }
+        if (
+          !this.lastPublishedCost ||
+          this.lastPublishedCost.nativeSessionId !== nextCost.nativeSessionId ||
+          this.lastPublishedCost.amount !== nextCost.amount ||
+          this.lastPublishedCost.currency !== nextCost.currency
+        ) {
+          const snapshot = AgentSessionCostSnapshotSchema.safeParse({
+            nativeSessionId: this.session.thread.id,
+            reportedAt: Date.now(),
+            cost: { amount: cost.amount, currency: cost.currency }
+          })
+          if (snapshot.success) {
+            this.lastPublishedCost = nextCost
+            this.events.push({ type: 'session-cost', snapshot: snapshot.data })
+          }
+        }
       }
       if (used < 0) return
       const model = this.localSessionInfo.activeModel?.id ?? ''
@@ -2422,6 +2440,15 @@ export class AcpConnection extends LocalConnection {
             : undefined
       this.hasContextUsageReading = true
       this.contextUsageModel = model
+      if (
+        this.lastPublishedUsage &&
+        this.lastPublishedUsage.model === model &&
+        this.lastPublishedUsage.used === used &&
+        this.lastPublishedUsage.contextWindow === contextWindow
+      ) {
+        return
+      }
+      this.lastPublishedUsage = { model, used, contextWindow }
       this.events.push({
         type: 'context-usage',
         result: {

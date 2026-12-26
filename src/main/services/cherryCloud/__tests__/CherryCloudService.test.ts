@@ -1170,6 +1170,22 @@ describe('CherryCloudService', () => {
       expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
     })
 
+    it('does not rebroadcast cherry_cloud.account_changed when a subsequent model sync is unchanged', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(disabledAutoPolicy))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+      const revisionAfterFirst = service.getAccountReceipt().status.revision
+      mocks.broadcast.mockClear()
+
+      mockModelSync()
+      await service['syncEntitledModels']()
+
+      expect(service.getAccountReceipt().status.revision).toBe(revisionAfterFirst)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
+    })
+
     it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
       const service = await createSignedInService()
       mockModelSync()
