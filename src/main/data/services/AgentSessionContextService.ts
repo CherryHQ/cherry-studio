@@ -1728,6 +1728,20 @@ class AgentSessionContextService {
     })
   }
 
+  /** Settle a pending reference-history handoff once the seed is written, already present, or declined. */
+  deliverHandoff(id: string): AgentSessionContextRow {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = this.contextTx(tx, id)
+      if (row.handoffStatus !== 'pending') return row
+      return tx
+        .update(contexts)
+        .set({ handoffStatus: 'delivered', updatedAt: Date.now() })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
   activateContext(
     id: string,
     nativeThreadId: string,

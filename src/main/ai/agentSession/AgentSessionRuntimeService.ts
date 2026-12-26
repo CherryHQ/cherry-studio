@@ -5357,18 +5357,19 @@ export class AgentSessionRuntimeService extends BaseService {
       sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
         ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
         : turn.userMessage
-    await connection.send({
+    const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
       ...(context && {
         context,
-        ...(resolvedHandover?.history.kind === 'delta' ? { contextMode: 'delta' as const } : {})
+        contextMode: resolvedHandover?.history.kind === 'delta' ? ('delta' as const) : ('seed' as const)
       })
     })
     if (
       resolvedHandover?.handoff &&
       turn.taskIds.includes(turn.userMessage.id) &&
-      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context))
+      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context)) &&
+      !(receipt && receipt.handoffSuppressed)
     ) {
       try {
         agentSessionMessageService.attachContextHandoffPart?.(

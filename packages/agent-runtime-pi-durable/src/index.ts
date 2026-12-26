@@ -20,6 +20,7 @@ export type {
   PiDurableInputDraft,
   PiDurableRuntimeOptions,
   PiDurableThreadHandle,
+  SeedReferenceResult,
   PiDurableSessionOptions,
   ShellTaskContinuationDraft,
   ShellTaskLookupResult,

@@ -33,7 +33,7 @@ import {
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
-import { isDeltaSessionHistoryParts, readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -60,7 +60,8 @@ import type {
   AgentRuntimeTraceContext,
   AgentRuntimeCommand,
   FollowupEditOwner,
-  AgentRuntimeInput
+  AgentRuntimeInput,
+  AgentRuntimeSendReceipt
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
 import { childTaskStatus } from './childTaskStatus'
@@ -297,13 +298,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.slashCommands.add(requestId)
     try {
       const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
-      if (context?.length) {
+      if (context?.length && this.context) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
-        await handle.durable.initializeContext(
-          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } }),
-          'cherry.reference-context',
-          { mode: 'initial' }
-        )
+        const text = buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
+        await handle.durable.seedReference(this.context.id, text)
+        contexts.deliverHandoff(this.context.id)
       }
       const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
       return { severity: notice.level, title: notice.text }
@@ -474,7 +473,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  async send(input: AgentRuntimeCommand): Promise<void> {
+  async send(input: AgentRuntimeCommand): Promise<void | AgentRuntimeSendReceipt> {
     if (!this.handle || !this.context || this.closing || this.clearing)
       throw new Error('Durable runtime is unavailable')
     const stopGeneration = this.stopGeneration
@@ -551,7 +550,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, images)
+      return await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, images)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -805,18 +804,26 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       : { message, images: [] as ImageContent[] }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string, images: ImageContent[]) {
+  private async submit(
+    input: AgentRuntimeCommand,
+    text: string,
+    images: ImageContent[]
+  ): Promise<AgentRuntimeSendReceipt | void> {
+    let receipt: AgentRuntimeSendReceipt | undefined
     const submitted = (async () => {
       const handle = this.handle
       const send = handle?.durable.submitTurn
       if (!handle || !send) throw new Error('Pi Durable input operation is unavailable')
       if (input.context?.length) {
-        const mode = input.contextMode === 'delta' || isDeltaSessionHistoryParts(input.context) ? 'delta' : 'initial'
-        await handle.durable.initializeContext(
-          buildAgentUserContent({ ...input.message, data: { parts: input.context } }),
-          `cherry.context-sync:${input.message.id}`,
-          { mode }
-        )
+        const contextId = this.context!.id
+        const contextText = buildAgentUserContent({ ...input.message, data: { parts: input.context } })
+        if (input.contextMode === 'delta') {
+          await handle.durable.syncDelta(`cherry.context-sync:${input.message.id}`, contextText)
+        } else {
+          const seeded = await handle.durable.seedReference(contextId, contextText)
+          if (seeded === 'history-exists') receipt = { handoffSuppressed: true }
+          contexts.deliverHandoff(contextId)
+        }
       }
       const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {
         text,
@@ -831,6 +838,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (result.status !== 'acknowledged') {
       throw new Error(result.error.message)
     }
+    return receipt
   }
 
   async getContextUsage() {

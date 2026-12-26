@@ -20,7 +20,7 @@ import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/me
 import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { isDeltaSessionHistoryParts, readSessionHistory } from '../sessionHistory'
+import { readSessionHistory } from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -461,43 +461,63 @@ it('strips data-handoff in full mode and trims oversized history within maxToken
     maxTokens: 250
   })
   const deltaText = deltaHistory?.[0].type === 'text' ? deltaHistory[0].text : ''
-  expect(isDeltaSessionHistoryParts(fullHistory)).toBe(false)
-  expect(isDeltaSessionHistoryParts(deltaHistory)).toBe(true)
   expect(deltaText.length).toBeLessThanOrEqual(250 * 4)
   expect(deltaText).toContain('[Earlier turns omitted due to handoff context budget]')
   expect(deltaText).toContain('TURN_5_ASSISTANT_')
   expect(deltaText).not.toContain('FIRST_USER_ANCHOR')
 })
 
-it('does not mark a fresh Pi Durable branch with referenceHistory or replay native goal turns (#30257)', async () => {
+it('does not replay product history into a fresh Pi Durable branch whose only input is locally handled (#30257)', async () => {
   dbh.db
     .insert(agentSessionTable)
     .values({ id: 'fresh-goal-session', agentId: 'agent', workspaceId: 'work', name: 'Fresh Goal', orderKey: 'a1' })
     .run()
 
-  // Brand-new session with no prior history: prepareDurableBranch must not set referenceHistory=true.
+  // Brand-new session with no prior history carries no reference-history flag or pending handoff.
   const ctx = prepareDurableBranch('fresh-goal-session')
   expect(ctx.handoffStatus).toBe('none')
   expect(ctx.handoffCutoffMessageId).toBeNull()
-  expect(ctx.projectionState?.referenceHistory).toBeUndefined()
+  expect(ctx.projectionState).toBeNull()
 
-  // Simulate autonomous Goal Mode rounds: no non-local user input row (hasContextModelInput stays false),
-  // only a locally-handled /goal command followed by native assistant turns owned by ctx.id.
-  const goalCmd = messages.saveMessage({
-    sessionId: 'fresh-goal-session',
+  const sessionId = 'fresh-goal-session'
+  // Visible unbound product rows (no context binding, so hasContextModelInput stays false) reproduce
+  // the stale full-history replay that previously followed auto-compaction.
+  messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Earlier imported question' }] } }
+  })
+  messages.saveMessage({
+    sessionId,
     message: {
-      role: 'user',
+      role: 'assistant',
       status: 'success',
-      data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] }
+      data: { parts: [{ type: 'text', text: 'Earlier imported answer' }] }
     }
+  })
+
+  // Goal Mode starts with a locally-handled /goal command bound to this fresh context, then native
+  // assistant rounds owned by ctx.id; no ordinary user row binds to ctx, so hasContextModelInput is false.
+  const goalCmd = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] } }
   })
   dbh.db
     .update(agentSessionMessageTable)
-    .set({ data: { locallyHandled: true } })
+    .set({ inputContextId: ctx.id, data: { locallyHandled: true } })
     .where(eq(agentSessionMessageTable.id, goalCmd.id))
     .run()
+  // The goal resume notice is a visible user row that is not locally handled; autonomous assistant
+  // rows after it survive the local-command filter and carry the native context id.
+  messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Goal resumed.' }] }
+    }
+  })
   const goalReply = messages.saveMessage({
-    sessionId: 'fresh-goal-session',
+    sessionId,
     nativeContextId: ctx.id,
     message: {
       role: 'assistant',
@@ -505,14 +525,13 @@ it('does not mark a fresh Pi Durable branch with referenceHistory or replay nati
       data: { parts: [{ type: 'text', text: 'Completed goal round 1.' }] }
     }
   })
-  expect(goalCmd).toBeDefined()
-  expect(messages.hasContextModelInput('fresh-goal-session', ctx.id)).toBe(false)
+  expect(messages.hasContextModelInput(sessionId, ctx.id)).toBe(false)
 
-  // Both slash commands (includeBoundary=true) and subsequent user prompts must NOT serialize native turns as reference history.
-  expect(await readSessionHistory('fresh-goal-session', goalReply.id, ctx.id, true)).toBeUndefined()
+  // A following slash command or ordinary user prompt must not serialize visible product history into N.
+  expect(await readSessionHistory(sessionId, goalReply.id, ctx.id, true)).toBeUndefined()
   const followup = messages.saveMessage({
-    sessionId: 'fresh-goal-session',
+    sessionId,
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
   })
-  expect(await readSessionHistory('fresh-goal-session', followup.id, ctx.id)).toBeUndefined()
+  expect(await readSessionHistory(sessionId, followup.id, ctx.id)).toBeUndefined()
 })

@@ -609,11 +609,11 @@ describe('desktop Pi Durable connection', () => {
     const { connection, events, handle, nativeInputs } = await connect()
     const initializing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
-    const initialize = handle.durable.initializeContext.bind(handle.durable)
-    vi.spyOn(handle.durable, 'initializeContext').mockImplementationOnce(async (context) => {
+    const seed = handle.durable.seedReference.bind(handle.durable)
+    vi.spyOn(handle.durable, 'seedReference').mockImplementationOnce(async (seedId, context) => {
       initializing.resolve()
       await release.promise
-      await initialize(context)
+      return seed(seedId, context)
     })
     const user = message('Continue the earlier conversation')
     const sending = connection.send({
@@ -732,6 +732,22 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).toContain('Mango recorded')
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
+  })
+
+  it('reports a skipped reference seed instead of claiming a delivered handoff', async () => {
+    setScript([assistantReply('First answer'), assistantReply('Second answer')])
+    const first = await connect()
+    await first.connection.send({ message: message('First native turn') })
+    await expect.poll(() => first.events.filter((event) => event.type === 'turn-complete').length).toBe(1)
+
+    const receipt = await first.connection.send({
+      message: message('Continue without stale history'),
+      context: [{ type: 'text', text: 'Stale product history' }]
+    })
+    expect(receipt).toEqual({ handoffSuppressed: true })
+    await expect.poll(() => first.events.filter((event) => event.type === 'turn-complete').length).toBe(2)
+    expect(script.calls).toHaveLength(2)
+    expect(JSON.stringify(script.calls[1].messages)).not.toContain('Stale product history')
   })
   it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table', 'missing-durable-metadata-table'])(
     'continues from product history after losing the native %s',

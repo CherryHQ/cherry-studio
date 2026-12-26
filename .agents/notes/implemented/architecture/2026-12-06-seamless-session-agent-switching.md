@@ -74,7 +74,7 @@ Transition resolution & handover coordination across [threadOwnership.ts](../../
 
 ### 3. Pi Durable per-trigger `requestId` (`cherry.context-sync:<userMessageId>`)
 
-In `packages/agent-runtime-pi-durable/src/runtime.ts` and `PiDurableRuntimeConnection`, update `initializeContext(text, requestId?)` so turn-level reference/delta context initialization passes:
+In `packages/agent-runtime-pi-durable/src/runtime.ts` and `PiDurableRuntimeConnection`, update the delta context write (now `syncDelta(deltaId, text)`; see [the seed handoff note](../bug-fix/2026-12-27-context-seed-handoff-state.md)) so turn-level delta context initialization passes:
 
 ```text
 requestId = `cherry.context-sync:${userMessageId}`
