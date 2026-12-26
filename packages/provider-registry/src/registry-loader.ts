@@ -13,7 +13,12 @@ import semver from 'semver'
 import { type CatalogManifest, type RegistryFileName, REGISTRY_SCHEMA_VERSION } from './catalog'
 import type { RegistryCatalog } from './registry'
 import { ModelIndex, ProviderModelIndex } from './registry-index'
-import { LocalModelListSchema, type LocalModelCatalog } from './schemas/local-model'
+import {
+  LocalRuntimeListSchema,
+  localModelListSchema,
+  type LocalRuntimeCatalog,
+  type LocalModelCatalog
+} from './schemas/local-model'
 import type { ModelConfig } from './schemas/model'
 import { ModelListSchema } from './schemas/model'
 import type { ProviderConfig } from './schemas/provider'
@@ -24,7 +29,7 @@ import { ProviderModelListSchema } from './schemas/provider-models'
 // Re-export the top-level list schemas so Node-side consumers (e.g. the remote
 // registry updater) can validate a downloaded payload in memory before writing
 // it to disk — the same schemas this loader validates with on read.
-export { LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
+export { LocalRuntimeListSchema, LocalModelListSchema, LocalModelReleaseSchema } from './schemas/local-model'
 export type { LocalModelCatalog, LocalModelRelease } from './schemas/local-model'
 export { ModelListSchema } from './schemas/model'
 export { ProviderListSchema } from './schemas/provider'
@@ -77,6 +82,7 @@ export interface RegistryPaths {
   models: string
   providers: string
   providerModels: string
+  localRuntimes?: string
   localModels?: string
 }
 
@@ -97,6 +103,7 @@ const DEFAULT_IDLE_TTL_MS = 30_000
  * and everything is released after {@link idleTtlMs} of no access.
  */
 export class RegistryLoader {
+  private localRuntimes: LocalRuntimeCatalog | null = null
   private localModels: LocalModelCatalog | null = null
   private models: ModelConfig[] | null = null
   private providers: ProviderConfig[] | null = null
@@ -147,15 +154,29 @@ export class RegistryLoader {
     this.idleTimer = setTimeout(() => this.invalidate(), this.idleTtlMs)
   }
 
+  loadLocalRuntimes(): LocalRuntimeCatalog | undefined {
+    if (!this.paths.localRuntimes) return this.options.fallbacks?.localRuntimes
+    this.touch()
+    if (this.localRuntimes && this.canUseCache('local-runtimes.json')) return this.localRuntimes
+    this.localRuntimes = this.read(
+      'local-runtimes.json',
+      this.paths.localRuntimes,
+      this.options.fallbacks?.localRuntimes,
+      (path) => readAndParse(path, LocalRuntimeListSchema)
+    )
+    this.localModels = null
+    return this.localRuntimes
+  }
   loadLocalModels(): LocalModelCatalog | undefined {
     if (!this.paths.localModels) return this.options.fallbacks?.localModels
     this.touch()
+    const archives = this.loadLocalRuntimes()?.engineRuntimes
     if (this.localModels && this.canUseCache('local-models.json')) return this.localModels
     this.localModels = this.read(
       'local-models.json',
       this.paths.localModels,
       this.options.fallbacks?.localModels,
-      (path) => readAndParse(path, LocalModelListSchema)
+      (path) => readAndParse(path, localModelListSchema(archives))
     )
     return this.localModels
   }
@@ -244,6 +265,7 @@ export class RegistryLoader {
   /** Release all cached data and indexes. Next access triggers a fresh load. */
   invalidate(): void {
     this.fallbackRetryAt.clear()
+    this.localRuntimes = null
     this.localModels = null
     this.models = null
     this.providers = null

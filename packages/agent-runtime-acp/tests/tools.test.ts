@@ -4,6 +4,7 @@ import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 
 import {
   extractAcpAskUserQuestion,
+  isAskUserQuestionAcpToolName,
   normalizeAcpTodoItems,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
@@ -122,6 +123,31 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
         rawInput: { path: '/repo/a.ts' }
       })
     ).toBeUndefined()
+  })
+
+  it('recognizes MCP-prefixed AskUserQuestion tool names with underscored server names', () => {
+    for (const name of [
+      'mcp__gen_ui__ask_user_question',
+      'mcp__my_server__AskUserQuestion',
+      'mcp__web_search__askuser'
+    ]) {
+      expect(isAskUserQuestionAcpToolName(name)).toBe(true)
+    }
+    expect(isAskUserQuestionAcpToolName('mcp__my_server__read_file')).toBe(false)
+
+    const tool = {
+      name: 'mcp__my_server__ask_user_question',
+      title: 'Ask User',
+      status: 'completed' as const,
+      rawInput: { questions: [{ id: 'q1', question: 'Pick one' }] }
+    }
+    expect(extractAcpAskUserQuestion(tool)).toMatchObject({
+      questions: [{ id: 'q1', question: 'Pick one', header: 'Pick one', options: [], multiSelect: false }]
+    })
+    expect(projectAcpToolCall(tool)).toMatchObject({
+      kind: 'ask_user_question',
+      questions: [{ id: 'q1', question: 'Pick one' }]
+    })
   })
 
   it('projects session-linked ACP tools directly into subagent and preserves linkedSessionIds & initialTitle', () => {

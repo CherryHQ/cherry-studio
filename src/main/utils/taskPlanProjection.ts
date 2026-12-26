@@ -357,13 +357,14 @@ function applyTaskLedgerPart(
         state.currentPlanTaskIds?.delete(id)
         continue
       }
-      const content = getTaskTitle(task)
+      const existing = taskMap.get(id)
+      const content = getTaskTitle(task) ?? existing?.content
       if (!content && isOrdinalTaskTitle(id)) continue
       if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
       taskMap.set(id, {
         id,
         content,
-        status: normalizeTaskStatus(task.status) ?? 'pending'
+        status: normalizeTaskStatus(task.status) ?? existing?.status ?? 'pending'
       })
     }
     for (const id of taskMap.keys()) {

@@ -11,13 +11,15 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   logger: { error: vi.fn(), warn: vi.fn() },
   createUrl: vi.fn(),
-  revokeUrl: vi.fn()
+  revokeUrl: vi.fn(),
+  dialogPortalContainer: undefined as HTMLElement | null | undefined,
+  hostOptions: undefined as { bottomInset?: 'viewport' | 'content' } | undefined
 }))
 
 vi.unmock('@cherrystudio/ui')
 vi.mock('../../../previewContext', () => ({
   usePreviewLogger: () => mocks.logger,
-  usePreviewHost: () => ({})
+  usePreviewHost: () => ({ dialogPortalContainer: mocks.dialogPortalContainer, options: mocks.hostOptions })
 }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -35,6 +37,8 @@ function FilePreview({ filePath, refreshKey = 0 }: { filePath: string; refreshKe
 }
 
 beforeEach(() => {
+  mocks.dialogPortalContainer = undefined
+  mocks.hostOptions = undefined
   mocks.read.mockResolvedValue(new Uint8Array(128))
   mocks.createUrl.mockReturnValue('blob:preview-test')
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: mocks.createUrl })
@@ -278,5 +282,57 @@ describe('image file preview plugin', () => {
     fireEvent.load(replacementImage)
     expect(replacementImage).toHaveStyle({ transform: initialTransform })
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it.each([undefined, { bottomInset: 'content' as const }])(
+    'locks scroll content to viewport height while preserving the bottom inset with options %j',
+    async (options) => {
+      mocks.hostOptions = options
+      render(<FilePreview filePath="/tmp/photos/tall.png" />)
+      await screen.findByAltText('tall.png')
+
+      const scrollContent = screen.getByTestId('file-preview-content').firstElementChild
+      expect(scrollContent).toHaveClass('h-full')
+      expect(scrollContent).not.toHaveClass('min-h-full')
+      expect(scrollContent).toHaveClass('pb-[var(--file-preview-bottom-inset,0px)]')
+    }
+  )
+
+  it('opens the image preview dialog from the toolbar and keeps Escape from closing host overlays', async () => {
+    const user = userEvent.setup()
+    const onHostEscape = vi.fn()
+    const portalTarget = document.createElement('div')
+    document.body.appendChild(portalTarget)
+    mocks.dialogPortalContainer = portalTarget
+
+    try {
+      render(
+        <div
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') onHostEscape()
+          }}>
+          <FilePreview filePath="/tmp/photos/fullsize.png" />
+        </div>
+      )
+
+      const toolbar = screen.getByRole('toolbar', { name: 'preview.label' })
+      const dialogButton = within(toolbar).getByRole('button', { name: 'preview.dialog' })
+      expect(dialogButton).toBeDisabled()
+
+      const image = await screen.findByAltText('fullsize.png')
+      fireEvent.load(image)
+      expect(dialogButton).toBeEnabled()
+
+      await user.click(dialogButton)
+      const dialog = await screen.findByTestId('image-preview-dialog')
+      expect(portalTarget).toContainElement(dialog)
+      expect(within(dialog).getByAltText('fullsize.png')).toHaveAttribute('src', 'blob:preview-test')
+
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('image-preview-dialog')).not.toBeInTheDocument())
+      expect(onHostEscape).not.toHaveBeenCalled()
+    } finally {
+      portalTarget.remove()
+    }
   })
 })

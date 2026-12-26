@@ -59,6 +59,7 @@ import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useModels } from '@renderer/hooks/useModel'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
@@ -155,6 +156,7 @@ import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroup
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
 type SessionsBaseProps = {
+  className?: string
   agentSessionsSource: AgentSessionsSource
   agentIdFilter?: string | null
   dataEnabled?: boolean
@@ -201,6 +203,7 @@ const LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT = 50
 const estimateSessionTwoLineRowSize = () => 56
 
 const Sessions = ({
+  className,
   agentSessionsSource,
   activeSessionId,
   agentIdFilter,
@@ -219,6 +222,8 @@ const Sessions = ({
   setActiveSessionId: setControlledActiveSessionId
 }: SessionsProps) => {
   const { t } = useTranslation()
+  const sidebarAvailable = useSidebarAvailable()
+
   const isRightPanel = presentation === 'right-panel'
   const conversationNav = useConversationNavigation('agents')
   const isWindowFrame = useWindowFrame().mode === 'window'
@@ -665,7 +670,7 @@ const Sessions = ({
     [filteredGroupedSessions]
   )
 
-  const { sessionGroupSeeds, sessionSectionBy } = useSessionGroupStructure({
+  const { sessionGroupSeeds, sessionSectionBy, sessionSectionSeeds } = useSessionGroupStructure({
     pinnedGroupIds,
     sessionGroupBy,
     agentsForDisplay,
@@ -1994,7 +1999,7 @@ const Sessions = ({
           onEdit: openAgentEditor,
           onSetAgentIconType: setAssistantIconType,
           onTogglePin: handleToggleAgentPin,
-          onToggleSidebar: handleToggleAgentSidebar,
+          onToggleSidebar: sidebarAvailable ? handleToggleAgentSidebar : undefined,
           pinDisabled: isAgentPinActionDisabled,
           pinned: agentPinnedIdSet.has(agentId),
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
@@ -2052,6 +2057,7 @@ const Sessions = ({
       openAgentEditor,
       sessionGroupById,
       setAssistantIconType,
+      sidebarAvailable,
       sidebarAgentFavoriteIdSet,
       t,
       workdirDisplay
@@ -2097,7 +2103,9 @@ const Sessions = ({
 
   return (
     <SessionResourceList<SessionListItem>
+      className={className}
       active={dataEnabled}
+
       key={isRightPanel ? `session-resource-panel:${agentIdFilter ?? 'blank'}` : 'session-resource-left-panel'}
       presentation={presentation}
       items={visibleGroupedSessions}
@@ -2106,6 +2114,7 @@ const Sessions = ({
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
+      sectionSeeds={sessionSectionSeeds}
       collapsedState={collapsedSessionState}
       estimateItemSize={hasSessionMetaRow ? estimateSessionTwoLineRowSize : estimateResourceListDefaultRowSize}
       revealRequest={revealRequest}
@@ -2265,6 +2274,7 @@ const Sessions = ({
         open={!!editingWorkspaceGroup}
         initialName={editingWorkspaceGroup?.name ?? ''}
         initialIcon={editingWorkspaceGroup?.icon ?? null}
+        workspaceId={editingWorkspaceGroup?.workspaceId}
         workspacePath={editingWorkspaceGroup?.path ?? ''}
         onSubmit={handleUpdateWorkdirGroup}
         onOpenPath={handleOpenWorkdirGroup}

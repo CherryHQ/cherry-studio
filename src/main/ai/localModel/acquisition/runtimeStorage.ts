@@ -8,6 +8,7 @@ import { application } from '@application'
 import { hashFileSha256, PARALLEL_RANGE_MIN_BYTES, resumablePartialBytesSync, writeFileAtomic } from './downloadEngine'
 import {
   currentPlatformKey,
+  getSharedArtifact,
   getRuntimeRelease,
   runtimeArchives,
   type RuntimeArchive,
@@ -31,9 +32,49 @@ export function artifactEntryPath(artifact: SharedArtifact): string {
   return path.join(artifactInstallDir(artifact, release.base), release.base.entryFile)
 }
 
+/** Paths come only from the pinned release and a complete set of installation receipts. */
+export function llamaServerCudaPaths() {
+  const artifact = getSharedArtifact('llama-server')
+  const archives = getRuntimeRelease(artifact)?.accelerators?.cuda
+  const runtime = archives?.find((archive) => archive.entryFile.includes('cudart'))
+  const plugin = archives?.find((archive) => archive.entryFile.includes('ggml-cuda'))
+  if (!runtime || !plugin || !isAcceleratorInstalled(artifact, 'cuda')) return undefined
+  return {
+    runtimeDir: artifactInstallDir(artifact, runtime),
+    plugin: path.join(artifactInstallDir(artifact, plugin), plugin.entryFile)
+  }
+}
+
 export function isArtifactInstalled(artifact: SharedArtifact): boolean {
   const release = getRuntimeRelease(artifact)
   return !!release && platformFilesInstalled(artifact, release.base)
+}
+
+/** Directory containing the artifact's installed base files when present on disk. */
+export function installedArtifactDir(artifact: SharedArtifact): string | undefined {
+  const release = getRuntimeRelease(artifact)
+  if (!release) return undefined
+  const dir = artifactInstallDir(artifact, release.base)
+  return fs.existsSync(dir) ? dir : undefined
+}
+
+/** Version recorded in an intact on-disk receipt for this platform, even when older than the pinned release. */
+export function installedArtifactVersion(artifact: SharedArtifact): string | undefined {
+  const release = getRuntimeRelease(artifact)
+  if (!release) return undefined
+  const dir = artifactInstallDir(artifact, release.base)
+  const file = path.join(dir, receiptName)
+  try {
+    const receipt = receiptSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
+    const [receiptId, receiptVersion, receiptPlatform] = receipt.release.split(':')
+    if (receiptId !== artifact.id || !receiptVersion || receiptPlatform !== currentPlatformKey()) return undefined
+    const entries = Object.entries(receipt.files)
+    if (entries.length === 0) return undefined
+    const intact = entries.every(([name, record]) => fileIdentity(path.join(dir, name)) === record.identity)
+    return intact ? receiptVersion : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function isAcceleratorInstalled(artifact: SharedArtifact, backend: RuntimeAccelerator): boolean {

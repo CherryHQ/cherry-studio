@@ -1,11 +1,14 @@
 import type { Element, Root } from 'hast'
 import rehypeParse from 'rehype-parse'
 import rehypeStringify from 'rehype-stringify'
-import { defaultRehypePlugins } from 'streamdown'
 import { unified } from 'unified'
 import { describe, expect, it } from 'vitest'
 
-import { createMarkdownSanitizeSchema, rehypePrefixSvgReferences } from '../..'
+import {
+  createMarkdownSanitizeSchema,
+  defaultMarkdownRehypePlugins as defaultRehypePlugins,
+  rehypePrefixSvgReferences
+} from '../..'
 import { rehypeNormalizeLinkScheme } from '../../utils/normalize-link-scheme'
 
 describe('link scheme normalization before sanitize', () => {

@@ -81,6 +81,29 @@ describe('toMessageListItem', () => {
     expect(toMessageListItem(message, { topicId: 'topic-1' }).isContextBoundary).toBe(true)
   })
 
+  it('extracts validated contextHandoff metadata without marking a context boundary', () => {
+    const handoff = {
+      mode: 'delta' as const,
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' },
+      deltaMessageCount: 4
+    }
+    const message = {
+      id: 'user-handoff',
+      role: 'user',
+      parts: [
+        { type: 'data-handoff', data: handoff },
+        { type: 'text', text: 'Continue' }
+      ],
+      metadata: { status: 'success' }
+    } as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+
+    expect(item.contextHandoff).toEqual(handoff)
+    expect(item.isContextBoundary).toBeUndefined()
+  })
+
   it('derives scheduledRunReport from a data-scheduled-run-report part', () => {
     const run = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
     const message = {
@@ -97,6 +120,29 @@ describe('toMessageListItem', () => {
 })
 
 describe('getDirectAssistantModelsByUserId', () => {
+  it('keeps Cherry Cloud Auto as the selected model of a reply another model answered', () => {
+    const reply = {
+      id: 'assistant-auto',
+      role: 'assistant',
+      topicId: 'topic-1',
+      parentId: 'user-1',
+      createdAt: '2026-01-01T00:00:01.000Z',
+      status: 'success',
+      modelId: 'cherryai-subscription::auto',
+      model: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' },
+      messageSnapshot: {
+        id: 'assistant-auto',
+        name: 'Assistant',
+        model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+        answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+      }
+    } as MessageListItem
+
+    expect(getDirectAssistantModelsByUserId([reply]).get('user-1')).toEqual([
+      expect.objectContaining({ id: 'cherryai-subscription::auto', apiModelId: 'auto', name: 'Default' })
+    ])
+  })
+
   it('collects only direct assistant child models and falls back to model snapshots', () => {
     const user = {
       id: 'user-1',

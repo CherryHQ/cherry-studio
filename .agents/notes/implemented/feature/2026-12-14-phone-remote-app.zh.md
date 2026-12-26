@@ -61,7 +61,7 @@ Status: implemented
 - 移动端应用（`CherryHQ/cherry-studio-app`）仍提示用户在电脑上打开“设备互联”。在该仓库的后续改动更新这段文案之前，这些用户可以通过未变的设置位置和 `MonitorSmartphone` 图标或侧栏找到入口。
 - 在一个面板中开始扫码会使其他所有面板的二维码失效；其他面板显示已替换状态，而不是静默失效的二维码。从显示二维码的标签页切走再切回后，需要重新开始扫码。
 - 开发参考 `docs/dev/references/api-gateway/README.md` 和 `docs/website/content/` 下的公开指南已描述新名称和入口；公开指南中的截图仍显示旧标题。
-- 同一变更移除 `.agents/notes/proposed/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`。
+- 同一变更移除 `.agents/notes/implemented/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`。
 
 ## Verification
 

@@ -53,6 +53,7 @@ export const githubServerPlugin = defineServerPlugin({
             expectedRepo: input.expectedRepo
           })
         ),
+        artifacts: os.pr.artifacts.handler(({ input, context }) => adapter.listPrArtifacts(input, context.signal)),
         checkLog: os.pr.checkLog.handler(({ input, context }) =>
           adapter.getCheckLog(
             input.workspacePath,

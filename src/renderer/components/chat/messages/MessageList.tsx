@@ -83,6 +83,11 @@ const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
 
+/** Accepted deliveries are queued in main until the target Session is idle. */
+function isQueuedSessionDeliveryMessage(message: MessageListItem): boolean {
+  return message.role === 'user' && message.delivery?.status === 'accepted'
+}
+
 interface ActiveMessageOutline {
   messageId: string
   multiModelMessageStyle: MultiModelMessageStyle
@@ -248,9 +253,13 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     messageNavigation
   } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
-  const messages = useMemo(
+  const hydratedMessages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
     [data.messages, partsByMessageId]
+  )
+  const messages = useMemo(
+    () => hydratedMessages.filter((message) => !isQueuedSessionDeliveryMessage(message)),
+    [hydratedMessages]
   )
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
@@ -558,12 +567,12 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
       return
     }
 
-    const scrollElement = scrollContainerRef.current ?? messageListRef.current?.getScrollElement()
-    if (!scrollElement) return
+    const list = messageListRef.current
+    const scrollElement = scrollContainerRef.current ?? list?.getScrollElement()
+    if (!list || !scrollElement) return
 
     const containerRect = scrollElement.getBoundingClientRect()
-    const scrollRange = scrollElement.scrollHeight - scrollElement.clientHeight
-    const atBottom = scrollElement.scrollTop >= scrollRange - 2
+    const atBottom = list.getDistanceToBottom() <= 2
     // The reading line sits near the viewport top (so a turn jumped to via its
     // tick immediately reads as current); at the very bottom it clamps to the
     // bottom edge so the last turn wins regardless of its height.
@@ -938,6 +947,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
             items={listItems}
             getItemKey={(item) => (Array.isArray(item) ? item[0] : item.key)}
             estimateSize={data.estimateSize}
+            fillInitialViewport={renderConfig.presentation === 'simplified'}
             overscan={data.overscan}
             topPadding={topPadding}
             bottomPadding={bottomPadding}

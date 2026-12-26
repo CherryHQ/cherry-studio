@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-19-grouped-drag-lists-on-dnd-kit-react.md
+2026-11-19-grouped-drag-lists-on-dnd-kit-react.md: d93a2897ad28a0a8b5e851b2f8028620a1f9ce2c
+2026-11-19-grouped-drag-lists-on-dnd-kit-react.zh.md: e095593147b35d936064700e6dc7705c15af6de3

@@ -457,6 +457,7 @@ agent_servers:
     ['copilot', 'copilot', ['login']],
     ['claude', 'claude', ['auth', 'login']],
     ['kimi', 'kimi', ['login']],
+    ['maki', 'maki', ['auth', 'login']],
     ['opencode', 'opencode', ['auth', 'login']],
     ['qoder', 'qoderclicn', ['login']],
     ['qoder-global', 'qodercli', ['login']],
@@ -493,14 +494,20 @@ agent_servers:
     expect(inventory.openTerminal).not.toHaveBeenCalled()
   })
 
-  it('blocks new connections while the CLI is being removed', async () => {
-    const guard = vi.mocked(application.get('LocalAgentInstallService').isUninstalling)
+  it('blocks new connections while the CLI is being removed or updated', async () => {
+    const installer = application.get('LocalAgentInstallService')
+    const guard = vi.mocked(installer.isUninstalling)
     guard.mockReturnValue(true)
     try {
       await expect(resolveLocalAgentLaunch(config)).rejects.toThrow('being uninstalled')
     } finally {
       guard.mockReturnValue(false)
     }
+    const acquire = vi.mocked(installer.acquirePresetLaunchLease)
+    acquire.mockImplementationOnce(() => {
+      throw new Error('Local agent is being updated')
+    })
+    await expect(resolveLocalAgentLaunch(config)).rejects.toThrow('being updated')
   })
 
   it('refreshes managed paths after upgrades and uses its isolated execution environment', async () => {

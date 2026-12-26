@@ -10,6 +10,8 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { engineRuntimes } from '../engines'
+import { localModels as modelCatalog } from '../localModels'
 import { RegistryLoader } from '../registry-loader'
 
 let dir: string
@@ -242,4 +244,29 @@ describe('RegistryLoader.findModel — explicit size misses', () => {
 
     expect(loader.findModel(modelId)).toBeNull()
   })
+})
+
+it('resolves a compatible runtime update independently and ignores unknown engines', () => {
+  const archive = engineRuntimes[0]
+  const paths = {
+    models: 'models.json',
+    providers: 'providers.json',
+    providerModels: 'provider-models.json',
+    localModels: write('local-models.json', {
+      ...modelCatalog,
+      version: 'same',
+      engineModels: [...modelCatalog.engineModels, { engine: 'future' }]
+    }),
+    localRuntimes: write('local-runtimes.json', { version: 'r1', engineRuntimes })
+  }
+  const loader = new RegistryLoader(paths)
+  expect(loader.loadLocalModels()?.engineModels?.[0].runtime.version).toBe(archive.version)
+  const next = { ...archive, version: '0.1.8', url: archive.url.replace(archive.version, '0.1.8') }
+  write('local-runtimes.json', { version: 'r2', engineRuntimes: [next] })
+  loader.invalidate()
+  expect(loader.loadLocalModels()?.engineModels?.map((item) => item.runtime.version)).toEqual(['0.1.8'])
+  write('local-runtimes.json', { version: 'r3', engineRuntimes: [{ ...next, url: 'https://example.org/archive.tgz' }] })
+  loader.invalidate()
+  expect(() => loader.loadLocalModels()).toThrow()
+  loader.invalidate()
 })

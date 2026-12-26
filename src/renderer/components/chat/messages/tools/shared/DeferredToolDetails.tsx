@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi } from '@renderer/ipc'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 
-export function DeferredToolDetails({ resultRef }: { resultRef: DeferredToolResultRef }) {
+export function DeferredToolDetails({
+  resultRef,
+  fallbackText
+}: {
+  resultRef: DeferredToolResultRef
+  fallbackText?: string
+}) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('tool')
   const [cursors, setCursors] = useState([0])
@@ -39,7 +45,14 @@ export function DeferredToolDetails({ resultRef }: { resultRef: DeferredToolResu
       ) : state.status === 'ready' && state.purpose === 'text-range' ? (
         <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{state.text}</pre>
       ) : (
-        <span role="status">{t('message.tools.noData')}</span>
+        <div>
+          {fallbackText && (
+            <ScrollArea className="max-h-80">
+              <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs">{fallbackText}</pre>
+            </ScrollArea>
+          )}
+          <span role="status">{t('message.tools.noData')}</span>
+        </div>
       )}
       <div className="flex items-center gap-2">
         {actions?.copyText && (

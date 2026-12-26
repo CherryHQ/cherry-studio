@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -106,6 +106,70 @@ describe('pathContainment', () => {
       })
     ).resolves.toBe(true)
     await expect(check({ optionalRoots: [missingRoot, skillRoot] })).resolves.toBe(true)
+  })
+
+  it('does not grant an attachment allowance after its parent directory becomes an outside symlink', async () => {
+    const scenarioRoot = await mkdtemp(path.join(tmpdir(), 'cherry-path-parent-swap-'))
+    try {
+      const ws = path.join(scenarioRoot, 'workspace')
+      const parent = path.join(ws, 'attachments')
+      const outsideDir = path.join(scenarioRoot, 'outside')
+      const attachment = path.join(parent, 'photo.jpg')
+      await mkdir(parent, { recursive: true })
+      await mkdir(outsideDir, { recursive: true })
+      await writeFile(attachment, 'photo')
+      await writeFile(path.join(outsideDir, 'photo.jpg'), 'secret')
+      await rm(parent, { recursive: true, force: true })
+      await symlink(outsideDir, parent, process.platform === 'win32' ? 'junction' : 'dir')
+
+      await expect(
+        isPathWithinAllowedRoots({
+          targetPath: attachment,
+          basePath: ws,
+          requiredRoots: [ws],
+          allowedFiles: [attachment],
+          allowMissingTarget: false
+        })
+      ).resolves.toBe(false)
+    } finally {
+      await rm(scenarioRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('matches attachment allowances by exact canonical path on case-sensitive filesystems', async () => {
+    const scenarioRoot = await mkdtemp(path.join(tmpdir(), 'cherry-path-case-'))
+    try {
+      const upper = path.join(scenarioRoot, 'Attachment.jpg')
+      const lower = path.join(scenarioRoot, 'attachment.jpg')
+      await writeFile(upper, 'upper')
+      const caseSensitive = await lstat(lower).then(
+        () => false,
+        () => true
+      )
+      if (!caseSensitive) return
+      await writeFile(lower, 'lower')
+
+      await expect(
+        isPathWithinAllowedRoots({
+          targetPath: lower,
+          basePath: scenarioRoot,
+          requiredRoots: [],
+          allowedFiles: [upper],
+          allowMissingTarget: false
+        })
+      ).resolves.toBe(false)
+      await expect(
+        isPathWithinAllowedRoots({
+          targetPath: upper,
+          basePath: scenarioRoot,
+          requiredRoots: [],
+          allowedFiles: [upper],
+          allowMissingTarget: false
+        })
+      ).resolves.toBe(true)
+    } finally {
+      await rm(scenarioRoot, { recursive: true, force: true })
+    }
   })
 
   it('checks sync containment with identical ambiguity and dangling-symlink protection', () => {

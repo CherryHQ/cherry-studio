@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
 
 const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
 describe('searchSnippet', () => {
   it('strips markdown before snippet matching', () => {
@@ -97,6 +98,29 @@ describe('searchSnippet', () => {
 
     expect(snippet).toContain('needle')
     expect(snippet).toContain('target')
+  })
+
+  it('does not split surrogate pairs when truncating long lines', () => {
+    const unmatched = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(40)}`, ['needle'], 'substring')
+
+    expect(unmatched).toBe(`${'a'.repeat(159)}...`)
+    expect(LONE_SURROGATE.test(unmatched)).toBe(false)
+  })
+
+  it('does not split surrogate pairs at fragment boundaries', () => {
+    const line = `${'a'.repeat(120)}😀${'x'.repeat(39)}needle${'b'.repeat(80)}`
+    const snippet = buildSearchSnippet(line, ['needle'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet).toContain('😀')
+    expect(snippet).toContain('needle')
+  })
+
+  it('does not split surrogate pairs when capping the combined snippet', () => {
+    const snippet = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(120)}`, ['a'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet.endsWith('...')).toBe(true)
   })
 
   it('keeps hashes inside the text when stripping markdown', () => {

@@ -23,6 +23,7 @@ import {
 import { isAbortError } from '@main/utils/error'
 import { READ_FILE_TOOL_NAME, readFileInputSchema } from '@shared/ai/builtinTools'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('McpServer:AssistantFileTools')
 
@@ -43,7 +44,7 @@ function failureText(error: unknown): string {
   })
     .join('')
     .trim()
-  return sanitized ? sanitized.slice(0, MAX_FAILURE_TEXT) : 'Tool execution failed'
+  return sanitized ? sanitized.slice(0, clampSurrogateBoundary(sanitized, MAX_FAILURE_TEXT)) : 'Tool execution failed'
 }
 
 async function runTool(name: string, signal: AbortSignal, run: () => Promise<unknown>): Promise<CallToolResult> {

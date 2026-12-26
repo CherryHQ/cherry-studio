@@ -44,6 +44,12 @@ export const ElicitationFormSchema = z
 export type ElicitationForm = z.infer<typeof ElicitationFormSchema>
 export type ElicitationField = z.infer<typeof FieldSchema>
 export type ElicitationContent = Record<string, string | number | boolean | string[]>
+export type ElicitationQuestionSlot = {
+  id: string
+  field: ElicitationField
+  otherId?: string
+  otherField?: Extract<ElicitationField, { type: 'string' }>
+}
 
 export function elicitationChoices(field: ElicitationField) {
   if (field.type === 'boolean')
@@ -63,6 +69,35 @@ export function elicitationChoices(field: ElicitationField) {
     values?.map((value) => ({ id: value, label: value })) ??
     []
   )
+}
+
+/** Pairs choice fields with optional `<id>_other` free-form string companions into single question slots. */
+export function elicitationQuestionSlots(form: ElicitationForm): ElicitationQuestionSlot[] {
+  const required = new Set(form.required ?? [])
+  const pairs = new Map<string, { otherId: string; otherField: Extract<ElicitationField, { type: 'string' }> }>()
+  const consumed = new Set<string>()
+
+  for (const [id, field] of Object.entries(form.properties)) {
+    if ((field.type !== 'string' && field.type !== 'array') || !elicitationChoices(field).length) continue
+    const otherId = `${id}_other`
+    if (!Object.hasOwn(form.properties, otherId)) continue
+    const otherField = form.properties[otherId]
+    if (
+      otherField.type !== 'string' ||
+      elicitationChoices(otherField).length > 0 ||
+      otherField.format != null ||
+      required.has(otherId)
+    )
+      continue
+    pairs.set(id, { otherId, otherField })
+    consumed.add(otherId)
+  }
+
+  return Object.entries(form.properties).flatMap(([id, field]) => {
+    if (consumed.has(id)) return []
+    const pair = pairs.get(id)
+    return [pair ? { id, field, ...pair } : { id, field }]
+  })
 }
 
 function jsonSchema(value: unknown): unknown {
@@ -91,14 +126,26 @@ export function elicitationContent(
   custom: Record<number, string>
 ): ElicitationContent {
   return Object.fromEntries(
-    Object.entries(form.properties).flatMap<[string, ElicitationContent[string]]>(([id, field], index) => {
+    elicitationQuestionSlots(form).flatMap<[string, ElicitationContent[string]]>(({ id, field, otherId }, index) => {
+      const entries: Array<[string, ElicitationContent[string]]> = []
       const values = selected[index] ?? []
-      if (field.type === 'array') return selected[index] === undefined ? [] : [[id, values]]
-      if (values.length) return [[id, field.type === 'boolean' ? values[0] === 'true' : values[0]]]
-      if (elicitationChoices(field).length || custom[index] === undefined) return []
-      const value = custom[index]
-      if (field.type === 'number' || field.type === 'integer') return value.trim() ? [[id, Number(value)]] : []
-      return [[id, value]]
+      if (field.type === 'array') {
+        if (values.length || (!otherId && selected[index] !== undefined)) entries.push([id, values])
+      } else if (values.length) {
+        entries.push([id, field.type === 'boolean' ? values[0] === 'true' : values[0]])
+      } else if (!elicitationChoices(field).length && custom[index] !== undefined) {
+        const value = custom[index]
+        if (field.type === 'number' || field.type === 'integer') {
+          if (value.trim()) entries.push([id, Number(value)])
+        } else {
+          entries.push([id, value])
+        }
+      }
+      if (otherId) {
+        const otherValue = custom[index]?.trim()
+        if (otherValue) entries.push([otherId, otherValue])
+      }
+      return entries
     })
   )
 }

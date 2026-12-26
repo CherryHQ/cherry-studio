@@ -4,11 +4,11 @@ import {
   Bot,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleMinus,
   CircleStop,
   CircleX,
-  type LucideIcon,
-  LoaderCircle
+  type LucideIcon
 } from 'lucide-react'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -57,15 +57,14 @@ function formatDuration(ms: number, t: TFunction): string {
 function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
-): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
+): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string } {
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return {
-      icon: LoaderCircle,
+      icon: CircleDot,
       tone: 'info',
       label: t('agent.tasks.runSummary.running'),
-      elapsed: t('scheduledTasks.run.elapsed', { minutes }),
-      spin: true
+      elapsed: t('scheduledTasks.run.elapsed', { minutes })
     }
   }
   if (run.status === 'completed') {
@@ -188,13 +187,7 @@ function TaskRunRow({
       </span>
       <span aria-hidden title={status.label} className="flex w-4 shrink-0 flex-col items-center self-stretch">
         <span className={cn('-mt-3.5 mb-1 h-3 w-px', joinsPrevious && 'bg-border')} />
-        <Icon
-          className={cn(
-            'lucide-custom size-4 shrink-0',
-            TONE_CLASS[status.tone],
-            status.spin && 'motion-safe:animate-spin'
-          )}
-        />
+        <Icon className={cn('lucide-custom size-4 shrink-0', TONE_CLASS[status.tone])} />
         <span className={cn('mt-1 -mb-3.5 min-h-0 w-px flex-1', joinsNext && 'bg-border')} />
       </span>
       <span
@@ -411,9 +404,9 @@ export function TaskRunIndicator({
   unread: boolean
 }) {
   const { t } = useTranslation()
-  const indicator: { icon?: LucideIcon; className: string; label: string; spin?: boolean } | null =
+  const indicator: { icon?: LucideIcon; className: string; label: string } | null =
     running || task.runSummary?.status === 'running' || task.runSummary?.status === 'queued'
-      ? { icon: LoaderCircle, className: TONE_CLASS.info, label: t('agent.tasks.runSummary.running'), spin: true }
+      ? { icon: CircleDot, className: TONE_CLASS.info, label: t('agent.tasks.runSummary.running') }
       : unread
         ? { className: 'size-1.5 rounded-full bg-primary', label: t('scheduledTasks.run.unread') }
         : task.runSummary?.status === 'failed'
@@ -424,10 +417,7 @@ export function TaskRunIndicator({
   return (
     <span className="flex size-4 shrink-0 items-center justify-center" role="img" aria-label={indicator.label}>
       {Icon ? (
-        <Icon
-          aria-hidden
-          className={cn('size-3.5', indicator.className, indicator.spin && 'motion-safe:animate-spin')}
-        />
+        <Icon aria-hidden className={cn('size-3.5', indicator.className)} />
       ) : (
         <span aria-hidden className={indicator.className} />
       )}

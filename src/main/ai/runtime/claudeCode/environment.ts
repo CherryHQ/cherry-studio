@@ -154,6 +154,33 @@ export function resolveClaudeExecutablePath(): string {
   return application.get('ClaudeCodeBinaryService').requireExecutable()
 }
 
+export function resolveClaudeLoginConfigDir(
+  loginShellEnv?: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform === 'darwin') {
+    const home = loginShellEnv?.HOME ?? process.env.HOME
+    return home ? path.join(home, '.claude') : application.getPath('external.claude.config')
+  }
+  return loginShellEnv?.CLAUDE_CONFIG_DIR || path.join(application.getPath('sys.home'), '.claude')
+}
+
+/** Resolve the authoritative `CLAUDE_CONFIG_DIR` for a provider across drivers and transition previews. */
+export function resolveClaudeConfigDirForProvider(
+  provider: Provider | null | undefined,
+  loginShellEnv?: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform
+): string | null {
+  if (provider && isExternalCliProvider(provider)) {
+    return resolveClaudeLoginConfigDir(loginShellEnv, platform)
+  }
+  try {
+    return application.getPath('feature.agents.claude.root') || null
+  } catch {
+    return null
+  }
+}
+
 export async function getClaudeCodeLoginShellEnvironment(
   currentProxyEnvironment: Environment
 ): Promise<Record<string, string | undefined>> {
@@ -297,10 +324,15 @@ export async function buildEnvironment(
     if (isMac) {
       delete env.CLAUDE_CONFIG_DIR
     } else {
-      env.CLAUDE_CONFIG_DIR = loginShellEnv.CLAUDE_CONFIG_DIR || path.join(application.getPath('sys.home'), '.claude')
+      env.CLAUDE_CONFIG_DIR = resolveClaudeConfigDirForProvider(provider, loginShellEnv, process.platform) ?? undefined
     }
   }
 
+  /**
+   * @quirk linux-zypak-session-bus: blank DBUS_SESSION_BUS_ADDRESS aborts packaged Claude Code
+   * @why Packaged zypak fails with a generic closed transport when login shells drop the bus
+   * @revisit Packaged Linux runtime stops depending on desktop DBUS_SESSION_BUS_ADDRESS
+   */
   if (isLinux && !env.DBUS_SESSION_BUS_ADDRESS?.trim()) {
     throw new ClaudeCodeSessionBusUnavailableError()
   }

@@ -41,7 +41,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
+import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
@@ -49,6 +49,7 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -65,6 +66,7 @@ import {
   rejectPendingAgentSessionImageActions,
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
+import AgentSessionLocalModelStatus from './AgentSessionLocalModelStatus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
 
@@ -234,6 +236,7 @@ interface AgentMessageListParams {
   navigateToForkSource?: NavigateToForkSource
   imageActionConsumer?: 'capture'
   scrollToBottomOnSend?: boolean
+  presentation?: MessageListState['renderConfig']['presentation']
   projectionTarget?: ProjectionTarget
   messageNavigation: string
   workspacePath?: string
@@ -258,13 +261,15 @@ interface AgentMessageListParams {
  * https://github.com/CherryHQ/cherry-studio/issues/17431.
  */
 const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null => {
-  const normalizedPath = normalizeInlineFilePath(resolveInlineFilePath(rawPath))
-  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(normalizedPath).success
+  // Callers already parse inline punctuation and source locations; preserve literal decoded filenames.
+  const expandedPath = expandHomeRelativePath(rawPath)
+  if (!expandedPath) return null
+  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
 
   const candidate =
     !workspacePath || isAlreadyAbsolute
-      ? normalizedPath
-      : `${workspacePath.replace(/[\\/]+$/g, '')}/${normalizedPath.replace(/^\.?[\\/]+/g, '')}`
+      ? expandedPath
+      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
 
   return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
 }
@@ -310,6 +315,7 @@ export function useAgentMessageListProviderValue({
   navigateToForkSource,
   imageActionConsumer,
   scrollToBottomOnSend = false,
+  presentation = 'standard',
   messageNavigation,
   projectionTarget,
   workspacePath,
@@ -590,10 +596,14 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
-  // Replaces the live turn's placeholder with the api-retry line while retrying, otherwise the
-  // placeholder itself (the component decides from session-scoped cache).
+  // Retry status takes precedence over local prompt processing for the live turn.
   const renderActiveTurnStatus = useCallback(
-    (placeholder: ReactNode) => <AgentSessionApiRetryStatus sessionId={sessionId} fallback={placeholder} />,
+    (placeholder: ReactNode) => (
+      <AgentSessionApiRetryStatus
+        sessionId={sessionId}
+        fallback={<AgentSessionLocalModelStatus sessionId={sessionId} fallback={placeholder} />}
+      />
+    ),
     [sessionId]
   )
 
@@ -631,13 +641,15 @@ export function useAgentMessageListProviderValue({
     },
     [sessionId, t, notifyError]
   )
-  const agentRenderConfig = useMemo(
+  const agentRenderConfig = useMemo<MessageListState['renderConfig']>(
     () => ({
       ...renderConfig,
+      presentation,
+      messageStyle: presentation === 'simplified' ? 'bubble' : renderConfig.messageStyle,
       keepLiveIntermediateAssistantText: true,
       expandToolSteps: false
     }),
-    [renderConfig]
+    [presentation, renderConfig]
   )
 
   const sessionChangesIndex = use(SessionChangesContext)
@@ -694,7 +706,7 @@ export function useAgentMessageListProviderValue({
       messages: messageItems,
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
-      activeTurnStatus: normalInteractionsEnabled ? renderActiveTurnStatus : undefined,
+      activeTurnStatus: normalInteractionsEnabled && presentation === 'standard' ? renderActiveTurnStatus : undefined,
       messageTail:
         normalInteractionsEnabled && messageTail
           ? {
@@ -744,6 +756,7 @@ export function useAgentMessageListProviderValue({
       messageFooters,
       turnDiffStore,
       normalInteractionsEnabled,
+      presentation,
       timeline.parts,
       renderActiveTurnStatus,
       agentRenderConfig,
@@ -758,7 +771,7 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageIdRef.current, message.id) ?? [],
+        parts: stripContextHandoffPart(messagePartsAt(partsByMessageIdRef.current, message.id) ?? []),
         send
       }),
     [topic.id]

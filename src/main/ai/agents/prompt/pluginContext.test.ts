@@ -54,6 +54,16 @@ describe('collectAgentPluginContext', () => {
     )
   })
 
+  it('keeps an astral character whole when item content hits the truncation limit', async () => {
+    const prefix = 'a'.repeat(3999)
+    await register('fixture.astral', async () => ({ id: 'astral', content: `${prefix}😀tail` }))
+
+    const result = await collectAgentPluginContext('/repo')
+    const content = result?.match(/<plugin_context id="astral">\n([\s\S]*)\n<\/plugin_context>/)?.[1]
+    expect(content?.length).toBe(prefix.length)
+    expect(content).toBe(prefix)
+  })
+
   it('drops a late contribution after the source plugin has been reactivated', async () => {
     const pending = Promise.withResolvers<AgentContextItem>()
     const entered = Promise.withResolvers<void>()
