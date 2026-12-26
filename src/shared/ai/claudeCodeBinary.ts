@@ -3,5 +3,5 @@ export interface ClaudeCodeBinaryStatus {
   phase: 'missing' | 'downloading' | 'installing' | 'ready' | 'error'
   receivedBytes: number
   totalBytes?: number
-  error?: 'network' | 'integrity' | 'storage' | 'unsupported' | 'installation'
+  error?: 'network' | 'integrity' | 'storage' | 'unsupported' | 'installation' | 'cancelled'
 }
