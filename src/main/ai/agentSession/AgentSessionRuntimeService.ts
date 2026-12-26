@@ -433,6 +433,8 @@ type AgentSessionRun = {
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
   continuedInBackground?: boolean
+  /** A shell task wake opened this reply as a new message instead of continuing an existing one. */
+  newBackgroundReply?: boolean
 }
 
 type QueuedAgentSessionInput = {
@@ -5445,6 +5447,10 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (entry.runtimeState.execution.kind === 'run-handoff' || entry.runtimeState.execution.kind === 'autonomous-turn')
       return
+    // A shell task wake that names its source reply (`targetReplyId`) but finds it already settled opens
+    // a fresh reply, so the completed background work lands as a new message at the bottom of the chat
+    // instead of appending to an old reply the user may have scrolled far away from.
+    const freshReply = background && explicitReply !== undefined && assistantMessageId === explicitReply
     const recoveredInput = event.recoveredInputId
     const interactiveGoal =
       event.origin.kind === 'goal-round' &&
@@ -5475,7 +5481,8 @@ export class AgentSessionRuntimeService extends BaseService {
         : entry.messageSnapshot,
       headless,
       origin: event.origin,
-      ...(background ? { runId: assistantMessageId } : {})
+      ...(background && !freshReply ? { runId: assistantMessageId } : {}),
+      ...(freshReply ? { newBackgroundReply: true } : {})
     })
     if (background) turn.projection = projection
     this.clearIdleTimer(entry)
@@ -6344,7 +6351,7 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     agentSessionMessageService.linkReply(entry.sessionId, turn.taskIds, turn.runId)
     this.attachPendingRunCheckpoints(entry, turn)
-    if (!background) entry.branchHead = turn.runId
+    if (!background || turn.newBackgroundReply) entry.branchHead = turn.runId
     if (turn.origin)
       application
         .get('CacheService')
