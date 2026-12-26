@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-22-pi-durable-bash-wakeup.md
-2026-12-22-pi-durable-bash-wakeup.md: 74e3307cd75d06df6bd9d21b0e25b3d3d6a686d9
-2026-12-22-pi-durable-bash-wakeup.zh.md: 071a85e8f85d78d8203bcd79d85976370cb4e9e9
+2026-12-22-pi-durable-bash-wakeup.md: 8bdd8f85d3d461d0a3c6e79aede55d35bce1dbfc
+2026-12-22-pi-durable-bash-wakeup.zh.md: bb4ee713606db26fb09ce53334926e3b5fc82f45
