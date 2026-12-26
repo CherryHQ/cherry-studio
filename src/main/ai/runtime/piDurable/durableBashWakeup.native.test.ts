@@ -379,7 +379,7 @@ describe.skipIf(process.platform === 'win32')(
 
         // AC6: inspect bounded notice message sent to model — no raw stdout/stderr logs or command text.
         const wakeupNotice = capturedNoticeMessages[2]
-        expect(JSON.parse(wakeupNotice).role).toBe('system')
+        expect(JSON.parse(wakeupNotice).role).toBe('user')
         expect(wakeupNotice).toContain('[Automatic background Bash task completion event]')
         expect(wakeupNotice).toContain(exec.id)
         expect(wakeupNotice).toContain('bash-bg-1')
@@ -471,7 +471,7 @@ describe.skipIf(process.platform === 'win32')(
               ])
             }),
             expect.objectContaining({
-              role: 'system',
+              role: 'user',
               content: expect.stringMatching(/\[Automatic background Bash task completion event\][\s\S]*bash-bg-active/)
             })
           ])
