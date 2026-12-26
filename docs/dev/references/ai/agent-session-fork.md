@@ -176,7 +176,8 @@ flowchart TD
 | `AgentSessionRuntimeService` | Lifecycle and admission: owns the operation coordinator, includes pending forks in drain, and cancels work on shutdown |
 | `AgentSessionForkOperations` | Coordinates message selection, workspace preparation, adapter invocation, artifact publication, database commit, and failed-operation cleanup |
 | `AgentSessionForkService` in `data/services` | Batch-reads message/parent boundary facts, reads a consistent source prefix, and commits child session/message rows in a synchronous database transaction |
-| `agentSession/fork/historyActions.ts` | Shares static fork/edit eligibility between list projection, edit preparation, and execution using the selected adapter's checkpoint validator |
+| `agentSession/historyModel.ts` | Owns static Fork/Edit availability decisions for list projection, edit preparation, and execution |
+| `agentSession/fork/historyActions.ts` | Validates native checkpoints and runtime fork capability through the selected adapter |
 | `agentSession/fork/files.ts` and `resources.ts` | Copy/publish files and record the resources owned by an operation |
 | Each runtime adapter | Defines and validates its native checkpoint, reads native history, calls the harness fork API, and maps child resume references |
 | `runtime/fork` | Common request/result envelope, errors, native-file read helpers, and worker waiting; no runtime-specific checkpoint union or worker dispatch |
