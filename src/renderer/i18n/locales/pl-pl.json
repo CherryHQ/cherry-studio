@@ -3825,6 +3825,7 @@
   "message.tools.placeholder.elapsed.seconds": "{{seconds}} s",
   "message.tools.placeholder.generating": "Przygotowywanie odpowiedzi",
   "message.tools.placeholder.preparing": "Przygotowywanie odpowiedzi",
+  "message.tools.placeholder.prompt_progress": "Czytanie rozmowy… {{percent}} (pozostało ~{{eta}})",
   "message.tools.placeholder.thinking": "Zastanawiam się nad tym",
   "message.tools.placeholder.usingTools": "Wykonywanie operacji",
   "message.tools.processed": "Przetworzono",

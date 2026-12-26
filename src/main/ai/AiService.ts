@@ -120,6 +120,7 @@ import {
 import type {
   AgentLoopHooks,
   NativeFileSupport,
+  PromptProgressSink,
   RecoverableModelTransportFailure,
   RequestFeature
 } from './runtime/aiSdk'
@@ -230,6 +231,64 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
         icon: assistant.emoji
       }
     : undefined
+}
+
+interface PromptProgressSlot {
+  sink: PromptProgressSink
+  attach: (agent: Agent) => void
+  detach: () => void
+}
+
+// Keep at module scope so V8 does not retain streamSdkText's lexical context via a cached fetch sink.
+function createPromptProgressSlot(): PromptProgressSlot {
+  let target: WeakRef<Agent> | undefined
+  return {
+    sink: (data) => target?.deref()?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data }),
+    attach: (agent) => {
+      target = new WeakRef(agent)
+    },
+    detach: () => {
+      target = undefined
+    }
+  }
+}
+
+function createPromptProgressCleanupHook(detach: () => void): Partial<AgentLoopHooks> {
+  return {
+    onFinish: detach,
+    onAbort: detach,
+    onError: () => {
+      detach()
+      return 'abort'
+    }
+  }
+}
+
+function withStreamCleanup<T>(stream: ReadableStream<T>, onCleanup: () => void): ReadableStream<T> {
+  const reader = stream.getReader()
+  return new ReadableStream<T>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read()
+          if (done) {
+            onCleanup()
+            controller.close()
+          } else {
+            controller.enqueue(value)
+          }
+        } catch (error) {
+          onCleanup()
+          controller.error(error)
+        }
+      },
+      async cancel(reason) {
+        onCleanup()
+        await reader.cancel(reason)
+      }
+    },
+    { highWaterMark: 0 }
+  )
 }
 
 function createCallerRetryWrap(
@@ -961,6 +1020,11 @@ export class AiService extends BaseService {
   ): Promise<AiStreamSource> {
     const route = await this.routeTurn(request, { messages: request.messages })
     if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
+    const agentRef: { current?: Agent } = {}
+    const supportsPromptProgressUi =
+      Boolean(request.messageId) && !request.utilityTask && request.contextOwner !== 'caller'
+    const promptProgressSlot = supportsPromptProgressUi ? createPromptProgressSlot() : undefined
+    const promptProgressSink = promptProgressSlot?.sink
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
@@ -977,7 +1041,13 @@ export class AiService extends BaseService {
       hookParts,
       nativeFileSupport,
       fileAttachments
-    } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
+    } = await this.buildAgentParamsFor(
+      request,
+      signal,
+      extraFeatures,
+      () => repairUsagePlugins.current ?? [],
+      promptProgressSink
+    )
     const usageContext = createCaptureContext({
       provider,
       model,
@@ -1066,7 +1136,6 @@ export class AiService extends BaseService {
     if (request.resolvedModel?.replayRouteId && request.resolvedModel.replayRouteId !== primaryReplayRouteId) {
       throw new ToolContinuationRouteError()
     }
-    const agentRef: { current?: Agent } = {}
     const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
     let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
@@ -1142,6 +1211,7 @@ export class AiService extends BaseService {
         assistant,
         signal,
         extraFeatures,
+        promptProgressSink,
         primaryCredentialReceipt: credentialReceipt,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
@@ -1183,6 +1253,7 @@ export class AiService extends BaseService {
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
+          promptProgressSink,
           retryPolicy,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
@@ -1237,6 +1308,7 @@ export class AiService extends BaseService {
       options: wrapModel ? { ...options, maxRetries: sdkMaxRetries, repairToolCall } : options,
       hookParts: [
         this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'),
+        ...(promptProgressSlot ? [createPromptProgressCleanupHook(promptProgressSlot.detach)] : []),
         ...(reportTransportFailure
           ? [
               {
@@ -1265,8 +1337,10 @@ export class AiService extends BaseService {
       ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
+    promptProgressSlot?.attach(agent)
 
-    const stream = agent.stream(effectiveMessages, signal)
+    const rawStream = agent.stream(effectiveMessages, signal)
+    const stream = promptProgressSlot ? withStreamCleanup(rawStream, promptProgressSlot.detach) : rawStream
     return { kind: 'chunks', stream: route ? withAnsweredModelMetadata(stream, route) : stream }
   }
 
@@ -2348,7 +2422,8 @@ export class AiService extends BaseService {
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],
-    getRepairUsagePlugins?: () => AiPlugin[]
+    getRepairUsagePlugins?: () => AiPlugin[],
+    promptProgressSink?: PromptProgressSink
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
     if (model.supportsChat === false) {
@@ -2364,6 +2439,7 @@ export class AiService extends BaseService {
       assistant,
       extraFeatures,
       getRepairUsagePlugins,
+      promptProgressSink,
       compactionSink: request.compactionSink
     })
     return { ...built, provider, model, assistant }
