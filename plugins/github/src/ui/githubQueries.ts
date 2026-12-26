@@ -1,0 +1,339 @@
+import { useEffect, useMemo } from 'react'
+
+import {
+  usePluginEvent,
+  usePluginQuery,
+  usePluginRpcClient,
+  type PluginQueryOptions,
+  type PluginQueryResult
+} from '@cherrystudio/plugin-sdk/ui'
+import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
+
+import { githubEvents } from '../events'
+import type {
+  AccountPullRequestDetail,
+  AccountPullRequestInbox,
+  ExpectedGitHubRepo,
+  GhAuthStatus,
+  GitHubRpcContract,
+  PullRequestDetail,
+  WorkspaceGitHubStatus
+} from '../server/rpcContract'
+import { type SessionBoundPrRef, subscribeGitHubWorkspaceRefresh } from './events'
+import {
+  countPullRequestChecksByState,
+  dedupeSessionOverviewPrEntries,
+  prInboxCacheKey,
+  type SessionOverviewPrEntry,
+  sessionOverviewPrKey
+} from './githubDataCache'
+
+export const GITHUB_AUTH_EVENTS = [githubEvents.tokens['github.auth.changed']] as const
+
+export const GITHUB_PR_EVENTS = [
+  githubEvents.tokens['github.pr.updated'],
+  githubEvents.tokens['github.pr.merged'],
+  githubEvents.tokens['github.auth.changed']
+] as const
+
+// `vcsTargetBranchChangedEvent` is handled via a dedicated workspace-scoped forced refresh below
+// so an ordinary revalidation never races or supersedes the forced target-branch read.
+export const GITHUB_WORKSPACE_EVENTS = [
+  githubEvents.tokens['github.pr.updated'],
+  githubEvents.tokens['github.pr.merged'],
+  githubEvents.tokens['github.auth.changed']
+] as const
+
+const pendingVcsTargetRefreshes = new Set<string>()
+
+export function workspaceStatusQueryKey(workspacePath: string | null | undefined, sessionId?: string | null): string {
+  return `workspace-status:${workspacePath ?? ''}\u0000${sessionId ?? ''}`
+}
+
+export function workspaceStatusToOverviewEntry(
+  status: WorkspaceGitHubStatus | null | undefined
+): SessionOverviewPrEntry | null {
+  if (!status?.isGitHubRepo || !status.ghInstalled || !status.ghAuthenticated || !status.pr) return null
+  const pr = status.pr
+  return {
+    host: status.host,
+    owner: status.owner,
+    repo: status.repo,
+    number: pr.number,
+    title: pr.title,
+    state: pr.state,
+    isDraft: pr.isDraft,
+    checksFailed: pr.checksFailed,
+    checksPending: pr.checksPending,
+    checksPassed: pr.checksPassed,
+    reviewDecision: pr.reviewDecision
+  }
+}
+
+export function useWorkspaceGitHubStatusQuery(
+  workspacePath: string | null | undefined,
+  sessionId?: string | null,
+  options?: {
+    readonly enabled?: boolean
+    readonly staleTimeMs?: number
+    readonly refreshOn?: PluginQueryOptions<WorkspaceGitHubStatus>['refreshOn']
+    readonly poll?: PluginQueryOptions<WorkspaceGitHubStatus>['poll']
+    readonly runFetch?: (
+      run: () => Promise<WorkspaceGitHubStatus>,
+      signal: AbortSignal
+    ) => Promise<WorkspaceGitHubStatus>
+  }
+): PluginQueryResult<WorkspaceGitHubStatus> {
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  const enabled = Boolean(workspacePath) && options?.enabled !== false
+  const runFetch = options?.runFetch
+  const query = usePluginQuery<WorkspaceGitHubStatus>({
+    key: workspaceStatusQueryKey(workspacePath, sessionId),
+    enabled,
+    staleTimeMs: options?.staleTimeMs ?? 30_000,
+    events: GITHUB_WORKSPACE_EVENTS,
+    refreshOn: options?.refreshOn,
+    poll: options?.poll,
+    fetcher: ({ signal, force }) => {
+      const exec = () =>
+        client.workspace.status(
+          {
+            workspacePath: workspacePath!,
+            sessionId: sessionId ?? undefined,
+            force
+          },
+          { signal }
+        )
+      return runFetch ? runFetch(exec, signal) : exec()
+    }
+  })
+
+  const { refresh } = query
+  useEffect(() => {
+    if (!enabled || !workspacePath) return
+    return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
+      void refresh({ force: true })
+    })
+  }, [enabled, refresh, workspacePath])
+
+  // Server workspace cache key excludes target branch; force-bypass it once across all slots sharing this query key.
+  usePluginEvent(vcsTargetBranchChangedEvent, (payload) => {
+    if (!enabled || !workspacePath) return
+    if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
+    const queryKey = workspaceStatusQueryKey(workspacePath, sessionId)
+    if (pendingVcsTargetRefreshes.has(queryKey)) return
+    pendingVcsTargetRefreshes.add(queryKey)
+    queueMicrotask(() => {
+      pendingVcsTargetRefreshes.delete(queryKey)
+    })
+    void refresh({ force: true })
+  })
+
+  return query
+}
+
+export function useSessionBoundPrDetailsQuery(
+  boundPrRefs: readonly SessionBoundPrRef[],
+  options?: {
+    readonly enabled?: boolean
+    readonly staleTimeMs?: number
+    readonly runFetch?: (
+      run: () => Promise<readonly SessionOverviewPrEntry[]>,
+      signal: AbortSignal
+    ) => Promise<readonly SessionOverviewPrEntry[]>
+  }
+): PluginQueryResult<readonly SessionOverviewPrEntry[]> {
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  const runFetch = options?.runFetch
+  const sortedKey = useMemo(() => {
+    if (boundPrRefs.length === 0) return 'bound-prs:empty'
+    return `bound-prs:${boundPrRefs
+      .map((ref) => sessionOverviewPrKey(ref))
+      .sort()
+      .join('\u0001')}`
+  }, [boundPrRefs])
+
+  return usePluginQuery<readonly SessionOverviewPrEntry[]>({
+    key: sortedKey,
+    enabled: boundPrRefs.length > 0 && options?.enabled !== false,
+    staleTimeMs: options?.staleTimeMs ?? 30_000,
+    events: GITHUB_PR_EVENTS,
+    fetcher: ({ signal, force }) => {
+      const exec = async () => {
+        const details = await Promise.all(
+          boundPrRefs.map(async (ref) => {
+            const detail = await client.inbox
+              .detail(
+                {
+                  ...(ref.host ? { host: ref.host } : {}),
+                  owner: ref.owner,
+                  repo: ref.repo,
+                  number: ref.number,
+                  force
+                },
+                { signal }
+              )
+              .catch(() => null)
+            return detail ? { detail, boundHost: ref.host } : null
+          })
+        )
+        const entries: SessionOverviewPrEntry[] = []
+        for (const resolved of details) {
+          if (!resolved) continue
+          const { detail, boundHost } = resolved
+          entries.push({
+            host: detail.host ?? boundHost,
+            owner: detail.owner,
+            repo: detail.repo,
+            number: detail.number,
+            title: detail.title,
+            state: detail.state,
+            isDraft: detail.isDraft,
+            ...countPullRequestChecksByState(detail.checks),
+            reviewDecision: detail.reviewDecision
+          })
+        }
+        return dedupeSessionOverviewPrEntries(entries)
+      }
+      return runFetch ? runFetch(exec, signal) : exec()
+    }
+  })
+}
+
+export type PullRequestDetailQueryTarget =
+  | {
+      readonly mode: 'repo'
+      readonly host?: string
+      readonly owner: string
+      readonly repo: string
+      readonly number: number
+    }
+  | {
+      readonly mode: 'workspace'
+      readonly workspacePath: string
+      readonly sessionId?: string
+      readonly number: number
+      readonly expectedRepo?: ExpectedGitHubRepo
+    }
+
+export function pullRequestDetailQueryKey(target: PullRequestDetailQueryTarget | null): string {
+  if (!target) return 'pr-detail:none'
+  if (target.mode === 'repo') {
+    return `pr-detail:repo:${(target.host ?? '').toLowerCase()}\u0000${target.owner.toLowerCase()}/${target.repo.toLowerCase()}#${target.number}`
+  }
+  const repoScope = target.expectedRepo
+    ? `${(target.expectedRepo.host ?? '').toLowerCase()}\u0000${target.expectedRepo.owner.toLowerCase()}/${target.expectedRepo.repo.toLowerCase()}`
+    : ''
+  return `pr-detail:ws:${target.workspacePath}\u0000${target.sessionId ?? ''}\u0000${repoScope}\u0000${target.number}`
+}
+
+export function usePullRequestDetailQuery(
+  target: PullRequestDetailQueryTarget | null,
+  options?: {
+    readonly enabled?: boolean
+    readonly staleTimeMs?: number
+    readonly refreshOn?: PluginQueryOptions<PullRequestDetail | AccountPullRequestDetail | null>['refreshOn']
+    readonly poll?: PluginQueryOptions<PullRequestDetail | AccountPullRequestDetail | null>['poll']
+  }
+): PluginQueryResult<PullRequestDetail | AccountPullRequestDetail | null> {
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  const enabled = Boolean(target) && options?.enabled !== false
+  return usePluginQuery<PullRequestDetail | AccountPullRequestDetail | null>({
+    key: pullRequestDetailQueryKey(target),
+    enabled,
+    staleTimeMs: options?.staleTimeMs ?? 30_000,
+    events: GITHUB_PR_EVENTS,
+    refreshOn: options?.refreshOn,
+    poll: options?.poll,
+    fetcher: ({ signal, force }) => {
+      if (!target) return Promise.resolve(null)
+      if (target.mode === 'repo') {
+        return client.inbox.detail(
+          {
+            ...(target.host ? { host: target.host } : {}),
+            owner: target.owner,
+            repo: target.repo,
+            number: target.number,
+            force
+          },
+          { signal }
+        )
+      }
+      return client.pr.detail(
+        {
+          workspacePath: target.workspacePath,
+          number: target.number,
+          sessionId: target.sessionId,
+          expectedRepo: target.expectedRepo,
+          force
+        },
+        { signal }
+      )
+    }
+  })
+}
+
+export function useGitHubAuthStatusQuery(options?: {
+  readonly enabled?: boolean
+  readonly staleTimeMs?: number
+}): PluginQueryResult<GhAuthStatus> {
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  return usePluginQuery<GhAuthStatus>({
+    key: 'auth-status',
+    enabled: options?.enabled !== false,
+    staleTimeMs: options?.staleTimeMs ?? 60_000,
+    events: GITHUB_AUTH_EVENTS,
+    fetcher: ({ signal, force }) => client.auth.status({ force }, { signal })
+  })
+}
+
+export interface AccountPrInboxQueryParams {
+  readonly identityKey: string
+  readonly query: string
+  readonly filter: 'all' | 'authored' | 'review_requested' | 'assigned' | 'mentioned'
+  readonly state: 'OPEN' | 'MERGED' | 'CLOSED' | 'ALL'
+  readonly sort: 'updated' | 'created' | 'comments'
+  readonly repo?: string
+  readonly author?: string
+  readonly labels?: readonly string[]
+  readonly draft?: 'all' | 'only' | 'hide'
+  readonly review?: 'all' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'NONE'
+  readonly checks?: 'all' | 'SUCCESS' | 'FAILURE' | 'PENDING'
+  readonly limit: number
+}
+
+export function useAccountPrInboxQuery(
+  params: AccountPrInboxQueryParams | null,
+  options?: {
+    readonly enabled?: boolean
+    readonly staleTimeMs?: number
+    readonly refreshOn?: PluginQueryOptions<AccountPullRequestInbox>['refreshOn']
+  }
+): PluginQueryResult<AccountPullRequestInbox> {
+  const client = usePluginRpcClient<GitHubRpcContract>()
+  return usePluginQuery<AccountPullRequestInbox>({
+    key: params ? `pr-inbox:${prInboxCacheKey(params)}` : 'pr-inbox:none',
+    enabled: Boolean(params) && options?.enabled !== false,
+    staleTimeMs: options?.staleTimeMs ?? 60_000,
+    events: GITHUB_PR_EVENTS,
+    refreshOn: options?.refreshOn,
+    fetcher: ({ signal, force }) =>
+      client.inbox.list(
+        {
+          query: params!.query || undefined,
+          filter: params!.filter,
+          state: params!.state,
+          sort: params!.sort,
+          repo: params!.repo,
+          author: params!.author,
+          labels: params!.labels && params!.labels.length > 0 ? [...params!.labels] : undefined,
+          draft: params!.draft,
+          review: params!.review,
+          checks: params!.checks,
+          limit: params!.limit,
+          force
+        },
+        { signal }
+      )
+  })
+}

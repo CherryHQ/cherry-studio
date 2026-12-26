@@ -2,15 +2,10 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  clearAllGitHubUiCaches,
-  invalidatePrCaches,
-  sessionPrListCache,
-  sessionPrListCacheKey,
-  syncGitHubIdentity
-} from '../githubDataCache'
+import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrSidebarBadge } from '../GitHubPrSidebarBadge'
 import { GitHubPrSummarySection } from '../GitHubPrSummarySection'
+import { clearMockPluginQueries, useMockPluginEvent, useMockPluginQuery } from './mockPluginQuery'
 
 const mockWorkspaceStatus = vi.fn()
 const mockInboxDetail = vi.fn()
@@ -25,7 +20,8 @@ const mockRpcClient = {
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePersistCache: <T,>(_key: string, fallback: T) =>
     [(mockReturnFallbackDirectly ? fallback : (mockSessionsByPr ?? fallback)) as T, vi.fn()] as const,
-  usePluginEvent: () => {},
+  usePluginEvent: (token: never, handler: never) => useMockPluginEvent(token, handler),
+  usePluginQuery: (opts: never) => useMockPluginQuery(opts),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string) => key })
 }))
@@ -41,6 +37,7 @@ vi.mock('@cherrystudio/plugin-vcs/contract', () => ({
 describe('GitHubPrSidebarBadge', () => {
   beforeEach(() => {
     clearAllGitHubUiCaches()
+    clearMockPluginQueries()
     mockWorkspaceStatus.mockReset()
     mockInboxDetail.mockReset()
     mockSessionsByPr = {}
@@ -50,6 +47,7 @@ describe('GitHubPrSidebarBadge', () => {
   afterEach(() => {
     cleanup()
     clearAllGitHubUiCaches()
+    clearMockPluginQueries()
   })
 
   it('renders workspace PR status with CI check dot', async () => {
@@ -342,7 +340,7 @@ describe('GitHubPrSidebarBadge', () => {
     )
     await waitFor(() => expect(mockWorkspaceStatus).toHaveBeenCalledTimes(1))
 
-    invalidatePrCaches()
+    clearMockPluginQueries()
     await act(async () => {
       resolveStatus({
         isGitRepo: true,
@@ -379,22 +377,40 @@ describe('GitHubPrSidebarBadge', () => {
       await Promise.resolve()
     })
 
-    expect(sessionPrListCache.get(sessionPrListCacheKey('sess-fence', '/fence'))).toBeNull()
     expect(screen.queryByTestId('github-pr-sidebar-badge')).toBeNull()
 
-    sessionPrListCache.set(sessionPrListCacheKey('sess-fence', '/fence'), [
-      {
-        host: 'github.com',
-        owner: 'acme',
-        repo: 'app',
+    mockWorkspaceStatus.mockResolvedValue({
+      isGitRepo: true,
+      isGitHubRepo: true,
+      host: 'github.com',
+      owner: 'acme',
+      repo: 'app',
+      branch: 'feat/alice',
+      defaultBranch: 'main',
+      isDefaultBranch: false,
+      hasUpstream: true,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 0,
+      workingTreeClean: true,
+      hasConflicts: false,
+      ghInstalled: true,
+      ghAuthenticated: true,
+      pr: {
         number: 100,
         title: 'Alice PR',
         state: 'OPEN',
         isDraft: false,
+        url: 'https://github.com/acme/app/pull/100',
+        headRefName: 'feat/alice',
+        baseRefName: 'main',
+        reviewDecision: null,
+        checksTotal: 0,
+        checksPassed: 0,
         checksFailed: 0,
-        reviewDecision: null
+        checksPending: 0
       }
-    ])
+    })
     rerender(
       <GitHubPrSidebarBadge
         key="switch"
@@ -448,9 +464,7 @@ describe('GitHubPrSidebarBadge', () => {
         scope={{ sessionId: 'sess-ci', workspaceId: 'ws-ci', workspacePath: '/ci-repo', isStreaming: false }}
       />
     )
-    await waitFor(() =>
-      expect(sessionPrListCache.get(sessionPrListCacheKey('sess-ci', '/ci-repo'))?.value[0]?.checksPending).toBe(1)
-    )
+    await waitFor(() => expect(screen.getByText('Pending CI PR')).toBeTruthy())
     overview.unmount()
 
     render(

@@ -11,10 +11,14 @@ import type {
 import { Activity, cloneElement, createContext, isValidElement, use } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
+
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
+import { useWorkspaceGitHubStatusQuery } from '../githubQueries'
+import { clearMockPluginQueries, emitMockPluginEvent, useMockPluginEvent, useMockPluginQuery } from './mockPluginQuery'
 
 const mockWorkspaceStatus = vi.fn()
 const mockPrDetail = vi.fn()
@@ -58,7 +62,8 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useAgent: () => ({ turns: { submit: (...args: unknown[]) => mockSubmitTurn(...args) } }),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
-  usePluginEvent: () => {},
+  usePluginEvent: (token: never, handler: never) => useMockPluginEvent(token, handler),
+  usePluginQuery: (opts: never) => useMockPluginQuery(opts),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -262,6 +267,7 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
     clearAllGitHubUiCaches()
+    clearMockPluginQueries()
     mockRpcClient.pr.artifacts.mockReset()
     mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
@@ -284,6 +290,7 @@ describe('GitHubPrRightPanel', () => {
     cleanup()
     vi.restoreAllMocks()
     clearAllGitHubUiCaches()
+    clearMockPluginQueries()
   })
 
   it('surfaces prError instead of No open PR and initializes inline draft default from settings', async () => {
@@ -816,5 +823,174 @@ describe('GitHubPrRightPanel', () => {
 
     expect(mockSubmitTurn).not.toHaveBeenCalled()
     expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('forwards AbortSignal and force on workspace PR detail queries and manual refresh', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    expect(mockPrDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/ws', number: 50, force: false }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
+    await waitFor(() =>
+      expect(mockPrDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ workspacePath: '/ws', number: 50, force: true }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+    )
+  })
+
+  it('forces a single workspace status refresh when vcsTargetBranchChangedEvent fires and retains the updated target branch', async () => {
+    let cachedBranch = 'main'
+    mockWorkspaceStatus.mockImplementation(async (input: { force?: boolean }) => {
+      if (input.force) cachedBranch = 'release'
+      return makeStatus({ pr: null, targetBranch: cachedBranch })
+    })
+
+    function TargetBranchProbe() {
+      const q = useWorkspaceGitHubStatusQuery('/ws', 's1')
+      return <output data-testid="resolved-target-branch">{q.data?.targetBranch ?? ''}</output>
+    }
+
+    render(
+      <>
+        <TargetBranchProbe />
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      </>
+    )
+    await waitFor(() => expect(screen.getByTestId('resolved-target-branch').textContent).toBe('main'))
+    mockWorkspaceStatus.mockClear()
+
+    // Simulate stale 30s server cache returning 'main' for any non-forced read.
+    cachedBranch = 'main'
+    mockWorkspaceStatus.mockImplementation(async (input: { force?: boolean }) =>
+      makeStatus({ pr: null, targetBranch: input.force ? 'release' : 'main' })
+    )
+
+    act(() => {
+      emitMockPluginEvent(vcsTargetBranchChangedEvent, {
+        workspacePath: '/ws',
+        sessionId: 's1',
+        target: 'release'
+      })
+    })
+
+    await waitFor(() => expect(screen.getByTestId('resolved-target-branch').textContent).toBe('release'))
+    // Flush microtasks to prove no trailing ordinary revalidation overwrites 'release' with 'main'.
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('resolved-target-branch').textContent).toBe('release')
+    expect(mockWorkspaceStatus).toHaveBeenCalledTimes(1)
+    expect(mockWorkspaceStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/ws', sessionId: 's1', force: true }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+  })
+
+  it('closes pending merge confirmation on warm mount when workspace resolves a different PR and isolates detail keys by repo', async () => {
+    const statusPrA = makeStatus({
+      owner: 'OrgA',
+      repo: 'repo-a',
+      pr: {
+        number: 50,
+        title: 'PR A',
+        state: 'OPEN',
+        isDraft: false,
+        url: 'https://github.com/OrgA/repo-a/pull/50',
+        reviewDecision: null,
+        checksPassed: 1,
+        checksFailed: 0,
+        checksPending: 0
+      }
+    })
+    const detailPrA = makeDetail({ owner: 'OrgA', repo: 'repo-a', number: 50, title: 'PR A' })
+    mockWorkspaceStatus.mockResolvedValue(statusPrA)
+    mockPrDetail.mockResolvedValue(detailPrA)
+
+    // Pre-populate shared workspace query before GitHubPrRightPanel mounts (warm mount).
+    function WarmHeaderProbe() {
+      const q = useWorkspaceGitHubStatusQuery('/ws', 's1')
+      return <output data-testid="warm-merge-ready">{q.data ? 'ready' : 'loading'}</output>
+    }
+
+    const view = render(<WarmHeaderProbe />)
+    await waitFor(() => expect(screen.getByTestId('warm-merge-ready').textContent).toBe('ready'))
+
+    view.rerender(
+      <>
+        <WarmHeaderProbe />
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      </>
+    )
+    await waitFor(() => expect(screen.getByText('PR A')).toBeTruthy())
+
+    // Open merge confirmation dialog for PR A.
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Workspace refresh resolves same PR #50 on a DIFFERENT repository remote (OrgB/repo-b) while refresh is pending.
+    const pendingDetailB = Promise.withResolvers<PullRequestDetail>()
+    mockWorkspaceStatus.mockResolvedValue(
+      makeStatus({
+        owner: 'OrgB',
+        repo: 'repo-b',
+        pr: {
+          number: 50,
+          title: 'PR B on another remote',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OrgB/repo-b/pull/50',
+          reviewDecision: null,
+          checksPassed: 1,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockReturnValueOnce(pendingDetailB.promise)
+
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+
+    // While PR B detail is still loading, PR A's writable detail AND merge confirmation MUST NOT remain open.
+    await waitFor(() => expect(screen.queryByTestId('mock-dialog')).toBeNull())
+    expect(screen.queryByText('PR A')).toBeNull()
+
+    await act(async () => {
+      pendingDetailB.resolve(makeDetail({ owner: 'OrgB', repo: 'repo-b', number: 50, title: 'PR B on another remote' }))
+    })
+    await waitFor(() => expect(screen.getByText('PR B on another remote')).toBeTruthy())
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+  })
+
+  it('preserves configured prDefaultDraft=true on warm mounts when header pre-populated shared workspace query', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ pr: null, prDefaultDraft: true }))
+
+    // Simulate GitHubHeaderControl populating the shared workspace status query BEFORE GitHubPrRightPanel mounts.
+    function WarmHeaderProbe() {
+      const q = useWorkspaceGitHubStatusQuery('/ws', 's1')
+      return <output data-testid="warm-ready">{q.data ? 'ready' : 'loading'}</output>
+    }
+
+    const view = render(<WarmHeaderProbe />)
+    await waitFor(() => expect(screen.getByTestId('warm-ready').textContent).toBe('ready'))
+
+    view.rerender(
+      <>
+        <WarmHeaderProbe />
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      </>
+    )
+
+    const draftCheckbox = await screen.findByRole<HTMLInputElement>('checkbox')
+    expect(draftCheckbox.checked).toBe(true)
   })
 })

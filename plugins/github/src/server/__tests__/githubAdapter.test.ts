@@ -6,11 +6,11 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
+import { createPluginCache, type PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from '../agentContext'
-import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
+import { CliBinaryUnavailableError, CliCommandError, type CliRunResult, type GhCliRunner } from '../cli'
 import {
   createGhCliGitHubAdapter,
   deleteMergedPrHeadBranch,
@@ -6272,6 +6272,345 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       const bobDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 23)
       expect(detailCalls).toBe(2)
       expect(bobDetail?.title).toBe('PR 23 for bob')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('shares a single out-of-band host cacheEpoch across all namespaces after Clear Cache and emits github.auth.changed on account switch', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-single-epoch-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const memStore = new Map<string, unknown>()
+      const persistStore = new Map<string, unknown>()
+      const makeHandle = (store: Map<string, unknown>): PluginCacheHandle => ({
+        get: <T>(key: string) => store.get(key) as T | undefined,
+        set: <T>(key: string, value: T) => {
+          store.set(key, value)
+        },
+        delete: (key: string) => {
+          store.delete(key)
+        },
+        clear: () => {
+          store.clear()
+        },
+        deletePrefix: (prefix: string) => {
+          for (const key of [...store.keys()]) {
+            if (key.startsWith(prefix)) store.delete(key)
+          }
+        }
+      })
+
+      let hostEpoch = 1
+      const memoryCache = makeHandle(memStore)
+      const persistCache = makeHandle(persistStore)
+      const cache = createPluginCache({
+        memoryCache,
+        persistCache,
+        getEpoch: () => hostEpoch
+      })
+      const emitted: Array<{ event: string; payload: unknown }> = []
+      const events = {
+        emit: vi.fn((tokenOrName: string | { readonly event: string }, payload: unknown) => {
+          emitted.push({
+            event: typeof tokenOrName === 'string' ? tokenOrName : tokenOrName.event,
+            payload
+          })
+        })
+      }
+
+      let activeAccount = 'alice'
+      const { provider } = createMockVcs()
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args) => {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[0] === 'auth' && args[1] === 'status') {
+            return { stdout: `github.com\n  ✓ Logged in to github.com account ${activeAccount} (keyring)`, stderr: '' }
+          }
+          if (args.includes('graphql') && args.some((a) => a.includes('repositories('))) {
+            return {
+              stdout: JSON.stringify({
+                data: {
+                  viewer: {
+                    login: activeAccount,
+                    repositories: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          name: `${activeAccount}-repo`,
+                          nameWithOwner: `${activeAccount}/${activeAccount}-repo`,
+                          description: null,
+                          isPrivate: false,
+                          isArchived: false,
+                          pushedAt: '2026-12-10T00:00:00Z',
+                          url: `https://github.com/${activeAccount}/${activeAccount}-repo`,
+                          owner: { login: activeAccount, avatarUrl: null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }), stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        cache,
+        events
+      })
+
+      // 1. Host Clear Cache advances out-of-band epoch before Account A reads repos + workspace status.
+      memoryCache.clear()
+      persistCache.clear()
+      hostEpoch += 1
+      const idAfterClear = adapter.getCacheIdentity()
+
+      const aliceRepos = await adapter.listAccountRepos({})
+      expect(aliceRepos.viewerLogin).toBe('alice')
+      expect(persistStore.size).toBe(1)
+
+      const aliceWs = await adapter.getWorkspaceStatus('/repo')
+      expect(aliceWs.ghAuthenticated).toBe(true)
+
+      // 2. Switch to Account B -> unified epoch invalidates Account A's repos + workspace + persist and emits auth.changed.
+      activeAccount = 'bob'
+      const bobAuth = await adapter.getAuthStatus(undefined, true)
+      expect(bobAuth.username).toBe('bob')
+      expect(adapter.getCacheIdentity()).not.toBe(idAfterClear)
+      expect(persistStore.size).toBe(0)
+      expect(emitted).toContainEqual({
+        event: 'github.auth.changed',
+        payload: { host: 'github.com', authenticated: true, username: 'bob' }
+      })
+
+      // 3. Subsequent repo list read must return Bob's repos without any Alice leakage.
+      const bobRepos = await adapter.listAccountRepos({})
+      expect(bobRepos.viewerLogin).toBe('bob')
+      expect(bobRepos.items[0]?.nameWithOwner).toBe('bob/bob-repo')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves account identity across ordinary mutation invalidation so subsequent account switch purges persisted repos', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-ordinary-invalidation-'))
+    const reposDir = path.join(tempDir, 'repos')
+    await mkdir(reposDir, { recursive: true })
+    try {
+      const memoryStore = new Map<string, unknown>()
+      const persistStore = new Map<string, unknown>()
+      const createHandle = (store: Map<string, unknown>) => ({
+        get: <T>(key: string) => store.get(key) as T | undefined,
+        set: <T>(key: string, value: T) => {
+          store.set(key, value)
+        },
+        delete: (key: string) => {
+          store.delete(key)
+        },
+        clear: () => store.clear(),
+        deletePrefix: (prefix: string) => {
+          for (const key of [...store.keys()]) {
+            if (key.startsWith(prefix)) store.delete(key)
+          }
+        }
+      })
+      const cache = createPluginCache({
+        memoryCache: createHandle(memoryStore),
+        persistCache: createHandle(persistStore)
+      })
+      const emitted: Array<{ event: string; payload: unknown }> = []
+      const events = {
+        emit: vi.fn((token: { event: string } | string, payload: unknown) => {
+          emitted.push({ event: typeof token === 'string' ? token : token.event, payload })
+        })
+      }
+
+      let activeAccount = 'alice'
+      const { provider } = createMockVcs()
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args) => {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[0] === 'auth' && args[1] === 'status') {
+            return { stdout: `github.com\n  ✓ Logged in to github.com account ${activeAccount} (keyring)`, stderr: '' }
+          }
+          if (args[0] === 'issue' && args[1] === 'comment') {
+            throw new Error('comment failed')
+          }
+          if (args.includes('graphql') && args.some((a) => a.includes('repositories('))) {
+            return {
+              stdout: JSON.stringify({
+                data: {
+                  viewer: {
+                    login: activeAccount,
+                    repositories: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          name: `${activeAccount}-repo`,
+                          nameWithOwner: `${activeAccount}/${activeAccount}-repo`,
+                          description: null,
+                          isPrivate: false,
+                          isArchived: false,
+                          pushedAt: '2026-12-10T00:00:00Z',
+                          url: `https://github.com/${activeAccount}/${activeAccount}-repo`,
+                          owner: { login: activeAccount, avatarUrl: null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: '{}', stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        cache,
+        events
+      })
+
+      // 1. Alice loads repos (saved to persistCache).
+      const aliceRepos = await adapter.listAccountRepos({})
+      expect(aliceRepos.viewerLogin).toBe('alice')
+      expect(persistStore.size).toBe(1)
+
+      // 2. Ordinary mutation failure calls invalidateCaches() (memory-only) — MUST NOT forget Alice!
+      await expect(adapter.addRepoIssueComment('alice', 'alice-repo', 1, 'hi')).rejects.toThrow()
+
+      // 3. Bob verifies account -> identity change MUST still purge persisted Alice repos and emit auth.changed.
+      activeAccount = 'bob'
+      await adapter.getAuthStatus(undefined, true)
+      expect(persistStore.size).toBe(0)
+      expect(emitted).toContainEqual({
+        event: 'github.auth.changed',
+        payload: { host: 'github.com', authenticated: true, username: 'bob' }
+      })
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('retains stale flag for persisted repo snapshots until a remote refresh succeeds and coalesces concurrent forced auth reads', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-stale-coalesce-'))
+    const reposDir = path.join(tempDir, 'repos')
+    await mkdir(reposDir, { recursive: true })
+    try {
+      const memoryStore = new Map<string, unknown>()
+      const persistStore = new Map<string, unknown>()
+      const createHandle = (store: Map<string, unknown>) => ({
+        get: <T>(key: string) => store.get(key) as T | undefined,
+        set: <T>(key: string, value: T) => {
+          store.set(key, value)
+        },
+        delete: (key: string) => {
+          store.delete(key)
+        },
+        clear: () => store.clear(),
+        deletePrefix: (prefix: string) => {
+          for (const key of [...store.keys()]) {
+            if (key.startsWith(prefix)) store.delete(key)
+          }
+        }
+      })
+      const cache = createPluginCache({
+        memoryCache: createHandle(memoryStore),
+        persistCache: createHandle(persistStore)
+      })
+
+      let authCalls = 0
+      let resolveAuth!: (value: CliRunResult) => void
+      let failRepos = false
+      const { provider } = createMockVcs()
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args): Promise<CliRunResult> => {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[0] === 'auth' && args[1] === 'status') {
+            authCalls += 1
+            return new Promise<CliRunResult>((resolve) => {
+              resolveAuth = resolve
+            })
+          }
+          if (args.includes('graphql') && args.some((a) => a.includes('repositories('))) {
+            if (failRepos) throw new Error('transient network error')
+            return {
+              stdout: JSON.stringify({
+                data: {
+                  viewer: {
+                    login: 'alice',
+                    repositories: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          name: 'repo-1',
+                          nameWithOwner: 'alice/repo-1',
+                          description: null,
+                          isPrivate: false,
+                          isArchived: false,
+                          pushedAt: '2026-12-10T00:00:00Z',
+                          url: 'https://github.com/alice/repo-1',
+                          owner: { login: 'alice', avatarUrl: null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: '{}', stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        cache
+      })
+
+      // Warm persist snapshot, then drop L1 memory to simulate cold reopen from disk.
+      const fresh = await adapter.listAccountRepos({})
+      expect(fresh.stale).toBeUndefined()
+      memoryStore.clear()
+
+      // First read after cold reopen hydrates from persist -> stale: true.
+      const fromDisk = await adapter.listAccountRepos({})
+      expect(fromDisk.stale).toBe(true)
+
+      // Transient background refresh fails -> second read from memory MUST STILL report stale: true.
+      failRepos = true
+      await expect(adapter.listAccountRepos({ force: true })).rejects.toThrow()
+      const stillStale = await adapter.listAccountRepos({})
+      expect(stillStale.stale).toBe(true)
+
+      // Successful remote refresh clears stale flag.
+      failRepos = false
+      const refreshed = await adapter.listAccountRepos({ force: true })
+      expect(refreshed.stale).toBeUndefined()
+
+      // Two equivalent concurrent forced auth reads coalesce into one gh auth status invocation.
+      const p1 = adapter.getAuthStatus(undefined, true)
+      const p2 = adapter.getAuthStatus(undefined, true)
+      await vi.waitFor(() => expect(resolveAuth).toBeTypeOf('function'))
+      resolveAuth({ stdout: 'github.com\n  ✓ Logged in to github.com account alice (keyring)', stderr: '' })
+      const [a1, a2] = await Promise.all([p1, p2])
+      expect(a1.username).toBe('alice')
+      expect(a2.username).toBe('alice')
+      expect(authCalls).toBe(1)
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
