@@ -954,6 +954,36 @@ export const REGRESSION_CASES = [
     tasks: ['mcp-skills', 'daily-1223', 'daily-20261223'],
     phase: 'integrations',
     capabilities: []
+  },
+  {
+    id: 'MP-192',
+    title:
+      'MCP JSON import rejects a whole batch that repeats an existing server without partial imports and still imports a batch of new servers',
+    tasks: ['mcp-skills', 'daily-1224', 'daily-20261224'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-193',
+    title: 'Context management flags a saved compression model that exists but cannot chat',
+    tasks: ['settings', 'daily-1224', 'daily-20261224'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-195',
+    title: 'Notes titles that already end in .md keep a single Markdown extension',
+    tasks: ['notes', 'daily-1224', 'daily-20261224'],
+    phase: 'notes',
+    capabilities: []
+  },
+  {
+    id: 'MP-194',
+    title:
+      'Rename custom conversation groups: reject names over the shared limit and keep the dialog open when saving fails',
+    tasks: ['topics', 'daily-1224', 'daily-20261224'],
+    phase: 'topics',
+    capabilities: []
   }
 ] as const
 
