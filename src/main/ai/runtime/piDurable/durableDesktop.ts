@@ -31,6 +31,7 @@ import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './dura
 import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -325,7 +326,8 @@ export async function prepareDurableDesktop(
       extensions: rootExtensions,
       tools: { remove: disabledTools },
       cwd,
-      instructions: prompt.instructions
+      instructions: prompt.instructions,
+      compaction: resolvePiCompactionSettings(snapshot.model)
     }
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {
