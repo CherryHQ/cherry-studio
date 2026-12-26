@@ -1,6 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createPromptProgressFetch } from '../promptProgressFetch'
+import { createPromptProgressFetch, resetPromptProgressRejectionCache } from '../../../../utils/promptProgressFetch'
+import { withReasoningParamFallback } from '../../../../utils/reasoningParamFallback'
+
+beforeEach(() => {
+  resetPromptProgressRejectionCache()
+})
 
 describe('prompt progress fetch', () => {
   it('consumes progress-only events and reports the prefill estimate before content', async () => {
@@ -247,5 +252,228 @@ describe('progress lifecycle', () => {
     expect(sink).toHaveBeenLastCalledWith(null)
     source.close()
     expect(await output).toContain('answer')
+  })
+})
+
+describe('rejection classification, negative cache, and reasoning fallback composition', () => {
+  const sampleProgress = { total: 1000, processed: 620, cache: 0, time_ms: 10000 }
+  const sseDone = () =>
+    new Response(`data: ${JSON.stringify({ prompt_progress: sampleProgress })}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' }
+    })
+
+  it.each([
+    [
+      'reasoning_effort',
+      'https://no-retry-reasoning.test/v1/chat/completions',
+      400,
+      JSON.stringify({ error: { message: 'Invalid parameter: reasoning_effort', param: 'reasoning_effort' } })
+    ],
+    [
+      'context length',
+      'https://no-retry-context.test/v1/chat/completions',
+      400,
+      JSON.stringify({ error: { message: 'maximum context length is 8192 tokens' } })
+    ],
+    [
+      'unsupported model',
+      'https://no-retry-model.test/v1/chat/completions',
+      400,
+      JSON.stringify({ error: { message: 'Unsupported value for model: gpt-foo' } })
+    ],
+    [
+      'pydantic unrelated field',
+      'https://no-retry-pydantic.test/v1/chat/completions',
+      422,
+      JSON.stringify({
+        detail: [{ type: 'extra_forbidden', loc: ['body', 'temperature'], msg: 'Extra inputs are not permitted' }]
+      })
+    ]
+  ])('does not retry non-return_progress %s error and preserves response body', async (_label, url, status, body) => {
+    const transport = vi.fn<typeof fetch>(async () => new Response(body, { status }))
+    const response = await createPromptProgressFetch(transport, vi.fn())(url, {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [] })
+    })
+    expect(transport).toHaveBeenCalledTimes(1)
+    expect(response.status).toBe(status)
+    expect(await response.text()).toBe(body)
+  })
+
+  it.each([
+    [
+      'OpenAI-style 400',
+      'https://neg-cache-400.test/v1/chat/completions',
+      400,
+      JSON.stringify({
+        error: { message: 'Unrecognized request argument supplied: return_progress', param: 'return_progress' }
+      })
+    ],
+    [
+      'Pydantic 422',
+      'https://neg-cache-422.test/v1/chat/completions',
+      422,
+      JSON.stringify({
+        detail: [{ type: 'extra_forbidden', loc: ['body', 'return_progress'], msg: 'Extra inputs are not permitted' }]
+      })
+    ]
+  ])('retries once on %s return_progress rejection and caches the endpoint', async (_label, url, status, errorBody) => {
+    const calls: Record<string, unknown>[] = []
+    const transport: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if (parsed.return_progress === true) return new Response(errorBody, { status })
+      return new Response('data: [DONE]\n\n')
+    }
+    const init = { method: 'POST', body: JSON.stringify({ stream: true, messages: [] }) }
+
+    const first = await createPromptProgressFetch(transport, vi.fn())(url, init)
+    await first.text()
+    expect(calls).toEqual([
+      { stream: true, messages: [], return_progress: true },
+      { stream: true, messages: [] }
+    ])
+
+    // Fresh wrapper instance must still honor the endpoint negative cache.
+    const second = await createPromptProgressFetch(transport, vi.fn())(url, init)
+    await second.text()
+    expect(calls).toEqual([
+      { stream: true, messages: [], return_progress: true },
+      { stream: true, messages: [] },
+      { stream: true, messages: [] }
+    ])
+  })
+
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls (reasoning checked first) and converges to 2', async () => {
+    const url = 'https://dual-reason-first.test/v1/chat/completions'
+    const calls: Record<string, unknown>[] = []
+    const transport: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if ('reasoning_effort' in parsed) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Invalid parameter: reasoning_effort', param: 'reasoning_effort' } }),
+          { status: 400 }
+        )
+      }
+      if ('return_progress' in parsed) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Unrecognized request argument supplied: return_progress', param: 'return_progress' }
+          }),
+          { status: 400 }
+        )
+      }
+      return sseDone()
+    }
+    const wrapped = withReasoningParamFallback(createPromptProgressFetch(transport, vi.fn()))
+    const init = { method: 'POST', body: JSON.stringify({ stream: true, messages: [], reasoning_effort: 'high' }) }
+
+    const turn1 = await wrapped(url, init)
+    expect(turn1.ok).toBe(true)
+    await turn1.text()
+    expect(calls).toHaveLength(3)
+
+    calls.length = 0
+    const turn2 = await wrapped(url, init)
+    expect(turn2.ok).toBe(true)
+    await turn2.text()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls (return_progress checked first) and converges to 2', async () => {
+    const url = 'https://dual-progress-first.test/v1/chat/completions'
+    const calls: Record<string, unknown>[] = []
+    const transport: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if ('return_progress' in parsed) {
+        return new Response(
+          JSON.stringify({
+            detail: [
+              { type: 'extra_forbidden', loc: ['body', 'return_progress'], msg: 'Extra inputs are not permitted' }
+            ]
+          }),
+          { status: 422 }
+        )
+      }
+      if ('reasoning_effort' in parsed) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Invalid parameter: reasoning_effort', param: 'reasoning_effort' } }),
+          { status: 400 }
+        )
+      }
+      return sseDone()
+    }
+    const wrapped = withReasoningParamFallback(createPromptProgressFetch(transport, vi.fn()))
+    const init = { method: 'POST', body: JSON.stringify({ stream: true, messages: [], reasoning_effort: 'high' }) }
+
+    const turn1 = await wrapped(url, init)
+    expect(turn1.ok).toBe(true)
+    await turn1.text()
+    expect(calls).toHaveLength(3)
+
+    calls.length = 0
+    const turn2 = await wrapped(url, init)
+    expect(turn2.ok).toBe(true)
+    await turn2.text()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('respects autoInject: false while still parsing explicit return_progress: true without retrying', async () => {
+    const url = 'https://opt-in-only.test/v1/chat/completions'
+    const calls: Record<string, unknown>[] = []
+    const transport: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if (parsed.return_progress === true) return sseDone()
+      return new Response('data: [DONE]\n\n')
+    }
+    const sink = vi.fn()
+    const fetch = createPromptProgressFetch(transport, sink, { autoInject: false })
+
+    const plain = await fetch(url, { method: 'POST', body: JSON.stringify({ stream: true, messages: [] }) })
+    await plain.text()
+    expect(calls[0]).toEqual({ stream: true, messages: [] })
+    expect(sink).not.toHaveBeenCalled()
+
+    const explicit = await fetch(url, {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [], return_progress: true })
+    })
+    await explicit.text()
+    expect(calls[1]).toEqual({ stream: true, messages: [], return_progress: true })
+    expect(sink).toHaveBeenCalledWith({ percent: 62, etaMs: expect.closeTo(6129.032, 2) })
+    expect(sink).toHaveBeenLastCalledWith(null)
+
+    const rejectCalls = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: { message: 'Unrecognized request argument: return_progress', param: 'return_progress' }
+          }),
+          { status: 400 }
+        )
+    )
+    const rejected = await createPromptProgressFetch(rejectCalls, vi.fn(), { autoInject: false })(url, {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [], return_progress: true })
+    })
+    expect(rejected.status).toBe(400)
+    expect(rejectCalls).toHaveBeenCalledTimes(1)
+  })
+
+  it('respects explicit return_progress: false opt-out even when autoInject is true', async () => {
+    const transport = vi.fn<typeof fetch>(async () => new Response('data: [DONE]\n\n'))
+    const fetch = createPromptProgressFetch(transport, vi.fn(), { autoInject: true })
+    await fetch('https://opt-out.test/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [], return_progress: false })
+    })
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({
+      stream: true,
+      messages: [],
+      return_progress: false
+    })
   })
 })

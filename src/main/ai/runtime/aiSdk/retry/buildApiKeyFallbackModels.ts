@@ -7,9 +7,9 @@ import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
-import type { PromptProgressSink } from '../params/promptProgressFetch'
 import type { FallbackResolver } from './createRetryableWrap'
 import { resolveApiKeyFallbacks } from './resolveApiKeyFallbacks'
 

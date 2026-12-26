@@ -95,6 +95,7 @@ import {
   mergeCustomProviderParameters,
   resolveServiceTierWireValue
 } from '../../../utils/options'
+import type { PromptProgressSink } from '../../../utils/promptProgressFetch'
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
@@ -111,7 +112,6 @@ import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
-import { createPromptProgressFetch, type PromptProgressSink } from './promptProgressFetch'
 import type { RequestScope, SdkConfig } from './scope'
 
 const logger = loggerService.withContext('buildAgentParams')
@@ -166,7 +166,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     model,
     resolvedEndpoint,
     request.apiKeyOverride,
-    request.utilityTask
+    request.utilityTask,
+    input.promptProgressSink
   )
   const replayRouteId = getReplayRouteId(provider.id, resolvedEndpoint.endpointType, sdkConfig)
   applyHttpTrace(sdkConfig.providerSettings, {
@@ -180,12 +181,6 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     topicId: input.traceContext?.topicId ?? request.conversation.topicId,
     modelName: model.name ?? model.id
   })
-  if (input.promptProgressSink) {
-    sdkConfig.providerSettings.fetch = createPromptProgressFetch(
-      sdkConfig.providerSettings.fetch ?? globalThis.fetch,
-      input.promptProgressSink
-    )
-  }
   // Prefer the request-carried retained context: the persistent chat provider
   // computes it from the RAW message path, so attachments and persisted tool
   // outputs folded away by durable compaction stay readable via read_file /

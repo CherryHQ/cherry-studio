@@ -115,8 +115,11 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
 
 vi.mock('react-i18next', () => {
   const translation = {
-    t: (key: string, params?: Record<string, number>) => {
+    t: (key: string, params?: Record<string, number | string>) => {
       const count = Number(params?.count ?? 0)
+      if (key === 'message.tools.placeholder.prompt_progress')
+        return `Reading the conversation… ${params?.percent} (~${params?.eta} left)`
+      if (key === 'message.tools.placeholder.elapsed.seconds') return `${params?.seconds} seconds`
       if (key === 'message.tools.groupHeader') return `${count} tool calls`
       if (key === 'message.tools.digest.readFiles') return count === 1 ? 'Read 1 file' : `Read ${count} files`
       if (key === 'message.tools.digest.searches') return count === 1 ? '1 search' : `${count} searches`
@@ -4673,6 +4676,109 @@ describe('MessagePartsRenderer', () => {
         'Task'
       ])
 
+      rendered.unmount()
+      stop()
+    })
+  })
+
+  describe('prompt progress placeholder wiring', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('renders prompt progress percent and ETA in PlaceholderBlock on the chat path', async () => {
+      vi.useFakeTimers()
+      activateTurn('streaming')
+      const progressPart: CherryMessagePart = {
+        type: 'data-prompt-progress',
+        id: 'prompt-progress',
+        data: { percent: 62, etaMs: 6129 }
+      }
+      renderParts([progressPart], msg({ status: 'pending' }))
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent('62% (~6 seconds left)')
+    })
+
+    it('replaces the progress placeholder when text, reasoning, or tool output arrives', async () => {
+      vi.useFakeTimers()
+      activateTurn('streaming')
+      const message = msg({ status: 'pending' })
+      const progressPart: CherryMessagePart = {
+        type: 'data-prompt-progress',
+        id: 'prompt-progress',
+        data: { percent: 62, etaMs: 6129 }
+      }
+      const { rerender } = renderParts([progressPart], message)
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent('62% (~6 seconds left)')
+
+      rerender(renderPartsTree([progressPart, { type: 'text', text: 'Hello', state: 'done' }], message))
+      expect(screen.getByText('Hello')).toBeVisible()
+      expect(screen.queryByRole('status')).toBeNull()
+
+      rerender(renderPartsTree([progressPart, { type: 'reasoning', text: 'Thinking...', state: 'streaming' }], message))
+      expect(screen.queryByRole('status')).toBeNull()
+
+      rerender(
+        renderPartsTree(
+          [progressPart, toolPart('read-1', 'input-streaming', 'Read') as unknown as CherryMessagePart],
+          message
+        )
+      )
+      expect(screen.queryByRole('status')).toBeNull()
+    })
+
+    it('falls back cleanly when data-prompt-progress payload is null', async () => {
+      vi.useFakeTimers()
+      activateTurn('streaming')
+      const nullProgress: CherryMessagePart = {
+        type: 'data-prompt-progress',
+        id: 'prompt-progress',
+        data: null
+      }
+      renderParts([nullProgress], msg({ status: 'pending' }))
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+      })
+      const statusText = screen.getByTestId('message-status-text')
+      expect(statusText).not.toHaveTextContent('%')
+      expect(statusText).not.toHaveTextContent('left')
+    })
+
+    it('does not render prompt progress on the agent-session liveLayout path', async () => {
+      vi.useFakeTimers()
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 't' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const progressPart: CherryMessagePart = {
+        type: 'data-prompt-progress',
+        id: 'prompt-progress',
+        data: { percent: 62, etaMs: 6129 }
+      }
+      const row = {
+        id: 'msg-1',
+        role: 'assistant' as const,
+        partIds: ['p-progress'],
+        parts: [progressPart]
+      }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+      const rendered = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(row.parts, msg({ status: 'pending', partIds: row.partIds }))}
+        </ProjectionReaderProvider>
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(300)
+      })
+      const statusText = screen.queryByTestId('message-status-text')
+      expect(statusText?.textContent ?? '').not.toContain('62%')
       rendered.unmount()
       stop()
     })

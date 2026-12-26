@@ -5662,3 +5662,59 @@ describe('AiService.listModels', () => {
     await expect(p2).rejects.toThrow('aborted')
   })
 })
+
+describe('promptProgressSink gating in streamSdkText', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  async function invokeStreamTextAndCaptureSink(overrides: Partial<AiStreamRequest>) {
+    const service = createService()
+    const spy = vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'local-model' },
+      provider: makeProvider({ id: 'my-llama' }),
+      model: makeModel({
+        providerId: 'my-llama',
+        apiModelId: 'local-model',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }),
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
+    await service.streamText({
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      trigger: 'submit-message',
+      messages: [],
+      requestOptions: { signal: new AbortController().signal },
+      ...overrides
+    })
+    return (spy.mock.calls[0] as unknown[])[4]
+  }
+
+  it('passes promptProgressSink for regular chat requests with messageId', async () => {
+    const sink = await invokeStreamTextAndCaptureSink({ messageId: 'msg-chat-1' })
+    expect(typeof sink).toBe('function')
+  })
+
+  it('omits promptProgressSink for caller-owned requests without messageId', async () => {
+    const sink = await invokeStreamTextAndCaptureSink({ contextOwner: 'caller' })
+    expect(sink).toBeUndefined()
+  })
+
+  it('omits promptProgressSink for caller-owned requests even with messageId', async () => {
+    const sink = await invokeStreamTextAndCaptureSink({ contextOwner: 'caller', messageId: 'msg-caller-1' })
+    expect(sink).toBeUndefined()
+  })
+
+  it('omits promptProgressSink for utility tasks', async () => {
+    const sink = await invokeStreamTextAndCaptureSink({ utilityTask: true, messageId: 'msg-util' })
+    expect(sink).toBeUndefined()
+  })
+
+  it('omits promptProgressSink when messageId is absent', async () => {
+    const sink = await invokeStreamTextAndCaptureSink({ messageId: undefined })
+    expect(sink).toBeUndefined()
+  })
+})

@@ -11,6 +11,7 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import { net } from 'electron'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -48,6 +49,7 @@ import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
 import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
+import { resetPromptProgressRejectionCache } from '../../../../utils/promptProgressFetch'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
@@ -5253,5 +5255,260 @@ describe('model custom reasoning opt-out vocabulary', () => {
       { name: 'reasoning_effort', type: 'string', value: 'none' }
     ])
     expect(body).toHaveProperty('reasoning_effort', 'none')
+  })
+})
+
+describe('prompt progress gating and fetch composition', () => {
+  const sseWithProgress = () =>
+    new Response(
+      'data: {"prompt_progress":{"total":1000,"processed":620,"cache":0,"time_ms":10000}}\n\ndata: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    )
+
+  let resolveApiKeySpy: ReturnType<typeof vi.spyOn>
+  let netFetchSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    resolveApiKeySpy = vi
+      .spyOn(providerService, 'resolveApiKey')
+      .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+    netFetchSpy = vi.spyOn(net, 'fetch').mockImplementation(async () => sseWithProgress())
+  })
+
+  afterEach(() => {
+    resolveApiKeySpy.mockRestore()
+    netFetchSpy.mockRestore()
+    resetPromptProgressRejectionCache()
+  })
+
+  async function buildWithRealConfig(input: Parameters<typeof buildAgentParams>[0]) {
+    const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+      await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+    resolveProviderAiSdkConfigMock.mockImplementationOnce(actualResolveProviderAiSdkConfig)
+    return buildAgentParams(input)
+  }
+
+  it('does not inject return_progress for built-in mistral preset', async () => {
+    const preset = providerRegistryService.getProviderPreset('mistral', ['endpointConfigs'])
+    const provider = makeProvider({
+      id: 'mistral',
+      presetProviderId: 'mistral',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: preset.endpointConfigs ?? undefined
+    })
+    const model = makeModel({
+      id: createUniqueModelId('mistral', 'mistral-large-latest'),
+      providerId: 'mistral',
+      apiModelId: 'mistral-large-latest',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const built = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm1' },
+      signal: undefined,
+      provider,
+      model,
+      promptProgressSink: vi.fn()
+    })
+    const response = await built.sdkConfig.providerSettings.fetch?.('https://api.mistral.ai/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [] })
+    })
+    await response?.text()
+    const sent = JSON.parse(String(netFetchSpy.mock.calls[0][1]?.body))
+    expect(sent).not.toHaveProperty('return_progress')
+  })
+
+  it('does not inject return_progress for built-in openai chat-completions', async () => {
+    const provider = makeProvider({
+      id: 'openai',
+      presetProviderId: 'openai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai', baseUrl: 'https://api.openai.com/v1' }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId('openai', 'gpt-4o'),
+      providerId: 'openai',
+      apiModelId: 'gpt-4o',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const built = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm1' },
+      signal: undefined,
+      provider,
+      model,
+      promptProgressSink: vi.fn()
+    })
+    const response = await built.sdkConfig.providerSettings.fetch?.('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [] })
+    })
+    await response?.text()
+    const sent = JSON.parse(String(netFetchSpy.mock.calls[0][1]?.body))
+    expect(sent).not.toHaveProperty('return_progress')
+  })
+
+  it('does not auto-inject return_progress for public cloud openai-compatible preset silicon unless explicitly opted in', async () => {
+    const preset = providerRegistryService.getProviderPreset('silicon', ['endpointConfigs'])
+    const provider = makeProvider({
+      id: 'silicon',
+      presetProviderId: 'silicon',
+      authOptional: false,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: preset.endpointConfigs ?? undefined
+    })
+
+    const defaultModel = makeModel({
+      id: createUniqueModelId('silicon', 'qwen-test'),
+      providerId: 'silicon',
+      apiModelId: 'qwen-test',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const sinkDefault = vi.fn()
+    const builtDefault = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm1' },
+      signal: undefined,
+      provider,
+      model: defaultModel,
+      promptProgressSink: sinkDefault
+    })
+    const resDefault = await builtDefault.sdkConfig.providerSettings.fetch?.(
+      'https://api.siliconflow.cn/v1/chat/completions',
+      { method: 'POST', body: JSON.stringify({ stream: true, messages: [] }) }
+    )
+    await resDefault?.text()
+    expect(JSON.parse(String(netFetchSpy.mock.calls[0][1]?.body))).not.toHaveProperty('return_progress')
+
+    netFetchSpy.mockClear()
+    const optInModel = makeModel({
+      id: createUniqueModelId('silicon', 'qwen-opt-in'),
+      providerId: 'silicon',
+      apiModelId: 'qwen-opt-in',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      customParameters: [{ name: 'return_progress', type: 'boolean', value: true }]
+    })
+    const sinkOptIn = vi.fn()
+    const builtOptIn = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm2' },
+      signal: undefined,
+      provider,
+      model: optInModel,
+      promptProgressSink: sinkOptIn
+    })
+    const resOptIn = await builtOptIn.sdkConfig.providerSettings.fetch?.(
+      'https://api.siliconflow.cn/v1/chat/completions',
+      { method: 'POST', body: JSON.stringify({ stream: true, messages: [] }) }
+    )
+    await resOptIn?.text()
+    expect(JSON.parse(String(netFetchSpy.mock.calls[0][1]?.body))).toMatchObject({ return_progress: true })
+    expect(sinkOptIn).toHaveBeenCalledWith({ percent: 62, etaMs: expect.closeTo(6129.032, 2) })
+    expect(sinkOptIn).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each([
+    [
+      'custom openai-compatible provider',
+      makeProvider({
+        id: 'my-llama',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'http://localhost:8080/v1' }
+        }
+      }),
+      'http://localhost:8080/v1/chat/completions'
+    ],
+    [
+      'local authOptional preset litellm',
+      makeProvider({
+        id: 'litellm',
+        presetProviderId: 'litellm',
+        authOptional: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'http://localhost:4000/v1' }
+        }
+      }),
+      'http://localhost:4000/v1/chat/completions'
+    ]
+  ])('auto-injects return_progress and reports progress for %s', async (_label, provider, url) => {
+    const model = makeModel({
+      id: createUniqueModelId(provider.id, 'local-model'),
+      providerId: provider.id,
+      apiModelId: 'local-model',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const sink = vi.fn()
+    const built = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm1' },
+      signal: undefined,
+      provider,
+      model,
+      promptProgressSink: sink
+    })
+    const response = await built.sdkConfig.providerSettings.fetch?.(url, {
+      method: 'POST',
+      body: JSON.stringify({ stream: true, messages: [] })
+    })
+    await response?.text()
+    expect(JSON.parse(String(netFetchSpy.mock.calls[0][1]?.body))).toMatchObject({ return_progress: true })
+    expect(sink).toHaveBeenCalledWith({ percent: 62, etaMs: expect.closeTo(6129.032, 2) })
+    expect(sink).toHaveBeenLastCalledWith(null)
+  })
+
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls and converges to 2 through buildAgentParams', async () => {
+    const url = 'https://custom-dual-reject.test/v1/chat/completions'
+    const calls: Record<string, unknown>[] = []
+    netFetchSpy.mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push(parsed)
+      if ('reasoning_effort' in parsed) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Invalid parameter: reasoning_effort', param: 'reasoning_effort' } }),
+          { status: 400 }
+        )
+      }
+      if ('return_progress' in parsed) {
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Unrecognized request argument supplied: return_progress', param: 'return_progress' }
+          }),
+          { status: 400 }
+        )
+      }
+      return sseWithProgress()
+    })
+    const provider = makeProvider({
+      id: 'custom-dual-gw',
+      presetProviderId: undefined,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai-compatible', baseUrl: 'https://custom-dual-reject.test/v1' }
+      }
+    })
+    const model = makeModel({
+      id: createUniqueModelId('custom-dual-gw', 'm'),
+      providerId: 'custom-dual-gw',
+      apiModelId: 'm',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const built = await buildWithRealConfig({
+      request: { conversation: CONVERSATION, messageId: 'm1' },
+      signal: undefined,
+      provider,
+      model,
+      promptProgressSink: vi.fn()
+    })
+    const init = { method: 'POST', body: JSON.stringify({ stream: true, messages: [], reasoning_effort: 'high' }) }
+
+    const turn1 = await built.sdkConfig.providerSettings.fetch?.(url, init)
+    await turn1?.text()
+    expect(calls).toHaveLength(3)
+
+    calls.length = 0
+    const turn2 = await built.sdkConfig.providerSettings.fetch?.(url, init)
+    await turn2?.text()
+    expect(calls).toHaveLength(2)
   })
 })

@@ -4,8 +4,88 @@ import type { PromptProgressPartData } from '@shared/data/types/uiParts'
 
 export type PromptProgressSink = (data: PromptProgressPartData) => void
 
+export interface PromptProgressFetchOptions {
+  /** Automatically inject `return_progress: true` when absent. Defaults to `true`. */
+  autoInject?: boolean
+}
+
+const MAX_REJECTED_ENDPOINTS = 64
+const rejectedEndpoints = new Map<string, true>()
+
+const STRUCTURED_RETURN_PROGRESS_PATTERN = /^return_progress(?:\.|\[\d+\]|$)/i
+const RETURN_PROGRESS_MENTION_PATTERN = /\breturn_progress\b/i
+const OTHER_KNOWN_PARAM_PATTERN =
+  /\b(?:reasoning(?:_effort)?|model|messages|max_tokens|max_completion_tokens|stream_options|temperature|top_p|tools|tool_choice|response_format|presence_penalty|frequency_penalty|seed)\b/i
+const GENERIC_UNKNOWN_FIELD_PATTERN =
+  /\b(?:unrecognized|unknown|extra|additional|unexpected|unsupported|not\s+permitted|not\s+allowed|not\s+supported)\b/i
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function isEndpointRejected(key: string): boolean {
+  if (!rejectedEndpoints.has(key)) return false
+  rejectedEndpoints.delete(key)
+  rejectedEndpoints.set(key, true)
+  return true
+}
+
+function rememberRejectedEndpoint(key: string): void {
+  if (rejectedEndpoints.has(key)) rejectedEndpoints.delete(key)
+  rejectedEndpoints.set(key, true)
+  while (rejectedEndpoints.size > MAX_REJECTED_ENDPOINTS) {
+    const oldest = rejectedEndpoints.keys().next().value
+    if (oldest !== undefined) rejectedEndpoints.delete(oldest)
+  }
+}
+
+export function resetPromptProgressRejectionCache(): void {
+  rejectedEndpoints.clear()
+}
+
+function isReturnProgressRejection(errorText: string): boolean {
+  let envelope: unknown
+  try {
+    envelope = JSON.parse(errorText)
+  } catch {
+    envelope = undefined
+  }
+  const obj = record(envelope) ? envelope : undefined
+  const errorField = obj?.error
+  const detail = record(errorField) || nonEmptyString(errorField) ? errorField : obj
+
+  if (record(detail)) {
+    const param = nonEmptyString(detail.param) ?? nonEmptyString(detail.parameter)
+    if (param !== undefined) return STRUCTURED_RETURN_PROGRESS_PATTERN.test(param)
+  }
+
+  if (obj && Array.isArray(obj.detail)) {
+    let sawLoc = false
+    for (const item of obj.detail) {
+      if (!record(item) || !Array.isArray(item.loc) || item.loc.length === 0) continue
+      sawLoc = true
+      if (item.loc.some((segment) => typeof segment === 'string' && segment.toLowerCase() === 'return_progress')) {
+        return true
+      }
+    }
+    if (sawLoc) return false
+  }
+
+  const message =
+    typeof detail === 'string'
+      ? detail
+      : record(detail)
+        ? (nonEmptyString(detail.message) ?? nonEmptyString(detail.detail) ?? errorText)
+        : errorText
+  if (RETURN_PROGRESS_MENTION_PATTERN.test(message)) return true
+  if (OTHER_KNOWN_PARAM_PATTERN.test(message)) return false
+  return GENERIC_UNKNOWN_FIELD_PATTERN.test(message)
 }
 
 function progress(value: unknown): PromptProgressPartData {
@@ -31,32 +111,49 @@ function progress(value: unknown): PromptProgressPartData {
 
 export function createPromptProgressFetch(
   innerFetch: typeof globalThis.fetch,
-  sink: PromptProgressSink
+  sink: PromptProgressSink,
+  options?: PromptProgressFetchOptions
 ): typeof globalThis.fetch {
+  const autoInject = options?.autoInject ?? true
   return async (input, init) => {
     let body: Record<string, unknown>
+    let endpointKey: string
     try {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
       if (
-        init?.method !== 'POST' ||
+        init?.method?.toUpperCase() !== 'POST' ||
         typeof init.body !== 'string' ||
-        !/\/chat\/completions\/?$/.test(new URL(input instanceof Request ? input.url : input.toString()).pathname)
+        !/\/chat\/completions\/?$/.test(url.pathname)
       ) {
         return innerFetch(input, init)
       }
       const parsed: unknown = JSON.parse(init.body)
       if (!record(parsed) || parsed.stream !== true || !Array.isArray(parsed.messages)) return innerFetch(input, init)
       body = parsed
+      endpointKey = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
     } catch {
       return innerFetch(input, init)
     }
-    if (!Object.hasOwn(body, 'return_progress')) body.return_progress = true
-    const outgoing = { ...init, body: JSON.stringify(body) }
+    const hasExplicitParam = Object.hasOwn(body, 'return_progress')
+    const shouldAutoInject = autoInject && !hasExplicitParam && !isEndpointRejected(endpointKey)
+    if (!shouldAutoInject && body.return_progress !== true) return innerFetch(input, init)
+    if (shouldAutoInject) body.return_progress = true
+    const outgoing = shouldAutoInject ? { ...init, body: JSON.stringify(body) } : init
     let response = await innerFetch(input, outgoing)
-    if (body.return_progress === true && (response.status === 400 || response.status === 422)) {
-      await response.body?.cancel()
-      init?.signal?.throwIfAborted()
-      delete body.return_progress
-      response = await innerFetch(input, { ...outgoing, body: JSON.stringify(body) })
+    if (shouldAutoInject && (response.status === 400 || response.status === 422)) {
+      let errorText = ''
+      try {
+        errorText = await response.clone().text()
+      } catch {
+        return response
+      }
+      if (isReturnProgressRejection(errorText)) {
+        rememberRejectedEndpoint(endpointKey)
+        await response.body?.cancel()
+        init?.signal?.throwIfAborted()
+        delete body.return_progress
+        response = await innerFetch(input, { ...outgoing, body: JSON.stringify(body) })
+      }
     }
     if (!response.ok || !response.body) return response
 

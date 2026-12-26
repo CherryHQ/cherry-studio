@@ -963,8 +963,11 @@ export class AiService extends BaseService {
     const route = await this.routeTurn(request, { messages: request.messages })
     if (route) request = { ...request, uniqueModelId: route.uniqueModelId }
     const agentRef: { current?: Agent } = {}
-    const promptProgressSink: PromptProgressSink = (data) =>
-      agentRef.current?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data })
+    const supportsPromptProgressUi =
+      Boolean(request.messageId) && !request.utilityTask && request.contextOwner !== 'caller'
+    const promptProgressSink: PromptProgressSink | undefined = supportsPromptProgressUi
+      ? (data) => agentRef.current?.write({ type: 'data-prompt-progress', id: 'prompt-progress', data })
+      : undefined
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
       sdkConfig,
