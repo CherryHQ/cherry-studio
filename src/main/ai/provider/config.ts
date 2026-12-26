@@ -142,9 +142,15 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return 'https://generativelanguage.googleapis.com/v1beta/openai'
   }
 
-  // Provider-driven formatting (for providers without endpoint type info)
-  if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
-  if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  // Provider-driven formatting (for providers without an explicit non-Gemini/non-Ollama chat endpoint)
+  const hasExplicitStandardEndpoint =
+    endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ||
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  if (!hasExplicitStandardEndpoint) {
+    if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
+    if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
+  }
 
   // Providers that don't append API version
   const noVersionProviders = ['copilot', CHERRYAI_PROVIDER_ID, 'perplexity', 'newapi', 'new-api', 'azure-openai']

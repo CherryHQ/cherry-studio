@@ -1238,8 +1238,11 @@ function resolveAinestraEndpointTypes(
 const ainestraFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.ainestra),
   fetch: async (provider, signal) => {
+    const baseUrl = formatApiHost(
+      withoutTrailingApiVersion(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))
+    )
     const response = await getFromApi({
-      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      url: `${baseUrl}/models`,
       headers: defaultHeaders(provider),
       responseSchema: AinestraModelsResponseSchema,
       abortSignal: signal
@@ -1435,6 +1438,7 @@ export async function probeOllamaModel(
 
 const fetchers: ModelFetcher[] = [
   aiHubMixFetcher,
+  ainestraFetcher,
   ollamaFetcher,
   lmStudioFetcher,
   omlxFetcher,
@@ -1455,7 +1459,6 @@ const fetchers: ModelFetcher[] = [
   huggingFaceFetcher,
   openAIFetcher,
   poeFetcher,
-  ainestraFetcher,
   commandCodeFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
