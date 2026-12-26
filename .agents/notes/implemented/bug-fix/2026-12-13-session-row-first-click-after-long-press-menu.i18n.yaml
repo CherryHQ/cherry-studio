@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-session-row-first-click-after-long-press-menu.md
+2026-12-13-session-row-first-click-after-long-press-menu.md: a2f37954778e4ce313730dca47c18cf226a576ff
+2026-12-13-session-row-first-click-after-long-press-menu.zh.md: 35b552104b9273627dc759ea032382cda5f365d7
