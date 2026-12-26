@@ -101,7 +101,10 @@ export class AgentSessionForkService {
       .get()
     if (!source || source.session.deletedAt || source.agent.deletedAt)
       throw new AgentSessionForkSourceError('source_missing')
-    return source
+    return {
+      ...source,
+      agent: source.agent.type === 'cherry-claw' ? { ...source.agent, type: 'claude-code' } : source.agent
+    }
   }
 
   readAvailabilitySnapshot(sourceSessionId: string, ids: readonly string[]) {

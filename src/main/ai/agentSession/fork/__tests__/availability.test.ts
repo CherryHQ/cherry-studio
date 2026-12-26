@@ -12,9 +12,11 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService as forks } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode'
 import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 
 import { getForkAvailability } from '../availability'
 
@@ -278,5 +280,79 @@ describe('fork availability', () => {
       items: [{ messageId: second, availability: { enabled: false, reason: 'source_changed' } }]
     })
     expect(entries).toEqual(['2', '3'])
+  })
+
+  it('normalizes legacy cherry-claw agents to claude-code for fork availability', async () => {
+    const legacyAgentId = randomUUID()
+    const workspaceId = randomUUID()
+    const legacySessionId = randomUUID()
+    const claudeSessionId = randomUUID()
+    let onProbe: (() => void) | undefined
+    const claudeDriver: AgentSessionRuntimeDriver = {
+      type: 'claude-code',
+      fork: async () => {
+        throw new Error('unused')
+      },
+      isForkCheckpoint: (value) => ClaudeForkCheckpointSchema.safeParse(value).success,
+      probeFork: async (candidates) => {
+        onProbe?.()
+        return new Map(candidates.map(({ messageId }) => [messageId, { enabled: true as const }]))
+      },
+      validateSession: () => {},
+      connect: async () => {
+        throw new Error('unused')
+      }
+    }
+    runtimeDriverRegistry.register(claudeDriver)
+    dbh.db
+      .insert(agentTable)
+      .values({ id: legacyAgentId, type: 'cherry-claw', name: 'Legacy', instructions: '', orderKey: 'a1' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'LegacyWorkspace', path: '/legacy', type: 'user', orderKey: 'a1' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: legacySessionId, agentId: legacyAgentId, workspaceId, name: 'LegacySource', orderKey: 'a1' })
+      .run()
+    const context = contexts.reserveBranchTx(dbh.db, {
+      sessionId: legacySessionId,
+      runtimeKind: 'claude-code',
+      nativeThreadId: claudeSessionId,
+      status: 'active'
+    })
+    const replyId = agentSessionMessageService.saveMessage({
+      sessionId: legacySessionId,
+      contextId: context.id,
+      runtimeAnchor: {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: claudeSessionId,
+          messageUuid: randomUUID(),
+          configDir: '/claude-config'
+        }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'reply' }] } }
+    }).id
+
+    expect(await getForkAvailability(legacySessionId, [replyId])).toEqual({
+      items: [{ messageId: replyId, availability: { enabled: true } }]
+    })
+
+    onProbe = () => {
+      dbh.db.update(agentTable).set({ type: 'claude-code' }).where(eq(agentTable.id, legacyAgentId)).run()
+    }
+    expect(await getForkAvailability(legacySessionId, [replyId])).toEqual({
+      items: [{ messageId: replyId, availability: { enabled: true } }]
+    })
+
+    dbh.db.update(agentTable).set({ type: 'cherry-claw' }).where(eq(agentTable.id, legacyAgentId)).run()
+    onProbe = () => {
+      dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, legacyAgentId)).run()
+    }
+    expect(await getForkAvailability(legacySessionId, [replyId])).toEqual({
+      items: [{ messageId: replyId, availability: { enabled: false, reason: 'source_changed' } }]
+    })
   })
 })

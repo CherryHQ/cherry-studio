@@ -154,4 +154,101 @@ describe('Claude fork availability', () => {
     })
     expect((await probeClaudeFork([candidate])).get(id)).toEqual({ enabled: false, reason: 'history_changed' })
   })
+
+  it('rejects duplicate non-sidechain UUIDs before or at the selected boundary', async () => {
+    const { file, candidate } = await history()
+    const dupUser = randomUUID()
+    const selectedUuid = candidate.checkpoint.messageUuid
+    const line = (entry: Record<string, unknown>) => JSON.stringify(entry) + '\n'
+
+    await writeFile(
+      file,
+      line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'assistant', uuid: selectedUuid })
+    )
+    expect(
+      (await probeClaudeFork([{ ...candidate, checkpoints: [candidate.checkpoint] }])).get(candidate.messageId)
+    ).toEqual({ enabled: false, reason: 'history_corrupt' })
+
+    await writeFile(file, line({ type: 'user', uuid: selectedUuid }) + line({ type: 'assistant', uuid: selectedUuid }))
+    expect(
+      (await probeClaudeFork([{ ...candidate, checkpoints: [candidate.checkpoint] }])).get(candidate.messageId)
+    ).toEqual({ enabled: false, reason: 'history_corrupt' })
+  })
+
+  it('isolates duplicate non-sidechain UUIDs to candidates at or after the duplicate', async () => {
+    const { file, candidate } = await history()
+    const earlyUuid = candidate.checkpoints[0].messageUuid
+    const lateUuid = candidate.checkpoint.messageUuid
+    const dupUser = randomUUID()
+    const earlyCp = candidate.checkpoints[0]
+    const lateCp = candidate.checkpoint
+    const line = (entry: Record<string, unknown>) => JSON.stringify(entry) + '\n'
+
+    await writeFile(
+      file,
+      line({ type: 'assistant', uuid: earlyUuid }) +
+        line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'assistant', uuid: lateUuid })
+    )
+    const userDupResult = await probeClaudeFork([
+      { ...candidate, messageId: 'early', checkpoint: earlyCp, checkpoints: [earlyCp] },
+      { ...candidate, messageId: 'late', checkpoint: lateCp, checkpoints: [earlyCp, lateCp] }
+    ])
+    expect(userDupResult.get('early')).toEqual({ enabled: true })
+    expect(userDupResult.get('late')).toEqual({ enabled: false, reason: 'history_corrupt' })
+
+    await writeFile(
+      file,
+      line({ type: 'assistant', uuid: earlyUuid }) +
+        line({ type: 'assistant', uuid: earlyUuid }) +
+        line({ type: 'assistant', uuid: lateUuid })
+    )
+    const assistantDupResult = await probeClaudeFork([
+      { ...candidate, messageId: 'early', checkpoint: earlyCp, checkpoints: [earlyCp] },
+      { ...candidate, messageId: 'late', checkpoint: lateCp, checkpoints: [earlyCp, lateCp] }
+    ])
+    expect(assistantDupResult.get('early')).toEqual({ enabled: true })
+    expect(assistantDupResult.get('late')).toEqual({ enabled: false, reason: 'history_corrupt' })
+  })
+
+  it('ignores sidechain UUID collisions with the main chain', async () => {
+    const { file, candidate } = await history()
+    const sharedUuid = candidate.checkpoint.messageUuid
+    const line = (entry: Record<string, unknown>) => JSON.stringify(entry) + '\n'
+    await writeFile(
+      file,
+      line({ type: 'user', uuid: sharedUuid, isSidechain: true }) +
+        line({ type: 'assistant', uuid: sharedUuid, isSidechain: false })
+    )
+    expect(
+      (await probeClaudeFork([{ ...candidate, checkpoints: [candidate.checkpoint] }])).get(candidate.messageId)
+    ).toEqual({ enabled: true })
+  })
+
+  it('keeps missing ancestors before duplicate UUIDs and duplicate UUIDs before content replacements', async () => {
+    const { file, candidate } = await history()
+    const earlyCp = candidate.checkpoints[0]
+    const lateCp = candidate.checkpoint
+    const dupUser = randomUUID()
+    const missingCp = { ...lateCp, messageUuid: randomUUID() }
+    const line = (entry: Record<string, unknown>) => JSON.stringify(entry) + '\n'
+
+    await writeFile(
+      file,
+      line({ type: 'content-replacement', replacements: [] }) +
+        line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'user', uuid: dupUser }) +
+        line({ type: 'assistant', uuid: earlyCp.messageUuid }) +
+        line({ type: 'assistant', uuid: lateCp.messageUuid })
+    )
+    const result = await probeClaudeFork([
+      { ...candidate, messageId: 'missing-ancestor', checkpoints: [...candidate.checkpoints, missingCp] },
+      { ...candidate, messageId: 'dup-and-replacement', checkpoints: [earlyCp, lateCp] }
+    ])
+    expect(result.get('missing-ancestor')).toEqual({ enabled: false, reason: 'history_changed' })
+    expect(result.get('dup-and-replacement')).toEqual({ enabled: false, reason: 'history_corrupt' })
+  })
 })

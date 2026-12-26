@@ -131,7 +131,9 @@ export async function probeClaudeFork(
       const bytes = await readForkPrefix(file)
       const boundaries = new Map<string, number>()
       const seen = new Map<string, number>()
+      const seenMainUuids = new Set<string>()
       let start = 0
+      let firstDuplicate = Infinity
       let firstReplacement = Infinity
       let parseError: unknown
       for (let end = bytes.indexOf(10); end >= 0; end = bytes.indexOf(10, start)) {
@@ -140,6 +142,10 @@ export async function probeClaudeFork(
           start = end + 1
           if (line.trim().length === 0) continue
           const entry = JSON.parse(line) as SessionStoreEntry
+          if (!entry.isSidechain && entry.uuid) {
+            if (seenMainUuids.has(entry.uuid) && firstDuplicate === Infinity) firstDuplicate = start
+            seenMainUuids.add(entry.uuid)
+          }
           if (entry.type === 'content-replacement' && firstReplacement === Infinity) firstReplacement = start
           if (entry.type === 'assistant' && !entry.isSidechain && entry.uuid && !seen.has(entry.uuid))
             seen.set(entry.uuid, start)
@@ -180,6 +186,7 @@ export async function probeClaudeFork(
             )
               throw new AgentSessionForkError('history_changed')
           }
+          if (firstDuplicate <= boundary) throw new AgentSessionForkError('history_corrupt')
           // The SDK moves replacements to the tail, so an inherited prefix would lose them.
           if (
             firstReplacement < boundary &&
