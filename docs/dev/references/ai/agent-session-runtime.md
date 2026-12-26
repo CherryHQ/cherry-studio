@@ -918,6 +918,21 @@ Invalid dispatch arguments or a label missing from the selected input
 return a tool error to the model. No work or approval card is
 created. A corrected call goes through the same delivery checks.
 
+In a user-initiated turn, a coordinator can use the exact handle of an
+earlier upload on the same visible conversation branch. Use `read_file`
+with `filename` or `to_markdown` with `path`. Main verifies the original
+user input and its live file reference before and after the read. A
+historical read does not grant permission to save, forward or schedule
+that upload. A queued input, internal receipt or different branch cannot
+supply a historical upload.
+
+If a work revision needs no new material, pass the original `delivery_id`
+and omit `attachments`. A selection outside the current input returns a
+correction before that item is admitted. The same correction applies to
+direct dispatch, approval preview and individual batch items. When a plan
+contains incompatible fields, the tool identifies the fields to correct.
+Inaccessible and unknown targets remain indistinguishable.
+
 A managed Pi delivery uses attachment handles for `read_file`,
 `to_markdown` and `save_attachment`. The active root tool call must own the
 delivery. A private PA worker revising the same work in the same session can
