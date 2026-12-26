@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 
-import { expect, type Page, type TestInfo } from '@playwright/test'
+import { type ElementHandle, expect, type Page, type TestInfo } from '@playwright/test'
 
 import { AssistantSchema } from '@shared/data/types/assistant'
 import { MessageSchema, type TreeNode, type TreeResponse } from '@shared/data/types/message'
@@ -63,6 +63,7 @@ export async function branchPreviewNulText(app: RegressionApp, page: Page, testI
   const topicName = app.resourceName('Branch preview NUL')
   const assistantName = app.resourceName('Branch preview NUL assistant')
   let assistantId: string | undefined
+  let minimapOverride: ElementHandle | undefined
   const chat = page.locator('[data-ui~="chat.view"]:visible')
   const canvas = page.locator('.react-flow')
   const node = (id: string) => canvas.locator(`.react-flow__node [data-message-id="${id}"]`)
@@ -184,7 +185,9 @@ export async function branchPreviewNulText(app: RegressionApp, page: Page, testI
       await expect(shortcut).toHaveAttribute('aria-pressed', 'true')
       await expect(canvas.locator('.react-flow__node [data-message-id]').first()).toBeVisible()
       // The floating minimap covers cards and is not part of the behaviour under test.
-      await page.addStyleTag({ content: '.react-flow .react-flow__minimap { display: none !important; }' })
+      minimapOverride = await page.addStyleTag({
+        content: '.react-flow .react-flow__minimap { display: none !important; }'
+      })
     }
 
     // Rows written through DataApi reach SQLite without a change broadcast, so the seeded rows need a reload.
@@ -270,7 +273,15 @@ export async function branchPreviewNulText(app: RegressionApp, page: Page, testI
       )
     })
   } finally {
-    await server.close()
+    try {
+      if (!page.isClosed()) {
+        await minimapOverride?.evaluate((style) => {
+          style.parentNode?.removeChild(style)
+        })
+      }
+    } finally {
+      await server.close()
+    }
     if (page.isClosed()) page = await app.mainWindow()
     await page.evaluate(
       async ({ assistantId, providerId, preferences }) => {

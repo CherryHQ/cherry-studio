@@ -153,7 +153,10 @@ export async function gitBranchReselectCurrentBranch(
   let disabled: DisabledLog | undefined
 
   const gitEnv = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))),
+    LC_ALL: 'C',
+    LANG: 'C',
+    LC_MESSAGES: 'C',
     GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 'Cherry Regression',
     GIT_AUTHOR_EMAIL: 'regression@cherry.invalid',

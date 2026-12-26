@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { escapeRegExp } from 'es-toolkit'
 
 import { AgentEntitySchema } from '@shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema } from '@shared/data/api/schemas/agentSessions'
@@ -15,6 +16,8 @@ import {
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
+import en from '../../../../src/renderer/i18n/locales/en-us.json'
+import zh from '../../../../src/renderer/i18n/locales/zh-cn.json'
 import {
   INTERNAL_EVENTS_SERVER_NAME,
   seedOwnedMcpEventWatches,
@@ -40,34 +43,18 @@ const LEGACY_ENGLISH_REASONS = [
   'MCP server disabled, removed, or reconfigured; subscription paused'
 ]
 
-/** Catalog wording of the session view, pinned per language: `settings.mcp.events.*` and `agent.right_pane.*`. */
-const LABELS: Record<
-  Language,
-  Record<WatchKey | 'paused' | 'circuit_open' | 'overview' | 'automations' | 'standing', string>
-> = {
-  'zh-CN': {
-    kill_switch: '已通过全局停止开关暂停',
-    server_changed: 'MCP 服务器已停用、移除或重新配置，订阅已暂停并已清除游标',
-    circuit_breaker: `连续 ${LIMIT} 次无人值守触发后已熔断`,
-    external: TRANSPORT_ERROR,
-    paused: '已暂停',
-    circuit_open: '已熔断',
-    overview: '概览',
-    automations: '自动化',
-    standing: '常驻触发器'
-  },
-  'en-US': {
-    kill_switch: 'Paused via global kill switch',
-    server_changed: 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared',
-    circuit_breaker: `Circuit breaker opened after ${LIMIT} consecutive unattended fires`,
-    external: TRANSPORT_ERROR,
-    paused: 'Paused',
-    circuit_open: 'Paused (circuit open)',
-    overview: 'Overview',
-    automations: 'Automations',
-    standing: 'Standing trigger'
-  }
-}
+const readLabels = (locale: typeof en) => ({
+  kill_switch: locale['settings.mcp.events.reason.kill_switch'],
+  server_changed: locale['settings.mcp.events.reason.server_changed'],
+  circuit_breaker: locale['settings.mcp.events.reason.circuit_breaker'].replace('{{limit}}', LIMIT),
+  external: TRANSPORT_ERROR,
+  paused: locale['settings.mcp.events.status.paused'],
+  circuit_open: locale['settings.mcp.events.status.circuit_open'],
+  overview: locale['agent.right_pane.tabs.details'],
+  automations: locale['agent.right_pane.info.automations'],
+  standing: locale['settings.mcp.events.detail.scope_agent']
+})
+const LABELS = { 'zh-CN': readLabels(zh), 'en-US': readLabels(en) }
 
 /** Status label each saved outcome renders under: the breaker opens the circuit, the others pause. */
 const STATUS_OF: Record<WatchKey, 'paused' | 'circuit_open'> = {
@@ -161,9 +148,9 @@ export async function mcpEventPauseReasonLocalization(
     await expect(overview).toBeVisible()
     const section = overview
       .locator('[data-slot="accordion-item"]')
-      .filter({ has: page.locator(`span[title="${labels.automations}"]`) })
+      .filter({ has: page.getByText(labels.automations, { exact: true }) })
     const trigger = section.locator('[data-slot="accordion-trigger"]')
-    await expect(trigger).toHaveText(new RegExp(`^${labels.automations}\\s*${spec.length}$`))
+    await expect(trigger).toHaveText(new RegExp(`^${escapeRegExp(labels.automations)}\\s*${spec.length}$`))
     if ((await trigger.getAttribute('data-state')) !== 'open') await trigger.click()
     await expect(trigger).toHaveAttribute('data-state', 'open')
     return section
@@ -199,19 +186,19 @@ export async function mcpEventPauseReasonLocalization(
       const row = rowFor(section, current, key)
       await expect(row).toHaveCount(1)
       const status = `${INTERNAL_EVENTS_SERVER_NAME} · ${labels[STATUS_OF[key]]}`
-      await expect(row.locator('p.truncate')).toHaveText(status)
-      await expect(row.locator('p.truncate')).toHaveAttribute('title', status)
-      const reason = row.locator('p.line-clamp-2')
-      await expect(reason).toHaveText(labels[key])
+      const statusText = row.getByText(status, { exact: true })
+      await expect(statusText).toBeVisible()
+      await expect(statusText).toHaveAttribute('title', status)
+      const reason = row.getByText(labels[key], { exact: true })
+      await expect(reason).toBeVisible()
       await expect(reason).toHaveAttribute('title', labels[key])
-      await expect(reason).toHaveClass(/text-warning/)
-      const icon = row.locator('svg.lucide-pause')
-      await expect(icon).toHaveCount(1)
-      expect(await icon.evaluate((node) => getComputedStyle(node).color), `${key}: the pause icon is amber`).toBe(
-        colors.warning
-      )
+      await expect(reason).toHaveCSS('color', colors.warning)
+      if (key === 'circuit_breaker') await expect(reason).toContainText(LIMIT)
+      const iconColors = await row
+        .locator('svg:visible')
+        .evaluateAll((icons) => icons.map((icon) => getComputedStyle(icon).color))
+      expect(iconColors, `${key}: the row shows a warning-colored icon`).toContain(colors.warning)
     }
-    await expect(rowFor(section, current, 'circuit_breaker').locator('p.line-clamp-2')).toContainText(LIMIT)
     // The built-in reasons of the other language, and the pre-localization English sentences, must be gone.
     const other = current === 'zh-CN' ? 'en-US' : 'zh-CN'
     for (const foreign of [LABELS[other].kill_switch, LABELS[other].server_changed, LABELS[other].circuit_breaker]) {

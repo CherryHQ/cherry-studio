@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
+import { getOrderedLaunchpadApps } from '@renderer/utils/sidebar'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
@@ -54,6 +55,7 @@ export async function launchpadKeyboardDragTooltip(page: Page, testInfo: TestInf
     page.evaluate((value) => window.api.preference.setMultiple(value), updates)
   const restorePreferences = () =>
     setPreferences({ 'app.language': original.language, 'ui.launchpad.app_order': original.appOrder })
+  const readAppOrder = () => page.evaluate(() => window.api.preference.get('ui.launchpad.app_order'))
   const gatewayName = es['launchpad.api_gateway']
   const tooltip = (text: string) => page.getByRole('tooltip').filter({ hasText: text })
   const tiles = page
@@ -118,12 +120,18 @@ export async function launchpadKeyboardDragTooltip(page: Page, testInfo: TestInf
         'moves and the Tab drop key are not exercised separately.'
     })
 
-    await test.step('1) Open Launchpad in es-ES with the canonical tile order', async () => {
+    const originalIds = await test.step('1) Open Launchpad in es-ES with the seeded tile order', async () => {
       await openLaunchpad(page)
-      await setPreferences({ 'app.language': SPANISH, 'ui.launchpad.app_order': [...CANONICAL_APP_IDS] })
+      // Seed the full list because the renderer adds missing built-ins without saving them.
+      await setPreferences({
+        'app.language': SPANISH,
+        'ui.launchpad.app_order': getOrderedLaunchpadApps(CANONICAL_APP_IDS)
+      })
       await expect(page.locator('html')).toHaveAttribute('lang', SPANISH)
-      await expect(tiles).toHaveCount(CANONICAL_APP_IDS.length)
+      const appOrder = await readAppOrder()
+      await expect(tiles).toHaveCount(appOrder.length)
       await expect(gateway).toBeVisible()
+      return appOrder
     })
 
     const gatewayIndex = CANONICAL_APP_IDS.indexOf('api_gateway')
@@ -134,10 +142,8 @@ export async function launchpadKeyboardDragTooltip(page: Page, testInfo: TestInf
       )
       .toBe(gatewayIndex)
     const originalLabels = await tileLabels()
-    const originalIds = [...CANONICAL_APP_IDS]
     const movedLabels = swapWithPrevious(originalLabels, gatewayIndex)
     const movedIds = swapWithPrevious(originalIds, gatewayIndex)
-    const readAppOrder = () => page.evaluate(() => window.api.preference.get('ui.launchpad.app_order'))
 
     await test.step('2) Tab to the truncated gateway tile shows its full name', async () => {
       let focused = await focusedTileIndex()
