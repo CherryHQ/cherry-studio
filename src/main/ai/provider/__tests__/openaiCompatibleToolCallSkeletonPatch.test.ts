@@ -74,7 +74,7 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
       ids: ['a']
     },
     {
-      name: 'emits an empty argument delta for a skeleton after initialization',
+      name: 'ignores an empty skeleton after initialization without emitting spurious empty deltas',
       deltas: [delta(complete(0, 'a', '{"x":')), delta({ index: 0 }), delta(fragment(0, '1}'))],
       ids: ['a']
     },
@@ -105,10 +105,9 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
       expect(parts).toContainEqual({ type: 'reasoning-delta', id: 'reasoning-0', delta: 'R' })
       expect(parts).toContainEqual({ type: 'text-delta', id: 'txt-0', delta: 'T' })
     }
-    if (name.startsWith('emits')) {
+    if (name.startsWith('ignores')) {
       expect(parts.filter((part) => part.type === 'tool-input-delta')).toEqual([
         { type: 'tool-input-delta', id: 'a', delta: '{"x":' },
-        { type: 'tool-input-delta', id: 'a', delta: '' },
         { type: 'tool-input-delta', id: 'a', delta: '1}' }
       ])
     }
@@ -123,36 +122,52 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
     expect(parts.find((part) => part.type === 'finish')).toMatchObject({ finishReason: { unified: 'stop' } })
   })
 
-  it.each(['tool_calls', null])(
-    'rejects unresolved skeletons at finish %s without fabricating calls',
+  it.each(['tool_calls', 'length', null])(
+    'ignores empty unresolved skeletons at finish %s without throwing or fabricating calls',
     async (finish) => {
       const { parts, rejected } = await read([delta({ index: 0 })], finish)
-      expect(rejected).toMatchObject({
-        name: 'AI_InvalidResponseDataError',
-        message: "Expected 'function.name' to be a string."
-      })
+      expect(rejected).toBeUndefined()
       expect(parts.filter((part) => part.type === 'tool-call')).toEqual([])
     }
   )
 
-  it('still requires an id when the name arrives', async () => {
-    const { parts, rejected } = await read([delta({ index: 0, function: { name: 'lookup' } })])
-    expect(rejected).toMatchObject({ name: 'AI_InvalidResponseDataError', message: "Expected 'id' to be a string." })
+  it('rejects a non-empty unnamed tool call at normal finish without fabricating calls', async () => {
+    const { parts, rejected } = await read([delta({ index: 0, function: { name: '', arguments: '{"x":1}' } })])
+    expect(rejected).toMatchObject({
+      name: 'AI_InvalidResponseDataError',
+      message: "Expected 'function.name' to be a string."
+    })
     expect(parts.filter((part) => part.type === 'tool-call')).toEqual([])
   })
 
-  it.each([null, 'lookup', [], 1, { name: 1 }, { arguments: {} }])(
-    'keeps invalid function values rejected: %j',
-    async (value) => {
+  it('synthesizes a stable id when every delta omits id', async () => {
+    const { parts, rejected } = await read([
+      delta({ index: 0, function: { name: 'lookup', arguments: '{"x":' } }),
+      delta({ index: 0, function: { arguments: '1}' } })
+    ])
+    expect(rejected).toBeUndefined()
+    const toolCalls = parts.filter((part) => part.type === 'tool-call')
+    expect(toolCalls).toHaveLength(1)
+    const id = toolCalls[0].toolCallId
+    expect(id.length).toBeGreaterThan(0)
+    assertCall(parts, id, '{"x":1}')
+  })
+
+  it('tolerates explicit null function skeletons while rejecting invalid function values', async () => {
+    const ok = await read([delta({ index: 0, id: 'a', function: null }), delta(complete())])
+    expect(ok.rejected).toBeUndefined()
+    assertCall(ok.parts, 'a', '{"x":1}')
+
+    for (const value of ['lookup', [], 1, { name: 1 }, { arguments: {} }]) {
       const { parts } = await read([delta({ index: 0, id: 'a', function: value })])
       expect(parts.filter((part) => part.type === 'error')).toEqual([
         expect.objectContaining({ error: expect.objectContaining({ name: 'AI_TypeValidationError' }) })
       ])
       expect(parts.filter((part) => part.type === 'tool-call')).toEqual([])
     }
-  )
+  })
 
-  it('preserves index-less complete calls and rejects a later index-less fragment', async () => {
+  it('preserves index-less complete calls and correlates index-less continuation fragments', async () => {
     const indexLess = ({ id, function: fn }: ReturnType<typeof complete>) => ({ id, function: fn })
     const first = indexLess(complete())
     const second = indexLess(complete(1, 'b', '{"x":2}'))
@@ -161,8 +176,12 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
     expect(parts.filter((part) => part.type === 'error')).toEqual([])
     assertCall(parts, 'a', '{"x":1}')
     assertCall(parts, 'b', '{"x":2}')
-    const later = await read([delta(first), delta({ function: { arguments: 'ignored' } })])
-    expect(later.rejected).toMatchObject({ message: "Expected 'id' to be a string." })
+    const continued = await read([
+      delta({ id: 'a', function: { name: 'lookup', arguments: '{"x":' } }),
+      delta({ function: { arguments: '1}' } })
+    ])
+    expect(continued.rejected).toBeUndefined()
+    assertCall(continued.parts, 'a', '{"x":1}')
   })
 
   it('keeps a pending thought signature associated with the completed call', async () => {
@@ -183,13 +202,14 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
     ])
   })
 
-  it('rejects an unresolved index before flushing another completed call', async () => {
+  it('flushes a completed call even when a trailing empty ghost skeleton exists on another index', async () => {
     const { parts, rejected } = await read([delta(complete()), delta({ index: 1 })])
-    expect(rejected).toMatchObject({ message: "Expected 'function.name' to be a string." })
-    expect(parts.filter((part) => part.type === 'tool-call')).toEqual([])
+    expect(rejected).toBeUndefined()
+    assertCall(parts, 'a', '{"x":1}')
+    expect(parts.filter((part) => part.type === 'tool-call')).toHaveLength(1)
   })
 
-  it.each(['', null])('preserves empty/null inner arguments: %s', async (args) => {
+  it.each(['', null])('preserves empty/null inner arguments without spurious empty deltas: %s', async (args) => {
     const { parts, rejected } = await read([
       delta({ index: 0, id: 'a', function: { name: 'lookup', arguments: args } }),
       delta({ index: 0, function: { arguments: args } })
@@ -197,7 +217,6 @@ describe('OpenAI-compatible indexed tool-call skeleton patch', () => {
     expect(rejected).toBeUndefined()
     expect(parts.filter((part) => part.type === 'error')).toEqual([])
     assertCall(parts, 'a', '')
-    expect(parts).toContainEqual({ type: 'tool-input-delta', id: 'a', delta: '' })
   })
 
   it('preserves the error part for a missing finish reason without pending calls', async () => {

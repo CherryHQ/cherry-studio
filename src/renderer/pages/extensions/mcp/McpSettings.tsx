@@ -388,7 +388,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [removeMcpServer, t, navigate])
 
   const onToggleActive = async (active: boolean) => {
-    if (!server) return
+    if (!server || server.sourcePluginEnabled === false) return
     if (isFormChanged && active) {
       await onSave()
       return
@@ -721,6 +721,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                 </Flex>
                 <Flex className="shrink-0 items-center">
                   <Switch
+                    disabled={server.sourcePluginEnabled === false}
                     checked={server.isActive}
                     key={server.id}
                     loading={loadingServer === server.id}
@@ -743,7 +744,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     <CollapsibleSearchBar
                       onSearch={setToolSearchText}
                       placeholder={t('common.search')}
-                      tooltip={t('common.search')}
+                      label={t('common.search')}
                       maxWidth={220}
                       collapsedSize={28}
                       style={{ borderRadius: 14 }}

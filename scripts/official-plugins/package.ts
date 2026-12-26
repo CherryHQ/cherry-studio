@@ -20,6 +20,9 @@ import { dirname, join, resolve } from 'node:path'
 import packTarball from 'libnpmpack'
 
 import {
+  communityPackage,
+  type PackageChannel,
+  readCommunityArchive,
   readOfficialArchive,
   maxArchiveBytes,
   entryGuard,
@@ -39,6 +42,10 @@ export function npmMetadata(target: { pluginId: string; version: string }, sourc
 
 export function inspectReleaseArchive(bytes: Uint8Array, integrity?: string) {
   const archive = readOfficialArchive(bytes, { integrity })
+  return withInventory(archive)
+}
+
+function withInventory(archive: ReturnType<typeof readOfficialArchive>) {
   const inventory = Object.keys(archive.files)
     .sort()
     .map((path) => {
@@ -54,11 +61,21 @@ function writePackFile(path: string, data: string | Buffer) {
   chmodSync(path, 0o644)
 }
 
-async function pack(files: Map<string, Buffer>, sourceSha?: string) {
-  const manifest = validateFiles(files)
+function inspectPackage(bytes: Uint8Array, channel: PackageChannel, integrity?: string) {
+  return channel === 'community'
+    ? withInventory(readCommunityArchive(bytes, { integrity }))
+    : inspectReleaseArchive(bytes, integrity)
+}
+
+async function pack(files: Map<string, Buffer>, channel: PackageChannel) {
+  const manifest = validateFiles(files, undefined, channel)
+  const metadata =
+    channel === 'community'
+      ? { name: communityPackage(manifest.pluginId), version: manifest.version }
+      : npmMetadata(manifest, process.env.GITHUB_SHA)
   const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
   try {
-    writePackFile(join(cwd, 'package.json'), JSON.stringify(npmMetadata(manifest, sourceSha)))
+    writePackFile(join(cwd, 'package.json'), JSON.stringify(metadata))
     for (const [path, data] of files) {
       const dest = join(cwd, path)
       mkdirSync(dirname(dest), { recursive: true })
@@ -69,7 +86,7 @@ async function pack(files: Map<string, Buffer>, sourceSha?: string) {
       dryRun: true,
       offline: true
     })
-    const archive = inspectReleaseArchive(bytes, bytes.integrity)
+    const archive = inspectPackage(bytes, channel, bytes.integrity)
     if (
       files.size !== archive.inventory.length ||
       archive.inventory.some(({ path }) => !files.get(path)?.equals(archive.files[path]))
@@ -103,7 +120,7 @@ export function readRegularFile(path: string, limit: number) {
 }
 
 /** Read a completed, local build tree. Downloaded packages go directly to the byte verifier. */
-export async function packageDirectory(root: string, output: string) {
+export async function packageDirectory(root: string, output: string, channel: PackageChannel = 'official') {
   const files = new Map<string, Buffer>()
   const guard = entryGuard()
   let remaining = maxArchiveBytes
@@ -127,7 +144,7 @@ export async function packageDirectory(root: string, output: string) {
   if (realpathSync.native(root) !== realpathSync.native(build))
     throw new Error('Expected a package directory without links')
   visit(build, '', 0)
-  const packed = await pack(files, process.env.GITHUB_SHA)
+  const packed = await pack(files, channel)
   mkdirSync(output, { recursive: true })
   const path = join(output, 'package.tgz')
   const staging = mkdtempSync(join(output, '.pack-'))
@@ -142,7 +159,7 @@ export async function packageDirectory(root: string, output: string) {
   return { path, integrity: packed.integrity, inventory: packed.inventory }
 }
 
-export function verifyPackage(path: string, integrity?: string) {
-  const result = inspectReleaseArchive(readRegularFile(path, maxTarballBytes), integrity)
+export function verifyPackage(path: string, integrity?: string, channel: PackageChannel = 'official') {
+  const result = inspectPackage(readRegularFile(path, maxTarballBytes), channel, integrity)
   return { integrity: result.integrity, inventory: result.inventory }
 }

@@ -345,6 +345,15 @@ the current step has tools and supplies no explicit choice. This also applies
 when a retry switches to an Anthropic Messages model. Object values continue
 through request-body passthrough.
 
+For a resolved `anthropic-messages` endpoint, this wrapper rejects the merged
+body before transport when its top-level `thinking` object has
+`type: 'adaptive'` and an own `budget_tokens` property, regardless of value.
+It throws `InvalidAdaptiveThinkingBudgetError` with the main catalog's
+`error.adaptive_thinking_budget` message. SDK thinking that replaces the raw
+object is checked as a whole; nested data and other endpoint protocols keep
+their existing passthrough behavior. Native Claude direct requests bypass this
+wrapper. Configured cross-model fallback may still send a later attempt.
+
 ## Where to read more
 
 - Code: `src/main/ai/runtime/aiSdk/params/`

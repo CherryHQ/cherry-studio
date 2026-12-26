@@ -1,32 +1,39 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import {
+  parseCommunityManifest,
+  parseOfficialManifest
+} from '../../src/main/features/plugins/package/official/manifest'
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 
-async function run([command, path, ...rest]: string[]) {
+async function run([command, ...args]: string[]) {
+  const channel = args[0] === '--community' ? 'community' : 'official'
+  if (channel === 'community') args.shift()
+  const [path, ...rest] = args
   if (command === 'pack' && path && rest.length === 1 && rest[0]) {
-    console.log(JSON.stringify({ unsigned: true, ...(await packageDirectory(path, rest[0])) }, null, 2))
+    console.log(JSON.stringify({ unsigned: true, ...(await packageDirectory(path, rest[0], channel)) }, null, 2))
     return
   }
   if (command === 'verify' && path && rest.length <= 1) {
-    console.log(JSON.stringify({ unsigned: true, ...verifyPackage(path, rest[0]) }, null, 2))
+    console.log(JSON.stringify({ unsigned: true, ...verifyPackage(path, rest[0], channel) }, null, 2))
     return
   }
   if (!path || rest.length || !['schemas', 'validate'].includes(command)) {
     throw new Error(
-      'Expected plugin:pack <build> <output> | plugin:verify <package.tgz> [integrity] | plugin:schemas <directory> | plugin:validate <plugin.json>'
+      'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json>'
     )
   }
   if (command === 'schemas') {
-    for (const [filename, source] of generateSchemas()) {
+    for (const [filename, source] of generateSchemas(channel === 'community')) {
       const dest = join(path, filename)
       mkdirSync(dirname(dest), { recursive: true })
       writeFileSync(dest, source)
     }
   } else {
-    const { pluginId, version } = parseOfficialManifest(readFileSync(path))
+    const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
+    const { pluginId, version } = parse(readFileSync(path))
     console.log(`Valid manifest for ${pluginId}@${version}`)
   }
 }

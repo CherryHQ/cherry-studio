@@ -205,7 +205,7 @@ test('replayed Claude Agent navigate result stays visible and opens the selected
     expect(replay.status).toBe(200)
     const reopened = await openSession()
     const assistant = uiLocator(reopened, 'chat.message').filter({ hasText: marker })
-    const button = assistant.getByRole('button', { name: '🔑 Model Provider ✓', exact: true })
+    const button = assistant.getByRole('button', { name: 'Model Provider ✓', exact: true })
     await expect(button).toBeVisible()
     await expect(button).toHaveCount(1)
     // A direct result can omit the empty history altogether; any history must stay collapsed.

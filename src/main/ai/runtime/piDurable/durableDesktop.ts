@@ -5,8 +5,14 @@ import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
+import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/ai/agentSession/shellCompletion'
+import {
+  declaredUpstreamBodyLimit,
+  outboundMediaBudgetFor,
+  upstreamBodyLimit
+} from '@main/ai/messages/outboundMediaBudget'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -29,11 +35,12 @@ import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
-  root?: { contextId: string; namespace: string }
+  root?: { contextId: string; namespace: string; getRootThreadId?: () => string | undefined }
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -139,11 +146,38 @@ export async function prepareDurableDesktop(
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const canManage = () =>
+      !sandbox &&
+      !resolveAgentCapabilities(agent).hostTools?.doctor &&
+      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
+    const resolveShellWakeup = (call: { thread: string; toolCallId?: string }) => {
+      if (!canManage() || !root?.contextId || !call.toolCallId) return undefined
+      const rootThreadId = root.getRootThreadId?.()
+      if (!rootThreadId || call.thread !== rootThreadId) return undefined
+      const replyId = application
+        .get('AgentSessionRuntimeService')
+        .resolveOriginatingReplyId?.(input.sessionId, root.contextId, call.toolCallId)
+      if (!replyId) return undefined
+      return {
+        sessionId: terminalConversationId.parse(input.sessionId),
+        contextId: root.contextId,
+        nativeThreadId: call.thread,
+        replyId,
+        toolCallId: call.toolCallId
+      }
+    }
     const bash = sandbox
       ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
-            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+            tools.createBashTool({
+              commandPrefix,
+              background: terminalTools.durableBackground(
+                () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
+                resolveShellWakeup
+              )
+            }),
+            canManage
           )
         )
     registry.install(
@@ -193,13 +227,67 @@ export async function prepareDurableDesktop(
               // Fall back to parent provider body limit when child provider lookup is unavailable.
             }
           }
+          const hardBodyLimit = declaredUpstreamBodyLimit(childProvider)
           const bodyLimit = upstreamBodyLimit(childProvider)
           return {
             bodyLimit,
+            ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
             budget: outboundMediaBudgetFor(bodyLimit, { id: piModel.id, name: piModel.name }),
             supportsImage: piModel.input.includes('image')
           }
         }
+      })
+    )
+    // A replacement desktop still owes notifications for work retained by the previous connection.
+    const claims = new Map<number, { active?: ShellClaimToken; idle?: ShellClaimToken; cleanupAbort: () => void }>()
+    const settle = (taskId: number, accepted = false) => {
+      const claim = claims.get(taskId)
+      if (!claim) return
+      claims.delete(taskId)
+      claim.cleanupAbort()
+      if (claim.active) {
+        if (accepted) terminalTools.acknowledgeClaim(claim.active)
+        else terminalTools.releaseActiveClaim(claim.active, { consumeBudget: true })
+      }
+      if (accepted && claim.idle) terminalTools.acknowledgeClaim(claim.idle)
+    }
+    registry.install(
+      native.defineExtension({
+        name: 'cherry.shell-completions',
+        hooks: [
+          native.hook(native.GenerationTask, {
+            async beforeRequest(request, api, context) {
+              settle(api.taskId)
+              const live = await api.snapshot(native.LiveDoc, api.conversationId, context)
+              const first = live?.run?.turns === 0 ? live.run.notification : undefined
+              const marker = first === undefined ? undefined : await api.entry(first, context)
+              const data = marker?.kind === 'cherry.shell-task-notification' ? marker.data : undefined
+              const idle =
+                data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
+                  ? terminalTools.findIdleClaimBySubmission(data.submissionId)
+                  : undefined
+              const active = terminalTools.claimActiveCompletions(String(api.conversationId))
+              if (!idle && !active) return
+              const onAbort = () => settle(api.taskId)
+              context.abortSignal?.addEventListener('abort', onAbort, { once: true })
+              claims.set(api.taskId, {
+                active: active?.token,
+                idle: idle?.token,
+                cleanupAbort: () => context.abortSignal?.removeEventListener('abort', onAbort)
+              })
+              const items = [...(idle?.tasks ?? []), ...(active?.tasks ?? [])]
+              return {
+                messages: [
+                  ...request.messages,
+                  { role: 'system' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
+                ]
+              }
+            },
+            afterResponse(message, api) {
+              settle(api.taskId, ['stop', 'length', 'toolUse'].includes(message.stopReason))
+            }
+          })
+        ]
       })
     )
     registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))

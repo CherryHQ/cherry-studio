@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 
 import {
   catalogSchema,
+  communityFieldsSchema,
   extensionId,
   extensionSchema,
   namespace,
@@ -12,6 +13,21 @@ import {
   schemaBase
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+
+// A range operator needs a numeric or wildcard operand. The CLI still applies full semver validation.
+const engineRangeOperand = { type: 'string', pattern: '^(?![\\s\\S]*[~^<>=](?![>=v\\s]*[0-9xX*]))' }
+const engineRangeSyntax = {
+  type: 'object',
+  properties: {
+    engines: {
+      type: 'object',
+      properties: {
+        sdk: engineRangeOperand,
+        cherry: engineRangeOperand
+      }
+    }
+  }
+}
 
 const baseExtension = {
   $schema: extensionId,
@@ -26,26 +42,41 @@ const sample = {
   extensions: { [namespace]: baseExtension }
 }
 
-export function generateSchemas(): Map<string, string> {
+export function generateSchemas(community = false): Map<string, string> {
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
-  const embedded = { ...extensionSchema }
-  const fields = { ...officialFieldsSchema }
+  const generatedExtension = { ...extensionSchema, allOf: [engineRangeSyntax] }
+  const embedded = { ...generatedExtension }
+  const fields = { ...(community ? communityFieldsSchema : officialFieldsSchema) }
   delete fields.$schema
   delete embedded.$schema
   delete embedded.$id
   const plugin = {
     ...rootSchema,
     $id: `${schemaBase}/plugin.schema.json`,
-    title: 'Cherry Studio official plugin',
+    title: community ? 'Cherry Studio community plugin' : 'Cherry Studio official plugin',
     allOf: [
       fields,
       { type: 'object', properties: { extensions: { type: 'object', properties: { [namespace]: embedded } } } }
     ]
   }
+  if (community) {
+    const example = JSON.stringify({ ...sample, name: 'alice.notes' }, null, 2) + '\n'
+    return new Map([
+      [
+        'community.schema.json',
+        JSON.stringify({ ...plugin, $id: `${schemaBase}/community.schema.json` }, null, 2) + '\n'
+      ],
+      ['examples/community.json', example]
+    ])
+  }
   const files = {
-    'extension.schema.json': extensionSchema,
+    'extension.schema.json': generatedExtension,
     'plugin.schema.json': plugin,
-    'catalog.schema.json': { ...catalogSchema, $id: `${schemaBase}/catalog.schema.json` },
+    'catalog.schema.json': {
+      ...catalogSchema,
+      $id: `${schemaBase}/catalog.schema.json`,
+      allOf: [{ type: 'object', properties: { releases: { type: 'array', items: engineRangeSyntax } } }]
+    },
     'examples/minimal.json': sample
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)

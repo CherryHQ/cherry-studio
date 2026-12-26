@@ -315,6 +315,24 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     mockFindFileEntryById.mockReturnValue({ origin: 'internal', cleanupPolicy: 'delete_when_unreferenced', ext: 'txt' })
   })
 
+  it('keeps the topic and latest clear marker separate for either primary provider', async () => {
+    compressionOn()
+    for (const marker of ['first', 'second']) {
+      mockGetPathToNode.mockReturnValue([
+        { id: marker, data: { parts: [{ type: 'data-clear' }] } },
+        fakeMsg('u', 'user', 'hello')
+      ])
+      const { prepared } = await makeHistory('u', [
+        createUniqueModelId('openai-codex', 'gpt-6.3-astra'),
+        DEFAULT_MODEL_ID
+      ])
+      expect(prepared.models.map((m) => m.request.conversation)).toEqual([
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker },
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker }
+      ])
+    }
+  })
+
   it('1. under budget, no marker → full history served, no summarization', async () => {
     // 3 tiny messages — well under 4000 * 0.8 = 3200 token trigger threshold
     const path = [

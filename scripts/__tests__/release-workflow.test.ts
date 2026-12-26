@@ -338,6 +338,21 @@ function builderYaml(notes: string, extra = ''): string {
 }
 
 describe('hotfix release notes', () => {
+  it.each(['--check', ''])('warns and skips a single-language note during hotfix processing (%s)', (mode) => {
+    const { repo } = createGitFixture()
+    write(repo, 'package.json', JSON.stringify({ version: '1.0.0' }))
+    const script = path.resolve(import.meta.dirname, '../release/hotfix-release-notes.js')
+    const result = spawnSync(process.execPath, mode ? [script, mode] : [script], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, RUNNER_TEMP: repo, PR_BODY: '```release-note\nFix missing translations.\n```' }
+    })
+
+    expect(result.status).toBe(0)
+    expect(result.stderr).toContain('::warning::Skipping hotfix release note')
+    expect(fs.existsSync(path.join(repo, 'backport-failure-message'))).toBe(false)
+  })
+
   it('accepts an optional bilingual note for an automatically backported hotfix', () => {
     expect(extractHotfixReleaseNote(HOTFIX_BODY)).toEqual({
       english: '[Chat] Fix messages disappearing after restart.',

@@ -385,18 +385,16 @@ const MinimalToolbar: FC<Props> = ({
           )}
 
           <DropdownMenu>
-            <Tooltip content={t('common.more')} placement="bottom">
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className={toolbarButtonClassName()}
-                  aria-label={t('common.more')}>
-                  <Ellipsis size={14} />
-                </Button>
-              </DropdownMenuTrigger>
-            </Tooltip>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className={toolbarButtonClassName()}
+                aria-label={t('common.more')}>
+                <Ellipsis size={14} />
+              </Button>
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={onRestart}>
                 <Power />
