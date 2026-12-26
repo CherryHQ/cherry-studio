@@ -57,6 +57,27 @@ export const PoeModelsResponseSchema = z
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
 
+// === Ainestra Cloud (OpenAI-compatible /v1/models with per-model `platform`) ===
+
+const AinestraModelSchema = OpenAIModelSchema.extend({
+  platform: z.string().optional()
+})
+
+export const AinestraModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = AinestraModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof AinestraModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === OpenAI Codex (/models?client_version=) ===
 export const CodexModelsResponseSchema = z.object({
   models: z.array(

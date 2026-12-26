@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -15,6 +15,7 @@ import { AiOnlyIcon } from './ai-only'
 import { AiStudioIcon } from './ai-studio'
 import { Ai21Icon } from './ai21'
 import { AihubmixIcon } from './aihubmix'
+import { AinestraIcon } from './ainestra/ainestra'
 import { AionlabsIcon } from './aionlabs'
 import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
@@ -197,6 +198,7 @@ export const PROVIDER_ICON_CATALOG = {
   'ai-studio': AiStudioIcon,
   ai21: Ai21Icon,
   aihubmix: AihubmixIcon,
+  ainestra: AinestraIcon,
   aionlabs: AionlabsIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,

@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "58f620cbc1caf47f",
-    "count": 71,
+    "version": "6795efe26d230a3f",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "ainestra",
+        "name": "Ainestra Cloud"
       }
     ]
   },

@@ -69,6 +69,7 @@ import {
 } from './listModels/vertex'
 import {
   AIHubMixModelsResponseSchema,
+  AinestraModelsResponseSchema,
   AnthropicModelsResponseSchema,
   CodexModelsResponseSchema,
   CommandCodeModelsResponseSchema,
@@ -1225,6 +1226,53 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+function resolveAinestraEndpointTypes(
+  platform: string | undefined,
+  registryEndpointTypes?: readonly EndpointType[]
+): EndpointType[] | undefined {
+  const normalized = platform?.trim().toLowerCase()
+  if (normalized === 'anthropic') {
+    return [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+  }
+  if (normalized === 'gemini' || normalized === 'google') {
+    return [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+  }
+  if (normalized === 'openai') {
+    return [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES]
+  }
+  return registryEndpointTypes?.length ? [...registryEndpointTypes] : undefined
+}
+
+const ainestraFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.ainestra),
+  fetch: async (provider, signal) => {
+    const baseUrl = formatApiHost(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))
+    const response = await getFromApi({
+      url: `${baseUrl}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: AinestraModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    const { supported, excluded } = partitionOpenAIModels(
+      provider,
+      dedup(response.data, (m) => m.id)
+    )
+    const platformById = new Map(response.data.map((m) => [m.id, m.platform]))
+    return listing(
+      supported.map((m) => {
+        const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
+        return toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          endpointTypes: resolveAinestraEndpointTypes(platformById.get(m.id), registryOverride?.endpointTypes)
+        })
+      }),
+      excluded
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1396,6 +1444,7 @@ export async function probeOllamaModel(
 
 const fetchers: ModelFetcher[] = [
   aiHubMixFetcher,
+  ainestraFetcher,
   ollamaFetcher,
   lmStudioFetcher,
   omlxFetcher,
