@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-26-github-pr-artifacts.md
-2026-12-26-github-pr-artifacts.md: dab6236c315a34553d2f69e1843c7e30b8d45127
-2026-12-26-github-pr-artifacts.zh.md: bb10b2a4ff974b657f6f627bc795ae32a0559100
+2026-12-26-github-pr-artifacts.md: 6be80195b05a845e5efb33875df16e94c81464df
+2026-12-26-github-pr-artifacts.zh.md: 7decfb0f07ed4cb3d759c986c506e4810f9ac490

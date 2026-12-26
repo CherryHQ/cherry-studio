@@ -200,6 +200,7 @@ export const PullRequestReviewThreadSchema = z.object({
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
 const PrArtifactsInputSchema = ExpectedGitHubRepoSchema.extend({
+  credential: z.string().min(1),
   number: z.number().int().positive(),
   headRefOid: z
     .string()
@@ -532,6 +533,7 @@ export const githubRpcContract = {
         })
       )
       .output(PullRequestDetailSchema.nullable()),
+    artifactCredential: oc.input(z.object({ host: z.string().min(1) })).output(z.string()),
     artifacts: oc.input(PrArtifactsInputSchema).output(PrArtifactsResultSchema),
     checkLog: oc
       .input(

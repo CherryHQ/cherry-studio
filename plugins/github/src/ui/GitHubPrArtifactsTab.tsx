@@ -1,12 +1,12 @@
 import { ChevronRight, ExternalLink, GitCommitHorizontal, Info, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
-import { selectPrArtifacts } from '../prArtifacts'
-import type { GitHubRpcContract, PrArtifact, PullRequestDetail } from '../server/rpcContract'
-import { getGitHubPrResetGeneration, gitHubViewerKey, prArtifactsCache, prRevisionCacheKey } from './githubDataCache'
+import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
+import type { GitHubRpcContract, PrArtifact, PrArtifactsResult, PullRequestDetail } from '../server/rpcContract'
+import { getGitHubPrResetGeneration, prArtifactsCache, prRevisionCacheKey } from './githubDataCache'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 
 // Untrusted reports can use inline styles and embedded images, but no scripts, network or local files.
@@ -114,75 +114,98 @@ function Report({
 }
 
 export function GitHubPrArtifactsTab(props: ArtifactsTabProps) {
-  const { host, owner, repo, number, headRefOid, viewerLogin } = props.detail
-  const cacheKey =
-    host && owner && repo && headRefOid && viewerLogin
-      ? prRevisionCacheKey(gitHubViewerKey(host, viewerLogin), owner, repo, number, headRefOid)
-      : undefined
-  return <RevisionArtifacts key={`${viewerLogin}:${headRefOid}`} cacheKey={cacheKey} {...props} />
+  const { headRefOid, viewerLogin } = props.detail
+  return <RevisionArtifacts key={`${viewerLogin}:${headRefOid}`} {...props} />
 }
 
-function RevisionArtifacts({ detail, onOpenUrl, cacheKey }: ArtifactsTabProps & { cacheKey?: string }) {
+function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const [generation] = useState(getGitHubPrResetGeneration)
-  const [result, setResult] = useState(() => (cacheKey ? prArtifactsCache.get(cacheKey)?.value : undefined))
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(result ? 'ready' : 'loading')
+  const [snapshot, setSnapshot] = useState<{ key: string; result: PrArtifactsResult }>()
+  const [verifiedKey, setVerifiedKey] = useState<string>()
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reload, setReload] = useState(0)
+  const refreshRequested = useRef(false)
   const [selected, setSelected] = useState<number | null>()
   const { host, owner, repo, number } = detail
   const headRefOid = detail.headRefOid || undefined
 
   function refresh() {
-    if (cacheKey) prArtifactsCache.markStale(cacheKey)
+    refreshRequested.current = true
     setReload((value) => value + 1)
   }
 
-  useEffect(() => {
-    // Activity can resume a hidden child before its parent reloads the signed-in viewer.
-    if (generation !== getGitHubPrResetGeneration()) return
+  useLayoutEffect(() => {
+    // Activity can resume the view after the active CLI credential changed.
+    setVerifiedKey(undefined)
     if (!host || !owner || !repo) {
       setStatus('error')
       return
     }
-    const cached = cacheKey ? prArtifactsCache.get(cacheKey) : null
-    if (cached && !cached.isStale) {
-      setResult(cached.value)
-      setStatus('ready')
-      return
-    }
-
-    // Only an unshared request belongs to this view's lifetime.
     setStatus('loading')
-    let active = true
-    const controller = cacheKey ? undefined : new AbortController()
-    const fetchReports = () =>
-      client.pr.artifacts({ host, owner, repo, number, headRefOid }, { signal: controller?.signal })
-    const request = cacheKey
-      ? prArtifactsCache.fetch(cacheKey, fetchReports, { shouldCache: (response) => !response.failedQuery })
-      : fetchReports()
-    void request.then(
-      (response) => {
-        if (!active) return
-        // A partial response can supplement the displayed snapshot, but never replaces a complete cache entry.
-        setResult((previous) =>
-          response.failedQuery && previous
-            ? { ...response, reports: selectPrArtifacts(headRefOid, response.reports, previous.reports) }
-            : response
+    const generation = getGitHubPrResetGeneration()
+    const controller = new AbortController()
+    const { signal } = controller
+    const load = async () => {
+      const credential = await client.pr.artifactCredential({ host }, { signal })
+      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
+      const key = prRevisionCacheKey(`${host}:\0${credential}`, owner, repo, number, headRefOid ?? '')
+      const viewKey = `${generation}:${key}`
+      if (refreshRequested.current && headRefOid) prArtifactsCache.markStale(key)
+      refreshRequested.current = false
+      const cached = headRefOid ? prArtifactsCache.get(key) : null
+      if (cached) {
+        setSnapshot((previous) =>
+          cached.isStale && previous?.key === viewKey ? previous : { key: viewKey, result: cached.value }
         )
-        setStatus('ready')
-      },
-      () => {
-        if (active) setStatus('error')
       }
-    )
-    return () => {
-      active = false
-      controller?.abort()
+      setVerifiedKey(viewKey)
+      if (cached && !cached.isStale) {
+        setStatus('ready')
+        return
+      }
+
+      const fetchReports = () =>
+        client.pr.artifacts(
+          { host, owner, repo, number, headRefOid, credential },
+          { signal: headRefOid ? undefined : signal }
+        )
+      const response = await (headRefOid
+        ? prArtifactsCache.fetch(key, fetchReports, { shouldCache: (value) => !value.failedQuery })
+        : fetchReports())
+      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
+      setSnapshot((previous) => ({
+        key: viewKey,
+        result:
+          response.failedQuery && previous?.key === viewKey
+            ? {
+                ...response,
+                reports:
+                  response.failedQuery === 'all'
+                    ? selectPrArtifacts(
+                        headRefOid,
+                        response.reports.filter((report) =>
+                          headRefOid ? report.commitOid === headRefOid : report.commitOid !== null
+                        ),
+                        previous.result.reports,
+                        response.reports
+                      )
+                    : selectPrArtifacts(headRefOid, response.reports, previous.result.reports)
+              }
+            : response
+      }))
+      setStatus('ready')
     }
-  }, [cacheKey, client, host, owner, repo, number, headRefOid, reload, generation])
+    void load().catch((error: unknown) => {
+      if (signal.aborted) return
+      if ((error as { code?: string })?.code === PR_ARTIFACT_CREDENTIAL_CHANGED) setVerifiedKey(undefined)
+      setStatus('error')
+    })
+    return () => controller.abort()
+  }, [client, host, owner, repo, number, headRefOid, reload])
 
   const loading = status === 'loading'
+  const result = verifiedKey && snapshot?.key === verifiedKey ? snapshot.result : undefined
   const reports = result?.reports
   const warning = !loading && (status === 'error' || result?.failedQuery)
   const current = selected === null ? null : (reports?.find((item) => item.number === selected) ?? reports?.[0])

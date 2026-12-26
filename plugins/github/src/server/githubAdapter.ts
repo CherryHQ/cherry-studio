@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import {
   type VcsRemoteInfo
 } from '@cherrystudio/plugin-vcs/contract'
 
-import { selectPrArtifacts } from '../prArtifacts'
+import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -341,6 +341,7 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
+  getPrArtifactCredential(host: string, signal?: AbortSignal): Promise<string>
   listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
@@ -3093,6 +3094,7 @@ export function createGhCliGitHubAdapter(
     args: readonly string[],
     runOpts?: {
       readonly cwd?: string
+      readonly env?: Readonly<Record<string, string>>
       readonly host?: string
       readonly signal?: AbortSignal
       readonly timeoutMs?: number
@@ -3120,6 +3122,26 @@ export function createGhCliGitHubAdapter(
 
   const getSettings = async (): Promise<GitHubPluginSettings> => {
     return (await opts.getSettings?.()) ?? DEFAULT_GITHUB_SETTINGS
+  }
+
+  // The renderer can compare credential IDs without receiving the token itself.
+  const artifactCredentialSecret = randomUUID()
+  async function readArtifactCredential(host: string, signal?: AbortSignal) {
+    let token: string
+    try {
+      const { stdout } = await cli.runGh(['auth', 'token', '--hostname', host], { host, signal })
+      token = stdout.trim()
+    } catch {
+      // Never forward stdout or an error containing credential lookup output.
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'Cannot read the active GitHub CLI credential.')
+    }
+    if (!token) {
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'No active GitHub CLI credential.')
+    }
+    return {
+      token,
+      id: createHmac('sha256', artifactCredentialSecret).update(host).update('\0').update(token).digest('hex')
+    }
   }
 
   const requireVcs = (): VcsProvider => {
@@ -4018,13 +4040,24 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async listPrArtifacts({ host, owner, repo, number, headRefOid }, signal) {
+    async getPrArtifactCredential(host, signal) {
+      return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
+    },
+
+    async listPrArtifacts({ host, owner, repo, number, headRefOid, credential }, signal) {
       assertValidOwnerRepo(owner, repo)
       const hostname = resolveNormalizedGitHubHost(host)
+      const active = await readArtifactCredential(hostname, signal)
+      if (active.id !== credential) {
+        throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'The active GitHub CLI credential changed.')
+      }
+      // Both queries use the credential we checked, even if the CLI account changes during the read.
+      const env = { GH_TOKEN: active.token, GH_ENTERPRISE_TOKEN: active.token }
       const listVersions = async (commitOid: string): Promise<PrArtifact[]> => {
         const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100&commit_oid=${encodeURIComponent(commitOid)}`
         const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
           host: hostname,
+          env,
           signal
         })
         const pages: Array<
@@ -4063,7 +4096,7 @@ export function createGhCliGitHubAdapter(
           headRefOid ? item.commitOid === headRefOid : item.commitOid !== null
         )
         return {
-          reports: selectPrArtifacts(headRefOid, preferred, latest.status === 'fulfilled' ? all : scoped),
+          reports: selectPrArtifacts(headRefOid, preferred, all, scoped),
           failedQuery: revision.status === 'rejected' ? 'revision' : latest.status === 'rejected' ? 'all' : undefined
         }
       } catch (err) {

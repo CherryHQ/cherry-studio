@@ -58,7 +58,7 @@ const mockIssuesDetail = vi.fn<(input: Record<string, unknown>) => Promise<Accou
 const mockIssuesComment = vi.fn<(input: Record<string, unknown>) => Promise<{ ok: boolean }>>()
 
 const mockRpcClient = {
-  pr: { artifacts: vi.fn() },
+  pr: { artifacts: vi.fn(), artifactCredential: vi.fn().mockResolvedValue('mock-credential') },
   auth: {
     status: (input?: { force?: boolean }) => mockAuthStatus(input)
   },

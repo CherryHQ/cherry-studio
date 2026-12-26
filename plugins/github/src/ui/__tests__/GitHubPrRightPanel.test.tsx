@@ -8,7 +8,7 @@ import type {
   ReactNode,
   TextareaHTMLAttributes
 } from 'react'
-import { cloneElement, createContext, isValidElement, use } from 'react'
+import { Activity, cloneElement, createContext, isValidElement, use } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
@@ -29,6 +29,7 @@ const mockRpcClient = {
   },
   pr: {
     artifacts: vi.fn(),
+    artifactCredential: vi.fn(),
     detail: (...args: unknown[]) => mockPrDetail(...args),
     checkLog: (...args: unknown[]) => mockCheckLog(...args),
     review: vi.fn(),
@@ -262,6 +263,7 @@ describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
     clearAllGitHubUiCaches()
     mockRpcClient.pr.artifacts.mockReset()
+    mockRpcClient.pr.artifactCredential.mockReset().mockResolvedValue('alice-credential')
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -320,9 +322,9 @@ describe('GitHubPrRightPanel', () => {
     const current = { ...old, number: 2, name: 'current', body: 'Current report', commitOid: target.headRefOid }
     const artifacts = mockRpcClient.pr.artifacts
 
-    async function openArtifacts(viewerLogin: string | null = 'alice') {
+    async function openArtifacts(detail: Partial<PullRequestDetail> = {}) {
       mockWorkspaceStatus.mockResolvedValue(makeStatus())
-      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin }))
+      mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin: 'alice', ...detail }))
       render(
         <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
       )
@@ -349,16 +351,45 @@ describe('GitHubPrRightPanel', () => {
 
     it('cancels an unshared request on exit', async () => {
       artifacts.mockReturnValue(new Promise(() => {}))
-      await openArtifacts(null)
+      await openArtifacts({ headRefOid: undefined })
+      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(1))
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       expect(artifacts.mock.calls[0][1]?.signal.aborted).toBe(true)
+    })
+
+    it('reloads reports after a cache clear while the panel is hidden', async () => {
+      mockWorkspaceStatus.mockResolvedValue(makeStatus())
+      mockPrDetail.mockResolvedValue(makeDetail(target))
+      const next = Promise.withResolvers<{ reports: (typeof current)[] }>()
+      artifacts.mockResolvedValueOnce({ reports: [old] }).mockReturnValueOnce(next.promise)
+      const panel = (mode: 'visible' | 'hidden') => (
+        <Activity mode={mode}>
+          <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+        </Activity>
+      )
+      const { rerender } = render(panel('visible'))
+      fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+      await screen.findByText(old.body)
+      rerender(panel('hidden'))
+      act(() => clearAllGitHubUiCaches())
+      rerender(panel('visible'))
+      await waitFor(() => expect(artifacts).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(old.body)).toBeNull()
+      await act(async () => next.resolve({ reports: [current] }))
+      await screen.findByText(current.body)
     })
 
     it('keeps partial results readable without replacing the complete cache', async () => {
       artifacts
         .mockResolvedValueOnce({ reports: [old], failedQuery: 'revision' })
         .mockResolvedValueOnce({ reports: [current, old] })
-        .mockResolvedValueOnce({ reports: [{ ...current, body: 'Updated' }], failedQuery: 'all' })
+        .mockResolvedValueOnce({
+          reports: [
+            { ...current, body: 'Updated' },
+            { ...old, commitOid: null, body: 'Obsolete fallback' }
+          ],
+          failedQuery: 'all'
+        })
         .mockRejectedValueOnce(new Error('Offline'))
       await openArtifacts()
       await screen.findByText(old.body)
@@ -369,7 +400,8 @@ describe('GitHubPrRightPanel', () => {
       expect(screen.getByRole('button', { name: /verification/, expanded: false })).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'pr.artifacts.refresh' }))
       await screen.findByText('Updated')
-      expect(screen.getByText(old.name)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /verification/, expanded: false }))
+      expect(screen.getByText(old.body)).toBeTruthy()
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
       await screen.findByText('pr.artifacts.error')
@@ -383,24 +415,34 @@ describe('GitHubPrRightPanel', () => {
       await screen.findByText(old.body)
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      await screen.findByText(old.body)
       expect(artifacts).toHaveBeenCalledTimes(1)
       fireEvent.click(screen.getByText('pr.tabs.overview'))
       vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000)
       fireEvent.click(screen.getByText('pr.tabs.artifacts'))
-      expect(screen.getByText(old.body)).toBeTruthy()
       await screen.findByText('pr.artifacts.error')
       expect(screen.getByText(old.body)).toBeTruthy()
       expect(screen.getByTitle(target.headRefOid)).toBeTruthy()
       artifacts.mockResolvedValueOnce({ reports: [current] })
       fireEvent.click(screen.getByText('common.retry'))
       await screen.findByText(current.body)
+
+      // An external switch leaves the PR detail and its viewerLogin untouched.
+      fireEvent.click(screen.getByText('pr.tabs.overview'))
+      mockRpcClient.pr.artifactCredential.mockResolvedValue('bob-credential')
+      artifacts.mockRejectedValueOnce(new Error('Repository access denied'))
+      fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+      expect(screen.queryByText(current.body)).toBeNull()
+      await screen.findByText('pr.artifacts.error')
+      expect(screen.queryByText(current.body)).toBeNull()
+      expect(artifacts.mock.lastCall?.[0]).toMatchObject({ credential: 'bob-credential' })
     })
 
     it('keeps source open for the same SHA and labels older reports after a push', async () => {
       artifacts.mockResolvedValue({ reports: [current] })
       await openArtifacts()
       fireEvent.click(await screen.findByText('pr.artifacts.source'))
-      expect(artifacts.mock.calls[0][0]).toEqual(target)
+      expect(artifacts.mock.calls[0][0]).toEqual({ ...target, credential: 'alice-credential' })
       mockPrDetail.mockResolvedValue(makeDetail({ ...target, viewerLogin: 'alice', title: 'Updated title' }))
       await act(async () => dispatchGitHubWorkspaceRefresh('/ws'))
       expect(screen.getByText('Updated title')).toBeTruthy()
@@ -412,7 +454,7 @@ describe('GitHubPrRightPanel', () => {
       act(() => dispatchGitHubWorkspaceRefresh('/ws'))
       const status = await screen.findByText('pr.artifacts.no_current')
       expect(within(status).getByTitle(next.headRefOid).textContent).toBe('bbbbbbb')
-      expect(artifacts.mock.lastCall?.[0]).toEqual(next)
+      expect(artifacts.mock.lastCall?.[0]).toEqual({ ...next, credential: 'alice-credential' })
       const previous = screen.getByRole('button', { name: /current.*pr.artifacts.other_commit.*aaaaaaa/ })
       fireEvent.click(previous)
       expect(screen.queryByText(current.body)).toBeNull()
