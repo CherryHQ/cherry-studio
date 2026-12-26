@@ -6,6 +6,7 @@ import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/pl
 import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
 import type { VcsChangedFileDto, VcsRpcContract } from '../server/rpcContract'
+import { gitActionErrorMessage } from './gitActionErrorMessage'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { notifyVcsChangesUpdated, VCS_WORKING_SCOPE_ID } from './vcsDiffSource'
 
@@ -14,10 +15,6 @@ const WORKING_SCOPE = { kind: 'working' } as const
 function splitPath(path: string): { readonly dir: string; readonly name: string } {
   const index = path.lastIndexOf('/')
   return index < 0 ? { dir: '', name: path } : { dir: path.slice(0, index + 1), name: path.slice(index + 1) }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: ReadonlySet<string>): string[] {
@@ -74,7 +71,7 @@ export function GitChangesSection({
         setExcluded((prev) => new Set([...prev].filter((path) => nextFiles.some((file) => file.path === path))))
       } catch (err) {
         setFiles([])
-        setError(errorMessage(err))
+        setError(gitActionErrorMessage(err))
       } finally {
         setLoaded(true)
       }
@@ -174,7 +171,7 @@ export function GitChangesSection({
       })
     } catch (err) {
       submitFailed = true
-      const msg = errorMessage(err)
+      const msg = gitActionErrorMessage(err, t)
       setError(msg)
       if (committedSha !== null) {
         notify({ level: 'error', title: msg })

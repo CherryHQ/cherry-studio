@@ -409,13 +409,18 @@ describe('createGitVcsProvider', () => {
     expect((await provider.getStatus(repo)).upstream).toBe('origin/main')
   })
 
+  function setupUnpublishedTopic() {
+    const fork = path.join(tmp, 'fork.git')
+    sh(tmp, 'init', '--bare', '-b', 'main', fork)
+    sh(repo, 'remote', 'add', 'fork', fork)
+    sh(repo, 'checkout', '--no-track', '-b', 'topic')
+    return fork
+  }
+
   it.each(['remote.pushDefault', 'branch.topic.pushRemote'])(
     'publishes a new branch to %s instead of origin',
     async (key) => {
-      const fork = path.join(tmp, 'fork.git')
-      sh(tmp, 'init', '--bare', '-b', 'main', fork)
-      sh(repo, 'remote', 'add', 'fork', fork)
-      sh(repo, 'checkout', '--no-track', '-b', 'topic')
+      const fork = setupUnpublishedTopic()
       sh(repo, 'config', 'remote.pushDefault', 'origin')
       sh(repo, 'config', key, 'fork')
 
@@ -426,6 +431,20 @@ describe('createGitVcsProvider', () => {
       expect(sh(repo, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('fork/topic')
     }
   )
+
+  it.each(['configured', 'explicit'])('rejects the %s local publish target without falling back', async (source) => {
+    const fork = setupUnpublishedTopic()
+    sh(repo, 'config', 'remote.pushDefault', 'fork')
+    if (source === 'configured') sh(repo, 'config', 'branch.topic.pushRemote', '.')
+
+    await expect(
+      provider.push(repo, { branch: 'topic', setUpstream: true, remote: source === 'explicit' ? '.' : undefined })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', data: { reason: 'local_publish_target' } })
+
+    expect(sh(repo, 'for-each-ref', '--format=%(upstream)', 'refs/heads/topic')).toBe('')
+    expect(sh(remote, 'branch', '--list', 'topic')).toBe('')
+    expect(sh(fork, 'branch', '--list', 'topic')).toBe('')
+  })
 
   it('publishes to the only remote when it is not named origin', async () => {
     sh(repo, 'remote', 'rename', 'origin', 'team')
