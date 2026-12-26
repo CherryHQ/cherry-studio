@@ -740,6 +740,87 @@ describe('createRetryableWrap', () => {
     expect(efforts).toEqual(['high', 'none', 'high'])
   })
 
+  it.each([
+    {
+      envelope: 'nested error envelope',
+      payload: {
+        error: {
+          message:
+            "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          type: 'invalid_request_error',
+          param: 'max_tokens',
+          code: 'unsupported_parameter'
+        }
+      }
+    },
+    {
+      envelope: 'flat error envelope',
+      payload: {
+        message:
+          "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead. (request id: req-1)",
+        type: 'invalid_request_error',
+        param: 'max_tokens',
+        code: 'unsupported_parameter'
+      }
+    }
+  ])('retries max_tokens rejection as max_completion_tokens once ($envelope)', async ({ payload }) => {
+    const requests: Record<string, unknown>[] = []
+    let failAll = false
+    const providerFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      requests.push(body)
+      if (failAll || (requests.length === 1 && body.max_tokens != null)) {
+        return Response.json(payload, { status: 400 })
+      }
+      return Response.json({
+        id: 'answer',
+        created: 0,
+        model: 'relay-alias',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fetch = createCustomParamsFetch(providerFetch, {}, true)
+    const model = await resolveLanguageModel(
+      'openai-compatible',
+      { name: 'relay', apiKey: 'fixture', baseURL: 'https://relay.test/v1', fetch },
+      'relay-alias',
+      [observeChatBodyPlugin]
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const wrapped = wrap(model)
+
+    await expect(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(requests).toHaveLength(2)
+    const { max_tokens, ...expected } = requests[0]
+    expect(max_tokens).toBe(4096)
+    expect(requests[1]).toEqual({ ...expected, max_completion_tokens: 4096 })
+
+    // A later independent call starts with the original request shape again.
+    await expect(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(requests[2]).toEqual(requests[0])
+
+    // Repeated rejection after repair stops after one retry.
+    requests.length = 0
+    failAll = true
+    await expect(
+      Promise.resolve(wrapped.doGenerate({ prompt: [], maxOutputTokens: 4096 })).catch(getTerminalModelError)
+    ).resolves.toMatchObject({
+      statusCode: 400
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[0].max_tokens).toBe(4096)
+    expect(requests[1].max_completion_tokens).toBe(4096)
+    expect(requests[1].max_tokens).toBeUndefined()
+  })
+
   it.each([true, false])('repairs a dual-field rejection only when both fields were sent (%s)', async (bothSent) => {
     const requests: Record<string, unknown>[] = []
     const dualFieldError = "Setting 'max_tokens' and 'max_completion_tokens' at the same time is not supported."
@@ -1155,6 +1236,40 @@ describe('createRetryableWrap', () => {
       expect(request).toHaveBeenCalledTimes(1)
     }
   })
+
+  it.each(['cherry-error-code', 'Cherry-Error-Code'])(
+    'does not retry or fall back on a direct 409 conflict with a %s header',
+    async (headerName) => {
+      const primary = vi.fn().mockRejectedValue(
+        new APICallError({
+          message: 'The idempotent request cannot be accepted.',
+          url: 'https://cloud.invalid/v1/messages',
+          requestBodyValues: {},
+          statusCode: 409,
+          responseHeaders: { [headerName]: 'REQUEST_IN_PROGRESS' }
+        })
+      )
+      const fallback = vi.fn().mockResolvedValue(okResult)
+      const model = wrapLanguageModel({
+        model: makeFakeLanguageModel('primary', primary, primary),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(makeFakeLanguageModel('backup', fallback, fallback))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      for (const method of ['doGenerate', 'doStream'] as const) {
+        primary.mockClear()
+        fallback.mockClear()
+        await expect(wrap(model)[method]({ prompt: [] })).rejects.toMatchObject({
+          statusCode: 409,
+          isRetryable: false
+        })
+        expect(primary).toHaveBeenCalledTimes(1)
+        expect(fallback).not.toHaveBeenCalled()
+      }
+    }
+  )
 
   it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
     'does not replay a Cloud generation after %s, including on a fallback model',

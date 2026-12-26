@@ -143,7 +143,10 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
           : identity
             ? { id: identity.providerId, name: identity.providerId }
             : undefined,
-        modelName: message?.metadata?.messageSnapshot?.model?.name ?? identity?.modelId,
+        modelName:
+          message?.metadata?.messageSnapshot?.answeredModel?.name ??
+          message?.metadata?.messageSnapshot?.model?.name ??
+          identity?.modelId,
         actions: recovery,
         isCurrent: () => state.active && generation === state.generation
       })

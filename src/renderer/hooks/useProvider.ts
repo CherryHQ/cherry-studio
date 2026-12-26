@@ -126,7 +126,7 @@ export function useProviderMutations(providerId: string) {
     trigger: deleteTrigger,
     isLoading: isDeleting,
     error: deleteError
-  } = useMutation('DELETE', '/providers/:providerId', { refresh })
+  } = useMutation('DELETE', '/providers/:providerId', { refresh: [...refresh, '/models', '/models/*'] })
 
   // addApiKey/deleteApiKey use template paths so body/response types are schema-inferred.
   const {
@@ -287,11 +287,14 @@ export { getProviderDisplayName }
  * use `useProviders()` + `getProviderDisplayName` to avoid hook-in-loop.
  */
 export function useProviderDisplayName(providerId: string | undefined): string {
-  const { data } = useQuery('/providers/:providerId', {
+  const { data, error } = useQuery('/providers/:providerId', {
     params: { providerId: providerId ?? '' },
     enabled: !!providerId,
     swrOptions: { keepPreviousData: false }
   })
+  // SWR keeps the last successful data beside a failed revalidation, so a provider deleted in
+  // settings (404) would keep showing its old name; an errored read means no provider to name.
+  if (error) return ''
   return getProviderDisplayName(data)
 }
 
@@ -306,7 +309,7 @@ export function useProviderActions() {
 
   const { trigger: deleteTrigger } = useMutation('DELETE', '/providers/:providerId', {
     // args is always present — callers always supply params.providerId
-    refresh: ({ args }) => providerRefreshPaths(args!.params.providerId)
+    refresh: ({ args }) => [...providerRefreshPaths(args!.params.providerId), '/models', '/models/*']
   })
 
   const updateProviderById = useCallback(

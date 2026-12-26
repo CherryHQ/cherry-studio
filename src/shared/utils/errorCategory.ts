@@ -4,6 +4,9 @@ import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).
 
+const LOCAL_MEMORY_EXHAUSTION_RE =
+  /too large for the available (?:vram|ram|resources)\b|\b(?:not enough|insufficient)\s+(?:vram|memory to (?:load|fit|run))\b|\bout of video memory\b|\b(?:cuda|vulkan|metal|hip|rocm|ggml|gpu)\s+out of memory\b|\b(?:vk::outofdevicememoryerror|error_out_of_device_memory|cudaerrormemoryallocation)\b|\bfailed to allocate\b.{0,60}\b(?:buffer|memory|vram|kv cache)\b/
+
 export const ERROR_CATEGORIES = [
   'auth',
   'bad_request',
@@ -111,7 +114,9 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    message.includes('余额不足') ||
+    message.includes('额度不足') ||
+    message.includes('预扣费额度失败')
   )
 }
 
@@ -139,6 +144,15 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')
+}
+
+// A provider that rejects the image data itself can still headline the error "too many requests".
+// Only a real 429 may carry rate-limit wording; anything else here is a request error. Shared so the
+// category and the diagnosis hints cannot drift apart again (#25923).
+const INVALID_INLINE_IMAGE = /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/
+
+export function isInvalidInlineImageMessage(message: string, status?: number): boolean {
+  return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
 export function isMcpErrorMessage(message: string): boolean {
@@ -616,6 +630,11 @@ export interface ErrorCategoryInput {
   finishReason?: string
 }
 
+// A retry or stream wrapper can precede the diagnostic. The remaining text is raw tool input.
+export function getToolArgumentParseDiagnostic(text: string): string | undefined {
+  return /invalid input for tool [a-z0-9_.-]+: json parsing failed(?=:)/iu.exec(text)?.[0]
+}
+
 export function classifyErrorCategory({ text, codes, status, finishReason }: ErrorCategoryInput): ErrorCategory {
   switch (finishReason?.toLowerCase()) {
     case 'content-filter':
@@ -635,13 +654,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   const rawCodes = (codes ?? '').toLowerCase()
   const msg = rawCodes ? (rawText ? `${rawText}\n${rawCodes}` : rawCodes) : rawText
 
-  // The SDK includes the tool input after this prefix, where arbitrary text can resemble other errors
-  // (e.g. a truncated AskUserQuestion payload containing "connection reset"). Match the diagnostic
-  // anywhere: diagnostics may wrap it with a localized stream banner ("响应传输中断… (Invalid input…)")
-  // or an AI SDK RetryError prefix ("Failed after N attempts. Last error: Invalid input…").
-  // Keeping this before transport branches distinguishes truncated tool output from a network
-  // interruption (#25401).
-  if (status === undefined && /invalid input for tool [^\r\n]+?: json parsing failed:/u.test(msg)) {
+  if (status === undefined && getToolArgumentParseDiagnostic(msg)) {
     return 'parse'
   }
 
@@ -697,6 +710,14 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'auth'
   }
 
+  if (
+    status === undefined &&
+    !msg.includes('model_not_found') &&
+    /\bupstream (?:model )?provider is temporarily unavailable\b/.test(msg)
+  ) {
+    return 'server'
+  }
+
   // Model or local provider not found (404 / local DataApiError without HTTP status)
   if (
     status === 404 ||
@@ -705,6 +726,15 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))
   ) {
     return 'model'
+  }
+
+  // A structured 429 whose own text names rate limiting wins over quota mentions
+  // in the same body ("额度不足是另一种错误；本次仅为请求频率过高").
+  if (
+    status === 429 &&
+    (/rate[_ -]?limit/.test(msg) || msg.includes('too many requests') || msg.includes('请求频率过高'))
+  ) {
+    return 'rate_limit'
   }
 
   // Explicit billing signals win over the HTTP 429 rate-limit default.
@@ -719,7 +749,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Invalid inline image payloads are request errors; only a real 429 may carry rate-limit wording.
-  if (status !== 429 && /inlinedata.{0,80}not valid base64|image\/[a-z0-9.+-]+ inlinedata is not valid/.test(msg)) {
+  if (isInvalidInlineImageMessage(msg, status)) {
     return 'bad_request'
   }
 
@@ -728,11 +758,16 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'rate_limit'
   }
 
-  // oMLX can reject prefill within the model's context window when the memory budget is exhausted.
+  /**
+   * @quirk omlx-prefill-memory-safety-wording: oMLX memory-margin errors look like content blocks
+   * @why Upstream oMLX wording includes "safety", tripping content-policy classifiers if unmatched
+   * @revisit oMLX returns a distinct HTTP status or stops using "safety" in capacity diagnostics
+   */
   if (
     (status === undefined || status === 400) &&
     (msg.includes('omlx prefill memory guard rejected this prompt:') ||
-      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg))
+      /(?:^|\n|"(?:code|omlx_code)"\s*:\s*")prefill_memory_exceeded(?=\n|$|")/.test(msg) ||
+      LOCAL_MEMORY_EXHAUSTION_RE.test(msg))
   ) {
     return 'prefill_memory'
   }
@@ -782,6 +817,8 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
+    /\bblocked by (?:an? |the )?(?:upstream )?moderation (?:rules?|policy)\b/.test(contentMsg) ||
+    /(?:审核|審核)(?:规则|規則|策略)(?:拦截|攔截|阻止)/.test(contentMsg) ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
@@ -803,8 +840,12 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Agent-session busy must win over transport buckets: a busy rejection means
-  // the previous turn is still running, not a network interruption.
-  if (isBusyErrorMessage(msg)) {
+  // the previous turn is still running, not a network interruption. Generic busy
+  // phrasing only counts without a structured HTTP status — a provider 400/503
+  // quoting "still generating"/"server is still busy" keeps its status bucket.
+  // The structural `agent_busy` code stays authoritative at any status.
+  const strongBusy = msg.includes('turn.agent_busy') || msg.includes('agent_busy')
+  if (strongBusy || (status === undefined && isBusyErrorMessage(msg))) {
     return 'busy'
   }
 
@@ -940,6 +981,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||

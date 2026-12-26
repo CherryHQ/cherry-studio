@@ -77,7 +77,7 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
 
 function SessionCreateBody({ input, output, hasError = false }: SessionCreateProps) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [copied, setCopied] = useTemporaryValue(false)
   const sessionInput = getInput(input)
   const result = parseSessionCreateResult(output)

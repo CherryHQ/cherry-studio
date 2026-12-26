@@ -24,6 +24,10 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => ({
+    notifyError: mockState.notifyError,
+    openArtifactFile: mockState.openArtifactFile
+  }),
   useOptionalMessageListActions: () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,
@@ -150,6 +154,29 @@ beforeAll(() => {
 })
 
 describe('ToolPartRenderer', () => {
+  it.each(['single-page', 'multi-page'])('shows the saved HTTP reason in %s WebFetch details', async (mode) => {
+    const url = 'https://example.org/moved'
+    const otherUrl = 'https://example.net/manual'
+    const result = 'The requested document could not be retrieved.'
+    const codeText = 'Upstream temporarily unavailable'
+    const legacyOutput = { url, code: 503, codeText, result }
+    const multiPage = mode === 'multi-page'
+    const view = buildView({
+      type: multiPage ? 'tool-web_fetch' : 'tool-WebFetch',
+      toolCallId: 'fetch-http-error',
+      state: 'output-available',
+      input: multiPage ? { urls: [url, otherUrl] } : { url, prompt: 'Summarize the document' },
+      output: multiPage ? [legacyOutput, { url: otherUrl, content: 'Manual extract' }] : legacyOutput
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
+
+    expect(screen.getByRole('link', { name: /example\.org\/moved.*503/ })).toBeVisible()
+    expect(screen.getByText(result)).toBeVisible()
+    expect(screen.getByText(codeText)).toBeVisible()
+  })
+
   it.each([{ error: 'Provider unavailable', retryable: true }, 'Provider unavailable'])(
     'keeps a batch failure visible once for %j',
     async (output) => {
@@ -199,6 +226,12 @@ describe('ToolPartRenderer', () => {
     render(<ToolPartRenderer view={view} />)
     const button = await screen.findByRole('button', { name: /webFetch/ })
     expect(button).toHaveAccessibleName(/webFetch.*2/)
+    expect(within(button).getByText('message.tools.labels.webFetch', { exact: true })).toBeVisible()
+    expect(
+      within(button)
+        .getAllByTestId('favicon')
+        .map((el) => el.getAttribute('data-hostname'))
+    ).toEqual(['docs.example', 'offline.example'])
     await userEvent.setup().click(button)
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([destination, failed])
     expect(screen.getByText('Guide')).toBeVisible()
@@ -253,7 +286,8 @@ describe('ToolPartRenderer', () => {
     await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
     expect(await screen.findByText('Short extract')).toBeVisible()
     expect(screen.getByRole('link', { name: /Reference/ })).toHaveAttribute('href', url)
-    expect(screen.getByText(/second.example/)).toBeVisible()
+    const content = screen.getByTestId('collapse-content-WebFetch')
+    expect(within(content).getByText(/second.example/)).toBeVisible()
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
 

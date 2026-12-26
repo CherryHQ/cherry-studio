@@ -512,6 +512,61 @@ describe('local agents on migrated SQLite', () => {
     })
   })
 
+  it('does not reuse a provider reply whose busy tag contradicts its HTTP status (#26541)', async () => {
+    const agent = await createAgent(request())
+    const session = agentSessionService.create({
+      name: 'Provider busy wording',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
+    const context = new AgentChatContextProvider()
+    const expectedAgent = { id: agent.id, updatedAt: agent.updatedAt, model: null, type: 'local' as const }
+    const topicId = `agent-session:${session.id}`
+    const firstValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }]
+    })
+    const first = application
+      .get('DbService')
+      .withWriteTx((tx) => context.persistDispatchTx(tx, firstValidated, expectedAgent))
+    const originalUserId = first.userMessage.id
+    new AgentSessionMessageBackend({
+      sessionId: session.id,
+      assistantMessageId: first.assistantMessageId
+    }).persistAssistant({
+      status: 'error',
+      finalMessage: {
+        id: first.assistantMessageId,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-error',
+            data: {
+              name: 'APIError',
+              message: 'The server is still busy',
+              statusCode: 503,
+              providerErrorCategory: 'busy'
+            }
+          }
+        ]
+      }
+    })
+
+    const retryValidated = await context.validateDispatch({
+      topicId,
+      trigger: 'submit-message',
+      userMessageParts: [{ type: 'text', text: 'follow up' }],
+      resendUnsentMessageId: originalUserId
+    })
+    expect(retryValidated.userMessageId).not.toBe(originalUserId)
+    expect(retryValidated.resendUnsent).toBeUndefined()
+    expect(agentSessionMessageService.getSessionMessage(session.id, first.assistantMessageId)).toMatchObject({
+      role: 'assistant',
+      status: 'error'
+    })
+  })
+
   it('rejects silent native restoration when a resume token is passed without an active local context and no handoff', async () => {
     const agent = await createAgent(request())
     const session = agentSessionService.create({

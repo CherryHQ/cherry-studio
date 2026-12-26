@@ -14,12 +14,17 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import {
+  getQueuedSessionDeliveries,
+  type QueuedSessionDeliveryItem
+} from '@renderer/components/composer/queuedSessionDeliveries'
+import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
 import { useToolApprovalComposerOverrides } from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { cacheService } from '@renderer/data/CacheService'
-import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -28,6 +33,7 @@ import { useChatWithHistory } from '@renderer/hooks/useChatWithHistory'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
 import { useConversationTurnController } from '@renderer/hooks/useConversationTurnController'
 import { useHistoryReplies } from '@renderer/hooks/useHistoryReplies'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import { useTopicSpeech } from '@renderer/hooks/useTopicSpeech'
@@ -51,11 +57,11 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
+import { agentSessionEditFailureReasons, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
 import {
-  AGENT_SESSION_CLOSING_CACHE_KEY,
-  agentSessionEditFailureReasons,
-  type AgentSessionEditFailureReason
-} from '@shared/ai/agentSessionEdit'
+  isAgentSessionReadinessBlockingScope,
+  type AgentSessionReadinessSnapshot
+} from '@shared/ai/agentSessionReadiness'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
@@ -80,6 +86,27 @@ const editFailureKeys: Record<AgentSessionEditFailureReason, string> = {
 }
 
 const logger = loggerService.withContext('useAgentChatRuntimeState')
+
+function sameDelivery(previous: QueuedSessionDeliveryItem, next: QueuedSessionDeliveryItem): boolean {
+  return (
+    previous.id === next.id &&
+    previous.senderSessionId === next.senderSessionId &&
+    previous.senderAgentName === next.senderAgentName &&
+    previous.senderSessionName === next.senderSessionName &&
+    previous.previewText === next.previewText
+  )
+}
+
+/** Returns the previous array reference while the delivery items stay equal. */
+function useStableDeliveries(messages: readonly CherryUIMessage[]): QueuedSessionDeliveryItem[] {
+  const next = useMemo(() => getQueuedSessionDeliveries(messages), [messages])
+  const stableRef = useRef(next)
+  const previous = stableRef.current
+  if (previous.length !== next.length || previous.some((item, index) => !sameDelivery(item, next[index]))) {
+    stableRef.current = next
+  }
+  return stableRef.current
+}
 
 type AskUserQuestionApprovalPart = CherryMessagePart & {
   type?: string
@@ -300,12 +327,20 @@ export interface AgentChatRuntimeState {
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   composerContext: ComposerContextValue
   editing?: AgentSessionEditDraft
+  readiness: AgentSessionReadinessSnapshot
   editBusy: boolean
+  turnBusy: boolean
   startEditing: (messageId: string) => Promise<void>
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted: boolean
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel: boolean
+  /** Accepted cross-Session deliveries waiting for the target Session to go idle. */
+  queuedSessionDeliveries: QueuedSessionDeliveryItem[]
+  /** Conversation messages for prompt suggestion; omitted while a reply streams. */
+  promptSuggestionMessages?: readonly CherryUIMessage[]
 }
 
 interface UseAgentChatRuntimeStateParams {
@@ -430,12 +465,17 @@ export function useAgentChatRuntimeState({
   // already persisted by Main (busy rejection), its row id is kept alongside
   // so Retry can ask Main to reuse that row instead of duplicating it.
   const failedInputsRef = useRef(new Map<string, { input: AgentTurnInput; persistedUserMessageId?: string }>())
-  // The Retry currently in flight, keyed by the toast message it was launched
-  // from. A Retry rebuilt after its own turn fails (the toast layer reuses the
-  // original callback/message) must still learn that turn's persisted row when
-  // that turn is itself busy-rejected, so the next click reuses that row
-  // instead of appending another duplicate user row (A → B → C chain).
-  const pendingRetryRef = useRef<{ sourceMessageId: string; input: AgentTurnInput } | undefined>(undefined)
+  // Retries in flight, keyed by their exact send input object. Each entry binds
+  // to its own turn's persisted user/assistant ids from the admission ack, so an
+  // unrelated turn's terminal event can never consume it (A → B → C chain).
+  const pendingRetriesRef = useRef(
+    new Map<
+      AgentTurnInput,
+      { sourceMessageId: string; expectedUserMessageId?: string; expectedAssistantMessageId?: string }
+    >()
+  )
+  // Busy finishes that arrive before their retry's ack binds it; matched by id at bind time.
+  const unmatchedBusyFinishesRef = useRef<Array<{ userMessageId: string; messageId: string }>>([])
   // Authoritative persisted skeletons delivered by admission acknowledgements,
   // keyed by message id. A busy terminal event carries the persisted user row id
   // (`parentId`), but that row may not have reached renderer history yet when the
@@ -463,6 +503,29 @@ export function useAgentChatRuntimeState({
     ensureConversation,
     buildStreamRequest,
     onAccepted: async (ack, input) => {
+      // Bind an in-flight retry to this ack's own persisted ids before any await,
+      // so a busy finish landing during the refresh below matches this entry only.
+      const pendingRetry = pendingRetriesRef.current.get(input)
+      if (pendingRetry) {
+        pendingRetry.expectedUserMessageId =
+          ack.reservedMessages?.find((message) => message.role === 'user')?.id ?? pendingRetry.expectedUserMessageId
+        pendingRetry.expectedAssistantMessageId =
+          ack.reservedMessages?.find((message) => message.role === 'assistant')?.id ??
+          ack.activeExecutions?.find((execution) => execution.anchorMessageId)?.anchorMessageId
+        const unmatched = unmatchedBusyFinishesRef.current
+        const matchedIndex = unmatched.findIndex(
+          (finish) =>
+            (pendingRetry.expectedUserMessageId && finish.userMessageId === pendingRetry.expectedUserMessageId) ||
+            (pendingRetry.expectedAssistantMessageId && finish.messageId === pendingRetry.expectedAssistantMessageId)
+        )
+        if (matchedIndex >= 0) {
+          const [finish] = unmatched.splice(matchedIndex, 1)
+          pendingRetriesRef.current.delete(input)
+          const entry = { input, persistedUserMessageId: finish.userMessageId }
+          rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
+          if (finish.messageId) rememberFailedInput(failedInputsRef.current, finish.messageId, entry)
+        }
+      }
       errorToastsRef.current?.track(ack.activeExecutions, ack.reservedMessages)
       // Cache the authoritative persisted skeletons before the history refresh:
       // a slow or failed refresh must not leave a later busy Retry without the
@@ -560,13 +623,29 @@ export function useAgentChatRuntimeState({
       // row against the original toast message (and this reply) so the
       // rebuilt toast's next Retry reuses it in place instead of
       // appending a duplicate user row for the same input.
-      const pendingRetry = pendingRetryRef.current
-      if (pendingRetry) {
-        pendingRetryRef.current = undefined
-        if (event.isError && event.userMessageId && isBusyTerminalError(event.message.parts)) {
-          const entry = { input: pendingRetry.input, persistedUserMessageId: event.userMessageId }
+      // Only the retry whose ack bound this turn's ids may consume this finish;
+      // topic completion also delivers unrelated turns (e.g. a queued retry's
+      // predecessor), which must keep their own payloads.
+      if (event.isError && event.userMessageId && isBusyTerminalError(event.message.parts)) {
+        let consumed = false
+        for (const [pendingInput, pendingRetry] of pendingRetriesRef.current) {
+          const matches =
+            (pendingRetry.expectedUserMessageId && pendingRetry.expectedUserMessageId === event.userMessageId) ||
+            (pendingRetry.expectedAssistantMessageId &&
+              event.message.id &&
+              pendingRetry.expectedAssistantMessageId === event.message.id)
+          if (!matches) continue
+          pendingRetriesRef.current.delete(pendingInput)
+          const entry = { input: pendingInput, persistedUserMessageId: event.userMessageId }
           rememberFailedInput(failedInputsRef.current, pendingRetry.sourceMessageId, entry)
           if (event.message.id) rememberFailedInput(failedInputsRef.current, event.message.id, entry)
+          consumed = true
+          break
+        }
+        if (!consumed) {
+          const unmatched = unmatchedBusyFinishesRef.current
+          unmatched.push({ userMessageId: event.userMessageId, messageId: event.message.id })
+          if (unmatched.length > 20) unmatched.shift()
         }
       }
       const projectedMessage = latestUiMessagesRef.current.find((message) => message.id === event.message.id)
@@ -732,14 +811,26 @@ export function useAgentChatRuntimeState({
     permissionRequestComponent
   })
 
-  const sessionClosing = useSharedCacheValue(AGENT_SESSION_CLOSING_CACHE_KEY(sessionId)) === true
-  const editBusy = isPending || sessionClosing || editPending || toolApprovalComposerOverrides.length > 0
+  const readiness = useAgentSessionReadiness(sessionId)
+  const editBusy = isPending || readiness.busy || editPending || toolApprovalComposerOverrides.length > 0
+  const turnBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'foreground') ||
+    (readiness.busy && readiness.reason === 'pending_approval')
+  const trimBusy =
+    isPending ||
+    editPending ||
+    toolApprovalComposerOverrides.length > 0 ||
+    isAgentSessionReadinessBlockingScope(readiness, 'runtime')
+  const editBusyRef = useLatest(editBusy)
   const cancelEditing = useCallback(() => {
     if (!editRequestRef.current) setEditDraft(undefined)
   }, [])
   const startEditing = useCallback(
     async (messageId: string) => {
-      if (editBusy || editRequestRef.current) return
+      if (editBusyRef.current || editRequestRef.current) return
       editRequestRef.current = true
       setEditPending(true)
       try {
@@ -752,7 +843,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, reportEditError, sessionId]
+    [editBusyRef, reportEditError, sessionId]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
@@ -771,11 +862,15 @@ export function useAgentChatRuntimeState({
         })
         if (!confirmed || editActivationRef.current !== activation || currentSessionRef.current !== sessionId)
           return false
-        const index = uiMessages.findIndex((item) => item.id === editing.messageId)
+        const historyMessages = latestUiMessagesRef.current
+        const index = historyMessages.findIndex((item) => item.id === editing.messageId)
         if (index >= 0) {
           setResendingHistory({
             sessionId,
-            messages: [...uiMessages.slice(0, index), { ...uiMessages[index], parts: getAgentTurnParts(input) }]
+            messages: [
+              ...historyMessages.slice(0, index),
+              { ...historyMessages[index], parts: getAgentTurnParts(input) }
+            ]
           })
         }
         const sent = await send(input)
@@ -790,7 +885,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusy, editing, reportEditError, send, sessionId, t, uiMessages]
+    [editBusy, editing, reportEditError, send, sessionId, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(
@@ -801,13 +896,36 @@ export function useAgentChatRuntimeState({
   )
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
+  const suggestSubscriptionModel = shouldSuggestSubscriptionModel(displayMessages)
+  // Deliveries live on user messages, which live replies never change; avoid rescanning on every chunk.
+  const queuedSessionDeliveries = useStableDeliveries(optimisticMessages ?? uiMessages)
+  // Prompt suggestions only apply to an idle conversation; the composer never needs streaming chunks.
+  const promptSuggestionMessages = isPending ? undefined : displayMessages
 
   // Busy rejections (`turn.agent_busy`) surface with a Retry action. Retry
   // resubmits the exact failed payload captured at failure time so attachments
   // survive and stale history (or duplicate text) cannot redirect it (#26463).
   const retryFailedAgentMessage = useCallback(
     async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
-      void _modelId
+      const launchRetry = async (sourceMessageId: string, retryInput: AgentTurnInput): Promise<boolean> => {
+        pendingRetriesRef.current.set(retryInput, {
+          sourceMessageId,
+          expectedUserMessageId: retryInput.options?.body?.resendUnsentMessageId
+        })
+        try {
+          const accepted = await send(retryInput, { throwOnError: true })
+          if (!accepted) pendingRetriesRef.current.delete(retryInput)
+          else {
+            const pending = pendingRetriesRef.current.get(retryInput)
+            if (pending && !pending.expectedUserMessageId && !pending.expectedAssistantMessageId)
+              pendingRetriesRef.current.delete(retryInput)
+          }
+          return accepted
+        } catch (error) {
+          pendingRetriesRef.current.delete(retryInput)
+          throw error
+        }
+      }
       const storedEntry = failedInputsRef.current.get(message.id)
       const stored = storedEntry?.input
       const storedParts = stored ? getAgentTurnParts(stored) : undefined
@@ -832,17 +950,14 @@ export function useAgentChatRuntimeState({
               } as unknown as AgentSendOptions['body']
             }
           }
-          pendingRetryRef.current = { sourceMessageId: message.id, input: retryInput }
-          const accepted = await send(retryInput)
-          if (!accepted) {
-            pendingRetryRef.current = undefined
-            throw new Error('Retry was not accepted: session still busy')
-          }
-          // Keep the exact payload cached until Main admits the retry: a blocked
-          // retry (`send` returns false without `onError`, e.g. write quiesce) or a
-          // still-busy one must leave the stored input in place so the next click
-          // resubmits the same parts instead of falling back to an approximate row.
-          failedInputsRef.current.delete(message.id)
+          // `throwOnError` surfaces the controller's actual blocked/failure reason
+          // instead of a fabricated busy error; the cached payload stays for the
+          // rebuilt toast's next click.
+          const accepted = await launchRetry(message.id, retryInput)
+          if (!accepted) return
+          // Delete only the entry this click launched with: a busy finish during
+          // the send may have replaced it with the new turn's persisted row.
+          if (failedInputsRef.current.get(message.id) === storedEntry) failedInputsRef.current.delete(message.id)
           return
         }
       }
@@ -874,12 +989,7 @@ export function useAgentChatRuntimeState({
           } as unknown as AgentSendOptions['body']
         }
       }
-      pendingRetryRef.current = { sourceMessageId: message.id, input: retryInput }
-      const accepted = await send(retryInput)
-      if (!accepted) {
-        pendingRetryRef.current = undefined
-        throw new Error('Retry was not accepted: session still busy')
-      }
+      await launchRetry(message.id, retryInput)
     },
     [send]
   )
@@ -888,7 +998,7 @@ export function useAgentChatRuntimeState({
     retry: retryFailedAgentMessage,
     trimContext: canCompact
       ? async () => {
-          if (isPending || editBusy) return false
+          if (trimBusy) return false
           const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
           return result.accepted
         }
@@ -916,10 +1026,15 @@ export function useAgentChatRuntimeState({
     respondToolApproval,
     composerContext,
     editing,
+    readiness,
     editBusy,
+    turnBusy,
     startEditing,
     cancelEditing,
     resendEditedMessage,
-    providerQuotaExhausted
+    providerQuotaExhausted,
+    suggestSubscriptionModel,
+    queuedSessionDeliveries,
+    promptSuggestionMessages
   }
 }

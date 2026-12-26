@@ -15,11 +15,11 @@ Status: implemented
 会话忙碌拒绝现在是一等 `busy` 诊断，优先于传输类分类：
 
 - `src/main/ai/utils/serializeError.ts` 保留顶层 `code`，使 `-32600` 能越过主进程→渲染进程边界（`data` 本就携带着 `turn.agent_busy`）。
-- `src/shared/utils/errorCategory.ts` 在 `ERROR_CATEGORIES` 中新增 `busy`，并新增 `isBusyErrorMessage()`，匹配 `turn.agent_busy`、`another turn is already in progress`、`session is still busy`、`still generating`、`unavailable or busy` 等；在 `stream`/`network` 分支之前检查。
-- `src/renderer/utils/errorClassifier.ts` 同时从结构（`code === -32600`、`data` 含 `agent_busy`）和文本识别忙碌，返回 `error.diagnosis.busy` 且无设置页跳转，优先于 `streamStage === 'response-stream'` → `stream` 的回退。
-- `src/shared/ai/executionFailure.ts` 将 `busy` 映射为 `internal` 原因，并把 `code`/`data` 纳入分类文本，使持久化不再将其记为 `stream_interrupted`。
-- `src/main/ai/streamManager/AiStreamManager.ts` 对忙碌的序列化错误打上 `providerErrorCategory: 'busy'`，并在流启动前与流中两条错误路径上跳过 `streamStage = 'response-stream'`。
-- `src/main/ai/agentSession/AgentSessionRuntimeService.ts` 的 `markTurnTerminal` 现在会对 `failed` 投递做终态结算（此前直接返回），使 `reply-delivery-failed` 的轮次释放 `isSessionBusy`，不再卡死会话。
+- `src/shared/utils/errorCategory.ts` 在 `ERROR_CATEGORIES` 中新增 `busy`，并新增 `isBusyErrorMessage()`，匹配 `turn.agent_busy`、`another turn is already in progress`、`session is still busy`、`still generating`、`unavailable or busy` 等；在 `stream`/`network` 分支之前检查，但泛化措辞仅在没有结构化 HTTP 状态时才算数，结构化的 `agent_busy` 代码仍具权威性。
+- `src/renderer/utils/errorClassifier.ts` 同时从结构（`code === -32600`、`data` 含 `agent_busy`）和文本识别忙碌，返回 `error.diagnosis.busy` 且无设置页跳转。历史说明：#26463 的报告来自一个回退逻辑会把忙碌失败渲染为 `error.diagnosis.stream` 的版本；本变更所基于的基线分类器并没有自动的 `streamStage === 'response-stream'` → `stream` 转换，因此保证诊断正确的正是忙碌分支本身，而非移除某种回退。
+- `src/shared/ai/executionFailure.ts` 将 `busy` 映射为 `internal` 原因，并把 `code`/`data` 纳入分类文本，使持久化不再将其记为 `stream_interrupted`。无 HTTP 状态的忙碌失败保持 `runtime` 来源，真实 HTTP 状态则优先于已声明的 `busy` 标签。
+- `src/main/ai/streamManager/AiStreamManager.ts` 对忙碌的序列化错误打上 `providerErrorCategory: 'busy'`，并在流启动前与流中两条错误路径上跳过 `streamStage = 'response-stream'`。它不会用泛化的忙碌措辞覆盖权威的服务商分类或 HTTP 状态；仅无状态或结构上可证（`agent_busy` / `-32600`）的忙碌信号才会被打标。
+- `src/main/ai/agentSession/AgentSessionRuntimeService.ts` 的 `markTurnTerminal` 现在会对 `failed` 投递做终态结算（此前直接返回），使 `reply-delivery-failed` 的轮次释放 `isSessionBusy`，不再卡死会话。保留下来的失败轮次会留存其投递失败诊断，关闭时的重试会像正常关闭路径一样附上该诊断，而不是用裸投影部件将其覆盖。
 - `error.diagnosis.busy` 文案（中英）告知用户会话仍在忙于上一轮，请等待完成或停止后再试；提示条为 `info` 配重试动作。
 
 ## Alternatives considered
@@ -31,11 +31,13 @@ Status: implemented
 
 ## Consequences
 
-忙碌拒绝展示"仍在忙碌——等待或停止后再试"并提供重试提示条，不再跳转服务商设置；传输错误保持原有 `stream`/`network` 诊断。失败投递会结算为空闲，单轮失败不再将会话卡死在忙碌态。分类器对裸 `-32600` 仍要求同时出现忙碌信号（code、`agent_busy` 数据或忙碌措辞），无关的 JSON-RPC 非法请求错误不受影响。
+忙碌拒绝展示"仍在忙碌——等待或停止后再试"并提供重试提示条，不再跳转服务商设置；传输错误保持原有 `stream`/`network` 诊断。失败投递会结算为空闲，单轮失败不再将会话卡死在忙碌态。分类器对裸 `-32600` 仍要求同时出现忙碌信号（code、`agent_busy` 数据或忙碌措辞），无关的 JSON-RPC 非法请求错误不受影响。缺少结构信号的泛化忙碌措辞仅在没有 HTTP 状态时才算数，因此引用了忙碌措辞的服务商 400/503 错误保留其状态诊断，也不会被当作从未被准入的回复。Work 的重试会与自身轮次在准入确认中绑定的持久化 ID 绑定，因此另一轮次的忙碌终态不能将其重定向到其他输入；被阻塞的重试则会展示其真实原因，而不是虚构的忙碌错误。
 
 ## Verification
 
-- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts src/renderer/utils/__tests__/errorClassifier.test.ts src/shared/ai/__tests__/executionFailure.test.ts`：432 项测试通过，含新增忙碌用例，断言 `turn.agent_busy` / `another turn is already in progress` 分类为 `busy` 而非 `stream`，即使带有 `streamStage: 'response-stream'`。
-- Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/agentSessionRuntimeState.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`：264 项测试通过，`failed` 投递现可终态结算。
-- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts src/main/ai/agentSession/__tests__/agentSessionRuntimeState.test.ts`：449 项测试通过。
-- Regression — 所有变更文件 `pnpm oxlint` 通过；已执行 `pnpm oxfmt`。
+- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts src/renderer/utils/__tests__/errorClassifier.test.ts src/shared/ai/__tests__/executionFailure.test.ts`：793 项测试通过，含忙碌用例（`turn.agent_busy` 从不归为 `stream`、服务商 503/400 状态优先于泛化忙碌措辞、无状态忙碌保持 `runtime` 来源）。
+- Regression — `pnpm vitest run src/renderer/pages/agents/__tests__/useAgentChatRuntimeState.test.tsx src/renderer/services/__tests__/toast.test.ts`：89 项测试通过，含跨轮次排队重试绑定、快速重复忙碌拒绝的身份保留、被阻塞重试的原因保留。
+- Regression — `pnpm vitest run src/main/data/services/__tests__/LocalAgent.test.ts`：忙碌拒绝行复用、已准入的部分回复与服务商 503 回复均不会被当作从未准入而丢弃。
+- Regression — `pnpm vitest run src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.handoff.test.ts src/main/ai/agentSession/__tests__/agentSessionRuntimeState.test.ts`：61 项测试通过，`failed` 投递可终态结算并保留以供关闭重试。
+- Regression — `pnpm vitest run src/main/ai/streamManager/__tests__/AiStreamManager.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`：500 项测试通过。
+- Regression — `pnpm typecheck:node` 与 `pnpm typecheck:web` 通过；`pnpm i18n:check`、`pnpm docs:check-notes`、`pnpm oxlint`、`pnpm oxfmt --check` 在变更文件上通过。

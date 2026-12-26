@@ -37,6 +37,10 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { isBusyErrorMessage } from '@shared/utils/errorCategory'
 
 import { validateEditedInput } from '../../agentSession/editInput'
+import {
+  saveMessageWithDeferredToolMedia,
+  saveMessagesTxWithoutToolMedia
+} from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import { hasRenderableTurnContent } from '../persistence/PersistenceBackend'
@@ -76,6 +80,14 @@ function isBusyRejectedReply(parts: CherryMessagePart[] | undefined): boolean {
   const terminalError = [...list].reverse().find((part) => part.type === 'data-error')
   if (!terminalError || terminalError.type !== 'data-error') return false
   const data = terminalError.data as Record<string, unknown> | undefined
+  // A real HTTP status is provider evidence, never non-admission proof: a 503
+  // saying "server is still busy" must not authorize dropping its reply.
+  const hasHttpStatus =
+    typeof data?.statusCode === 'number' ||
+    typeof data?.statusCode === 'string' ||
+    typeof data?.status === 'number' ||
+    typeof data?.status === 'string'
+  if (hasHttpStatus) return false
   let busy = data?.providerErrorCategory === 'busy'
   if (!busy) {
     try {
@@ -407,7 +419,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         )
       agentSessionMessageService.deleteSessionMessageTx(tx, validated.sessionId, busyReplyId)
       const assistantMessageId = uuidv7()
-      const [assistantMessage] = agentSessionMessageService.saveMessagesTx(
+      const [assistantMessage] = saveMessagesTxWithoutToolMedia(
         tx,
         {
           sessionId: validated.sessionId,
@@ -435,7 +447,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
     const assistantMessageId = uuidv7()
-    const savedMessages = agentSessionMessageService.saveMessagesTx(
+    const savedMessages = saveMessagesTxWithoutToolMedia(
       tx,
       {
         sessionId: validated.sessionId,
@@ -655,7 +667,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (
+      application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
+        .busy
+    ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
@@ -682,11 +697,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const resendUnsent = validated.resendUnsent
       const savedUserMessage = resendUnsent
         ? application.get('DbService').withWriteTx((tx) => {
-            const saved = agentSessionMessageService.saveMessage(params, { db: tx })
+            const saved = saveMessageWithDeferredToolMedia(params, { db: tx })
             agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
             return saved
           })
-        : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
+        : saveMessageWithDeferredToolMedia(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {

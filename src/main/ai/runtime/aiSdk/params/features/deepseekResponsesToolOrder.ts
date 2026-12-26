@@ -7,6 +7,11 @@ import { isDeepSeekModel } from '@shared/utils/model'
 import { getReplayEndpoint } from '../../../../replay/routePolicy'
 import type { RequestFeature } from '../feature'
 
+/**
+ * @quirk deepseek-responses-tool-call-order: Move synchronous client function calls after trailing assistant text in the same step
+ * @why DeepSeek Responses API returns HTTP 400 if a message item appears between a function_call group and its function_call_output items
+ * @revisit When DeepSeek Responses accepts interleaved assistant text items before matching tool outputs
+ */
 function createDeepseekResponsesToolOrderMiddleware(): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
@@ -57,7 +62,7 @@ export const deepseekResponsesToolOrderFeature: RequestFeature = {
   name: 'deepseek-responses-tool-order',
   applies: (scope) =>
     getReplayEndpoint(scope.endpointType, scope.sdkConfig) === ENDPOINT_TYPE.OPENAI_RESPONSES &&
-    isDeepSeekModel(scope.model),
+    isDeepSeekModel(scope.model, scope.provider),
   contributeModelAdapters: () => [
     definePlugin({
       name: 'deepseek-responses-tool-order',

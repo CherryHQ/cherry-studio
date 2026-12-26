@@ -19,12 +19,18 @@ import { createGitContextProvider } from './agentContext'
 import { cloneGitRepository, preflightGitClone } from './clone'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
+import {
+  readWorkspaceDefaultMode,
+  readWorkspaceProjectSettings,
+  writeWorkspaceDefaultBase,
+  writeWorkspaceDefaultMode
+} from './projectSettings'
 import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
-import { createWorktreeProvisioner } from './worktreeProvisioner'
+import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktreeProvisioner'
 
 export const VCS_PLUGIN_ID = gitProviderId
 
@@ -67,7 +73,12 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           worktreesRoot: defaultWorktreesRoot,
           legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
           logger: ctx.logger,
-          getSettings
+          getSettings,
+          readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
+          writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode),
+          readProjectSettings: (workspaceId) => readWorkspaceProjectSettings(ctx.storage, workspaceId),
+          writeProjectDefaultBase: (workspaceId, defaultBase) =>
+            writeWorkspaceDefaultBase(ctx.storage, workspaceId, defaultBase)
         })
       )
       ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
@@ -138,7 +149,42 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
             ),
             getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
               refs.getCurrentBranch(input, context.signal)
-            )
+            ),
+            getBaseDefaults: osContract.worktree.getBaseDefaults.handler(async ({ input, context }) => {
+              const [settings, projectSettings] = await Promise.all([
+                getSettings(),
+                input.workspaceId ? readWorkspaceProjectSettings(ctx.storage, input.workspaceId) : Promise.resolve(null)
+              ])
+              const resolved = await resolveWorktreeDefaultBase(
+                git,
+                input.parentPath,
+                { startFromRemote: settings.worktreeStartFromRemote, saved: projectSettings?.defaultBase },
+                context.signal
+              ).catch(() => ({ baseRef: undefined, remote: null, preferRemote: settings.worktreeStartFromRemote }))
+              return {
+                startFromRemote: settings.worktreeStartFromRemote,
+                preferRemote: resolved.preferRemote,
+                ...(resolved.baseRef ? { baseRef: resolved.baseRef } : {}),
+                remote: resolved.remote
+              }
+            }),
+            setBaseDefault: osContract.worktree.setBaseDefault.handler(async ({ input }) => {
+              await writeWorkspaceDefaultBase(ctx.storage, input.workspaceId, {
+                baseRef: input.baseRef,
+                fetchRemote: input.fetchRemote,
+                fetchRef: input.fetchRef,
+                preferRemote: input.preferRemote
+              })
+              return { ok: true as const }
+            })
+          },
+          project: {
+            getDefaultMode: osContract.project.getDefaultMode.handler(async ({ input }) => ({
+              mode: await readWorkspaceDefaultMode(ctx.storage, input.workspaceId)
+            })),
+            setDefaultMode: osContract.project.setDefaultMode.handler(async ({ input }) => ({
+              mode: await writeWorkspaceDefaultMode(ctx.storage, input.workspaceId, input.mode)
+            }))
           },
           branch: {
             inspectSwitch: osContract.branch.inspectSwitch.handler(({ input, context }) =>
@@ -238,6 +284,10 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
                 { remote: input.remote, branch: input.branch, setUpstream: input.setUpstream },
                 { signal: context.signal }
               )
+              return { ok: true as const }
+            }),
+            pull: osContract.changes.pull.handler(async ({ input, context }) => {
+              await provider.pull(input.workspacePath, undefined, { signal: context.signal })
               return { ok: true as const }
             })
           }

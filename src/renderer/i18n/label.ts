@@ -5,6 +5,8 @@
  */
 
 import { loggerService } from '@logger'
+import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID, type LocalMemoryMode } from '@shared/data/presets/localLlm'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('i18n:label')
@@ -18,6 +20,23 @@ const getLabelKey = (keyMap: Record<string, string>, key: string, fallback?: str
     return fallback ?? key
   }
 }
+
+export const localMemoryModeKeys = {
+  balanced: {
+    label: 'settings.dependencies.localModels.mode.balanced',
+    hint: 'settings.dependencies.localModels.mode.balancedHint'
+  },
+  performance: {
+    label: 'settings.dependencies.localModels.mode.performance',
+    hint: 'settings.dependencies.localModels.mode.performanceHint'
+  },
+  cpu: { label: 'settings.dependencies.localModels.mode.cpu', hint: 'settings.dependencies.localModels.mode.cpuHint' }
+} as const satisfies Record<LocalMemoryMode, { label: string; hint: string }>
+
+const localBuiltinProviderKeyMap = {
+  [LOCAL_EMBEDDING_PROVIDER_ID]: 'provider.local-embedding',
+  [LOCAL_LLM_PROVIDER_ID]: 'provider.local-llm'
+} as const
 
 const providerKeyMap = {
   '302ai': 'provider.302ai',
@@ -100,7 +119,7 @@ const providerKeyMap = {
   'minimax-global': 'provider.minimax-global',
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
-  'local-embedding': 'provider.local-embedding',
+  ...localBuiltinProviderKeyMap,
   opencode: 'provider.opencode',
   comfyui: 'provider.comfyui'
 } as const
@@ -341,6 +360,7 @@ export const getFileFieldLabelKey = (key: string): string => {
 const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.flomo]: 'settings.mcp.builtinServersDescriptions.flomo',
   [BuiltinMcpServerNames.qveris]: 'settings.mcp.builtinServersDescriptions.qveris',
+  [BuiltinMcpServerNames.empiriolabs]: 'settings.mcp.builtinServersDescriptions.empiriolabs',
   [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
   [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
@@ -351,6 +371,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.filesystem]: 'settings.mcp.builtinServersDescriptions.filesystem',
   [BuiltinMcpServerNames.difyKnowledge]: 'settings.mcp.builtinServersDescriptions.dify_knowledge',
   [BuiltinMcpServerNames.python]: 'settings.mcp.builtinServersDescriptions.python',
+  [BuiltinMcpServerNames.cloudbase]: 'settings.mcp.builtinServersDescriptions.cloudbase',
   [BuiltinMcpServerNames.didiMcp]: 'settings.mcp.builtinServersDescriptions.didi_mcp',
   [BuiltinMcpServerNames.browser]: 'settings.mcp.builtinServersDescriptions.browser',
   [BuiltinMcpServerNames.nowledgeMem]: 'settings.mcp.builtinServersDescriptions.nowledge_mem',

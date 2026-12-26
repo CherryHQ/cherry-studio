@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -347,6 +347,8 @@ const finish = (turnId = 'turn') => {
     })
 }
 
+let sharedSession = 0
+const pendingChats = new Map()
 createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (process.env.FIXTURE_LOG) appendFileSync(process.env.FIXTURE_LOG, `${line}\n`)
@@ -355,6 +357,55 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     callbacks.get(id)(message)
     callbacks.delete(id)
     return
+  }
+  if (scenario === 'shared') {
+    if (
+      protocol === 'codex' &&
+      (process.env.CHERRY_BROWSER_MCP_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.automation')))
+    )
+      process.exit(1)
+    if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
+      process.exit(1)
+    if (method === 'session/cancel') {
+      const sessionId = message.params.sessionId
+      const prompt = pendingChats.get(sessionId)
+      pendingChats.delete(sessionId)
+      if (prompt !== undefined) reply(prompt, { stopReason: 'cancelled' })
+      return
+    }
+    if (method === 'thread/unsubscribe')
+      return reply(id, { status: message.params.threadId === 'fresh-history' ? 'notLoaded' : 'unsubscribed' })
+    if (method === 'thread/resume')
+      return reply(id, { thread: { id: message.params.threadId }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/new') return reply(id, { sessionId: 'chat-' + ++sharedSession })
+    if (method === 'thread/start')
+      return reply(id, { thread: { id: 'chat-' + ++sharedSession }, model: 'fixture-model', approvalsReviewer: 'user' })
+    if (method === 'session/prompt') {
+      const { sessionId } = message.params
+      pendingChats.set(sessionId, id)
+      void requestClient('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'same-call', kind: 'execute', title: 'Run check' },
+        options: [
+          { optionId: 'once', name: 'Once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+        ]
+      }).then(({ result }) => {
+        if (!pendingChats.delete(sessionId)) return
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: sessionId + '-' + result.outcome.outcome }
+            }
+          }
+        })
+        reply(id, { stopReason: 'end_turn' })
+      })
+      return
+    }
   }
   if (method === 'initialize') {
     if (scenario === 'startup-error') {
@@ -381,7 +432,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
-              ...(scenario === 'acp-http-mcp' ? { mcpCapabilities: { http: true } } : {}),
+              ...(scenario === 'acp-http-mcp' || (scenario === 'shared' && process.env.FIXTURE_MCP === 'http')
+                ? { mcpCapabilities: { http: true } }
+                : {}),
               ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
               ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {
@@ -701,6 +754,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         : {}),
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
@@ -2081,6 +2137,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           emit({ method: 'elicitation/complete', params: { elicitationId } })
         }, 30)
       }
+      return
+    }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
       return
     }
     if (scenario.startsWith('elicitation')) {

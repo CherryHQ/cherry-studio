@@ -646,9 +646,27 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       await new Promise(requestAnimationFrame)
       expect(files).not.toHaveFocus()
     })
+
+    it('closes the middle-clicked tab without activating it', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      const files = pane.getByRole('tab', { name: 'Files', selected: false })
+      const newTab = pane.getByRole('tab', { name: 'New tab', selected: true })
+
+      await user.pointer({ target: files, keys: '[MouseMiddle]' })
+
+      expect(files).not.toBeInTheDocument()
+      expect(newTab).toHaveAttribute('aria-selected', 'true')
+
+      await user.pointer({ target: newTab, keys: '[MouseMiddle]' })
+
+      expect(newTab).not.toBeInTheDocument()
+      expect(
+        screen.getByTestId(group === 'right' ? 'agent-workbench-toggle' : 'agent-workbench-bottom-toggle')
+      ).toHaveAttribute('aria-pressed', 'false')
+    })
   })
 
-  it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More keeps cleanup only', async () => {
+  it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More omits stale cleanup', async () => {
     const user = userEvent.setup()
     terminalState.resources = []
     terminalState.cleanupCount = 2
@@ -656,8 +674,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     render(<TestWorkbenchHarness />)
 
-    // Cleanup warning appears on collapsed Workbench toggle before opening
-    await waitFor(() => expect(screen.getByTestId('agent-workbench-toggle-warning')).toBeInTheDocument())
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAccessibleName(enUs['agent.workbench.toggle_label'])
 
     // Opening with 0 tabs shows the Launcher directly without a separate Workbench header, Back button, or New tab pill
     await user.click(screen.getByTestId('agent-workbench-toggle'))
@@ -665,7 +682,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.queryByTestId('agent-workbench-header')).not.toBeInTheDocument()
     expect(screen.queryByTestId('workbench-back-button')).not.toBeInTheDocument()
     expect(document.querySelector('[data-workbench-tab-key="new-tab:right"]')).toBeNull()
-    expect(screen.getByTestId('workbench-tile-terminal-warning')).toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-tile-terminal-warning')).not.toBeInTheDocument()
 
     // Open Terminal from grid -> zero Back/Grid buttons; + exposes localized "New tab" label
     await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
@@ -703,12 +720,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(await screen.findByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })).toBeInTheDocument()
     await user.keyboard('{Escape}')
 
-    // More menu warning dot & menu retain unconfirmed cleanup without duplicating New terminal, Files, or All tools
-    expect(screen.getByTestId('workbench-more-warning')).toBeInTheDocument()
+    // More omits stale cleanup and duplicate shortcuts
+    expect(screen.queryByTestId('workbench-more-warning')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('workbench-more-button'))
     const moreMenu = await screen.findByRole('menu')
-    expect(within(moreMenu).getByText(enUs['terminal.cleanup.unconfirmed'])).toBeInTheDocument()
-    expect(await within(moreMenu).findByText('/tmp/stale-terminal')).toBeInTheDocument()
+    expect(within(moreMenu).queryByText('/tmp/stale-terminal')).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['terminal.new_terminal'])).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['agent.right_pane.tabs.files'])).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['agent.workbench.all_tools'])).not.toBeInTheDocument()

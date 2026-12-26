@@ -556,6 +556,7 @@ export function RightPanelHeaderControls({
 function RightPanelHeader({ canMaximize = false, title }: { canMaximize?: boolean; title?: ReactNode }) {
   return (
     <div
+      data-right-pane-header
       data-testid="shell-tab-list"
       className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       <div

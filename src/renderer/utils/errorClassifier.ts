@@ -11,6 +11,7 @@ import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
   classifyErrorCategory,
   extractProviderRequestStatus,
+  getToolArgumentParseDiagnostic,
   isBusyErrorMessage,
   type ErrorCategory,
   isErrorCategory
@@ -311,7 +312,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerId)
   })
 
@@ -383,6 +390,19 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
   }
 
+  if (
+    getErrorHttpStatus(error) === undefined &&
+    /^(?:(?:IpcError|Error):\s*)*DeepSeek Harness route [^\r\n]+ is not owned by CodeMate(?:\r?\n|$)/.test(
+      error.message?.trim() ?? ''
+    )
+  ) {
+    return {
+      category: 'dsh',
+      i18nKey: 'error.diagnosis.dsh_route_conflict',
+      navTarget: '/settings/local-agents?id=deepseek-harness'
+    }
+  }
+
   if (!providerId && getErrorHttpStatus(error) === undefined && isLocalAgentHostRequiredError(error)) {
     return {
       category: 'unknown',
@@ -431,8 +451,29 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
 
   const errorBag = error as Record<string, unknown>
-  if (isErrorCategory(errorBag.providerErrorCategory) && errorBag.providerErrorCategory !== 'unknown') {
-    return classify(resolveProviderCategory(errorBag.providerErrorCategory))
+  // Text-only stream errors can carry the provider status in the leading error-code marker.
+  const streamStatus =
+    error.streamStage === 'response-stream'
+      ? /^\s*Error code:\s*(429|503)(?=\s|:|$)/i.exec(error.message ?? '')?.[1]
+      : undefined
+  const numStatus = getErrorHttpStatus(error) ?? (streamStatus ? Number(streamStatus) : undefined)
+  const providerCategory = errorBag.providerErrorCategory
+  if (
+    (numStatus === undefined || numStatus === 400) &&
+    (!isErrorCategory(providerCategory) || ['unknown', 'bad_request', 'payload'].includes(providerCategory)) &&
+    /\bimage(?:['’]s)? aspect ratio exceeds \d+\s*:\s*\d+\b/i.test(getSafeProviderErrorMessage(error))
+  ) {
+    return { category: 'payload', i18nKey: 'error.diagnosis.image_aspect_ratio', navTarget: null }
+  }
+  // A declared `busy` tag never overrides a real HTTP status: a 503 saying
+  // "server is still busy" stays a server error (structural busy evidence below
+  // can still claim genuine agent-session rejections).
+  if (
+    isErrorCategory(providerCategory) &&
+    providerCategory !== 'unknown' &&
+    !(providerCategory === 'busy' && numStatus !== undefined)
+  ) {
+    return classify(resolveProviderCategory(providerCategory))
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").
@@ -444,7 +485,6 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
-  const numStatus = getErrorHttpStatus(error)
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

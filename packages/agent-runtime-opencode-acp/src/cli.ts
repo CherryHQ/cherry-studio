@@ -2,6 +2,7 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 import type { CliSelfUpgrade } from '@cherrystudio/agent-runtime/cli'
 
 export const openCodeCli = {
+  processSharing: 'without-mcp',
   modelConfig: {
     tool: 'opencode',
     target: 'opencode-config',

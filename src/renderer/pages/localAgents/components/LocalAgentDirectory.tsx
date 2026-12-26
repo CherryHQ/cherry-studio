@@ -23,6 +23,8 @@ import { gt, valid } from 'semver'
 
 import {
   Badge,
+  Checkbox,
+  ControlRow,
   ReorderableList,
   Button,
   ScrollArea,
@@ -34,6 +36,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
@@ -179,6 +182,8 @@ export function LocalAgentDirectory({
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
+  const [autoUpdate, setAutoUpdate] = usePreference('feature.code_cli.auto_update')
+  const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
   const { agents, refetch } = useAgents({ includeDisabledLocal: true })
   const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
@@ -300,6 +305,10 @@ export function LocalAgentDirectory({
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
   const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
+  const sharedInstallEntry =
+    entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
+      ? sharedInstallingAgents?.[entry.preset.id]
+      : undefined
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
     if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
@@ -561,7 +570,25 @@ export function LocalAgentDirectory({
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</p>
           )}
         </ScrollArea>
-        <div className="shrink-0 px-2 pb-2">
+        <div className="shrink-0 space-y-2 border-t-[0.5px] border-border px-2 py-2">
+          <Tooltip content={t('local_agents.auto_update_hint')} asChild>
+            <ControlRow
+              className="rounded-md px-1.5 py-1 text-xs leading-4 text-muted-foreground transition-colors select-none hover:text-foreground"
+              control={
+                <Checkbox
+                  size="sm"
+                  checked={autoUpdate}
+                  aria-description={t('local_agents.auto_update_hint')}
+                  onCheckedChange={(checked) => {
+                    void setAutoUpdate(checked === true).catch((error) => {
+                      toast.error(formatErrorMessage(error))
+                    })
+                  }}
+                />
+              }>
+              <span className="min-w-0 flex-1 truncate">{t('local_agents.auto_update')}</span>
+            </ControlRow>
+          </Tooltip>
           <Button
             variant="outline"
             size="sm"
@@ -575,8 +602,8 @@ export function LocalAgentDirectory({
       <main data-ui="code.content" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entry || selected === 'custom-new'
           ? renderDetails({
-              installing: installingAgents.has(entry?.preset?.id ?? ''),
-              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? ''),
+              installing: installingAgents.has(entry?.preset?.id ?? '') || sharedInstallEntry !== undefined,
+              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? '') ?? sharedInstallEntry?.targetVersion,
               onInstall: installAgent,
               cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
               pendingSelection:
@@ -686,7 +713,9 @@ export function LocalAgentDetails({
     agent
   )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
-  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
+  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
+    autoUpgrade: true
+  })
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
   const updateVersion =

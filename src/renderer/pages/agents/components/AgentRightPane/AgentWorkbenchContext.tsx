@@ -48,9 +48,9 @@ import {
   isValidAgentWorkbenchSessionKeySegment
 } from '@shared/data/cache/agentWorkbenchTabGroups'
 import type { AgentWorkbenchConfig, AgentWorkbenchHintsConfig } from '@shared/data/preference/preferenceTypes'
-import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 import type { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
+import type { AgentRunTask } from './agentRightPaneProjection'
 import {
   computeToolbarPinOverflow,
   DEFAULT_AGENT_WORKBENCH_CONFIG,
@@ -150,6 +150,7 @@ function translatePluginTitleKey(
 export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
+  readonly status?: AgentRunTask['status']
 }
 
 export type WorkbenchOpenTab =
@@ -174,11 +175,6 @@ export type WorkbenchOpenTab =
       readonly id: string
       readonly title: string
     }
-  | {
-      readonly kind: 'cleanup'
-      readonly key: string
-      readonly record: WorkspaceUsageRecord
-    }
   | { readonly kind: 'changes'; readonly key: 'changes'; readonly label: string }
   | { readonly kind: 'trace'; readonly key: 'trace'; readonly label: string }
   | {
@@ -186,6 +182,7 @@ export type WorkbenchOpenTab =
       readonly key: string
       readonly toolCallId: string
       readonly label: string
+      readonly status?: AgentRunTask['status']
     }
   | {
       readonly kind: 'plugin'
@@ -201,8 +198,6 @@ export type WorkbenchOpenTab =
 export interface WorkbenchToolItem extends ResolvedWorkbenchTool<WorkbenchToolDescriptor> {
   readonly label: string
   readonly icon: ComponentType<{ readonly className?: string }>
-  readonly hasWarning: boolean
-  readonly warningLabel?: string
   readonly isNew: boolean
   readonly isActive: boolean
   readonly activeGroup: WorkbenchDockGroup | null
@@ -223,6 +218,7 @@ export interface WorkbenchTabDragState {
 
 export interface AgentWorkbenchContextValue {
   readonly sessionId: string | null | undefined
+  readonly agentAvatar?: string
   readonly browserAvailable: boolean
   readonly config: AgentWorkbenchConfig
   readonly hints: AgentWorkbenchHintsConfig
@@ -238,8 +234,6 @@ export interface AgentWorkbenchContextValue {
   readonly orderedTools: readonly WorkbenchToolItem[]
   readonly gridTools: readonly WorkbenchToolItem[]
   readonly pinnedTools: readonly WorkbenchToolItem[]
-  readonly hasCleanupWarning: boolean
-  readonly cleanupWarningLabel: string | undefined
   readonly customizeOpen: boolean
   readonly setCustomizeOpen: (open: boolean) => void
   readonly activeHint: WorkbenchActiveHint
@@ -312,7 +306,7 @@ export function getWorkbenchToolIdForTabKey(tabKey: string | null | undefined): 
   if (!tabKey || isNewTabKey(tabKey)) return null
   if (tabKey === 'files' || tabKey.startsWith('file:')) return 'files'
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
-  if (tabKey === 'terminal' || tabKey.startsWith('terminal:') || tabKey.startsWith('cleanup:')) return 'terminal'
+  if (tabKey === 'terminal' || tabKey.startsWith('terminal:')) return 'terminal'
   if (tabKey === 'changes') return 'changes'
   if (tabKey === 'trace') return 'trace'
   if (tabKey.startsWith('flow:')) return null
@@ -324,7 +318,7 @@ function getPanelIdForTabKey(tabKey: string | null | undefined, launcherActive: 
   if (!tabKey) return undefined
   if (tabKey === 'files' || tabKey.startsWith('file:')) return 'files'
   if (tabKey === 'browser' || tabKey.startsWith('browser:')) return 'browser'
-  if (tabKey === 'terminal' || tabKey.startsWith('terminal:') || tabKey.startsWith('cleanup:')) return 'terminal'
+  if (tabKey === 'terminal' || tabKey.startsWith('terminal:')) return 'terminal'
   if (tabKey === 'changes' || tabKey === 'trace' || tabKey.startsWith('flow:')) return tabKey
   return tabKey
 }
@@ -371,7 +365,6 @@ function extractSavedToolCandidates(saved: PersistedSessionTabGroups | null): st
       key.startsWith('file:') ||
       key.startsWith('browser:') ||
       key.startsWith('terminal:') ||
-      key.startsWith('cleanup:') ||
       key.startsWith('flow:') ||
       key.startsWith('__workbench_')
     ) {
@@ -424,6 +417,7 @@ const AgentWorkbenchContext = createContext<AgentWorkbenchContextValue | null>(n
 
 export interface AgentWorkbenchProviderProps {
   sessionId: string | null | undefined
+  agentAvatar?: string
   workspaceKey?: string
   filesReadiness?: 'ready' | 'pending' | 'unavailable'
   browserEnabled?: boolean
@@ -447,6 +441,7 @@ export interface AgentWorkbenchProviderProps {
 
 export function AgentWorkbenchProvider({
   sessionId,
+  agentAvatar,
   workspaceKey,
   filesReadiness = 'ready',
   browserEnabled = true,
@@ -728,9 +723,6 @@ export function AgentWorkbenchProvider({
     setActiveHint((current) => (current === 'terminal-dock' ? null : current))
   }, [sessionId])
 
-  const cleanupWarning = Boolean(terminal?.cleanupWarning)
-  const cleanupWarningLabel = cleanupWarning ? t('terminal.cleanup.unconfirmed') : undefined
-
   const eligibleDescriptors = useMemo(() => {
     const items: WorkbenchToolDescriptor[] = []
     if (panelActions.canOpen('files')) {
@@ -856,7 +848,7 @@ export function AgentWorkbenchProvider({
   }, [hintAnchorTabKey, persistDockState, terminalPlaceholderActive, visibleTerminalTabs])
 
   const availableTabs = useMemo<WorkbenchOpenTab[]>(() => {
-    void pluginBundleVersion
+    pluginBundleVersion
     const result: WorkbenchOpenTab[] = []
     if (
       fileTabs.length === 0 &&
@@ -901,13 +893,6 @@ export function AgentWorkbenchProvider({
         title
       })
     }
-    for (const record of terminal?.cleanupTabs ?? []) {
-      result.push({
-        kind: 'cleanup',
-        key: `cleanup:${record.id}`,
-        record
-      })
-    }
     for (const toolId of openToolTabIds) {
       if (toolId === 'changes') {
         if (panelActions.canOpen('changes')) {
@@ -945,7 +930,8 @@ export function AgentWorkbenchProvider({
         kind: 'flow',
         key: `flow:${flowTab.toolCallId}`,
         toolCallId: flowTab.toolCallId,
-        label: flowTab.title
+        label: flowTab.title,
+        status: flowTab.status
       })
     }
 
@@ -970,7 +956,6 @@ export function AgentWorkbenchProvider({
     pluginBundleVersion,
     pluginCapById,
     t,
-    terminal?.cleanupTabs,
     terminal?.resources,
     terminal?.tabs.fileBrowserOpen,
     terminal?.tabs.order,
@@ -1298,8 +1283,7 @@ export function AgentWorkbenchProvider({
           targetKey = 'browser'
         }
       } else if (panelId === 'terminal') {
-        if (terminal?.selectedCleanupId) targetKey = `cleanup:${terminal.selectedCleanupId}`
-        else if (terminal?.tabs.selectedTerminalId) targetKey = `terminal:${terminal.tabs.selectedTerminalId}`
+        if (terminal?.tabs.selectedTerminalId) targetKey = `terminal:${terminal.tabs.selectedTerminalId}`
         else if (visibleTerminalTabs[0]) targetKey = `terminal:${visibleTerminalTabs[0].id}`
         else {
           setTerminalPlaceholderActive(true)
@@ -1446,7 +1430,7 @@ export function AgentWorkbenchProvider({
 
   const decorateTool = useCallback(
     (entry: ResolvedWorkbenchTool<WorkbenchToolDescriptor>): WorkbenchToolItem => {
-      void pluginBundleVersion
+      pluginBundleVersion
       let label: string
       let icon: ComponentType<{ readonly className?: string }>
 
@@ -1493,13 +1477,10 @@ export function AgentWorkbenchProvider({
               ? 'bottom'
               : null
 
-      const hasWarning = entry.id === 'terminal' && cleanupWarning
       return {
         ...entry,
         label,
         icon,
-        hasWarning,
-        warningLabel: hasWarning ? cleanupWarningLabel : undefined,
         isNew: !hints.tipsDisabled && pendingNewToolSet.has(entry.id),
         isActive: Boolean(activeGroup),
         activeGroup
@@ -1508,8 +1489,6 @@ export function AgentWorkbenchProvider({
     [
       activeBottomToolId,
       activeRightToolId,
-      cleanupWarning,
-      cleanupWarningLabel,
       dockState.lastFocusedGroup,
       hints.tipsDisabled,
       i18n,
@@ -1719,8 +1698,6 @@ export function AgentWorkbenchProvider({
         browserRuntime.activate(sessionId, tab.pageId)
       } else if (tab?.kind === 'terminal') {
         terminal?.show(tab.id, tab.title, undefined, { openPanel: false })
-      } else if (tab?.kind === 'cleanup') {
-        terminal?.openCleanup(tab.record, { openPanel: false })
       }
       if (group === 'right') claimRightWorkbench()
       const next = activateWorkbenchTabInGroup(dockStateRef.current, group, tabKey)
@@ -1835,8 +1812,6 @@ export function AgentWorkbenchProvider({
         if (result !== 'closed') return false
       } else if (tab.kind === 'terminal-empty') {
         setTerminalPlaceholderActive(false)
-      } else if (tab.kind === 'cleanup') {
-        terminal?.closeCleanup(tab.record.id)
       } else if (tab.kind === 'flow') {
         onCloseFlowTab?.(tab.toolCallId)
       } else if (tab.kind === 'changes' || tab.kind === 'trace' || tab.kind === 'plugin') {
@@ -2070,12 +2045,9 @@ export function AgentWorkbenchProvider({
 
       if (toolId === 'terminal') {
         if (!panelActions.canOpen('terminal')) return
-        if (
-          options?.createNew ||
-          (visibleTerminalTabs.length === 0 && (!terminal || terminal.cleanupTabs.length === 0))
-        ) {
+        if (options?.createNew || visibleTerminalTabs.length === 0) {
           openNewTerminalInGroup(targetGroup, { manual: options?.manual ?? true, replaceTabKey })
-        } else if (visibleTerminalTabs.length > 0) {
+        } else {
           const preferredId =
             terminal?.tabs.selectedTerminalId &&
             visibleTerminalTabs.some((item) => item.id === terminal.tabs.selectedTerminalId)
@@ -2090,15 +2062,6 @@ export function AgentWorkbenchProvider({
           persistDockState(next)
           notifyToolActivated('terminal', { manual: options?.manual, group: owner, tabKey: key })
           terminal?.show(preferredId, undefined, undefined, { openPanel: false })
-        } else if (terminal && terminal.cleanupTabs.length > 0) {
-          const record = terminal.cleanupTabs[0]
-          const key = `cleanup:${record.id}`
-          terminal.openCleanup(record, { openPanel: false })
-          const next = replaceWorkbenchTabInGroup(dockStateRef.current, targetGroup, replaceTabKey, key)
-          if (getTabGroup(next, key) === 'right') claimRightWorkbench()
-          dockStateRef.current = next
-          setDockState(next)
-          persistDockState(next)
         }
         return
       }
@@ -2468,6 +2431,7 @@ export function AgentWorkbenchProvider({
   const value = useMemo<AgentWorkbenchContextValue>(
     () => ({
       sessionId,
+      agentAvatar,
       browserAvailable: Boolean(effectiveBrowserEnabled && browserControlEnabled),
       config,
       hints,
@@ -2483,8 +2447,6 @@ export function AgentWorkbenchProvider({
       orderedTools,
       gridTools,
       pinnedTools,
-      hasCleanupWarning: cleanupWarning,
-      cleanupWarningLabel,
       customizeOpen,
       setCustomizeOpen,
       activeHint,
@@ -2531,12 +2493,11 @@ export function AgentWorkbenchProvider({
     [
       activateTabInGroup,
       activeHint,
+      agentAvatar,
       availableTabs,
       bottomHeight,
       browserControlEnabled,
       canTabMaximize,
-      cleanupWarning,
-      cleanupWarningLabel,
       closeGroup,
       closeGroupAndRestoreFocus,
       closeTabKey,

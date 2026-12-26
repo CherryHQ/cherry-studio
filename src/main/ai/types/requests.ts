@@ -123,6 +123,8 @@ export interface AiChatRequest extends AiRequest {
   replayProviderState?: boolean
   /** Trusted desktop gateway caller opting into model request repair. */
   repairRejectedRequest?: boolean
+  /** Trusted caller-owned request opting into API-key failover and configured fallback models. */
+  allowCallerFallbacks?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
   /** In-process caller identity used only for targeted embedded MCP authorization. */

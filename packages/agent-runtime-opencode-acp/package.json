@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-opencode-acp",
-  "version": "0.1.1",
+  "version": "0.2.2",
   "description": "opencode ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

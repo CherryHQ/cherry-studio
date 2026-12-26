@@ -170,9 +170,21 @@ vi.mock('@renderer/hooks/useWindowFrame', () => ({
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
-  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } | null }) => {
+  ResourceEditDialogHost: ({
+    target,
+    onOpenChange
+  }: {
+    target: { kind: string; id: string } | null
+    onOpenChange: (open: boolean) => void
+  }) => {
     resourceEditDialogMocks.renderHost(target)
-    return target ? <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id} /> : null
+    return target ? (
+      <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id}>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close editor
+        </button>
+      </div>
+    ) : null
   }
 }))
 
@@ -2790,6 +2802,64 @@ describe('Topics', () => {
     topicRow = getTopicRow('Gamma topic')
   })
 
+  it('keeps stream status, draft, and pin actions inside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'pending')
+    let view = renderTopicList()
+
+    let row = getTopicRow('Gamma topic')
+    let slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [data-testid="topic-stream-indicator"]')
+    ).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="Pin Conversation"]')
+    ).toBeInTheDocument()
+    // Hover and focus actions replace the base layer without changing the slot width.
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toHaveClass('group-hover:opacity-0')
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).toHaveClass(
+      'group-hover:opacity-100'
+    )
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+    view = renderTopicList()
+    act(() => setTopicDraft('topic-c', 'Draft'))
+
+    row = getTopicRow('Gamma topic')
+    slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [role="img"][aria-label="Draft"]')
+    ).toBeInTheDocument()
+    expect(within(slot as HTMLElement).queryByTestId('topic-stream-indicator')).not.toBeInTheDocument()
+    act(() => setTopicDraft('topic-c', ''))
+    view.unmount()
+  })
+
+  it('keeps the approval badge outside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'awaiting-approval')
+    const view = renderTopicList()
+
+    const row = getTopicRow('Gamma topic')
+    const badge = row.querySelector('[data-testid="topic-awaiting-approval-badge"]')
+    expect(badge).toBeInTheDocument()
+    expect(badge?.closest('[data-resource-list-trailing-slot="true"]')).toBeNull()
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+  })
+
+  it('lays out a pinned topic action rail beside its slot base content', () => {
+    const view = renderTopicList()
+    const pinnedRow = getByRowText('Beta pinned').closest('[data-testid="topic-list-row"]')
+    const slot = pinnedRow?.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toHaveClass('gap-1')
+    const actions = slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')
+    expect(actions).toHaveAttribute('data-pinned', 'true')
+    expect(actions).toHaveClass('static')
+    view.unmount()
+  })
+
   it('shows and clears the draft indicator as draft content changes', () => {
     renderTopicList()
 
@@ -3508,6 +3578,11 @@ describe('Topics', () => {
       expect.anything()
     )
     requestAnimationFrameSpy.mockRestore()
+
+    const closeEditor = within(editDialogHost).getByRole('button', { name: 'Close editor' })
+    closeEditor.focus()
+    fireEvent.click(closeEditor)
+    expect(moreButton).toHaveFocus()
 
     await userEvent.setup().click(moreButton)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))

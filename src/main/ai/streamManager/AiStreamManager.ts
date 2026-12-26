@@ -348,27 +348,10 @@ function hasHttpMetadata(error: SerializedError): boolean {
  * `data.code = turn.agent_busy` ("another turn is already in progress").
  */
 function isBusySerializedError(error: SerializedError): boolean {
-  if (error.providerErrorCategory === 'busy') return true
-  if ((error as Record<string, unknown>).code === -32600 || (error as Record<string, unknown>).code === '-32600') {
-    const haystack = [
-      error.message,
-      error.responseBody,
-      (() => {
-        try {
-          return error.data !== undefined && error.data !== null
-            ? typeof error.data === 'string'
-              ? error.data
-              : JSON.stringify(error.data)
-            : ''
-        } catch {
-          return ''
-        }
-      })()
-    ]
-      .filter(Boolean)
-      .join('\n')
-    if (/busy|already in progress/i.test(haystack)) return true
-  }
+  const declared = error.providerErrorCategory
+  // An authoritative non-busy provider category (e.g. `server` for a 503) is never
+  // overwritten by generic busy wording in the provider's own message.
+  if (declared && declared !== 'busy' && declared !== 'unknown') return false
   const text = [
     error.message,
     typeof error.responseBody === 'string' ? error.responseBody : '',
@@ -386,6 +369,22 @@ function isBusySerializedError(error: SerializedError): boolean {
   ]
     .filter(Boolean)
     .join('\n')
+  const status =
+    typeof error.statusCode === 'number'
+      ? error.statusCode
+      : typeof (error as Record<string, unknown>).status === 'number'
+        ? ((error as Record<string, unknown>).status as number)
+        : undefined
+  const strongBusy =
+    text.toLowerCase().includes('turn.agent_busy') ||
+    text.toLowerCase().includes('agent_busy') ||
+    (((error as Record<string, unknown>).code === -32600 || (error as Record<string, unknown>).code === '-32600') &&
+      /busy|already in progress/i.test(text))
+  if (strongBusy) return true
+  // With a real HTTP status, generic phrasing ("server is still busy") belongs to
+  // the provider error; only the structural runtime signals above prove busy.
+  if (status !== undefined) return false
+  if (declared === 'busy') return true
   return isBusyErrorMessage(text)
 }
 
@@ -1177,6 +1176,7 @@ export class AiStreamManager extends BaseService {
     contextOwner?: ContextOwner
     replayProviderState?: boolean
     repairRejectedRequest?: boolean
+    allowCallerFallbacks?: boolean
     /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -1213,6 +1213,7 @@ export class AiStreamManager extends BaseService {
       contextOwner: input.contextOwner,
       replayProviderState: input.replayProviderState,
       repairRejectedRequest: input.repairRejectedRequest,
+      ...(input.allowCallerFallbacks ? { allowCallerFallbacks: true } : {}),
       reasoningEffort: input.reasoningEffort,
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,
@@ -1635,6 +1636,33 @@ export class AiStreamManager extends BaseService {
         await runtimeClosing
         await drainReplacementLoops()
       }
+    })
+  }
+
+  /**
+   * Abort any live executions and drop queued steers for a chat topic, wait for all
+   * in-flight execution loops (including terminal persistence) to settle while holding
+   * the per-topic dispatch lock, run `clearMessages`, and evict any grace-period stream
+   * state so cleared messages cannot be replayed on re-attach.
+   */
+  async abortAndClearTopic<T>(topicId: string, clearMessages: () => T | Promise<T>): Promise<T> {
+    return this.withDispatchLock(topicId, async () => {
+      this.dropPendingSteers(topicId, 'aborted')
+      this.suppressedChatContinuationTopicIds.delete(topicId)
+
+      const stream = this.activeStreams.get(topicId)
+      const loopPromises = stream ? [...stream.executions.values()].map((execution) => execution.loopPromise) : []
+
+      this.abort(topicId, 'topic-cleared')
+      await Promise.allSettled(loopPromises)
+
+      // Drop any steer queued while the aborted stream was settling.
+      this.dropPendingSteers(topicId, 'aborted')
+      this.suppressedChatContinuationTopicIds.delete(topicId)
+
+      const result = await clearMessages()
+      this.evictStream(topicId)
+      return result
     })
   }
 
@@ -2747,7 +2775,7 @@ export class AiStreamManager extends BaseService {
     const status =
       failure || result.status === 'error'
         ? 'failed'
-        : reason === 'user-requested' || reason === 'remote-cancel'
+        : reason === 'user-requested' || reason === 'remote-cancel' || reason === 'topic-cleared'
           ? 'cancelled'
           : 'interrupted'
     const timing = exec.runtimeTiming.snapshot()

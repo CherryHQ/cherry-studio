@@ -1,4 +1,4 @@
-import { Check, CircleX, Clock, Loader2, Slash, TriangleAlert } from 'lucide-react'
+import { Check, CircleDot, CircleX, Clock, Slash, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,13 +30,13 @@ export function ToolStatusBadge({ phase, errorText, showLabel = false, size = 13
       case 'streaming-input':
         return {
           label: t('message.tools.streaming', 'Streaming'),
-          icon: <Loader2 aria-hidden="true" size={size} className="animate-spin" />,
+          icon: <CircleDot aria-hidden="true" size={size} />,
           toneClass: 'text-primary'
         }
       case 'running':
         return {
           label: t('message.tools.invoking'),
-          icon: <Loader2 aria-hidden="true" size={size} className="animate-spin" />,
+          icon: <CircleDot aria-hidden="true" size={size} />,
           toneClass: 'text-primary'
         }
       case 'awaiting-approval':

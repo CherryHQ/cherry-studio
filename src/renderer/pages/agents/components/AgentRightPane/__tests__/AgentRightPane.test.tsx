@@ -593,7 +593,12 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: stableT, i18n: { resolvedLanguage: 'en-US' } })
 }))
 
-import { AgentRightPane, AgentTaskProgressCapsule, useAgentRightPaneActions } from '../AgentRightPane'
+import {
+  AgentComposerStatusCapsule,
+  AgentRightPane,
+  AgentTaskProgressCapsule,
+  useAgentRightPaneActions
+} from '../AgentRightPane'
 
 const defaultPreferenceImplementation = mockUsePreference.getMockImplementation()!
 let browserOpenListener: (payload: EventPayload<'browser.pane.open_requested'>) => void
@@ -787,6 +792,12 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
   }
 }
 
+function activeWorkbenchTab() {
+  const tab = document.querySelector<HTMLElement>('[data-workbench-tab-key][data-workbench-tab-active="true"]')
+  if (!tab) throw new Error('No active workbench tab')
+  return tab
+}
+
 function createPreviewToolPart(
   toolCallId: string,
   toolName: 'Bash' | 'BashOutput' | 'TaskOutput',
@@ -934,16 +945,19 @@ describe('AgentRightPane', () => {
     }
   )
 
-  it('dismisses the overview popover when a plugin action opens a right panel or file', async () => {
+  it('dismisses the overview popover when a plugin action inside it opens a right panel, diff review, or file', async () => {
     const user = userEvent.setup()
     resolveArtifactPaneFileSelectionMock.mockReturnValue({ workspacePath: '/workspace', filePath: 'source.ts' })
 
-    function PluginPanelTriggers() {
-      const { openRightPanel, openFileInEditor } = useAgentSessionActions()
+    function PluginOverviewTriggers() {
+      const { openRightPanel, openDiffReview, openFileInEditor } = useAgentSessionActions()
       return (
         <>
           <button type="button" onClick={() => openRightPanel('files')}>
             plugin open panel
+          </button>
+          <button type="button" onClick={() => openDiffReview({ kind: 'scope', scopeId: 'working' })}>
+            plugin open diff
           </button>
           <button type="button" onClick={() => openFileInEditor('source.ts', 12)}>
             plugin open file
@@ -952,25 +966,48 @@ describe('AgentRightPane', () => {
       )
     }
 
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <PluginPanelTriggers />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
+    const hostBridge: PluginUiHostBridge = {
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+    const pluginDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.overview-actions',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'fixture-overview-actions',
+            component: () => <PluginOverviewTriggers />
+          })
+        }
+      })
     )
 
-    const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+    try {
+      render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
 
-    await user.click(detailsToggle())
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getByRole('button', { name: 'plugin open panel' }))
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+      const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
 
-    await user.click(detailsToggle())
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getByRole('button', { name: 'plugin open file' }))
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+      for (const actionLabel of ['plugin open panel', 'plugin open diff', 'plugin open file']) {
+        await user.click(detailsToggle())
+        const dialog = screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })
+        expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+        await user.click(within(dialog).getByRole('button', { name: actionLabel }))
+        expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).not.toBeInTheDocument()
+      }
+    } finally {
+      pluginDisposable.dispose()
+    }
   })
 
   it('navigates repeatedly within one file and clears locations for a plain open', async () => {
@@ -1319,6 +1356,32 @@ describe('AgentRightPane', () => {
     expect(
       within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
     ).toBeVisible()
+  })
+
+  it('merges task plan progress and background tasks into one status capsule', async () => {
+    uiMockState.useRealHoverCard = true
+    const user = userEvent.setup()
+    const parts = [
+      planPart([{ id: '1', content: 'Inspect repo', status: 'in_progress', activeForm: 'Inspecting repo' }])
+    ]
+    const messages = createTaskMessages(parts, 'pending')
+    backgroundTasksState.value = [{ id: 'shell', type: 'local_bash', description: 'pnpm test', toolCallId: 'launch' }]
+
+    render(
+      <TestAgentRightPane sessionId="session-a" messages={messages} partsByMessageId={{ m1: parts }}>
+        <AgentComposerStatusCapsule sessionId="session-a" />
+      </TestAgentRightPane>
+    )
+
+    const capsule = screen.getByTestId('agent-composer-status-capsule')
+    expect(within(capsule).getByRole('progressbar')).toBeVisible()
+    expect(within(capsule).getByText('Step 1/1')).toBeVisible()
+    const backgroundLabel = within(capsule).getByText('agent.composer.background_running')
+    expect(backgroundLabel).toBeVisible()
+    expect(within(capsule).getAllByRole('button')).toHaveLength(2)
+
+    await user.hover(backgroundLabel)
+    expect(within(await screen.findByTestId('agent-background-task-details')).getByText('pnpm test')).toBeVisible()
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
@@ -2728,12 +2791,56 @@ describe('AgentRightPane', () => {
     await user.click(screen.getByRole('button', { name: 'open flow' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Native child transcript is unavailable')
-    expect(screen.getByRole('heading', { name: 'agent.right_pane.info.context_usage' })).toBeInTheDocument()
     expect(screen.queryByRole('meter')).toBeNull()
     expect(screen.queryByRole('button', { name: 'chat.input.send' })).toBeNull()
     expect(ipcRequestMock).toHaveBeenCalledWith('ai.projection.attach', {
       target: { kind: 'child', sessionId: 'claude-owner', toolCallId: 'native-agent-tool' },
       subscriptionId: expect.any(String)
+    })
+  })
+
+  it('shows the child context usage meter in the flow header and refreshes it on hover', async () => {
+    ipcRequestMock.mockImplementation(async (route: string) =>
+      route === 'ai.projection.attach'
+        ? {
+            kind: 'child',
+            sessionId: 'child-archive',
+            contextId: 'child-context',
+            revision: 1,
+            messages: [],
+            active: true,
+            available: true,
+            canSubmit: true
+          }
+        : undefined
+    )
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('child-archive'), {
+      sessionId: 'child-archive',
+      result: {
+        status: 'confirmed',
+        value: {
+          model: 'child-model',
+          revision: 'r1',
+          basis: 'current-context',
+          contextWindow: 100_000,
+          used: { tokens: 5_000, precision: 'reported' }
+        }
+      }
+    })
+    render(
+      <TestAgentRightPane sessionId="claude-owner" runtimeType="claude-code" messages={[]} partsByMessageId={{}}>
+        <OpenFlowButton toolCallId="native-agent-tool" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open flow' }))
+
+    const meter = await screen.findByRole('meter', { name: /context_usage/ })
+    fireEvent.pointerEnter(meter)
+
+    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.refresh_context_usage', {
+      sessionId: 'child-archive'
     })
   })
 
@@ -3026,7 +3133,7 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'open second flow' }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect second flow')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect second flow')
   })
 
   it('scopes desktop control to the session and keeps a stop bound to its original app', async () => {
@@ -3084,10 +3191,11 @@ describe('AgentRightPane', () => {
     fireEvent.click(taskButton)
 
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(within(activeWorkbenchTab()).getByRole('status')).toHaveTextContent('message.tools.status.running')
   })
 
-  it('returns through nested tasks in order and resets the path for a new root task', () => {
+  it('returns through nested tasks in order and resets the path for a new root task', async () => {
     render(
       <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
         <OpenFlowButton title="Parent task" />
@@ -3104,15 +3212,18 @@ describe('AgentRightPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Child task')
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Parent task')
+    expect(activeWorkbenchTab()).toHaveTextContent('Parent task')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'open child' }))
     fireEvent.click(screen.getByRole('button', { name: 'open other root' }))
-    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
+    expect(activeWorkbenchTab()).toHaveTextContent('Other root')
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.close Other root' }))
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
-  it('returns from a subagent flow to the details card', async () => {
+  it('closes a root subagent flow from its tab without a back header', async () => {
     const user = userEvent.setup()
 
     renderStatusTasks([
@@ -3127,12 +3238,12 @@ describe('AgentRightPane', () => {
 
     await user.click(screen.getByRole('button', { name: /Inspect task state/ }))
 
-    expect(screen.getByTestId('shell-tab-title')).toHaveTextContent('Inspect task state')
+    expect(activeWorkbenchTab()).toHaveTextContent('Inspect task state')
+    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'common.back' }))
+    await user.click(screen.getByRole('button', { name: 'common.close Inspect task state' }))
 
-    expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
-    expect(screen.getByText('agent.right_pane.info.subagents')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false'))
   })
 
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
@@ -3159,7 +3270,7 @@ describe('AgentRightPane', () => {
       within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    const plan = screen.getByText('Collect diagnostics', { selector: 'ol li span' }).closest('ol')!
+    const plan = within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByRole('list')
     expect(within(plan).getByText('Patching scheduler')).toBeInTheDocument()
 
     const synthesizedPlan = planPart([

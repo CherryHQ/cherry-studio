@@ -45,6 +45,8 @@ export interface ErrorToastContext {
   mcpServer?: { id: string; name: string }
   retryAfterSeconds?: number
   actions?: Partial<Record<ErrorToastAction, () => void | boolean | Promise<void | boolean>>>
+  /** Force this action on the rebuilt toast (a blocked retry keeps its Retry button). */
+  action?: ErrorToastAction
   isCurrent?: () => boolean
 }
 
@@ -57,7 +59,9 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const planQuota = cloudPresentation.quota
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
   const presentation: ErrorToastPresentation =
-    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
+    planQuota || outputLimit
+      ? { type: 'warning' }
+      : { ...errorToastPresentations[category], ...(context.action ? { action: context.action } : {}) }
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
@@ -136,6 +140,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
                     ...context,
                     key,
                     category: undefined,
+                    action: tracksCompletion ? actionKind : undefined,
                     actions: tracksCompletion ? context.actions : {}
                   })
               } finally {

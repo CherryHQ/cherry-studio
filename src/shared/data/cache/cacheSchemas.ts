@@ -3,7 +3,7 @@ import type { AgentSessionFollowupQueue } from '@shared/ai/agentSessionFollowups
 import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
-import type { LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
 import type {
   AiUsageRecordListSortBy,
   AiUsageRecordScope,
@@ -376,8 +376,9 @@ export type SharedCacheSchema = {
   'agent.session.goal.${sessionId}': AgentSessionGoal | null
   'agent.session.stream_topic.${sessionId}': string | null
   'agent.session.followups.${topicId}': AgentSessionFollowupQueue
-  'agent.session.closing.${sessionId}': boolean
+  'agent.session.readiness.${sessionId}': CacheValueTypes.CacheAgentSessionReadiness
   'agent.session.api_retry.${sessionId}': CacheValueTypes.CacheAgentSessionApiRetryState
+  'agent.session.local_model.${sessionId}': { requestId: string; percent?: number } | null
   'agent.session.cost.${sessionId}': CacheValueTypes.CacheAgentSessionCost
   'agent.session.context_usage.${sessionId}': CacheValueTypes.CacheAgentSessionContextUsage
   'agent.session.slash_commands.${sessionId}': CacheValueTypes.CacheAgentSessionSlashCommands
@@ -393,6 +394,7 @@ export type SharedCacheSchema = {
   'feature.openclaw.gateway_status': CacheValueTypes.OpenClawGatewayStatus
   'feature.deepseek_harness.status': ManagedToolStatusState
   'feature.local_agent.web_ui.status': Record<string, ManagedToolStatusState>
+  'feature.local_agent.installing': Partial<Record<LocalAgentPreset['id'], { targetVersion?: string }>>
   'feature.codebuddy.web_ui.status': CodeBuddyWebUiStatus
   'feature.hermes_dashboard.status': ManagedToolStatusState
   // API gateway  runtime running state.
@@ -404,6 +406,8 @@ export type SharedCacheSchema = {
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
+  // Refresh open model lists after a Provider Registry update.
+  'local_model.registry_revision': number
   // Main-owned capsule stack of collapsed selection agent windows on one display, nearest the corner first.
   'selection.agent_capsules.${displayId}': SelectionAgentCapsule[]
   'feature.binary.latest_versions': Record<string, string>
@@ -477,8 +481,9 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'agent.session.goal.${sessionId}': null,
   'agent.session.stream_topic.${sessionId}': null,
   'agent.session.followups.${topicId}': { items: [], paused: false },
-  'agent.session.closing.${sessionId}': false,
+  'agent.session.readiness.${sessionId}': { busy: false },
   'agent.session.api_retry.${sessionId}': null,
+  'agent.session.local_model.${sessionId}': null,
   'agent.session.cost.${sessionId}': null,
   'agent.session.context_usage.${sessionId}': null,
   'agent.session.slash_commands.${sessionId}': null,
@@ -494,6 +499,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.openclaw.gateway_status': 'stopped',
   'feature.deepseek_harness.status': { status: 'stopped' },
   'feature.local_agent.web_ui.status': {},
+  'feature.local_agent.installing': {},
   'feature.codebuddy.web_ui.status': { status: 'stopped', owned: false },
   'feature.hermes_dashboard.status': { status: 'stopped' },
   'feature.api_gateway.running': false,
@@ -503,6 +509,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
+  'local_model.registry_revision': 0,
   'selection.agent_capsules.${displayId}': [],
   'feature.binary.latest_versions': {},
   'web_search.provider.last_used_key.${providerId}': '',
@@ -574,7 +581,6 @@ export type RendererPersistCacheSchema = {
   'ui.topic.expansion.assistant': string[] | null
   'ui.agent.last_used_session_id': string | null
   'ui.agent.last_used_agent_id': string | null
-  'ui.agent.last_used_workspace_id': string | null
   // Kept separate so the assistant and agent surfaces don't bleed into each other.
   'ui.agent.right_pane_open_override': boolean | null
   'ui.agent.workbench.right_width_custom': boolean
@@ -628,6 +634,9 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // A paid plan activation waiting for its first Auto policy read, with the chat, translate and quick assistant
+  // defaults seen at activation; losing it only skips one silent switch to Auto.
+  'feature.cherry_cloud.pending_auto_default': { accountId: string; defaultModelIds: Array<string | null> } | null
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
@@ -664,7 +673,6 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.topic.expansion.assistant': null,
   'ui.agent.last_used_session_id': null,
   'ui.agent.last_used_agent_id': null,
-  'ui.agent.last_used_workspace_id': null,
   'ui.agent.right_pane_open_override': null,
   'ui.agent.workbench.right_width_custom': false,
   'ui.agent.workbench.bottom_height': null,
@@ -704,6 +712,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.extensions.nav_guide_seen': false,
   'ui.agent.project_overview_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
+  'feature.cherry_cloud.pending_auto_default': null,
   'plugin.ui_persist_cache': {}
 }
 
