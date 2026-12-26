@@ -113,7 +113,9 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    message.includes('余额不足') ||
+    message.includes('额度不足') ||
+    message.includes('预扣费额度失败')
   )
 }
 
