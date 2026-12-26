@@ -10,6 +10,7 @@ import {
   isMalformedPdfError,
   isScannedPdfError
 } from '@main/utils/pdfText'
+import { FILE_PROCESSOR_PRESET_MAP } from '@shared/data/presets/fileProcessing'
 
 import { LocalOcrModelNotDownloadedError } from '../../../errors'
 import type { FileProcessingCapabilityHandler } from '../../types'
@@ -23,7 +24,7 @@ const logger = loggerService.withContext('LocalDocumentToMarkdownHandler')
  * oversized document up front beats spending most of that budget and then
  * timing out with nothing to show for it.
  */
-const MAX_PDF_PAGES = 300
+const MAX_PDF_PAGES = FILE_PROCESSOR_PRESET_MAP['local-document'].capabilities[0].maxInputPages
 
 type AnydocModule = {
   formatFromExtension: typeof formatFromExtension
