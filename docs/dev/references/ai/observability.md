@@ -93,8 +93,9 @@ not runtime execution or conversation history.
 
 Bounded HTTP bodies and turn-text attributes own independent string storage. A preview cannot
 keep a full serialized request or answer alive through a V8 string slice. Capture preserves
-UTF-16 code units, including a surrogate pair split by the existing character limit. Background
-response capture keeps the abort signal without retaining the already-sent request body.
+UTF-16 code units; bounded turn-text previews also step back one unit when the character limit
+falls inside a surrogate pair. Background response capture keeps the abort signal without retaining
+the already-sent request body.
 
 ## AiSdkSpanAdapter
 
