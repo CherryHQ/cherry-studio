@@ -50,7 +50,7 @@ import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
-import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
+import { MessagePartBody, asMessagePartId } from '@main/utils/MessagePartBody'
 import { AGENT_RUNTIME_BUILTIN_COMMANDS } from '@shared/ai/agentRuntimeCapabilities'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY, type AgentSessionApiRetryInfo } from '@shared/ai/agentSessionApiRetry'
 import {
@@ -137,7 +137,12 @@ import {
   type ServiceTierSelection,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { type AgentTaskEventPartData, getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
+import {
+  type AgentTaskEventPartData,
+  getKnowledgeBaseIdsFromParts,
+  stripContextHandoffPart
+} from '@shared/data/types/uiParts'
+import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
@@ -232,7 +237,9 @@ import {
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
-import { readSessionHistory } from './sessionHistory'
+import { readHistoryForDirective, readSessionHistory } from './sessionHistory'
+import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from './sessionTransition'
+import { isLiveRuntimeKind } from './threadOwnership'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
 const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
@@ -1656,6 +1663,10 @@ export class AgentSessionRuntimeService extends BaseService {
     return turn
   }
 
+  async getTransitionPreview(sessionId: string, branchHeadId?: string): Promise<AgentSessionTransitionPreview> {
+    return previewSessionTransition(sessionId, branchHeadId)
+  }
+
   private getAgentExecutionId(
     agent: AgentEntity | null | undefined,
     sessionModelOverride?: UniqueModelId | null
@@ -1800,10 +1811,20 @@ export class AgentSessionRuntimeService extends BaseService {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
+      if (previousEntry && (previousEntry.agentId !== agent.id || previousEntry.agentType !== agent.type)) {
+        return cache.getShared(key) ?? this.builtinCommands(agent.type)
+      }
       const previousConnection = previousEntry && this.currentConnection(previousEntry)
       const connection = await this.ensureSessionConnection(sessionId)
       const entry = this.entries.get(sessionId)
-      if (entry && connection && this.currentConnection(entry) === connection && !entry.closing) {
+      if (
+        entry &&
+        entry.agentId === agent.id &&
+        entry.agentType === agent.type &&
+        connection &&
+        this.currentConnection(entry) === connection &&
+        !entry.closing
+      ) {
         const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
         const commands = await connection.getSupportedCommands?.(forceReload || undefined)
         if (
@@ -3706,7 +3727,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private hydrateResumeToken(entry: AgentSessionRuntimeEntry): void {
-    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(entry.sessionId, entry.branchHead)
+    const runtimeResumeToken = agentSessionMessageService.getLastRuntimeResumeToken(
+      entry.sessionId,
+      entry.branchHead,
+      isLiveRuntimeKind(entry.agentType) ? entry.agentType : undefined
+    )
     if (runtimeResumeToken && !entry.lastResumeToken) entry.lastResumeToken = runtimeResumeToken
   }
 
@@ -4123,6 +4148,23 @@ export class AgentSessionRuntimeService extends BaseService {
       throw error
     }
     if (agentSessionMessageService.captureHead(sessionId) !== branchHead) return { accepted: false }
+    const existingEntry = this.entries.get(sessionId)
+    if (existingEntry && (existingEntry.agentId !== agent.id || existingEntry.agentType !== agent.type)) {
+      if (expectedConnection || this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+        return { accepted: false }
+      }
+      existingEntry.lastResumeToken = undefined
+      existingEntry.usageCapture = undefined
+      const closing = this.closingSessions.get(sessionId)
+      if (closing) closing.resumeToken = undefined
+      await this.closeSession(sessionId)
+      if (
+        agentSessionMessageService.captureHead(sessionId) !== branchHead ||
+        agentSessionService.getById(sessionId).agentId !== agent.id
+      ) {
+        return { accepted: false }
+      }
+    }
     const connection = await this.ensureSessionConnection(sessionId)
     const entry = this.entries.get(sessionId)
     const generation = entry?.connectionGeneration
@@ -5273,7 +5315,34 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.stopping || !this.isTurnLive(entry, turn)) return
     const connection = this.currentConnection(entry)
     if (!connection) throw new Error('Agent runtime connection unavailable')
-    const context = await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+    const db = application.get('DbService').getDb()
+    const currentAgent = agentService.getAgent(entry.agentId)
+    const target =
+      currentAgent && turn.taskIds.includes(turn.userMessage.id)
+        ? await resolveTargetAgentRuntime(entry.sessionId, currentAgent, {
+            headless: turn.headless === true,
+            activeContextId: connection.contextId
+          })
+        : undefined
+    const resolvedHandover =
+      currentAgent && target
+        ? resolveTurnHandover(db, {
+            sessionId: entry.sessionId,
+            userMessageId: turn.userMessage.id,
+            agent: currentAgent,
+            target,
+            admittedContextId: connection.contextId
+          })
+        : undefined
+
+    const context = resolvedHandover
+      ? await readHistoryForDirective(
+          entry.sessionId,
+          turn.userMessage.id,
+          resolvedHandover.history,
+          connection.contextId
+        )
+      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
@@ -5283,11 +5352,35 @@ export class AgentSessionRuntimeService extends BaseService {
       this.currentConnection(entry) !== connection
     )
       return
+    const sanitizedParts = stripContextHandoffPart(turn.userMessage.data?.parts ?? [])
+    const outboundMessage =
+      sanitizedParts.length !== (turn.userMessage.data?.parts?.length ?? 0)
+        ? { ...turn.userMessage, data: { ...turn.userMessage.data, parts: sanitizedParts } }
+        : turn.userMessage
     await connection.send({
-      message: turn.userMessage,
+      message: outboundMessage,
       systemReminder: turn.systemReminder === true,
       ...(context && { context })
     })
+    if (
+      resolvedHandover?.handoff &&
+      turn.taskIds.includes(turn.userMessage.id) &&
+      (resolvedHandover.handoff.mode === 'native_reuse' || Boolean(context))
+    ) {
+      try {
+        agentSessionMessageService.attachContextHandoffPart?.(
+          entry.sessionId,
+          turn.userMessage.id,
+          resolvedHandover.handoff
+        )
+      } catch (error) {
+        logger.warn('Failed to attach data-handoff part after native admission', {
+          sessionId: entry.sessionId,
+          messageId: turn.userMessage.id,
+          error
+        })
+      }
+    }
   }
 
   private notifyTurnBefore(

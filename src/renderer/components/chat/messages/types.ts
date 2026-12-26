@@ -32,6 +32,7 @@ import type {
 } from '@shared/data/types/message'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
@@ -270,6 +271,8 @@ export interface MessageListItem {
   }>
   /** Derived from the message's hidden `data-clear` part. */
   isContextBoundary?: boolean
+  /** Derived from the message's hidden `data-handoff` part on agent switches. */
+  contextHandoff?: ContextHandoffPartData
 }
 
 /**
