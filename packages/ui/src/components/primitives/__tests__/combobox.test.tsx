@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { Combobox, type ComboboxOption } from '../combobox'
@@ -44,6 +45,38 @@ describe('Combobox', () => {
     expect(screen.getByRole('button', { name: 'Default model Beta' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Search model' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Multiple models' })).toBeInTheDocument()
+  })
+
+  it('moves from the current option and commits a keyboard choice without a search field', async () => {
+    const user = userEvent.setup()
+    render(<Combobox options={options} defaultValue="beta" searchable={false} />)
+
+    const trigger = screen.getByRole('button', { name: 'Beta' })
+    await user.tab()
+    expect(trigger).toHaveFocus()
+    await user.keyboard('{Enter}')
+    const list = await screen.findByRole('listbox')
+    expect(list).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(trigger).toHaveTextContent('Gamma')
+    expect(list).not.toBeInTheDocument()
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('keeps keyboard focus in a non-searchable multi-select until Escape', async () => {
+    const user = userEvent.setup()
+    render(<Combobox multiple options={options} searchable={false} aria-label="Targets" />)
+
+    const trigger = screen.getByRole('combobox', { name: 'Targets' })
+    await user.tab()
+    await user.keyboard('{Enter}')
+    const list = await screen.findByRole('listbox')
+    await user.keyboard('{End}{Enter}')
+    expect(screen.getByRole('option', { name: 'Gamma' })).toHaveAttribute('aria-checked', 'true')
+    expect(list).toHaveFocus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it('maps the selected value to the trigger placeholder when opened', async () => {
@@ -157,6 +190,7 @@ describe('Combobox', () => {
     )
 
     fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByPlaceholderText('Search descriptions')).toHaveFocus()
     fireEvent.change(screen.getByPlaceholderText('Search descriptions'), { target: { value: 'third' } })
 
     await waitFor(() => {
