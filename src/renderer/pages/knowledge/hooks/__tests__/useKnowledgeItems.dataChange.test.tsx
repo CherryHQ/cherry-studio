@@ -2,6 +2,7 @@ import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { useKnowledgeItems } from '@renderer/hooks/useKnowledgeItems'
 import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
@@ -156,5 +157,45 @@ describe('useKnowledgeItems error recovery', () => {
 
     // 1 initial mount + 1 refresh + 3 bounded retries
     expect(getSpy).toHaveBeenCalledTimes(5)
+  })
+
+  it('preserves SWR deduplication when cache invalidation overlaps a scheduled error retry', async () => {
+    vi.useFakeTimers()
+    let failNext = true
+
+    const getSpy = vi.spyOn(mockDataApiService, 'get').mockImplementation((async () => {
+      if (failNext) {
+        failNext = false
+        throw DataApiErrorFactory.timeout('GET /knowledge-bases/base-1/items', 12000)
+      }
+      return { items: [makeItem('completed')], total: 1, nextCursor: undefined }
+    }) as never)
+
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(
+      () => ({ items: useKnowledgeItems(BASE_ID), invalidateCache: useInvalidateCache() }),
+      {
+        wrapper: Wrapper
+      }
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    expect(result.current.items.error).toBeInstanceOf(DataApiError)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+      await result.current.invalidateCache([`/knowledge-bases/${BASE_ID}/items`])
+    })
+    expect(getSpy).toHaveBeenCalledTimes(2)
+    expect(result.current.items.items[0]?.status).toBe('completed')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(getSpy).toHaveBeenCalledTimes(2)
   })
 })

@@ -19,7 +19,7 @@ export class EpubReader extends FileReader<Document<Metadata>> {
     for (const chapter of chapters) {
       try {
         const content = await epub.getChapter(chapter.id)
-        const text = await extractHtmlText(content)
+        const text = await extractHtmlText(content, undefined, { recognizeSelfClosing: true, recognizeCDATA: true })
 
         if (!text) {
           continue

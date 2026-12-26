@@ -35,6 +35,33 @@ describe('KnowledgeHtmlReader', () => {
     expect(text).not.toContain('color:red')
   })
 
+  it('extracts body text when HTML5 omits both </head> and <body> before block elements', async () => {
+    const text = await extractHtmlText('<!doctype html><head><title>T</title><h1>H</h1><p>B</p>')
+
+    expect(text).toBe('H\n\nB')
+    expect(text).not.toContain('T')
+  })
+
+  it('extracts bare body text when HTML5 omits both </head> and <body>', async () => {
+    const text = await extractHtmlText('<!doctype html><head><title>T</title>Bare body text<p>More</p>')
+
+    expect(text).toBe('Bare body text\nMore')
+    expect(text).not.toContain('T')
+  })
+
+  it('keeps whitespace, comments, void tags, and head containers inside <head> until body content begins', async () => {
+    const html =
+      '<head>\n  <!-- head comment -->\n  <meta charset="utf-8">\n  <link rel="stylesheet" href="a.css">\n  <base href="/">\n  <template><div><p>ignored template</p></div></template>\n  <noscript><style>.x{color:red}</style><p>ignored noscript</p></noscript>\n  <h1>Heading</h1><p>Visible</p>'
+
+    const text = await extractHtmlText(html)
+
+    expect(text).toBe('Heading\n\nVisible')
+    expect(text).not.toContain('ignored template')
+    expect(text).not.toContain('ignored noscript')
+    expect(text).not.toContain('color:red')
+    expect(text).not.toContain('head comment')
+  })
+
   it('keeps escaped markup entities intact', async () => {
     const text = await extractHtmlText('<p>Write &lt;div&gt; to start a block.</p>')
     expect(text).toBe('Write &lt;div&gt; to start a block.')

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Revalidator, RevalidatorOptions } from 'swr'
 
 import { useInfiniteFlatItems, useInfiniteQuery, useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
@@ -107,9 +108,10 @@ export const useKnowledgeItems = (
       err: unknown,
       _key: string,
       _config: unknown,
-      revalidate: (opts?: { retryCount?: number }) => void,
-      { retryCount }: { retryCount: number }
+      revalidate: Revalidator,
+      revalidateOpts: Required<RevalidatorOptions>
     ) => {
+      const { retryCount } = revalidateOpts
       if (err instanceof DataApiError && !err.isRetryable) {
         return
       }
@@ -127,7 +129,7 @@ export const useKnowledgeItems = (
       const timer = setTimeout(() => {
         retryTimersRef.current.delete(timer)
         if (!isMountedRef.current) return
-        revalidate({ retryCount })
+        void revalidate(revalidateOpts)
       }, delayMs)
       retryTimersRef.current.add(timer)
     },

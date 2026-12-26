@@ -7,6 +7,10 @@ const HTML_PARSE_CHUNK_SIZE = 256 * 1024
 
 const IGNORED_TAGS = new Set(['script', 'style', 'xml'])
 
+const HEAD_VOID_TAGS = new Set(['base', 'basefont', 'bgsound', 'link', 'meta'])
+
+const HEAD_CONTAINER_TAGS = new Set(['title', 'noscript', 'noframes', 'template'])
+
 const BLOCK_TAGS = new Set(
   (
     'address article aside blockquote br caption dd details dialog div dl dt fieldset figcaption ' +
@@ -17,12 +21,21 @@ const BLOCK_TAGS = new Set(
 
 const CELL_TAGS = new Set(['td', 'th'])
 
+export interface ExtractHtmlTextOptions {
+  recognizeSelfClosing?: boolean
+  recognizeCDATA?: boolean
+}
+
 /**
  * Extract readable text from HTML in linear time without blocking the event loop.
  * Keeps entities unescaped (`decodeEntities: false`) so escaped markup like `&lt;div&gt;`
  * stays literal text instead of being stripped as a tag.
  */
-export async function extractHtmlText(html: string, signal?: AbortSignal): Promise<string> {
+export async function extractHtmlText(
+  html: string,
+  signal?: AbortSignal,
+  options?: ExtractHtmlTextOptions
+): Promise<string> {
   signal?.throwIfAborted()
   if (!html) {
     return ''
@@ -30,6 +43,7 @@ export async function extractHtmlText(html: string, signal?: AbortSignal): Promi
 
   let ignoredDepth = 0
   let inHead = false
+  let headContainerDepth = 0
   const parts: string[] = []
   const pushDelimiter = (name: string) => {
     if (BLOCK_TAGS.has(name)) parts.push('\n')
@@ -46,24 +60,41 @@ export async function extractHtmlText(html: string, signal?: AbortSignal): Promi
         if (ignoredDepth > 0) {
           return
         }
-        if (name === 'head') {
-          inHead = true
-          return
-        }
-        if (name === 'body') {
-          // HTML5 allows omitting </head>, so opening <body> implicitly closes it.
-          inHead = false
-          return
-        }
         if (inHead) {
+          if (HEAD_CONTAINER_TAGS.has(name)) {
+            headContainerDepth += 1
+            return
+          }
+          if (headContainerDepth > 0 || name === 'head' || name === 'html' || HEAD_VOID_TAGS.has(name)) {
+            return
+          }
+          // HTML5 implicitly closes <head> on the first non-head element.
+          inHead = false
+          headContainerDepth = 0
+          if (name === 'body') {
+            return
+          }
+        } else if (name === 'head') {
+          inHead = true
+          headContainerDepth = 0
+          return
+        } else if (name === 'body') {
           return
         }
         pushDelimiter(name)
       },
       ontext(text) {
-        if (ignoredDepth === 0 && !inHead) {
-          parts.push(text)
+        if (ignoredDepth > 0) {
+          return
         }
+        if (inHead) {
+          if (headContainerDepth > 0 || /^\s*$/.test(text)) {
+            return
+          }
+          // Visible text outside head containers implicitly enters the body.
+          inHead = false
+        }
+        parts.push(text)
       },
       onclosetag(name) {
         if (IGNORED_TAGS.has(name)) {
@@ -73,17 +104,26 @@ export async function extractHtmlText(html: string, signal?: AbortSignal): Promi
         if (ignoredDepth > 0) {
           return
         }
-        if (name === 'head') {
-          inHead = false
-          return
-        }
         if (inHead) {
+          if (name === 'head') {
+            inHead = false
+            headContainerDepth = 0
+            return
+          }
+          if (HEAD_CONTAINER_TAGS.has(name)) {
+            headContainerDepth = Math.max(0, headContainerDepth - 1)
+          }
           return
         }
         pushDelimiter(name)
       }
     },
-    { decodeEntities: false, lowerCaseTags: true }
+    {
+      decodeEntities: false,
+      lowerCaseTags: true,
+      recognizeSelfClosing: options?.recognizeSelfClosing ?? false,
+      recognizeCDATA: options?.recognizeCDATA ?? false
+    }
   )
 
   let offset = 0
