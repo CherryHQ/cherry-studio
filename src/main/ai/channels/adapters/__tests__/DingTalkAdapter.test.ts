@@ -1,6 +1,7 @@
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ChannelAdapterListener } from '@main/ai/streamManager/listeners/ChannelAdapterListener'
 import { t } from '@main/i18n'
 import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 
@@ -30,7 +31,9 @@ vi.mock('@main/utils/remoteFetch', () => ({ fetchRemoteBytes: vi.fn() }))
 import { DingTalkAdapter } from '../dingtalk/DingTalkAdapter'
 
 const instances: DingTalkAdapter[] = []
-const requests: { url: string; body: any; init: RequestInit }[] = []
+type RecordedRequest = { url: string; body: any; init: RequestInit }
+const requests: RecordedRequest[] = []
+let intercept: ((request: RecordedRequest) => Response | Promise<Response> | undefined) | undefined
 const tick = async () => {
   await new Promise<void>((resolve) => setImmediate(resolve))
 }
@@ -94,19 +97,156 @@ beforeEach(() => {
   sdk.clients.length = 0
   sdk.connect = true
   requests.length = 0
+  intercept = undefined
   vi.spyOn(net, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
-    requests.push({
+    const request = {
       url,
       body: init?.body instanceof FormData ? init.body : JSON.parse(String(init?.body)),
       init: init as RequestInit
-    })
-    return success(url)
+    }
+    requests.push(request)
+    return intercept?.(request) ?? success(url)
   })
 })
 afterEach(async () => {
   for (const instance of instances.splice(0)) await instance.disconnect()
   vi.restoreAllMocks()
+})
+
+describe('proactive DingTalk delivery', () => {
+  const cards = () => requests.filter(({ url, init }) => url.endsWith('/card/instances') && init.method === 'POST')
+  const texts = () =>
+    requests.filter(({ body }) => body.msgKey === 'sampleText').map(({ body }) => JSON.parse(body.msgParam).content)
+
+  function expectCard(index: number, space: string, content: string, error = false) {
+    const card = cards()[index]
+    expect(card?.body).toMatchObject({ cardTemplateId: 'template', outTrackId: expect.any(String) })
+    const calls = requests.filter(({ body }) => body.outTrackId === card.body.outTrackId)
+    expect(calls.find(({ url }) => url.endsWith('/instances/deliver'))?.body.openSpaceId).toBe(`dtv1.card//${space}`)
+    const updates = calls.filter(({ url }) => url.endsWith('/v1.0/card/streaming'))
+    expect(updates).toMatchObject([{ init: { method: 'PUT' }, body: { isFinalize: true, isError: error, content } }])
+    expect(calls.at(-1)?.init.method).toBe('PUT')
+    expect(calls.at(-1)?.url.endsWith('/v1.0/card/instances')).toBe(true)
+    expect(calls.at(-1)?.body.cardData.cardParamMap).toMatchObject({
+      flowStatus: error ? '5' : '3',
+      msgContent: content
+    })
+    expect(texts()).toEqual([])
+  }
+
+  it('delivers overlapping scheduled reports to separate cards only when each finishes', async () => {
+    const { instance } = await adapter({ card_template_id: 'template' })
+    const a = new ChannelAdapterListener(instance, 'group:team')
+    const b = new ChannelAdapterListener(instance, 'group:team')
+    const message = (text: string) => ({
+      id: 'reply',
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text }]
+    })
+    vi.useFakeTimers()
+    try {
+      a.content.snapshot(message('partial A'), 'chunks')
+      await vi.advanceTimersByTimeAsync(600)
+      await b.onDone({ status: 'success', finalMessage: message('report B') })
+      a.content.snapshot(message('more A'), 'chunks')
+      await vi.advanceTimersByTimeAsync(600)
+      await a.onDone({ status: 'success', finalMessage: message('report A') })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(cards()).toHaveLength(2)
+    expect(cards()[0].body.outTrackId).not.toBe(cards()[1].body.outTrackId)
+    expectCard(0, 'IM_GROUP.team', 'report B')
+    expectCard(1, 'IM_GROUP.team', 'report A')
+  })
+
+  it('delivers a fast DM result and a direct group notification as cards', async () => {
+    const { instance } = await adapter({ card_template_id: 'template' })
+    await instance.onStreamComplete('dm:alice', 'fast task result')
+    await instance.sendMessage('group:team', 'notify result')
+    expectCard(0, 'IM_ROBOT.alice', 'fast task result')
+    expectCard(1, 'IM_GROUP.team', 'notify result')
+  })
+
+  it('creates no placeholder card before a scheduled report finishes', async () => {
+    const { instance } = await adapter({ card_template_id: 'template' })
+    await instance.onTextUpdate('group:team', 'partial')
+    expect(cards()).toHaveLength(0)
+    await instance.onStreamComplete('group:team', 'result')
+    expect(cards()).toHaveLength(1)
+    expectCard(0, 'IM_GROUP.team', 'result')
+  })
+
+  for (const mode of ['stream', 'direct']) {
+    it.each(['creation', 'delivery', 'update'])(
+      'logs card %s failure and sends numbered text once for ' + mode,
+      async (stage) => {
+        const { instance } = await adapter({ card_template_id: 'template' })
+        const log = vi.fn()
+        instance.on('log', log)
+        intercept = ({ url, body }) => {
+          if (stage === 'creation' && body.cardTemplateId) return response({}, 500)
+          if (stage === 'delivery' && url.endsWith('/deliver')) return response({ result: [{ success: false }] })
+          if (stage === 'update' && body.isFinalize) return response({}, 500)
+          return undefined
+        }
+        const first = '文'.repeat(590) + '\n\n'
+        const last = 'final paragraph of the scheduled report'
+        if (mode === 'stream') {
+          await instance.onTextUpdate('group:team', 'partial')
+          await instance.onTextUpdate('group:team', 'more')
+          await instance.onStreamComplete('group:team', first + last)
+        } else {
+          await instance.sendMessage('group:team', first + last)
+        }
+        expect(texts()).toEqual([`[1/2] ${first}`, `[2/2] ${last}`])
+        expect(log).toHaveBeenCalledWith(
+          expect.objectContaining({ level: 'warn', message: expect.stringContaining(`card ${stage} failed`) })
+        )
+        expect(cards()).toHaveLength(1)
+      }
+    )
+  }
+
+  it.each([
+    { partial: false, fail: false },
+    { partial: false, fail: true },
+    { partial: true, fail: false },
+    { partial: true, fail: true }
+  ])('delivers a stream error (partial update $partial, card update failure $fail)', async ({ partial, fail }) => {
+    const message = partial ? 'boom' : 'pre-stream boom'
+    const { instance } = await adapter({ card_template_id: 'template' })
+    const log = vi.fn()
+    instance.on('log', log)
+    if (partial) await instance.onTextUpdate('group:team', 'partial')
+    if (fail) intercept = ({ body }) => (body.isFinalize ? response({}, 500) : undefined)
+    const listener = new ChannelAdapterListener(instance, 'group:team')
+    await listener.onError({ status: 'error', error: { name: 'Error', stack: '', message } })
+    expect(cards()).toHaveLength(1)
+    if (fail) {
+      expect(texts()).toEqual([t('common.channel_error', { error: message })])
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({ level: 'warn', message: expect.stringContaining('card update failed') })
+      )
+    } else {
+      expectCard(0, 'IM_GROUP.team', message, true)
+    }
+  })
+
+  it.each([undefined, '   '])('uses text without warnings for missing template %j', async (template) => {
+    const { instance } = await adapter({ card_template_id: template })
+    const log = vi.fn()
+    instance.on('log', log)
+    await instance.onStreamComplete('dm:alice', 'report')
+    await instance.sendMessage('group:team', 'notification')
+    expect(texts()).toEqual(['report', 'notification'])
+    expect(cards()).toHaveLength(0)
+    expect(log).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'warn' }))
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'info', message: expect.stringContaining('template') })
+    )
+  })
 })
 
 describe('DingTalk channel contract', () => {
