@@ -35,6 +35,7 @@
   "changes.file_count": "変更されたファイル: {{count}}",
   "changes.push.branch_changed": "プッシュ前にブランチが変更されたため、プッシュを中止しました",
   "changes.push.detached_head": "HEAD がデタッチ状態のときはプッシュできません",
+  "changes.push.local_target": "現在のリポジトリ（「.」）には公開できません。Git のリモートを選択してください。",
   "changes.quick.publish": "ブランチを公開",
   "changes.quick.pull": "プル",
   "changes.quick.push": "プッシュ",

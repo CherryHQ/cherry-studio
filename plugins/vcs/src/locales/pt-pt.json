@@ -35,6 +35,7 @@
   "changes.file_count": "Ficheiros alterados: {{count}}",
   "changes.push.branch_changed": "O branch foi alterado antes do push; push abortado",
   "changes.push.detached_head": "Não é possível fazer push com HEAD destacado",
+  "changes.push.local_target": "Não é possível publicar no repositório atual («.»). Selecione um repositório Git remoto.",
   "changes.quick.publish": "Publicar ramo",
   "changes.quick.pull": "Pull",
   "changes.quick.push": "Push",

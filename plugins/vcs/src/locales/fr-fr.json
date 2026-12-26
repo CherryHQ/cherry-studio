@@ -35,6 +35,7 @@
   "changes.file_count": "Fichiers modifiés : {{count}}",
   "changes.push.branch_changed": "La branche a changé avant le push ; push annulé",
   "changes.push.detached_head": "Impossible de pousser lorsque HEAD est détaché",
+  "changes.push.local_target": "Impossible de publier dans le dépôt actuel (« . »). Choisissez un dépôt Git distant.",
   "changes.quick.publish": "Publier la branche",
   "changes.quick.pull": "Tirer",
   "changes.quick.push": "Pousser",

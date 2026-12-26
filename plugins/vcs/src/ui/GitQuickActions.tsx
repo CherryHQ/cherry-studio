@@ -17,14 +17,11 @@ import {
 } from '@cherrystudio/ui'
 
 import type { VcsRpcContract, VcsStatusDto } from '../server/rpcContract'
+import { gitActionErrorMessage } from './gitActionErrorMessage'
 import { subscribeVcsChangesUpdated } from './vcsChangesEvents'
 import { notifyVcsChangesUpdated } from './vcsDiffSource'
 
 type CommitMode = 'commit' | 'commit_push'
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * Git quick actions shown in the overview popover: branch sync state plus
@@ -120,7 +117,7 @@ export function GitQuickActions({ scope }: { readonly scope: AgentSessionScope }
         })
         notify({ level: 'success', title: t('changes.toast.action_success') })
       } catch (err) {
-        const msg = errorMessage(err)
+        const msg = gitActionErrorMessage(err, t)
         setError(msg)
         notify({ level: 'error', title: t('changes.toast.action_failed'), description: msg })
       } finally {
@@ -139,7 +136,7 @@ export function GitQuickActions({ scope }: { readonly scope: AgentSessionScope }
       await rpc.changes.pull({ workspacePath })
       notify({ level: 'success', title: t('changes.toast.pull_success') })
     } catch (err) {
-      const msg = errorMessage(err)
+      const msg = gitActionErrorMessage(err, t)
       setError(msg)
       notify({ level: 'error', title: t('changes.toast.action_failed'), description: msg })
     } finally {
@@ -208,7 +205,7 @@ export function GitQuickActions({ scope }: { readonly scope: AgentSessionScope }
       setDialogMode(null)
       setMessage('')
     } catch (err) {
-      const msg = errorMessage(err)
+      const msg = gitActionErrorMessage(err, t)
       setError(msg)
       if (committedSha !== null) {
         setMessage('')

@@ -35,6 +35,7 @@
   "changes.file_count": "Geänderte Dateien: {{count}}",
   "changes.push.branch_changed": "Branch hat sich vor dem Push geändert; Push abgebrochen",
   "changes.push.detached_head": "Push bei losgelöstem HEAD nicht möglich",
+  "changes.push.local_target": "Veröffentlichen im aktuellen Repository („.“) ist nicht möglich. Wähle ein Git-Remote aus.",
   "changes.quick.publish": "Branch veröffentlichen",
   "changes.quick.pull": "Pullen",
   "changes.quick.push": "Pushen",
