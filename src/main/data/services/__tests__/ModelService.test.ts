@@ -2597,6 +2597,63 @@ describe('ModelService — deleting a model an agent runs on', () => {
   })
 })
 
+describe('ModelService — deleting the saved compression model', () => {
+  const dbh = setupTestDatabase()
+  const modelId = createUniqueModelId('openai', 'gpt-4o')
+
+  it.each([
+    ['delete', () => modelService.delete('openai', 'gpt-4o')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
+  ])('%s clears chat.context_settings.compress.model_id when it matches the deleted model', async (_, deleteModel) => {
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+
+    const prefGet = vi.mocked(application.get('PreferenceService').get)
+    const prefSet = vi.mocked(application.get('PreferenceService').set)
+    const originalGet = prefGet.getMockImplementation()!
+    prefGet.mockImplementation((key: string) => {
+      if (key === 'chat.context_settings.compress.model_id') return modelId
+      return null
+    })
+    prefSet.mockClear()
+
+    try {
+      deleteModel()
+      expect(prefSet).toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
+    } finally {
+      prefGet.mockImplementation(originalGet)
+    }
+  })
+
+  it('leaves chat.context_settings.compress.model_id untouched when deleting a different model', async () => {
+    const otherModelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+      ])
+
+    const prefGet = vi.mocked(application.get('PreferenceService').get)
+    const prefSet = vi.mocked(application.get('PreferenceService').set)
+    const originalGet = prefGet.getMockImplementation()!
+    prefGet.mockImplementation((key: string) => {
+      if (key === 'chat.context_settings.compress.model_id') return otherModelId
+      return null
+    })
+    prefSet.mockClear()
+
+    try {
+      modelService.delete('openai', 'gpt-4o')
+      expect(prefSet).not.toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
+    } finally {
+      prefGet.mockImplementation(originalGet)
+    }
+  })
+})
+
 describe('ModelService.bulkDelete', () => {
   const dbh = setupTestDatabase()
 
