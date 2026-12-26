@@ -99,6 +99,7 @@ export default defineConfig({
         extends: true,
         resolve: {
           alias: {
+            '@cherrystudio/plugin-sdk/gen-ui': resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts'),
             '@cherrystudio/plugin-sdk/server/agent': resolve(
               __dirname,
               'packages/plugin-sdk/src/server/agent/index.ts'
@@ -254,6 +255,10 @@ export default defineConfig({
             {
               find: '@cherrystudio/plugin-sdk/build',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
+            },
+            {
+              find: '@cherrystudio/plugin-sdk/gen-ui',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts')
             },
             {
               find: '@cherrystudio/plugin-sdk/server/agent',

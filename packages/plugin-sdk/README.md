@@ -10,10 +10,34 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Check external modules in a plugin build or link finished entries | `./build` provides the server and UI module lists | Plugin platform |
 | Assemble UI host bridges and scope providers inside the app | `./host` (gated behind the `cherry-host` condition) | Host renderer |
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
+| Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
+
+## Author a GenUI document
+
+Use the automatic JSX transform in a server `.tsx` file. The plugin build resolves
+`jsxImportSource` to this SDK's data constructors. No browser, React or model call is required.
+
+```tsx
+/** @jsxImportSource @cherrystudio/plugin-sdk/gen-ui */
+import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
+
+export function summary(label: string) {
+  return genUi(
+    <ui.Stack id="summary">
+      <ui.Text id="title" text={label} />
+      <ui.Button id="details" label="Details" actionRef="open" />
+    </ui.Stack>
+  )
+}
+```
+
+Keep IDs stable across updates. Call `genUi` before publishing to validate structure and props.
+A reference identifies a requested action only within a live host binding. Copying the
+document into chat or omitting the binding leaves the button disabled.
 
 ## Call the host from a trusted plugin
 

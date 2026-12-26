@@ -2875,6 +2875,9 @@ importers:
 
   packages/plugin-sdk:
     dependencies:
+      '@cherrystudio/gen-ui-protocol':
+        specifier: workspace:*
+        version: link:../gen-ui-protocol
       '@cherrystudio/protocol':
         specifier: workspace:*
         version: link:../protocol
