@@ -27,8 +27,17 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   const [apiHostEdited, setApiHostEdited] = useState(false)
   const [anthropicApiHostEdited, setAnthropicApiHostEdited] = useState(false)
   const meta = useProviderMeta(providerId)
-  const { primaryEndpoint, apiHost, setApiHost, anthropicApiHost, setAnthropicApiHost, apiVersion, setApiVersion } =
-    useProviderEndpoints(provider)
+  const {
+    primaryEndpoint,
+    apiHost,
+    setApiHost,
+    anthropicApiHost,
+    setAnthropicApiHost,
+    syncAnthropicApiHost,
+    getAnthropicApiHostRevision,
+    apiVersion,
+    setApiVersion
+  } = useProviderEndpoints(provider)
   const topology = getProviderHostTopology(provider)
   const { data: preset } = useProviderPreset(providerId, ENDPOINT_CONFIG_PRESET_FIELDS)
   // Factory-default host for the primary endpoint (registry-sourced); '' for custom providers.
@@ -92,6 +101,8 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     providerAnthropicHost: topology.anthropicBaseUrl,
     anthropicApiHost,
     setAnthropicApiHost,
+    syncAnthropicApiHost,
+    getAnthropicApiHostRevision,
     apiVersion,
     defaultApiHost,
     patchProvider: updateProvider
@@ -101,9 +112,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     setApiHost(value)
   }
   const handleApiHostCommit = async () => {
+    const wasEdited = apiHostEdited
+    setApiHostEdited(false)
     const committed = await endpointActions.commitApiHost()
-    if (committed && apiHostEdited) {
-      setApiHostEdited(false)
+    if (committed && wasEdited) {
       onRequestModelPullGuide?.()
     }
   }
@@ -112,9 +124,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     setAnthropicApiHost(value)
   }
   const handleAnthropicApiHostCommit = async () => {
+    const wasEdited = anthropicApiHostEdited
+    setAnthropicApiHostEdited(false)
     const committed = await endpointActions.commitAnthropicApiHost()
-    if (committed && anthropicApiHostEdited) {
-      setAnthropicApiHostEdited(false)
+    if (committed && wasEdited) {
       onRequestModelPullGuide?.()
     }
   }
