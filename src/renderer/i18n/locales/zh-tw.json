@@ -3303,7 +3303,7 @@
   "local_agents.host_permission.bypass_description": "在此工作階段中，Cherry 會自動核准符合條件的工具請求、檔案寫入和終端機命令。本機智能體本身的限制仍然生效。",
   "local_agents.incompatible": "已安裝的 CLI 版本不相容",
   "local_agents.install_error.failed": "安裝失敗，請檢查網路及安裝目錄權限。",
-  "local_agents.install_error.incompatible_runtime": "目前的 Node.js 執行環境或 npm 版本與此套件不相容。請查看錯誤詳細資訊，升級對應工具後再試一次。",
+  "local_agents.install_error.incompatible_runtime": "已安裝的 Node.js 或 npm 執行環境版本可能過低或過高。請查看錯誤詳細資訊，切換至符合此套件要求的版本。",
   "local_agents.install_error.managed_runtime": "{{manager}} 使用 Cherry 託管環境，請先設定系統安裝環境。",
   "local_agents.install_error.missing_runtime": "請先在系統中安裝 {{manager}}，然後重試。",
   "local_agents.install_error.not_detected": "安裝程式已完成，但找不到命令。請檢查 PATH 後重新偵測。",

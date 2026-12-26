@@ -3341,7 +3341,7 @@
   "local_agents.host_permission.bypass_description": "В этом сеансе Cherry автоматически одобряет допустимые запросы инструментов, запись в файлы и команды терминала. Ограничения локального агента продолжают действовать.",
   "local_agents.incompatible": "Установленный CLI несовместим",
   "local_agents.install_error.failed": "Ошибка установки. Проверьте сеть и права доступа.",
-  "local_agents.install_error.incompatible_runtime": "Установленная версия Node.js или npm несовместима с этим пакетом. Проверьте сведения об ошибке и обновите указанный инструмент.",
+  "local_agents.install_error.incompatible_runtime": "Установленная версия Node.js или npm может быть слишком старой или слишком новой для этого пакета. Проверьте сведения об ошибке и переключитесь на версии, соответствующие требованиям пакета.",
   "local_agents.install_error.managed_runtime": "{{manager}} использует среду Cherry. Сначала настройте системную среду.",
   "local_agents.install_error.missing_runtime": "Сначала установите {{manager}} в систему и повторите попытку.",
   "local_agents.install_error.not_detected": "Установка завершена, но команда не найдена. Проверьте PATH и повторите поиск.",

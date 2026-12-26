@@ -3307,7 +3307,7 @@
   "local_agents.host_permission.bypass_description": "Cherry v této relaci automaticky schválí způsobilé požadavky nástrojů, zápisy do souborů a příkazy terminálu. Omezení místního agenta zůstávají v platnosti.",
   "local_agents.incompatible": "Nainstalované CLI je nekompatibilní",
   "local_agents.install_error.failed": "Instalace se nezdařila. Zkontrolujte síťové připojení a oprávnění k instalaci.",
-  "local_agents.install_error.incompatible_runtime": "Tato verze Node.js nebo npm není s balíčkem kompatibilní. Podívejte se na podrobnosti chyby a aktualizujte příslušný nástroj.",
+  "local_agents.install_error.incompatible_runtime": "Nainstalovaná verze Node.js nebo npm může být pro tento balíček příliš stará nebo příliš nová. Podívejte se na podrobnosti chyby a přejděte na verze, které splňují požadavky balíčku.",
   "local_agents.install_error.managed_runtime": "{{manager}} používá prostředí spravované aplikací Cherry Studio. Nejprve nastavte systémovou instalaci.",
   "local_agents.install_error.missing_runtime": "Nejprve do systému nainstalujte {{manager}} a poté to zkuste znovu.",
   "local_agents.install_error.not_detected": "Instalátor byl dokončen, ale příkaz nebyl nalezen. Zkontrolujte proměnnou PATH a spusťte detekci znovu.",
