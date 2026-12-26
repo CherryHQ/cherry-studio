@@ -94,6 +94,30 @@ describe('portable provider contracts', () => {
     expect(result.results[0]).toMatchObject({ content, sourceInput: 'hello' })
   })
 
+  it.each([
+    [deepseek, 'deepseek-search-response.json', '/v1', '/v1/tools/search'],
+    [firecrawl, 'firecrawl-response.json', '/v2/', '/v2/search'],
+    [serpkite, 'serpkite-response.json', '/v1/', '/v1/search?q=hello&num=4'],
+    [searchapi, 'searchapi-response.json', '/api/v1', '/api/v1/search?engine=google&q=hello'],
+    [deepseek, 'deepseek-search-response.json', '/v10', '/v10/v1/tools/search']
+  ] as const)('joins versioned proxy routes for %s (%s, %s)', async (provider, name, suffix, expected) => {
+    const { client, requests } = setup(provider, fixture(name))
+    const proxy = 'https://service.example/proxy'
+    await client.execute({ ...search(provider.metadata.id), config: { apiHost: proxy + suffix, maxResults: 4 } })
+    expect(requests[0].url).toBe(proxy + expected)
+  })
+
+  it('uses the configured version once when fetching a page through Firecrawl', async () => {
+    const { client, requests } = setup(firecrawl, fixture('firecrawl-scrape-response.json'))
+    await client.execute({
+      providerId: 'firecrawl',
+      capability: 'fetchUrls',
+      input: 'https://example.com',
+      config: { apiHost: 'https://service.example/v2' }
+    })
+    expect(requests[0].url).toBe('https://service.example/v2/scrape')
+  })
+
   it('uses the full Zhipu endpoint without appending a route', async () => {
     const { client, requests } = setup(zhipu, fixture('zhipu-response.json'))
     const result = await client.execute(search('zhipu'))
@@ -257,6 +281,39 @@ describe('portable provider contracts', () => {
       credentials: { apiKey: 'test-key' }
     })
     expect(result.results.map((item) => item.url)).toEqual(['https://desearch.example/result'])
+  })
+
+  it('caps Bocha results at maxResults', async () => {
+    const { client } = setup(bocha, fixture('bocha-response.json'))
+    const result = await client.execute({
+      ...search('bocha'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 2 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual([
+      'https://bocha.example/result',
+      'https://bocha.example/summary-result'
+    ])
+  })
+
+  it('caps Querit results at maxResults', async () => {
+    const body = JSON.stringify({
+      error_code: 200,
+      error_msg: '',
+      results: {
+        result: [
+          { title: 'Missing URL', snippet: 'Not a usable result' },
+          { title: 'Blank URL', url: '   ' },
+          { title: 'First', url: 'https://querit.example/first', snippet: 'First snippet' },
+          { title: 'Second', url: 'https://querit.example/second', snippet: 'Second snippet' }
+        ]
+      }
+    })
+    const { client } = setup(querit, body)
+    const result = await client.execute({
+      ...search('querit'),
+      config: { apiHost: 'https://service.example/proxy', maxResults: 1 }
+    })
+    expect(result.results.map((item) => item.url)).toEqual(['https://querit.example/first'])
   })
 
   it('reports a rejected Desearch key as an HTTP error without echoing the key', async () => {
@@ -568,92 +625,71 @@ describe('Querit and Crawl4AI deployment contracts', () => {
     }
   )
 
-  it.each(['searchKeywords', 'fetchUrls'] as const)(
-    'accepts Querit success responses when optional error_msg or query_context fields are omitted (%s)',
-    async (capability) => {
-      const payload =
-        capability === 'searchKeywords'
-          ? {
-              error_code: 200,
-              results: {
-                result: [{ title: 'Querit Result', url: 'https://querit.example/search', snippet: 'Summary' }]
-              }
-            }
-          : {
-              error_code: 200,
-              results: [{ url: 'https://querit.example/article', content: 'Readable markdown' }],
-              statuses: [{ status: 'success' }]
-            }
-      const { client } = setup(querit, JSON.stringify(payload))
-      const result = await client.execute(
+  for (const capability of ['searchKeywords', 'fetchUrls'] as const) {
+    const url = 'https://querit.example/article'
+    const results =
+      capability === 'searchKeywords'
+        ? { result: [{ url, snippet: 'Summary' }] }
+        : [{ url, content: 'Readable markdown' }]
+
+    function executeQuerit(payload: Record<string, unknown>) {
+      const { client } = setup(querit, JSON.stringify({ results, ...payload }))
+      return client.execute(
         capability === 'searchKeywords'
           ? search('querit')
-          : {
-              providerId: 'querit',
-              capability,
-              input: 'https://querit.example/article',
-              config: {},
-              credentials: { apiKey: 'test-key' }
-            }
+          : { providerId: 'querit', capability, input: url, config: {}, credentials: { apiKey: 'test-key' } }
       )
-      expect(result.results).toHaveLength(1)
     }
-  )
 
-  it.each(['searchKeywords', 'fetchUrls'] as const)(
-    'rejects non-200 Querit error_code even when generic error fields are malformed (%s)',
-    async (capability) => {
-      for (const error_code of [401, '401']) {
-        const payload =
-          capability === 'searchKeywords'
-            ? { error_code, message: null, results: {} }
-            : {
-                error_code,
-                message: null,
-                results: [{ url: 'https://querit.example/article', content: 'Should not succeed' }]
-              }
-        const { client } = setup(querit, JSON.stringify(payload))
-        await expect(
-          client.execute(
-            capability === 'searchKeywords'
-              ? search('querit')
-              : {
-                  providerId: 'querit',
-                  capability,
-                  input: 'https://querit.example/article',
-                  config: {},
-                  credentials: { apiKey: 'test-key' }
-                }
-          )
-        ).rejects.toMatchObject({ kind: 'provider', code: 'provider_error', providerCode: '401' })
-      }
-    }
-  )
-
-  for (const capability of ['searchKeywords', 'fetchUrls'] as const) {
-    it.each([null, '', '   ', 'abc'])(
-      `rejects malformed Querit error_code %j as schema_mismatch (${capability})`,
+    it.each([200, '200'])(
+      `accepts Querit error_code %j without optional metadata (${capability})`,
       async (error_code) => {
-        const payload =
-          capability === 'searchKeywords'
-            ? { error_code, results: {} }
-            : { error_code, results: [{ url: 'https://querit.example/article', content: 'Body' }] }
-        const { client } = setup(querit, JSON.stringify(payload))
-        await expect(
-          client.execute(
-            capability === 'searchKeywords'
-              ? search('querit')
-              : {
-                  providerId: 'querit',
-                  capability,
-                  input: 'https://querit.example/article',
-                  config: {},
-                  credentials: { apiKey: 'test-key' }
-                }
-          )
-        ).rejects.toMatchObject({ kind: 'invalid_response', code: 'schema_mismatch' })
+        await expect(executeQuerit({ error_code })).resolves.toMatchObject({
+          results: [{ url, content: capability === 'searchKeywords' ? 'Summary' : 'Readable markdown' }]
+        })
       }
     )
+
+    it.each([401, '401', 0, '0', -1, '-1'])(
+      `preserves Querit error_code %j and error_msg despite a null message (${capability})`,
+      async (error_code) => {
+        await expect(executeQuerit({ error_code, message: null, error_msg: 'Request denied' })).rejects.toMatchObject({
+          kind: 'provider',
+          code: 'provider_error',
+          providerCode: String(error_code),
+          message: 'Request denied'
+        })
+      }
+    )
+
+    it.each([
+      null,
+      '',
+      '   ',
+      'abc',
+      '0xC8',
+      '0xc8',
+      '0b11001000',
+      '0o310',
+      '2e2',
+      '2E2',
+      '+200',
+      ' 200 ',
+      '200 ',
+      ' 200',
+      '\t200\n',
+      '0200',
+      '200.0',
+      '-0',
+      200.5,
+      2 ** 53,
+      '9007199254740992'
+    ])(`rejects malformed Querit error_code %j as schema_mismatch (${capability})`, async (error_code) => {
+      await expect(executeQuerit({ error_code })).rejects.toMatchObject({
+        kind: 'invalid_response',
+        code: 'schema_mismatch'
+      })
+    })
   }
 
   it.each(['searchKeywords', 'fetchUrls'] as const)(
@@ -877,6 +913,50 @@ describe('Exa MCP content contracts', () => {
       code: 'provider_error'
     })
   })
+
+  it('reports a keyless free-tier rate-limit rejection as missing API key configuration', async () => {
+    const text = 'Free MCP rate limit reached. Sign in with OAuth or add your own Exa API key to continue.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('reports a keyless free-tier rejection in the JSON-RPC error frame the same way', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        error: { code: -32000, message: 'Too many requests: the free MCP quota is exhausted. Add an API key.' }
+      })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'configuration',
+      code: 'api_key_missing'
+    })
+  })
+
+  it('keeps a rate limit retryable when the request carried an API key', async () => {
+    const text = 'Rate limit exceeded for this team. Try again shortly.'
+    const { client } = setup(exaMcp, JSON.stringify({ result: { isError: true, content: [{ type: 'text', text }] } }))
+    await expect(client.execute(search('exa-mcp'))).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
+
+  it('keeps unrelated keyless provider failures retryable', async () => {
+    const { client } = setup(
+      exaMcp,
+      JSON.stringify({ result: { isError: true, content: [{ type: 'text', text: 'Upstream service unavailable' }] } })
+    )
+    await expect(client.execute({ ...search('exa-mcp'), credentials: undefined })).rejects.toMatchObject({
+      kind: 'provider',
+      code: 'provider_error'
+    })
+  })
 })
 
 describe('failure and capability contracts', () => {
@@ -923,6 +1003,21 @@ describe('failure and capability contracts', () => {
       expect(error).toMatchObject({ kind: 'http', status: 429, retryAfter: '12', providerCode: 'quota' })
       expect(JSON.stringify(error)).not.toContain('test-key')
     }
+  })
+
+  it('truncates provider error text without emitting half a surrogate pair', async () => {
+    const bounded = 'a'.repeat(499) + '😀'
+    const providerError = await setup(querit, JSON.stringify({ error_code: 401, error_msg: bounded }))
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(providerError).toMatchObject({ kind: 'provider', code: 'provider_error' })
+    expect(providerError.message).toBe('a'.repeat(499))
+
+    const httpError = await setup(querit, JSON.stringify({ error_msg: bounded }), 500)
+      .client.execute(search('querit'))
+      .catch((error) => error)
+    expect(httpError).toMatchObject({ kind: 'http', status: 500 })
+    expect(httpError.message).toBe(`querit request failed: HTTP 500 ${'a'.repeat(499)}`)
   })
 
   it('propagates cancellation before and after transport without returning partial results', async () => {

@@ -51,7 +51,8 @@ export const genUiInputSchema = z.strictObject({
     .min(1)
     .describe(
       'Flat list of UI elements. Elements that no other element lists as a child are top-level and stack ' +
-        'vertically in order. List every parent before its children, and reference children by ID.'
+        'vertically in order. List every parent before its children, and reference children by ID. The user ' +
+        'watches the UI grow as you write, so write the props of each element in the order the schema lists them.'
     )
 })
 

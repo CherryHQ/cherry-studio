@@ -40,7 +40,11 @@ function truncateText(text: string | null | undefined, max = 96): string | undef
   if (!text) return undefined
   const collapsed = text.replace(/\s+/g, ' ').trim()
   if (!collapsed) return undefined
-  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed
+  if (collapsed.length <= max) return collapsed
+  let end = max - 1
+  const last = collapsed.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return `${collapsed.slice(0, end)}…`
 }
 
 function stripShellWrapper(command: string): string {

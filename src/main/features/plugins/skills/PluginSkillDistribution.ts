@@ -43,7 +43,12 @@ import {
 } from '../package/containment'
 import type { PluginManagerService } from '../PluginManagerService'
 import type { PluginSkillProjectionOverride } from '../projection/skillProjector'
-import { downloadMarketplaceSkill, downloadSkillPackage, getMarketplaceSkill } from './cherrySkillMarketplace'
+import {
+  downloadMarketplaceSkill,
+  downloadSkillPackage,
+  getMarketplaceSkill,
+  type MarketplacePackagePreview
+} from './cherrySkillMarketplace'
 import {
   assertSkillDirectoryWithinLimits,
   createTempDir,
@@ -477,15 +482,26 @@ async function installCollectionPackage(params: {
 
 export async function installMarketplaceSkill(
   manager: PluginManagerService,
-  id: string
+  id: string,
+  memberPaths?: string[],
+  preview?: MarketplacePackagePreview
 ): Promise<MarketplaceInstallResult> {
   const skill = await getMarketplaceSkill(id)
   const namespace = marketplaceSkillNamespace(id)
-  const downloaded = await downloadMarketplaceSkill(skill)
+  const downloaded = await (preview?.take(skill) ?? downloadMarketplaceSkill(skill))
   const displayName = skill.name.en || id
   const pluginId = deriveDeterministicPluginId('cherryin', id, displayName)
 
   try {
+    const selection = memberPaths && new Set(memberPaths)
+    const manifest = downloaded.directories.map(({ path, name, description }) => ({ path, name, description }))
+    if (
+      selection &&
+      (!selection.size ||
+        selection.size !== memberPaths?.length ||
+        manifest.filter((m) => selection.has(m.path)).length !== selection.size)
+    )
+      throw new Error('Invalid marketplace member selection')
     const existing = await skillService.list()
     const members: CollectionInstallMember[] = downloaded.directories.map((dir) => {
       const sourceUrl = marketplaceSkillSource(id, dir.path)
@@ -505,13 +521,15 @@ export async function installMarketplaceSkill(
       }
     })
 
-    return await installCollectionPackage({
+    // A plugin upgrade replaces its package, so previously installed members must be staged too.
+    const result = await installCollectionPackage({
       manager,
       pluginId,
       displayName,
       packageSourceUrl: `${CHERRY_SKILL_MARKETPLACE_URL}/api/skills/${encodeURIComponent(id)}`,
-      members
+      members: selection ? members.filter((m) => m.existing || selection.has(m.path)) : members
     })
+    return { ...result, members: manifest }
   } finally {
     await safeRemoveDirectory(downloaded.tempDir)
   }

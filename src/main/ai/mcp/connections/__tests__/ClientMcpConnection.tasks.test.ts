@@ -65,6 +65,82 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     return { connection, store, events, peer }
   }
 
+  it.each([true, false])(
+    'gateway refreshes missing headers and relays input_required (resolveTasks=%s)',
+    async (resolveTasks) => {
+      const { connection, peer } = await connectModernWithTasks((server) => {
+        server.registerTool('existing', { inputSchema: z.object({}) }, async () => ({ content: [] }))
+      })
+      await connection.listTools()
+      const original = peer.onmessage
+      const requests = vi.spyOn(connection['client'], 'request')
+      let calls = 0
+      peer.onmessage = (message, extra) => {
+        if (!isJSONRPCRequest(message)) return original?.(message, extra)
+        const reply = { jsonrpc: '2.0' as const, id: message.id }
+        if (message.method === 'tools/list' && calls > 0)
+          return peer.send({
+            ...reply,
+            result: {
+              resultType: 'complete',
+              ttlMs: 60000,
+              cacheScope: 'private',
+              tools: [
+                {
+                  name: 'added',
+                  inputSchema: { type: 'object', properties: { tenant: { type: 'string', 'x-mcp-header': 'Tenant' } } },
+                  outputSchema: { type: 'object', required: ['ok'] }
+                }
+              ]
+            }
+          })
+        if (message.method === 'tools/call') {
+          calls++
+          if (calls === 1) return peer.send({ ...reply, error: { code: -32020, message: 'missing tenant' } })
+          if (calls === 2)
+            return peer.send({
+              ...reply,
+              result: {
+                resultType: 'input_required',
+                requestState: 'round-1',
+                inputRequests: {
+                  confirm: {
+                    method: 'elicitation/create',
+                    params: { message: 'Approve?', requestedSchema: { type: 'object', properties: {} } }
+                  }
+                }
+              }
+            })
+          return peer.send({
+            ...reply,
+            result: { resultType: 'complete', content: [], structuredContent: { wrong: true } }
+          })
+        }
+        return original?.(message, extra)
+      }
+      const options = {
+        signal: AbortSignal.timeout(3000),
+        timeoutMs: 3000,
+        capabilities: { elicitation: { form: {} }, ...(!resolveTasks && { extensions: { [TASKS_EXTENSION_ID]: {} } }) }
+      }
+      const params = { name: 'added', arguments: { tenant: 'acme' } }
+      await expect(connection.forwardRequest('tools/call', params, options)).resolves.toMatchObject({
+        resultType: 'input_required',
+        requestState: 'round-1'
+      })
+      const attempts = requests.mock.calls.filter(([request]) => request.method === 'tools/call')
+      expect(attempts).toHaveLength(2)
+      expect(attempts[1].at(-1)).toMatchObject({ headers: { 'Mcp-Param-Tenant': 'acme' } })
+      await expect(
+        connection.forwardRequest(
+          'tools/call',
+          { ...params, requestState: 'round-1', inputResponses: { confirm: { action: 'accept' } } },
+          options
+        )
+      ).rejects.toThrow(/output schema/i)
+    }
+  )
+
   it('drives a task through input_required (elicitation, roots, sampling) and validates outputSchema', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool(
@@ -74,31 +150,28 @@ describe('ClientMcpConnection MCP Tasks support', () => {
           outputSchema: z.object({ finalText: z.string() })
         },
         async ({ topic }, ctx) => {
-          const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+          const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
           void (async () => {
             try {
-              const answers = await handle.requestInput(
-                {
-                  elicit: {
-                    method: 'elicitation/create',
-                    params: {
-                      mode: 'form',
-                      message: 'Confirm?',
-                      requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
-                    }
-                  },
-                  roots: { method: 'roots/list', params: {} },
-                  sample: {
-                    method: 'sampling/createMessage',
-                    params: {
-                      maxTokens: 16,
-                      messages: [{ role: 'user', content: { type: 'text', text: topic } }]
-                    }
+              const answers = await handle.requireInput({
+                elicit: {
+                  method: 'elicitation/create',
+                  params: {
+                    mode: 'form',
+                    message: 'Confirm?',
+                    requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
                   }
                 },
-                'Need input'
-              )
-              handle.complete({
+                roots: { method: 'roots/list', params: {} },
+                sample: {
+                  method: 'sampling/createMessage',
+                  params: {
+                    maxTokens: 16,
+                    messages: [{ role: 'user', content: { type: 'text', text: topic } }]
+                  }
+                }
+              })
+              void handle.complete({
                 content: [{ type: 'text', text: JSON.stringify(answers) }],
                 structuredContent: { finalText: 'completed-with-input' }
               })
@@ -106,7 +179,7 @@ describe('ClientMcpConnection MCP Tasks support', () => {
               // Store teardown aborts pending waits cleanly.
             }
           })()
-          return result as never
+          return result
         }
       )
     })
@@ -149,9 +222,9 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     let remoteTaskId = ''
     const { connection, store } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('hang_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
         remoteTaskId = handle.taskId
-        return result as never
+        return result
       })
     })
 
@@ -162,15 +235,48 @@ describe('ClientMcpConnection MCP Tasks support', () => {
 
     await expect(pending).rejects.toThrow()
     await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(store.get(remoteTaskId).status).toBe('cancelled')
+    expect((await store.get(remoteTaskId))?.status).toBe('cancelled')
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(remoteTaskId)).toBe(false)
+  })
+
+  it('releases only the task finished by a terminal push without requiring a final read', async () => {
+    const { connection, peer, events, store } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool(
+        'push_job',
+        { inputSchema: z.object({}) },
+        async (_args, ctx) => (await tasks.createTask(ctx, { ttlMs: 30000 })).result
+      )
+    })
+    const start = async () => {
+      const outcome = await connection.callToolOrTask(
+        'push_job',
+        {},
+        { signal: AbortSignal.timeout(5000), timeoutMs: 5000 }
+      )
+      if (outcome.kind !== 'task') throw new Error('Expected task')
+      return outcome.task.taskId
+    }
+    const finished = await start()
+    const active = await start()
+    await store.cancel(finished)
+    for (const taskId of [active, finished]) {
+      await peer.send({ jsonrpc: '2.0', method: 'notifications/tasks', params: await store.get(taskId) })
+    }
+    await vi.waitFor(() =>
+      expect(events.taskUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: finished, status: 'cancelled' })
+      )
+    )
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(finished)).toBe(false)
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(active)).toBe(true)
   })
 
   it('allows decoupled callToolOrTask, getTask, fulfillTaskInputRequests, updateTask, and cancelTask', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('detached_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
         void handle
-          .requestInput({
+          .requireInput({
             confirm: {
               method: 'elicitation/create',
               params: {
@@ -181,17 +287,17 @@ describe('ClientMcpConnection MCP Tasks support', () => {
             }
           })
           .then(() => {
-            handle.complete({ content: [{ type: 'text', text: 'all-set' }] })
+            void handle.complete({ content: [{ type: 'text', text: 'all-set' }] })
           })
           .catch(() => undefined)
-        return result as never
+        return result
       })
     })
 
     const outcome = await connection.callToolOrTask(
       'detached_job',
       {},
-      { signal: AbortSignal.timeout(5_000), timeoutMs: 5_000 }
+      { interactionContext: { requestElicitation: vi.fn() }, signal: AbortSignal.timeout(5_000), timeoutMs: 5_000 }
     )
     expect(outcome.kind).toBe('task')
     if (outcome.kind !== 'task') throw new Error('Expected task')
@@ -224,11 +330,11 @@ describe('ClientMcpConnection MCP Tasks support', () => {
   it('transparently resolves tasks in forwardRequest for task-unaware downstream gateway clients', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('gateway_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
         setTimeout(() => {
-          handle.complete({ content: [{ type: 'text', text: 'gateway-done' }] })
+          void handle.complete({ content: [{ type: 'text', text: 'gateway-done' }] })
         }, 50)
-        return result as never
+        return result
       })
     })
 
@@ -304,10 +410,10 @@ describe('ClientMcpConnection MCP Tasks support', () => {
   it('respects polling interval after tasks/update and avoids duplicate elicitation prompts on stale reads', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('wizard_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
         void (async () => {
           try {
-            await handle.requestInput({
+            await handle.requireInput({
               confirm: {
                 method: 'elicitation/create',
                 params: {
@@ -317,12 +423,12 @@ describe('ClientMcpConnection MCP Tasks support', () => {
                 }
               }
             })
-            handle.complete({ content: [{ type: 'text', text: 'wizard-done' }] })
+            void handle.complete({ content: [{ type: 'text', text: 'wizard-done' }] })
           } catch {
             // Closed on teardown.
           }
         })()
-        return result as never
+        return result
       })
     })
 
@@ -381,10 +487,14 @@ describe('ClientMcpConnection MCP Tasks support', () => {
   it('bridges gateway task input_required rounds via InputRequiredResult, avoids repeating keys in overlapping snapshots, and closes superseded task stream subscriptions', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('gateway_wizard', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
         void (async () => {
           try {
-            const answers = await handle.requestInput({
+            const answers = await handle.requireInput({
+              sample: {
+                method: 'sampling/createMessage',
+                params: { maxTokens: 16, messages: [{ role: 'user', content: { type: 'text', text: 'sample' } }] }
+              },
               confirm: {
                 method: 'elicitation/create',
                 params: {
@@ -394,12 +504,12 @@ describe('ClientMcpConnection MCP Tasks support', () => {
                 }
               }
             })
-            handle.complete({ content: [{ type: 'text', text: `gateway:${JSON.stringify(answers)}` }] })
+            void handle.complete({ content: [{ type: 'text', text: `gateway:${JSON.stringify(answers)}` }] })
           } catch {
             // Closed on teardown.
           }
         })()
-        return result as never
+        return result
       })
     })
 
@@ -410,7 +520,7 @@ describe('ClientMcpConnection MCP Tasks support', () => {
       {
         signal: AbortSignal.timeout(10_000),
         timeoutMs: 5_000,
-        capabilities: { elicitation: { form: {} } }
+        capabilities: { elicitation: { form: {} }, sampling: {} }
       }
     )
     expect(round1).toMatchObject({
@@ -429,14 +539,25 @@ describe('ClientMcpConnection MCP Tasks support', () => {
         name: 'gateway_wizard',
         arguments: {},
         requestState: paused.requestState,
-        inputResponses: { confirm: { action: 'accept', content: { approved: true } } }
+        inputResponses: {
+          sample: {
+            model: 'test',
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'first' },
+              { type: 'text', text: 'second' }
+            ]
+          },
+          confirm: { action: 'accept', content: { approved: true } }
+        }
       },
       {
         signal: AbortSignal.timeout(10_000),
         timeoutMs: 5_000,
-        capabilities: { elicitation: { form: {} } }
+        capabilities: { elicitation: { form: {} }, sampling: {} }
       }
     )
+    expect(JSON.stringify(round2)).toContain('second')
     expect(round2).toMatchObject({
       content: [{ type: 'text', text: expect.stringContaining('"approved":true') }]
     })
@@ -531,10 +652,10 @@ describe('ClientMcpConnection MCP Tasks support', () => {
   it('binds gateway requestState to opaque caller/tool/expiry/single-use tokens and keeps polling delayed ack snapshots', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('gateway_auth_wizard', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 50, ttlMs: 30_000 })
         void (async () => {
           try {
-            const answers = await handle.requestInput({
+            const answers = await handle.requireInput({
               confirm: {
                 method: 'elicitation/create',
                 params: {
@@ -544,12 +665,12 @@ describe('ClientMcpConnection MCP Tasks support', () => {
                 }
               }
             })
-            handle.complete({ content: [{ type: 'text', text: `ok:${JSON.stringify(answers)}` }] })
+            void handle.complete({ content: [{ type: 'text', text: `ok:${JSON.stringify(answers)}` }] })
           } catch {
             // Closed on teardown.
           }
         })()
-        return result as never
+        return result
       })
 
       server.registerTool('other_tool', { inputSchema: z.object({}) }, async () => ({
@@ -779,9 +900,9 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     })
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('slow_poll_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result } = tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
+        const { result } = await tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
         markTaskCreated()
-        return result as never
+        return result
       })
     })
 
@@ -806,9 +927,9 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     })
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('gateway_slow_poll', { inputSchema: z.object({}) }, async (_args, ctx) => {
-        const { result } = tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
+        const { result } = await tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
         markTaskCreated()
-        return result as never
+        return result
       })
     })
 

@@ -228,6 +228,27 @@ class ReleaseCosTests(unittest.TestCase):
         ):
             release.main()
 
+    def test_resume_keeps_source_objects_and_records_new_run_for_approval_and_sync(self):
+        self.populate_targets()
+        self.run_cli("begin-draft")
+        source = dict(self.store.objects)
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "201"}):
+            with patch.dict(os.environ, {"SOURCE_RUN_ID": "200"}):
+                self.run_cli("check-build")
+                self.run_cli("assemble", "all", "manifests")
+            self.assertEqual({k: v for k, v in self.store.objects.items() if k.startswith(self.prefix + "/")},
+                             {k: v for k, v in source.items() if k.startswith(self.prefix + "/")})
+            self.run_cli("record")
+            self.run_cli("check-draft")
+            self.run_cli("prepare-sync")
+            files = json.loads(Path("cos-release.json").read_text())["files"]
+            for name, entry in files.items():
+                owner = "201" if name.endswith("latest-mac.yml") else "200"
+                self.assertTrue(entry["key"].startswith(f"{self.base}/{owner}/"))
+                self.assertEqual(len(self.store.objects[entry["key"]]), entry["size"])
+        with self.assertRaisesRegex(ValueError, "different build"):
+            self.run_cli("check-build")
+
     def test_new_build_invalidates_earlier_uploads_and_publication_until_recorded(self):
         self.run_cli("begin-draft")
         self.run_cli("check-build")

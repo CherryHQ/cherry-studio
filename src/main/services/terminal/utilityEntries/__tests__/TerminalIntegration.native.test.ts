@@ -252,6 +252,50 @@ describe.skipIf(process.platform === 'win32').each([
     }
   )
 
+  it.skipIf(shell !== 'bash').each([
+    {
+      name: 'passes status to the scalar hook',
+      profile: `PROMPT_COMMAND='printf "HOOK_STATUS=%s\\n" "$?"'`,
+      expectedHooks: ['HOOK_STATUS=0', 'HOOK_STATUS=1', 'HOOK_STATUS=0']
+    },
+    {
+      name: 'resets status for each array hook',
+      profile: `PROMPT_COMMAND=('printf "HOOK_FIRST=%s\\n" "$?"; false' 'printf "HOOK_STATUS=%s\\n" "$?"')`,
+      expectedHooks: ['HOOK_FIRST=0', 'HOOK_STATUS=0', 'HOOK_FIRST=1', 'HOOK_STATUS=1', 'HOOK_FIRST=0', 'HOOK_STATUS=0']
+    },
+    {
+      name: 'keeps exit code after result assignment',
+      profile: `PROMPT_COMMAND='if (( $? != 0 )); then result=failed; PS1="$result > "; printf "HOOK_RESULT=%s\\n" "$result"; fi'`,
+      expectedHooks: ['HOOK_RESULT=failed']
+    }
+  ])('Bash PROMPT_COMMAND $name', async ({ profile, expectedHooks }) => {
+    const rc = path.join(home, '.bashrc')
+    await writeFile(rc, `${profile}\n`)
+    try {
+      const output = execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--rcfile', path.join(root, 'resources/terminal/shellIntegration/bash.bash'), '-i'],
+        {
+          input: 'false\ntrue\nexit\n',
+          encoding: 'utf8',
+          timeout: 5000,
+          env: { ...process.env, HOME: home, CHERRY_TERMINAL_USER_SHELL: '1', CHERRY_TERMINAL_TOKEN: 'check' }
+        }
+      )
+      const exitCodes: number[] = []
+      const integration = new ShellIntegration('check', (event) => {
+        if (event.kind === 'prompt') exitCodes.push(event.exitCode)
+      })
+      let visible = ''
+      integration.push(Buffer.from(output), (data) => {
+        visible += Buffer.from(data).toString()
+      })
+      expect(visible.match(/^HOOK_.+$/gm)).toEqual(expectedHooks)
+      expect(exitCodes).toEqual([0, 1, 0])
+    } finally {
+      await rm(rc)
+    }
+  })
   it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
     const rc = path.join(home, '.bashrc')
     await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)
@@ -427,7 +471,31 @@ describe.skipIf(process.platform === 'win32').each([
             await waitForHost(() => expect(state().command?.status).toBe('completed'))
           }
         }
-        if (shell === 'bash') {
+        if (shell === 'bash' || shell === 'zsh') {
+          const probe = `${JSON.stringify(process.execPath)} -e 'console.log("ARG_BYTES=" + Buffer.from(process.argv[1]).toString("hex"))'`
+          const samples = [
+            ['literal-tab', 'A\tB'],
+            ['control-bytes', "\t0\ta\tF\n\r\x15\x1b'; echo INJ''ECTED; '\\end"]
+          ] as const
+          for (const [commandId, argument] of samples) {
+            const submitted = `${probe} "${argument}"`
+            await command(submitted, commandId)
+            await waitForHost(() =>
+              expect(state().command).toMatchObject({ id: commandId, status: 'completed', exitCode: 0 })
+            )
+            expect(output()).toContain(`ARG_BYTES=${Buffer.from(argument).toString('hex')}\r\n`)
+            expect(output()).not.toContain('INJECTED')
+            const view = item.host.view({
+              host: item.host.init.host,
+              id,
+              viewId: 'bytes',
+              rowStart: 0,
+              offset: 0,
+              revision: null
+            })
+            expect(view.blocks?.at(-1)).toMatchObject({ command: submitted, status: 'completed', exitCode: 0 })
+            item.host.detachView(item.host.init.host, id, 'bytes')
+          }
           const multiline = ["printf '%s\\n' '中文🙂' \"quote'kept\" 'back\\slash'", 'false', '', ''].join('\n')
           await command(multiline, 'multiline-unicode')
           await waitForHost(() =>

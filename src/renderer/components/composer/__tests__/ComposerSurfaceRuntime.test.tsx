@@ -1,6 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { t } from 'i18next'
 import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -29,7 +30,10 @@ interface FixtureOptions {
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
-  tools?: { label: string; disabled?: boolean; submenu?: ComposerToolLauncher[] }[]
+  tools?: ({ label: string } & Pick<
+    ComposerToolLauncher,
+    'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
+  >)[]
   version?: number
 }
 
@@ -464,4 +468,46 @@ it('filters the current slash query, selects with Enter and clears the query on 
   expect(panel).toHaveAttribute('inert')
   await user.click(getPlusButton())
   expect(within(panel).getByText('Alpha')).toBeVisible()
+})
+
+it('keeps the + query and editor focus while a reopened MCP directory resolves', async () => {
+  const user = userEvent.setup()
+  const action = vi.fn()
+  const fixture = (version: number, pending: boolean) =>
+    createFixture(vi.fn(), {
+      version,
+      tools: [
+        {
+          label: 'MCP Prompts',
+          rootSearchLoading: pending,
+          rootSearchItems: pending ? [] : [{ id: 'prompt', label: 'ZephyrUniqueMCV', icon: 'icon', action }]
+        }
+      ]
+    })
+  const { container, rerender } = render(fixture(1, false))
+  const input = focusEditor(container)
+  const panel = within(screen.getByTestId('quick-panel'))
+  await user.click(getPlusButton())
+  await user.keyboard('Zephyr')
+  expect(await panel.findByText('ZephyrUniqueMCV')).toBeVisible()
+  await user.keyboard('{Escape}')
+  for (const [index, query] of ['ZephyrNotExist', 'Zephyr'].entries()) {
+    rerender(fixture(index * 2 + 2, true))
+    await user.click(getPlusButton())
+    expect(panel.getByText('MCP Prompts')).toBeVisible()
+    await user.keyboard(query)
+    expect(panel.getByRole('status')).toHaveTextContent(t('common.loading'))
+    expect(panel.queryByText(t('settings.quickPanel.noResult'))).toBeNull()
+    expect(input).toHaveFocus()
+    rerender(fixture(index * 2 + 3, false))
+    if (query === 'ZephyrNotExist') {
+      expect(await panel.findByText(t('settings.quickPanel.noResult'))).toBeVisible()
+      await user.keyboard('{Escape}')
+    } else {
+      expect(await panel.findByText('ZephyrUniqueMCV')).toBeVisible()
+      expect(input).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(action).toHaveBeenCalledOnce()
+    }
+  }
 })

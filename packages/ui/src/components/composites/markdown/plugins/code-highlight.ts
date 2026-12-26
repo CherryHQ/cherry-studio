@@ -1,7 +1,6 @@
-import type { BundledLanguage, CodeHighlighterPlugin } from 'streamdown'
-
 import { createCodeBlockSnapshotExecutor } from '../../../../code-block'
 import { CODE_LANGUAGES, plainTokens, supportsCodeLanguage, type SnapshotExecutor } from '../../../../code-highlight'
+import type { BundledLanguage, CodeHighlighterPlugin } from '../types'
 
 const executeLocal = createCodeBlockSnapshotExecutor()
 const STREAMDOWN_LANGUAGES = Object.keys(CODE_LANGUAGES).filter(
@@ -13,7 +12,6 @@ export function createCodeHighlightPlugin({
   themes = ['github-light', 'github-dark']
 }: { execute?: SnapshotExecutor; themes?: [string, string] } = {}): CodeHighlighterPlugin {
   return {
-    // Streamdown 2.5 fixes this discriminator even for custom highlighting engines.
     name: 'shiki',
     type: 'code-highlighter',
     getSupportedLanguages: () => [...STREAMDOWN_LANGUAGES],

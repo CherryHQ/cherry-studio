@@ -180,7 +180,7 @@ export function usePluginRightPanelCapabilities<TScope>(
     []
   )
   return useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry.getExtensions(agentRightPanelSlot).map((entry) => {
       const current = adapters.get(entry)
       if (current) return current

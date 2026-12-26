@@ -53,10 +53,10 @@ export function createReindexSubtreeJobHandler(
     defaultTimeoutMs: 10 * 60 * 1000,
 
     async execute(ctx) {
-      const { baseId, rootItemIds } = ctx.input
+      const { baseId, rootItemIds, force = false } = ctx.input
       const cacheService = application.get('CacheService')
       ctx.signal.throwIfAborted()
-      logger.info('Running knowledge reindex-subtree reset', { baseId, rootItemIds, jobId: ctx.jobId })
+      logger.info('Running knowledge reindex-subtree reset', { baseId, rootItemIds, force, jobId: ctx.jobId })
 
       // Reindex is admitted only for completed/failed subtrees, but delete may win after enqueue.
       // Every check is per root: a delete owns the roots it marked, not a container whose child it is.
@@ -133,14 +133,14 @@ export function createReindexSubtreeJobHandler(
         return
       }
 
-      // Land the re-acquired bytes on the pinned raw/ paths before the index is torn down. No lock:
+      // Land the re-acquired bytes on the pinned raw/ paths before the index is reset. No lock:
       // an active root is invisible to search and reads (query/visibility.ts), and each write
       // commits via tmp+rename, so a failure here leaves the previous bytes and index intact.
       for (const root of activation.roots) {
         await reacquireWrites.get(root.id)?.(ctx.signal)
       }
 
-      // Reset vectors and expanded children as one base-level mutation.
+      // Reset stale index entries and expanded children as one base-level mutation.
       const resetResult = await knowledgeLockManager.runExclusive(baseId, async () => {
         ctx.signal.throwIfAborted()
         const base = knowledgeBaseService.getById(baseId)
@@ -162,12 +162,17 @@ export function createReindexSubtreeJobHandler(
           assertReindexDirectorySafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
         }
 
-        const rebuildableRootIds = rebuildableRoots.map((item) => item.id)
-        const leafItemIds = knowledgeItemService
-          .getSubtreeItems(baseId, rebuildableRootIds, { includeRoots: true, leafOnly: true })
+        // A leaf root keeps its index: `rebuildMaterial` replaces it atomically, and deleting it here
+        // would discard the vectors the index job reuses for unchanged chunks. (A file dropping its
+        // processed artifact deletes its index atomically when `scheduleItem` unpins the artifact.)
+        const indexResetRootIds = rebuildableRoots
+          .filter((root) => force || isContainerKnowledgeItem(root))
+          .map((root) => root.id)
+        const indexResetItemIds = knowledgeItemService
+          .getSubtreeItems(baseId, indexResetRootIds, { includeRoots: true, leafOnly: true })
           .map((item) => item.id)
 
-        await deleteKnowledgeItemVectors(base, leafItemIds)
+        await deleteKnowledgeItemVectors(base, indexResetItemIds)
 
         const containerRootIds = rebuildableRoots
           .filter((item) => isContainerKnowledgeItem(item))

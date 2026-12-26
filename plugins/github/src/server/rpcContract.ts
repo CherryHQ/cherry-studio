@@ -199,6 +199,25 @@ export const PullRequestReviewThreadSchema = z.object({
 })
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
+const PrArtifactsInputSchema = ExpectedGitHubRepoSchema.extend({
+  number: z.number().int().positive(),
+  headRefOid: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/i)
+    .optional()
+})
+export type PrArtifactsInput = z.infer<typeof PrArtifactsInputSchema>
+
+const PrArtifactSchema = z.object({
+  number: z.number().int().positive(),
+  name: z.string(),
+  type: z.string(),
+  body: z.string(),
+  commitOid: z.string().nullable(),
+  author: z.string().nullable()
+})
+export type PrArtifact = z.infer<typeof PrArtifactSchema>
+
 export const PullRequestDetailSchema = z.object({
   host: z.string().optional(),
   owner: z.string().optional(),
@@ -210,6 +229,7 @@ export const PullRequestDetailSchema = z.object({
   isDraft: z.boolean(),
   url: z.string(),
   headRefName: z.string(),
+  headRefOid: z.string().optional(),
   baseRefName: z.string(),
   author: z.string(),
   additions: z.number().int().nonnegative(),
@@ -224,6 +244,7 @@ export const PullRequestDetailSchema = z.object({
   reviewThreadsError: z.string().optional(),
   reviewThreadsTruncated: z.boolean().optional(),
   allowedMergeMethods: z.array(PrMergeMethodSchema).optional(),
+  viewerIsAdmin: z.boolean().optional(),
   comments: z.array(PullRequestCommentSchema)
 })
 export type PullRequestDetail = z.infer<typeof PullRequestDetailSchema>
@@ -504,6 +525,7 @@ export const githubRpcContract = {
         })
       )
       .output(PullRequestDetailSchema.nullable()),
+    artifacts: oc.input(PrArtifactsInputSchema).output(z.array(PrArtifactSchema)),
     checkLog: oc
       .input(
         z.object({
@@ -572,7 +594,8 @@ export const githubRpcContract = {
           number: z.number().int().positive(),
           method: PrMergeMethodSchema,
           deleteBranch: z.boolean().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema)
@@ -847,7 +870,8 @@ export const githubRpcContract = {
           headRefOid: z
             .string()
             .regex(/^[0-9a-f]{40}$/i)
-            .optional()
+            .optional(),
+          bypassBranchProtection: z.boolean().optional()
         })
       )
       .output(MergePullRequestOutputSchema),

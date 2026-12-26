@@ -10,7 +10,7 @@ In Standard mode, available built-in tools depend on the model, device, system p
 
 ## Create a reusable agent
 
-1. Open **Agents** in the sidebar and add one, or create one from the chat header's agent picker.
+1. Tap **Agents** on the bottom bar and add one, or use the agent picker in the chat header.
 2. Enter a name and avatar. Choose **Edit** in the instructions section, write the requirements, then return to the form.
 3. Select a mode and model. Files, skills, plugins, and device tools require **Standard** mode and a tool-capable text model.
 4. Choose an approval preference and optionally **Add MCP**. After creation, use the editor to **Add Skill**.

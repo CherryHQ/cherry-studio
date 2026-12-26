@@ -1,6 +1,7 @@
 export { default as CodeToolbar } from './CodeToolbar'
 export { default as CodeToolButton } from './CodeToolButton'
 export { useCopyTool } from './hooks/useCopyTool'
+export { useDialogTool } from './hooks/useDialogTool'
 export { useDownloadTool } from './hooks/useDownloadTool'
 export { useExpandTool } from './hooks/useExpandTool'
 export { useRunTool } from './hooks/useRunTool'

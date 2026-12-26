@@ -15,7 +15,7 @@ import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
 import { isCancellation } from '@shared/utils/errorReporting'
 
-import { ToolLoopTerminalError } from './loop/toolLoopTermination'
+import { OutputTokenLimitTerminalError, ToolLoopTerminalError } from './loop/toolLoopTermination'
 
 const MISSING_FINISH_REASON_MESSAGE = 'Response stream ended without a finish reason.'
 
@@ -82,6 +82,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   if (RetryError.isInstance(error) && depth < 3) return classifyAiSdkFailure(error.lastError, depth + 1)
   if (error instanceof ProviderTransportError) {
     return { ...facts, source: 'environment', kind: 'expected', reason: error.reason }
+  }
+  if (error instanceof OutputTokenLimitTerminalError) {
+    return { ...facts, source: 'provider', kind: 'expected', reason: error.i18nKey }
   }
   if (error instanceof ProviderContextOverflowError) {
     return { ...facts, source: 'provider', kind: 'expected', reason: error.providerErrorCategory }

@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,6 +22,8 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
   let output: CallToolResult
   let terminal: Emitter<{ sessionId: string; boundary: string }>
   let live: string
+  let currentAccess: () => AutomationAccess
+  const enabled = new Set<string>()
   let trace: AutomationAccess['traceOperation']
   const recordComputerOperation = vi.fn()
   let idle: Emitter<never>
@@ -40,17 +43,19 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       .run()
     live = 'message'
     trace = undefined
+    enabled.clear()
+    enabled.add('app.computer_use.agent_control.enabled')
     recordComputerOperation.mockClear()
     terminal = new Emitter()
     idle = new Emitter()
     const get = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
-      if (name === 'PreferenceService')
-        return { get: (key: string) => key === 'app.computer_use.agent_control.enabled' }
+      if (name === 'PreferenceService') return { get: (key: string) => enabled.has(key) }
       if (name === 'AiStreamManager') return { recordComputerOperation }
       if (name === 'AutomationReplService')
         return {
           beginRun: (_owner: unknown, _id: string, access: () => AutomationAccess) => {
+            currentAccess = access
             trace = access().traceOperation
             return { execute: async () => output, reset: async () => output, finish: async () => {} }
           },
@@ -99,6 +104,44 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     await client.callTool({ name: 'js', arguments: { code: '2' } })
     retained('message', fields)
     expect(recordComputerOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows reset to release leases after disabling js on the only active surface', async () => {
+    output = { content: [{ type: 'text', text: 'cleared' }] }
+    enabled.clear()
+    enabled.add('app.browser.agent_control.enabled')
+    mockBuiltinPlugins([], { 'builtin.browser': { tools: { mcp: { js: { enabled: false } } } } })
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['reset'])
+    expect((await client.callTool({ name: 'js', arguments: { code: '1' } })).isError).toBe(true)
+    expect((await client.callTool({ name: 'reset', arguments: {} })).content).toEqual(output.content)
+    expect(currentAccess().browser).toBe(false)
+  })
+
+  it('withdraws one plugin surface from a live REPL without disabling its peer', async () => {
+    output = { content: [] }
+    enabled.add('app.browser.agent_control.enabled')
+    await client.callTool({ name: 'js', arguments: { code: '1' } })
+    const reset = { enabled: true }
+    mockBuiltinPlugins([], {
+      'builtin.computer-use': { tools: { mcp: { js: { enabled: false }, reset: { enabled: false } } } },
+      'builtin.browser': { tools: { mcp: { reset } } }
+    })
+    expect(currentAccess()).toMatchObject({ browser: true, computer: false })
+    reset.enabled = false
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['js'])
+    expect((await client.callTool({ name: 'reset', arguments: {} })).isError).toBe(true)
+  })
+
+  it('revokes each automation surface on a retained run without granting the other one', async () => {
+    output = { content: [] }
+    await client.callTool({ name: 'js', arguments: { code: '1' } })
+    expect(currentAccess()).toMatchObject({ browser: false, computer: true })
+    enabled.delete('app.computer_use.agent_control.enabled')
+    expect(currentAccess()).toMatchObject({ browser: false, computer: false })
+    enabled.add('app.browser.agent_control.enabled')
+    expect(currentAccess()).toMatchObject({ browser: true, computer: false })
+    enabled.delete('app.browser.agent_control.enabled')
+    expect(currentAccess()).toMatchObject({ browser: false, computer: false })
   })
 
   it('advertises only the enabled surface over MCP before the first tool call', async () => {

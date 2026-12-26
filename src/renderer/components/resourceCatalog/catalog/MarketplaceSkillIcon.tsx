@@ -39,7 +39,7 @@ export function MarketplaceSkillIcon({
   large = false,
   size
 }: {
-  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'>
+  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'> & { githubRepoUrl?: string | null }
   large?: boolean
   size?: 'sm' | 'md' | 'lg'
 }) {
@@ -50,9 +50,10 @@ export function MarketplaceSkillIcon({
   const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : ToolCase
   const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
   const avatarUrl =
-    source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
+    getSkillSourceAvatarUrl(skill.githubRepoUrl ?? null) ??
+    (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
       ? getSkillSourceAvatarUrl(skill.sourceUrl)
-      : null
+      : null)
   if (!skill.icon && avatarUrl) {
     return (
       <Avatar className={boxClass} aria-hidden="true">

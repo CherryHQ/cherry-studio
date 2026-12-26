@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -27,9 +29,16 @@ const TOOLTIP_SETTLE_MS = 300
 describe('SendMessageButton', () => {
   afterEach(cleanup)
 
-  it('announces the send shortcut to keyboard and screen-reader users', async () => {
+  it.each([false, true])('announces the send shortcut in minimal mode %s', async (minimal) => {
     const user = userEvent.setup()
-    render(<SendMessageButton disabled={false} sendMessage={vi.fn()} shortcutLabel="Ctrl+Enter" />)
+    const sendMessage = vi.fn()
+    render(
+      <MinimalModeContext value={{ enabled: minimal, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <SendMessageButton disabled={false} sendMessage={sendMessage} shortcutLabel="Ctrl+Enter" />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
     const send = screen.getByRole('button', { name: 'chat.input.send' })
 
     // The send control must be the trigger itself: the default wrapper owns the focus handlers and
@@ -48,6 +57,8 @@ describe('SendMessageButton', () => {
     expect(description).toHaveTextContent('chat.input.send')
     // The keycap is aria-hidden, so the sr-only copy is what the description announces.
     expect(description).toHaveTextContent('Ctrl+Enter')
+    await user.keyboard('{Enter}')
+    expect(sendMessage).toHaveBeenCalledOnce()
   })
 
   it('does not advertise a send shortcut while sending is blocked', async () => {
@@ -64,6 +75,20 @@ describe('SendMessageButton', () => {
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
     expect(send).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('keeps keyboard submission available without a tooltip when there is no shortcut to advertise', async () => {
+    const user = userEvent.setup()
+    const sendMessage = vi.fn()
+    render(<SendMessageButton disabled={false} sendMessage={sendMessage} shortcutLabel="" />)
+    const send = screen.getByRole('button', { name: 'chat.input.send' })
+
+    await user.tab()
+    expect(send).toHaveFocus()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    await user.keyboard('{Enter}')
+    expect(sendMessage).toHaveBeenCalledOnce()
   })
 
   it('still sends on click and reports a blocked send when disabled', () => {

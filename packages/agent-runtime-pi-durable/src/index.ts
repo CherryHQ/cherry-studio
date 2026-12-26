@@ -11,22 +11,21 @@ export {
 export { readDurableInput } from './inputLookup'
 export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
-export { createPiDurableRuntime } from './runtime'
+export type { ThreadHost as DurableThreadHost } from './behavior/ports/host'
+export type { CallRef } from './behavior/core/hostFacts'
+export type { BehaviorEvent, SubagentView } from './behavior/core/decisions'
+export { createPiDurableRuntime, piDurableRuntimeCapabilities } from './runtime'
 export type {
   PiDurableRuntime,
+  PiDurableInputDraft,
   PiDurableRuntimeOptions,
-  PiDurableRuntimeBehavior,
   PiDurableThreadHandle,
   PiDurableSessionOptions,
-  PiDurableArchive
+  ShellTaskContinuationDraft,
+  ShellTaskLookupResult,
+  ShellTaskSubmitResult
 } from './runtime'
 
 export type { DurableObservation } from './projection'
 
-export {
-  followupEdit,
-  followupSteerPlacement,
-  type DurableFollowup,
-  type DurableFollowupChange,
-  type DurableFollowupEdit
-} from './followups'
+export { followupEdit, followupSteerPlacement, type DurableFollowup, type DurableFollowupEdit } from './followups'

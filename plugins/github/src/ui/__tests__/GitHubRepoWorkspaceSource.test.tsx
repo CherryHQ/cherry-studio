@@ -367,7 +367,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     expect(draftRef.current?.canSubmit).toBe(false)
   })
 
-  it('loads additional pages with cursor pagination, deduplicates items, and hides load more when exhausted', async () => {
+  it('restores an edit selection only when its page arrives, even after a pagination retry', async () => {
     const page2Repo: AccountRepoItem = {
       owner: 'octocat',
       repo: 'archive-tool',
@@ -401,9 +401,17 @@ describe('GitHubRepoWorkspaceSource', () => {
         endCursor: null
       })
 
-    render(<GitHubRepoWorkspaceSource disabled={false} onDraftChange={() => {}} />)
+    const onDraftChange = vi.fn()
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        initialState={{ nameWithOwner: page2Repo.nameWithOwner }}
+        onDraftChange={onDraftChange}
+      />
+    )
 
     await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: false }))
     const loadMoreBtn = screen.getByRole('button', { name: 'workspace.source.github_repo.load_more' })
     fireEvent.click(loadMoreBtn)
 
@@ -415,7 +423,10 @@ describe('GitHubRepoWorkspaceSource', () => {
 
     // Existing items stay visible and retrying Load more succeeds.
     fireEvent.click(screen.getByRole('button', { name: 'workspace.source.github_repo.load_more' }))
-    expect(await screen.findByRole('option', { name: /octocat\/archive-tool/ })).toBeTruthy()
+    expect((await screen.findByRole('option', { name: /octocat\/archive-tool/ })).getAttribute('aria-selected')).toBe(
+      'true'
+    )
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ canSubmit: true }))
     expect(screen.getAllByRole('option')).toHaveLength(3)
     expect(screen.queryByRole('button', { name: 'workspace.source.github_repo.load_more' })).toBeNull()
     expect(screen.queryByText('Pagination timeout')).toBeNull()

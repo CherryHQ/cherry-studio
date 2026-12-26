@@ -19,7 +19,6 @@ import {
   LOG_LEVEL_META_KEY,
   isJSONRPCRequest,
   isJSONRPCResponse,
-  isInputRequiredResult,
   type InputRequiredResult,
   type Prompt,
   ProtocolError,
@@ -30,13 +29,12 @@ import {
   type Root,
   SdkError,
   SdkErrorCode,
-  type JsonSchemaValidator,
   type Tool,
   type Transport
 } from '@modelcontextprotocol/client'
 import { withInputRequired } from '@modelcontextprotocol/client'
+import type { EventSubscription, SubscribeOptions } from '@modelcontextprotocol/client/ext/events'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
-import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import {
   CallToolResultSchema,
   CreateMessageRequestSchema,
@@ -48,26 +46,28 @@ import {
 } from '@modelcontextprotocol/core'
 import { ListSkillsResultSchema, SKILLS_GET_METHOD, SKILLS_LIST_METHOD } from '@modelcontextprotocol/core/ext/skills'
 
+import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { validateMcpSkill } from '@main/ai/skills/mcpSkillContent'
 import type { McpSkill } from '@shared/types/mcpSkills'
 
 import {
+  awaitEventRequest,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
   type EventDescriptor,
   EventListChangedParamsSchema,
   EVENTS_EXTENSION_ID,
-  EventsClientExtension,
-  type OpenEventStreamHandle,
-  type PollEventsParams,
-  type PollEventsResult,
-  type StreamEventsParams
+  EventsClientExtension
 } from '../extensions/events'
 import {
-  clientSupportsTasks,
+  supportsTasks,
+  isTerminalTaskStatus,
   type CreateTaskResult,
   type DetailedTask,
   normalizePollIntervalMs,
   TASK_STATUS_NOTIFICATION_METHOD,
+  TASK_GET_METHOD,
+  TASK_UPDATE_METHOD,
+  TASK_CANCEL_METHOD,
   TASKS_EXTENSION_ID,
   TasksClientExtension,
   TaskStatusNotificationParamsSchema
@@ -146,9 +146,7 @@ export class ClientMcpConnection implements McpConnection {
     options: Omit<ClientOptions, 'listChanged' | 'inputRequired'>,
     private readonly events: McpConnectionEvents
   ) {
-    this.eventsExtension = new EventsClientExtension((notification) =>
-      this.events.eventStreamNotification?.(notification)
-    )
+    this.eventsExtension = new EventsClientExtension()
     this.client = new Client(clientInfo, {
       ...options,
       extensions: [...(options.extensions ?? []), this.tasksExtension, this.eventsExtension],
@@ -177,6 +175,7 @@ export class ClientMcpConnection implements McpConnection {
       TASK_STATUS_NOTIFICATION_METHOD,
       { params: TaskStatusNotificationParamsSchema },
       (params) => {
+        if (isTerminalTaskStatus(params.status)) this.tasksExtension.releaseTaskOutputCheck(params.taskId)
         events.taskUpdated?.(params)
       }
     )
@@ -260,9 +259,9 @@ export class ClientMcpConnection implements McpConnection {
         pending.set(message.id, { active, cleanup })
         active.signal.addEventListener('abort', cleanup, { once: true })
         try {
-          // SkillsClient.get has no metadata parameter; preserve the active host capabilities on the wire.
+          // SDK extension methods have no metadata parameter; preserve the active host capabilities on the wire.
           await send(
-            message.method === SKILLS_GET_METHOD
+            [SKILLS_GET_METHOD, TASK_GET_METHOD, TASK_UPDATE_METHOD, TASK_CANCEL_METHOD].includes(message.method)
               ? { ...message, params: this.paramsWithLogLevel(message.params ?? {}) }
               : message,
             sendOptions
@@ -499,48 +498,14 @@ export class ClientMcpConnection implements McpConnection {
   public async listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]> {
     if (!this.supportsEvents) return []
     return this.withRequestContext(options, async (signal) => {
-      const descriptors: EventDescriptor[] = []
-      const cursors = new Set<string>()
-      const names = new Set<string>()
-      let cursor: string | undefined
-      do {
-        const result = await this.eventsExtension.listEvents(cursor, this.paramsWithLogLevel({ _meta: {} })._meta, {
-          signal,
-          timeout: options?.timeoutMs
-        })
-        for (const descriptor of result.events) {
-          if (names.has(descriptor.name)) throw new Error('Duplicate event name in catalog')
-          names.add(descriptor.name)
-          descriptors.push(descriptor)
-        }
-        cursor = result.nextCursor
-        if (cursor !== undefined && cursors.has(cursor)) throw new Error('Repeated event catalog cursor')
-        if (cursor !== undefined) cursors.add(cursor)
-      } while (cursor !== undefined)
-      return descriptors
+      signal.throwIfAborted()
+      const { events } = await awaitEventRequest(this.eventsExtension.list(), signal)
+      return events
     })
   }
 
-  public async pollEvents(params: PollEventsParams, options?: McpRequestOptions): Promise<PollEventsResult> {
-    return this.withRequestContext(options, (signal) =>
-      this.eventsExtension.pollEvents(params, this.paramsWithLogLevel({ _meta: {} })._meta, {
-        signal,
-        timeout: options?.timeoutMs
-      })
-    )
-  }
-
-  public async openEventStream(
-    params: StreamEventsParams,
-    options?: McpRequestOptions
-  ): Promise<OpenEventStreamHandle> {
-    const signal = options?.signal
-      ? AbortSignal.any([this.subscriptionAbort.signal, options.signal])
-      : this.subscriptionAbort.signal
-    return await this.eventsExtension.openStream(params, this.paramsWithLogLevel({ _meta: {} })._meta, {
-      signal,
-      timeout: options?.timeoutMs
-    })
+  public subscribeEvents(params: SubscribeOptions): Promise<EventSubscription> {
+    return this.eventsExtension.subscribe(params)
   }
 
   private get supportsSkills(): boolean {
@@ -618,23 +583,16 @@ export class ClientMcpConnection implements McpConnection {
           result: await this.client.callTool(this.paramsWithLogLevel(params), requestOptions)
         }
       }
-      const definition = (await this.listTools('use', signal).catch(() => [])).find((t) => t.name === name)
-      const outcome = await this.tasksExtension.callToolOrTask(this.paramsWithLogLevel(params), {
-        ...requestOptions,
-        toolDefinition: definition,
-        refreshToolDefinition: () =>
-          this.listTools('refresh', signal).then((tools) => tools.find((t) => t.name === name))
-      })
-      if (outcome.kind === 'complete') {
-        await this.validateToolResultOutput(name, outcome.result, signal, definition)
-      }
-      return outcome
+      // Warm the SDK catalog for header mirroring and output validation, including direct calls before discovery.
+      await this.listTools('use', signal).catch(() => undefined)
+      const outcome = await this.tasksExtension.callTool(this.paramsWithLogLevel(params), requestOptions)
+      return outcome.kind === 'result' ? { kind: 'complete', result: outcome.result } : outcome
     })
   }
 
   public async getTask(taskId: string, options?: McpRequestOptions): Promise<DetailedTask> {
     return this.withRequestContext(options, (signal) =>
-      this.tasksExtension.getTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
+      this.tasksExtension.getTask(taskId, {
         signal,
         timeout: options?.timeoutMs
       })
@@ -647,7 +605,7 @@ export class ClientMcpConnection implements McpConnection {
     options?: McpRequestOptions
   ): Promise<void> {
     await this.withRequestContext(options, (signal) =>
-      this.tasksExtension.updateTask(taskId, inputResponses, this.paramsWithLogLevel({ _meta: {} })._meta, {
+      this.tasksExtension.updateTask(taskId, inputResponses, {
         signal,
         timeout: options?.timeoutMs
       })
@@ -656,7 +614,7 @@ export class ClientMcpConnection implements McpConnection {
 
   public async cancelTask(taskId: string, options?: McpRequestOptions): Promise<void> {
     await this.withRequestContext(options, (signal) =>
-      this.tasksExtension.cancelTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
+      this.tasksExtension.cancel(taskId, {
         signal,
         timeout: options?.timeoutMs
       })
@@ -693,17 +651,15 @@ export class ClientMcpConnection implements McpConnection {
   private awaitTaskToCompletion(
     toolName: string,
     initialTask: CreateTaskResult,
-    options: McpCallToolOptions,
-    toolDefinition?: Tool
+    options: McpCallToolOptions
   ): Promise<CallToolResult> {
-    return this.runTaskToResult(toolName, initialTask, options, toolDefinition, false) as Promise<CallToolResult>
+    return this.runTaskToResult(toolName, initialTask, options, false) as Promise<CallToolResult>
   }
 
   private async runTaskToResult(
     toolName: string,
     initialTask: CreateTaskResult,
     options: McpCallToolOptions,
-    toolDefinition: Tool | undefined,
     bridgeInputRequired: boolean,
     initialFulfilledKeys?: ReadonlyMap<string, string>,
     gatewayBinding?: { method: McpForwardMethod; callerKey?: string }
@@ -784,7 +740,7 @@ export class ClientMcpConnection implements McpConnection {
         fulfilledKeys.clear()
         if (detailed.status === 'completed') {
           const parsed = CallToolResultSchema.parse(detailed.result)
-          await this.validateToolResultOutput(toolName, parsed, pollSignal, toolDefinition)
+          await this.validateToolResultOutput(toolName, parsed, pollSignal)
           return parsed
         }
         if (detailed.status === 'failed') {
@@ -797,6 +753,8 @@ export class ClientMcpConnection implements McpConnection {
         await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
       }
     } catch (error) {
+      // Inline and gateway callers abandon the task here, even if remote cancellation fails.
+      this.tasksExtension.releaseTaskOutputCheck(initialTask.taskId)
       if (options.signal.aborted && !this.subscriptionAbort.signal.aborted) {
         void this.cancelTask(initialTask.taskId, {
           signal: AbortSignal.timeout(5_000),
@@ -807,38 +765,16 @@ export class ClientMcpConnection implements McpConnection {
     }
   }
 
-  public async validateToolResultOutput(
-    name: string,
-    result: CallToolResult,
-    signal: AbortSignal,
-    toolDefinition?: Tool
-  ): Promise<void> {
+  public async validateToolResultOutput(name: string, result: CallToolResult, signal: AbortSignal): Promise<void> {
     if (result.isError) return
-    const definition = toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
-    if (!definition?.outputSchema) return
-    if (result.structuredContent === undefined) {
-      throw new Error(`Tool ${name} did not return its declared structured content`)
-    }
-    const checked = this.outputValidator(definition.outputSchema)(result.structuredContent)
-    if (!checked.valid) throw new Error(checked.errorMessage)
+    const definition = (await this.listTools('use', signal)).find((tool) => tool.name === name)
+    validateStructuredContent(name, result, definition?.outputSchema)
   }
 
   public async listPrompts(cacheMode: CacheMode = 'use', signal?: AbortSignal): Promise<Prompt[]> {
     // The SDK reads the negotiated server capabilities and returns [] when prompts are not advertised.
     const { prompts } = await this.client.listPrompts(this.paramsWithLogLevel({}), { cacheMode, signal })
     return prompts
-  }
-
-  // Keyed by schema object: catalog snapshots keep the same object until the tool list changes.
-  private readonly outputValidators = new WeakMap<object, JsonSchemaValidator<unknown>>()
-
-  private outputValidator(schema: NonNullable<Tool['outputSchema']>): JsonSchemaValidator<unknown> {
-    let validate = this.outputValidators.get(schema)
-    if (!validate) {
-      validate = new CfWorkerJsonSchemaValidator().getValidator(schema)
-      this.outputValidators.set(schema, validate)
-    }
-    return validate
   }
 
   public async forwardRequest(
@@ -874,9 +810,8 @@ export class ClientMcpConnection implements McpConnection {
           requestOptions
         )
       const name = String(params.name)
-      const definition =
-        options.toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
-      const shouldResolveTasks = this.supportsTasks && !clientSupportsTasks(options.capabilities)
+      await this.listTools('use', signal)
+      const shouldResolveTasks = this.supportsTasks && !supportsTasks(options.capabilities)
       if (shouldResolveTasks) {
         if (typeof params.requestState === 'string' && params.requestState.startsWith(GATEWAY_TASK_STATE_PREFIX)) {
           const hasValidResponses =
@@ -897,10 +832,12 @@ export class ClientMcpConnection implements McpConnection {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid or expired MCP task continuation state')
           }
           const responses = params.inputResponses as Record<string, unknown>
-          await this.updateTask(record.taskId, responses, {
-            signal,
-            timeoutMs: options.timeoutMs
-          })
+          try {
+            await this.updateTask(record.taskId, responses, { signal, timeoutMs: options.timeoutMs })
+          } catch (error) {
+            this.tasksExtension.releaseTaskOutputCheck(record.taskId)
+            throw error
+          }
           const nextFulfilledKeys = new Map(record.fulfilledKeys)
           for (const [key, signature] of record.pendingSignatures) {
             if (key in responses) {
@@ -920,7 +857,6 @@ export class ClientMcpConnection implements McpConnection {
               lastUpdatedAt: nowIso
             },
             { ...options, signal },
-            definition,
             true,
             nextFulfilledKeys,
             { method, callerKey: options.callerKey }
@@ -936,38 +872,14 @@ export class ClientMcpConnection implements McpConnection {
             }
           }
         }
-        const outcome = await this.tasksExtension.callToolOrTask(
-          { ...forwardedWithTasks, name },
-          {
-            ...requestOptions,
-            allowInputRequired: true,
-            toolDefinition: definition,
-            refreshToolDefinition: () =>
-              this.listTools('refresh', signal).then((tools) => tools.find((t) => t.name === name))
-          }
-        )
-        if (outcome.kind === 'input_required') return outcome.result
-        if (outcome.kind === 'task') {
-          return this.runTaskToResult(name, outcome.task, { ...options, signal }, definition, true, undefined, {
-            method,
-            callerKey: options.callerKey
-          })
-        }
-        await this.validateToolResultOutput(name, outcome.result, signal, definition)
-        return outcome.result
+        const outcome = await this.tasksExtension.callTool({ ...forwardedWithTasks, name }, requestOptions)
+        if (outcome.kind === 'result') return outcome.result
+        return this.runTaskToResult(name, outcome.task, { ...options, signal }, true, undefined, {
+          method,
+          callerKey: options.callerKey
+        })
       }
-      // callTool's complete-result validator cannot accept input_required; validate only the final result here.
-      const result = await this.client.callTool(
-        { ...forwarded, name },
-        {
-          ...requestOptions,
-          toolDefinition: definition ? { ...definition, outputSchema: undefined } : undefined
-        }
-      )
-      if (!isInputRequiredResult(result)) {
-        await this.validateToolResultOutput(name, result, signal, definition)
-      }
-      return result
+      return this.client.callTool({ ...forwarded, name }, requestOptions)
     })
   }
 
@@ -1081,6 +993,7 @@ export class ClientMcpConnection implements McpConnection {
   private pruneExpiredContinuations(now = Date.now()): void {
     for (const [token, record] of this.gatewayContinuations) {
       if (now > record.expiresAt) {
+        this.tasksExtension.releaseTaskOutputCheck(record.taskId)
         this.gatewayContinuations.delete(token)
       }
     }
@@ -1109,7 +1022,6 @@ export class ClientMcpConnection implements McpConnection {
   private async closeOnce(): Promise<void> {
     this.subscriptionAbort.abort()
     this.gatewayContinuations.clear()
-    this.eventsExtension.closeAll()
     await this.activeTaskListenSub?.close().catch(() => undefined)
     this.activeTaskListenSub = undefined
     for (const lifetime of this.activeRequests.values()) lifetime.abort()

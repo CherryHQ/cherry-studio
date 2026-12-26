@@ -1,3 +1,4 @@
+import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import type { CanonicalToolCall, GenericToolCall } from '@cherrystudio/agent-runtime/tools'
 import {
   AGENT_DELEGATE_TOOL_NAME,
@@ -18,6 +19,7 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { PI_NATIVE_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import {
   CHERRY_CUSTOM_TOOL_TYPE,
   getAutomationReplToolKind,
@@ -42,6 +44,14 @@ function genericFallback(
     ...(output !== undefined && { output })
   }
 }
+
+const PI_NATIVE_SHELL_TOOL_NAMES = new Set<string>(['bash', 'powershell'])
+// Cherry host shell tools exposed to Pi; derive from the catalog so terminal_* and shell_task_* stay covered.
+const HOST_SHELL_TOOL_NAMES = new Set<string>(
+  PI_NATIVE_BUILTIN_TOOLS.filter((tool) => tool.category === 'shell' && !PI_NATIVE_SHELL_TOOL_NAMES.has(tool.name)).map(
+    (tool) => tool.name
+  )
+)
 
 export function isBuiltinApplicationToolName(toolName: string): boolean {
   return projectBuiltinToolCall(toolName, {}) !== undefined
@@ -75,6 +85,10 @@ export function projectBuiltinToolCall(
   }
 
   const baseName = stripCherryBuiltinPrefixes(toolName)
+
+  if (HOST_SHELL_TOOL_NAMES.has(baseName)) {
+    return genericFallback(toolName, toolName, 'shell', input, output)
+  }
 
   if (
     baseName === WEB_SEARCH_TOOL_NAME ||
@@ -193,4 +207,14 @@ export function projectBuiltinToolCall(
     default:
       return undefined
   }
+}
+
+/** Resolve canonical tool for Pi Durable without letting `META_TOOL_NAMES` shadow `pi:codemode`. */
+export function projectPiCanonicalToolCall(toolName: string, input: unknown, output?: unknown): CanonicalToolCall {
+  if (!toolName.startsWith('mcp__')) {
+    const piProjected = projectPiToolCall(toolName, input, output)
+    if (piProjected.kind !== 'generic') return piProjected
+    return projectBuiltinToolCall(toolName, input, output) ?? piProjected
+  }
+  return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
 }

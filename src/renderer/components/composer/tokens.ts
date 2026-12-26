@@ -87,7 +87,7 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
   const label = readString(attrs.label) ?? ''
   const payload = readPayload(attrs.payload)
   const promptText = normalizePromptText(kind, attrs.promptText)
-  const sourceMessageId = kind === 'quote' ? readString(attrs.sourceMessageId) : undefined
+  const sourceMessageId = kind === 'quote' || kind === 'reply' ? readString(attrs.sourceMessageId) : undefined
 
   return {
     id: readString(attrs.id) ?? label,

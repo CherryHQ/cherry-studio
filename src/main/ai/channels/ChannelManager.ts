@@ -18,6 +18,7 @@ import { channelMessageHandler } from './ChannelMessageHandler'
 import { ChannelRegistration } from './ChannelRegistration'
 import { ChannelRuntime, type ChannelRuntimeDesired } from './ChannelRuntime'
 import type { ChannelLogEntry, ChannelStatusEvent } from './types'
+import { formatChannelError } from './utils'
 
 const logger = loggerService.withContext('ChannelManager')
 
@@ -50,8 +51,7 @@ export class ChannelManager extends BaseService {
       title: 'Agent Channel Connected',
       description: 'Emitted when a configured external messaging channel enters a connected state.',
       delivery: ['push', 'poll'],
-      defaultPollIntervalMs: 5_000,
-      heartbeatMs: 30_000
+      defaultPollIntervalMs: 5_000
     })
     this.registerDisposable(this.channelConnectedPublisher)
   }
@@ -366,7 +366,7 @@ export class ChannelManager extends BaseService {
   private logRuntimeError(channelId: string, error: unknown): void {
     logger.error('Channel runtime reconciliation failed', {
       channelId,
-      error: error instanceof Error ? error.message : String(error)
+      ...formatChannelError(error)
     })
   }
 }

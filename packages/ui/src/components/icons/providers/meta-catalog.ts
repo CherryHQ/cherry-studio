@@ -140,6 +140,7 @@ import { meta as pulseMeta } from './pulse/meta'
 import { meta as qiniuMeta } from './qiniu/meta'
 import { meta as queritMeta } from './querit/meta'
 import { meta as qwenMeta } from './qwen/meta'
+import { meta as qwenTokenPlanMeta } from './qwen-token-plan/meta'
 import { meta as qwencloudMeta } from './qwencloud/meta'
 import { meta as radeonCloudMeta } from './radeon-cloud/meta'
 import { meta as rapidMlxMeta } from './rapid-mlx/meta'
@@ -321,6 +322,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   qiniu: qiniuMeta,
   querit: queritMeta,
   qwen: qwenMeta,
+  'qwen-token-plan': qwenTokenPlanMeta,
   qwencloud: qwencloudMeta,
   'radeon-cloud': radeonCloudMeta,
   'rapid-mlx': rapidMlxMeta,

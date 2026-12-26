@@ -34,7 +34,7 @@ Status: proposed
 
 转后台是 host 对已有 `executionId` 串行处理的状态变更，绑定精确工具调用和所有者。保留 PID、pipe 流、采集游标和原始执行期限。先转移取消所有权，再把原工具调用结算一次，返回 `status: running`、`executionId`、已采集输出和下一输出游标，不包含最终退出码。不能追加 shell `&`、重新启动命令，或把回执当成进程完成。重复转后台返回同一回执。退出先发生时返回真实结果；Stop 先被准入时，转后台不能复活执行。来自旧前台等待的后续取消不能停止已转后台的任务。
 
-为归 session 所有的 pipe 任务暴露 `shell_task_list`、`shell_task_read` 和 `shell_task_stop`。它们使用已有 `executionId`，不建立第二份进程注册表，也不接受任意 PID。读取返回有界的游标输出、明确的截断信息，以及已知时的真实最终状态。停止只针对该执行的受管理进程范围。完成时只更新一次任务面板和原执行记录，不为原工具调用产生第二个结果，也不自动启动新的模型轮次。智能体可在后续调用中读取任务。只要 Cherry 和对话仍存活，session 保留就跨运行时连接替换继续有效；删除或 purge 对话及应用退出时停止。显式传入的执行 timeout 在转后台后仍是期限，不变成 yield 预算。
+为归 session 所有的 pipe 任务暴露 `shell_task_list`、`shell_task_read` 和 `shell_task_stop`。它们使用已有 `executionId`，不建立第二份进程注册表，也不接受任意 PID。读取返回有界的游标输出、明确的截断信息，以及已知时的真实最终状态。停止只针对该执行的受管理进程范围。完成时只更新一次任务面板和原执行记录，绝不追加第二条工具结果。默认情况下，任务完成不启动模型轮次。[Pi Durable Bash 唤醒决策](../../implemented/feature/2026-12-22-pi-durable-bash-wakeup.md#eligibility-and-ownership)限定了一项例外。已返回运行中回执的托管 Bash 任务完成且满足条件时，会话层可在空闲的桌面端根线程中续跑。TerminalService 只报告结果。单独重连不会触发新轮次（AC16）。智能体可在后续调用中读取任务。只要 Cherry 和对话仍存活，session 保留就跨运行时连接替换继续有效；删除或 purge 对话及应用退出时停止。显式传入的执行 timeout 在转后台后仍是期限，不变成 yield 预算。
 
 已安装的 Pi `1.5.2` Bash schema 只有 `command` 和 `timeout`；`BashOperations.exec()` 及工具结构化结果要求已完成的退出结果。Durable `1.5.2` 同样要求 `ShellExecResult.exitCode`，并规定 context abort 取消进程。后台路径需要在每套原生工具上游增加有类型的运行中／已完成结果、显式后台输入与控制，以及取消所有权交接。实现适配器前先确认这些 hook；不能伪造退出码、把运行回执抛成执行错误，或绕过现有原生工具策略。除已批准的增量后台能力外，未转后台调用保留现有 schema 和完成行为。PowerShell 在明确交付等价的原生后台契约前保留前台行为。
 

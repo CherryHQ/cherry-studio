@@ -1,0 +1,83 @@
+import { generateKeyPairSync } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+import { FlattenedSign } from 'jose'
+import { vi } from 'vitest'
+
+import type { Catalog, Release } from '../package/official/contracts'
+import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
+import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
+import { packFixture } from './npmFixture'
+
+export async function officialFixture(entries?: { server: string; ui?: string }, extraId?: string) {
+  const catalog = generateKeyPairSync('ed25519')
+  const host = {
+    platform: 'linux-x64',
+    channel: 'stable',
+    sdk: '1.0.0',
+    cherry: '2.3.0'
+  } as const
+  const assets = new Map<string, Buffer>()
+  const releases: Release[] = []
+  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
+  if (entries && !entries.ui) delete manifest.extensions['com.cherryai.studio'].native.ui
+  const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
+  if (extraId) targets.push({ name: extraId, version: '1.0.0' })
+  for (const { name, version } of targets) {
+    const archive = packFixture(
+      new Map([
+        ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
+        ...Object.keys(manifest.extensions['com.cherryai.studio'].native).map(
+          (side) =>
+            [
+              `com.cherryai.studio/${side}/index.mjs`,
+              Buffer.from(entries?.[side as keyof typeof entries] ?? 'throw new Error("unexpected execution")')
+            ] as const
+        )
+      ])
+    )
+    const sourceSha = 'b'.repeat(40)
+    const url = assetUrl(archive.manifest)
+    releases.push({
+      integrity: archive.integrity,
+      tarballLength: archive.bytes.length,
+      pluginId: name,
+      version,
+      sourceSha,
+      channel: 'stable',
+      platform: 'universal',
+      engines: archive.manifest.extension.engines,
+      assetUrl: url,
+      capabilityDigest: capabilityDigest(archive)
+    })
+    assets.set(url, archive.bytes)
+  }
+  async function publish(sequence: number, change: Partial<Catalog> = {}) {
+    const value = {
+      sequence,
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      releases,
+      revocations: [],
+      minimumSafeVersions: Object.fromEntries(targets.map(({ name }) => [name, '1.0.0'])),
+      ...change
+    }
+    const signed = await new FlattenedSign(Buffer.from(JSON.stringify(value)))
+      .setProtectedHeader(catalogHeader)
+      .sign(catalog.privateKey)
+    assets.set(catalogUrl, Buffer.from(JSON.stringify(signed)))
+  }
+  await publish(1)
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const raw = assets.get(String(url))
+    if (!raw) throw new Error('Unexpected URL')
+    return new Response(new Uint8Array(raw), { headers: { etag: '"revision"' } })
+  })
+  return {
+    client: () => new OfficialPluginClient(catalog.publicKey, host),
+    publish,
+    releases,
+    fetch,
+    assets,
+    id: manifest.name as string
+  }
+}

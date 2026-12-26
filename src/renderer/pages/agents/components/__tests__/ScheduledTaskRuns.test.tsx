@@ -96,6 +96,47 @@ it.each([
   expect(screen.getByText('Skipped (retired heartbeat)')).toBeInTheDocument()
 })
 
+// Two languages, so one of them always differs from the locale of the machine running the test.
+it.each([
+  { lng: 'zh-CN', catalog: zh, heading: '12月22日周二' },
+  { lng: 'en-US', catalog: en, heading: 'Tue, December 22' }
+])('formats run dates in the $lng interface language', async ({ lng, catalog, heading }) => {
+  const instance = createInstance()
+  await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+  render(runList([run('past', { startedAt: new Date(2020, 11, 22, 8).toISOString() })], false, instance))
+
+  expect(screen.getByRole('heading')).toHaveTextContent(heading)
+})
+
+// Observed in the Chinese UI: Cherry Cloud 500 bodies leaked into the run list as raw English JSON.
+it('shows failed provider runs as a localized cause and keeps the raw body in the run process', async () => {
+  const unavailable =
+    '500: {"error":{"message":"Cherry Cloud model is unavailable","type":"server_error","code":"internal_error"}}'
+  const refreshFailed =
+    '500: {"error":{"cause":{"name":"Error","message":"Cherry Cloud request failed (409)"},"message":"Cherry Cloud model availability could not be refreshed","type":"server_error","code":"internal_error"}}'
+  const instance = createInstance()
+  await instance.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zh } }, keySeparator: false })
+  const failed = (id: string, error: string) =>
+    run(id, { status: 'failed', sessionId: `${id}-session`, result: null, error })
+  const view = render(runList([failed('unavailable', unavailable), failed('refresh', refreshFailed)], false, instance))
+
+  const rows = screen.getAllByRole('button')
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(row).toHaveTextContent(zh['error.diagnosis.server'])
+    expect(row).not.toHaveTextContent('Cherry Cloud')
+    expect(row).not.toHaveTextContent('{')
+  }
+
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+  view.rerender(
+    <I18nextProvider i18n={instance}>
+      <RunProcessDialog run={failed('unavailable', unavailable)} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('listitem')).toHaveTextContent(unavailable)
+})
+
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
   const at = (id: string, day: number, hour: number) =>
     run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
@@ -115,29 +156,15 @@ it.each([true, false])('groups delayed runs by local start day as history grows 
 })
 
 // A failed relay leaves the report in its conversation, so it must not read as never delivered.
-it('tells a report that never arrived from one its Agent could not reply to', () => {
+it.each([true, false])('visibly distinguishes delivery failures (recent: %s)', (showTask) => {
   render(
-    <I18nextProvider i18n={i18n}>
-      <TaskRunList
-        runs={[
-          run('lost', { report: 'undelivered' }),
-          run('unanswered', { report: 'relay-failed', reportSessionId: 'conv' })
-        ]}
-        showTask={false}
-        tasks={new Map()}
-        agentLabels={new Map()}
-        hasMore={false}
-        loading={false}
-        onRetry={vi.fn()}
-        onLoadMore={vi.fn()}
-        onViewConversation={vi.fn()}
-        onViewProcess={vi.fn()}
-      />
-    </I18nextProvider>
+    runList(
+      [run('lost', { report: 'undelivered' }), run('unanswered', { report: 'relay-failed', reportSessionId: 'conv' })],
+      showTask
+    )
   )
-
-  expect(screen.getByText(en['scheduledTasks.run.undelivered'])).toBeInTheDocument()
-  expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).toBeInTheDocument()
+  expect(screen.getByText(en['scheduledTasks.run.undelivered'])).not.toHaveClass('sr-only')
+  expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).not.toHaveClass('sr-only')
 })
 
 it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus and hover', async (kind) => {
@@ -157,7 +184,7 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   render(
     <I18nextProvider i18n={i18n}>
       <TaskRunList
-        runs={[run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }), item]}
+        runs={[run('short', { result: 'Done.', durationMs: 65000, startedAt: '2026-01-02T00:01:00Z' }), item]}
         showTask={false}
         tasks={new Map()}
         agentLabels={new Map()}
@@ -171,6 +198,7 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
     </I18nextProvider>
   )
 
+  expect(screen.queryByText('1 s')).not.toBeInTheDocument()
   const detail = screen.getByText(summary)
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   await user.tab()
@@ -197,7 +225,7 @@ it('takes one tab stop and moves between the runs that open something with arrow
       <TaskRunList
         runs={[
           run('delivered', { report: 'relayed', reportSessionId: 'conv' }),
-          run('missed', { status: 'missed', trigger: 'missed', startedAt: '2026-01-01T12:00:00Z' }),
+          run('missed', { status: 'missed', trigger: 'missed', durationMs: null, startedAt: '2026-01-01T12:00:00Z' }),
           run('failed', { status: 'failed', sessionId: 'run-session', startedAt: '2026-01-01T00:00:00Z' })
         ]}
         showTask={false}
@@ -232,6 +260,41 @@ it('takes one tab stop and moves between the runs that open something with arrow
   expect(onViewConversation).not.toHaveBeenCalled()
 })
 
+it('shows the full retained reply between the tool call and the run error', () => {
+  const reply = 'END-OF-REPLY'.padStart(671, 'x')
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: {
+      steps: [
+        { kind: 'text', text: 'Checking dependencies.' },
+        { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
+        { kind: 'text', text: reply }
+      ],
+      clearsAt: null
+    }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog
+        run={run('failed', { status: 'failed', sessionId: 'run-session', error: 'Timed out' })}
+        onClose={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const list = screen.getByRole('list')
+  const items = screen.getAllByRole('listitem')
+  expect(items.map((item) => item.textContent)).toEqual([
+    'Checking dependencies.',
+    'bash {"command":"npm audit"}',
+    reply,
+    'Timed out'
+  ])
+  expect(items[2]).toBeVisible()
+  // Long unbroken replies must wrap inside the scrollable list so their ends can be selected.
+  expect(list).toHaveClass('overflow-y-auto', 'select-text')
+  expect(items[2]).toHaveClass('wrap-anywhere', 'whitespace-pre-wrap')
+})
+
 it('refreshes the run process once when an open running run settles', () => {
   const refetch = vi.fn().mockResolvedValue(undefined)
   MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
@@ -251,4 +314,76 @@ it('refreshes the run process once when an open running run settles', () => {
     </I18nextProvider>
   )
   expect(refetch).toHaveBeenCalledOnce()
+})
+
+it('reveals the full clipped run process task name on hover and keyboard focus', async () => {
+  const user = userEvent.setup()
+  const taskName = 'Daily digest ' + 'archive-'.repeat(40) + 'west-7391'
+  const startedAt = new Date()
+  startedAt.setHours(14, 35, 0, 0)
+  const item = run('failed', { taskName, startedAt: startedAt.toISOString(), status: 'failed', error: 'Timed out' })
+  const reply = 'Gathering results. '.repeat(30) + 'Last result.'
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: {
+      steps: [
+        { kind: 'text', text: reply },
+        { kind: 'tool', name: 'web_search', input: '{"query":"news"}', failed: true }
+      ],
+      clearsAt: null
+    }
+  })
+  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  width.mockReturnValue(200)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === taskName ? 1200 : 200
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={item} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+
+  const heading = screen.getByRole('heading')
+  expect(heading).toHaveTextContent(en['scheduledTasks.process.title'])
+  expect(heading).toHaveTextContent('14:35')
+  expect(heading).toHaveTextContent('1 s')
+  const name = screen.getByText(taskName)
+  expect(heading).toContainElement(name)
+  expect(screen.getByText(en['scheduledTasks.process.retention'])).toBeVisible()
+  expect(screen.getAllByRole('listitem').map((step) => step.textContent)).toEqual([
+    reply,
+    'web_search {"query":"news"}',
+    'Timed out'
+  ])
+  expect(screen.getByText(en['common.close'])).toHaveFocus()
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+  await user.hover(name)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+  await user.hover(heading)
+  await user.pointer({ target: heading, coords: { clientX: 100, clientY: 100 } })
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+  await user.tab({ shift: true })
+  expect(name).toHaveFocus()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+})
+
+it('keeps a fitting run process task name out of the tab order and skips the tooltip', async () => {
+  const user = userEvent.setup()
+  const item = run('short', { taskName: 'Digest' })
+  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  width.mockReturnValue(200)
+  scroll.mockReturnValue(200)
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={item} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+
+  const name = screen.getByText(item.taskName)
+  expect(name).not.toHaveAttribute('tabindex')
+  await user.hover(name)
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 })

@@ -162,6 +162,10 @@ describe('AgentChatContextProvider', () => {
           isSlashCommandPending: () => false,
           beginTurn: mocks.runtimeBeginTurn,
           enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
+          getSessionBusyState: (sessionId: string) =>
+            mocks.runtimeIsSessionBusy(sessionId)
+              ? { busy: true, reason: 'foreground_busy' as const }
+              : { busy: false as const },
           isSessionBusy: mocks.runtimeIsSessionBusy,
           assertSessionWritable: mocks.runtimeAssertWritable,
           assertSessionEditable: mocks.runtimeAssertSessionEditable,

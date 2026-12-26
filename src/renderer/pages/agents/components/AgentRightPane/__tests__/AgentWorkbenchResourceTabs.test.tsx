@@ -78,7 +78,7 @@ let pendingCleanup: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
-let rejectCreation: boolean
+let rejectCreation: 'capacity_exceeded' | 'admission_unavailable' | undefined
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
 let closeOutcomeById: Partial<Record<string, 'confirmed' | 'unconfirmed' | 'rejected'>>
 let stopWait: Promise<void> | undefined
@@ -123,7 +123,7 @@ beforeEach(() => {
   pendingCleanup = false
   creation = undefined
   limited = false
-  rejectCreation = false
+  rejectCreation = undefined
   closeOutcome = 'confirmed'
   closeOutcomeById = {}
   stopWait = undefined
@@ -166,17 +166,13 @@ beforeEach(() => {
     }
     if (route === 'terminal.cleanup.status') return { ok: true, data: { count: pendingCleanup ? 1 : 0 } }
     if (route === 'terminal.cleanup.list') return { ok: true, data: pendingCleanup ? [record] : [] }
-    if (route === 'terminal.cleanup.retry') {
-      expect(payload).toEqual({ id: record.id })
-      return { ok: true, data: { status: 'unavailable' } }
-    }
     if (route === 'terminal.create' && rejectCreation) {
       expect(payload).toEqual({
         sessionId: 'resource-tabs-test',
         shell: 'default',
         operationId: expect.any(String)
       })
-      return { ok: true, data: { kind: 'rejected', reason: 'capacity_exceeded' } }
+      return { ok: true, data: { kind: 'rejected', reason: rejectCreation } }
     }
     if (route === 'terminal.stop') {
       stopCalls++
@@ -276,9 +272,32 @@ const EMPTY_DIRTY_FILE_KEYS = new Set<string>()
 const EMPTY_PLUGIN_LAUNCHERS: never[] = []
 const EMPTY_PLUGIN_CAPABILITIES: never[] = []
 
+function WorkbenchTerminalBody({
+  sessionId,
+  tab,
+  active,
+  group
+}: {
+  sessionId: string
+  tab: WorkbenchOpenTab
+  active: boolean
+  group: 'right' | 'bottom'
+}) {
+  const workbench = useAgentWorkbench()
+  return (
+    <TerminalPane
+      sessionId={sessionId}
+      active={active}
+      resourceId={tab.kind === 'terminal' ? tab.id : null}
+      onNewTerminal={() => workbench.openNewTerminalInGroup(group)}
+    />
+  )
+}
+
 function WorkbenchShell({
   sessionId,
   active,
+  agentAvatar,
   attachment = false,
   emptyFiles = false,
   open = true,
@@ -292,6 +311,7 @@ function WorkbenchShell({
 }: {
   sessionId: string
   active: boolean
+  agentAvatar?: string
   attachment?: boolean
   emptyFiles?: boolean
   open?: boolean
@@ -370,8 +390,8 @@ function WorkbenchShell({
           />
         )
       }
-      if (tab.kind === 'terminal' || tab.kind === 'cleanup') {
-        return <TerminalPane sessionId={sessionId} active={active && ctx.active} />
+      if (tab.kind === 'terminal') {
+        return <WorkbenchTerminalBody sessionId={sessionId} tab={tab} active={active && ctx.active} group={ctx.group} />
       }
       if (tab.kind === 'flow') {
         return (
@@ -394,6 +414,7 @@ function WorkbenchShell({
     <AgentSessionDetailsProvider sessionId={sessionId} available>
       <AgentWorkbenchProvider
         sessionId={sessionId}
+        agentAvatar={agentAvatar}
         workspaceKey="/workspace"
         filesReadiness="ready"
         browserEnabled={browserEnabled}
@@ -440,10 +461,10 @@ function WorkbenchShell({
           </>
         )}
         <ShellExecutionActions toolCallId="pending-bash" toolTaskId="1" running={bashRunning} />
-        <output aria-label="Cleanup warning">{Number(terminal.cleanupWarning)}</output>
-        <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
+        <output aria-label="Resource cleanup">{terminal.resources[0]?.cleanup}</output>
         <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
         <output aria-label="Terminal error">{terminal.error}</output>
+        <output aria-label="Terminal resource count">{terminal.resources.length}</output>
         <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
         <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
         <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
@@ -479,6 +500,7 @@ function WorkbenchStateProbe() {
 
 function App({
   settled = [],
+  agentAvatar,
   attachment = false,
   emptyFiles = false,
   sessionId = 'resource-tabs-test',
@@ -489,6 +511,7 @@ function App({
   withFlowControls = false
 }: {
   settled?: string[]
+  agentAvatar?: string
   attachment?: boolean
   emptyFiles?: boolean
   sessionId?: string
@@ -581,6 +604,7 @@ function App({
                   <WorkbenchShell
                     sessionId={sessionId}
                     active={active}
+                    agentAvatar={agentAvatar}
                     attachment={attachment}
                     emptyFiles={emptyFiles}
                     open={open}
@@ -604,6 +628,7 @@ function App({
 
 function mount(
   options: {
+    agentAvatar?: string
     attachment?: boolean
     emptyFiles?: boolean
     open?: boolean
@@ -614,6 +639,12 @@ function mount(
 ) {
   return render(<App {...options} />)
 }
+
+it('renders the prefixed material icon for a workbench file tab', async () => {
+  mount()
+  const fileTab = await screen.findByRole('tab', { name: 'README.md' })
+  expect(fileTab.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'material-icon-theme:readme')
+})
 
 it('distinguishes a read-only attachment from an editable file at the same physical path', async () => {
   const user = userEvent.setup()
@@ -832,7 +863,15 @@ it.each(['unconfirmed', 'rejected'] as const)('keeps failed %s closure visible a
   mount()
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
   await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
-  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  if (outcome === 'rejected') {
+    await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  } else {
+    await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('unconfirmed'))
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+    for (const alert of screen.queryAllByRole('alert')) {
+      expect(within(alert).queryByRole('button')).not.toBeInTheDocument()
+    }
+  }
   expect(screen.getByRole('tab', { name: /^zsh 1/ })).toHaveAttribute('aria-selected', 'true')
   closeOutcome = 'confirmed'
   await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
@@ -855,7 +894,8 @@ it('stops batch Close Others immediately on an unconfirmed terminal while preser
   await screen.findByRole('tab', { name: 'zsh 2' })
   await user.pointer({ target: screen.getByRole('tab', { name: 'Docs' }), keys: '[MouseRight]' })
   await user.click(await screen.findByRole('menuitem', { name: t('tab.close_others') }))
-  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('unconfirmed'))
+  expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
   // Close Others closed README.md first, then hit zsh 1 (unconfirmed) and halted before stopping zsh 2
   expect(screen.queryByRole('tab', { name: 'README.md' })).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: /^zsh 1/ })).toBeInTheDocument()
@@ -910,7 +950,8 @@ it.each([
   const mounted = mount()
   await user.click(await screen.findByRole('tab', { name: 'zsh 1' }))
   await user.click(screen.getByRole('button', { name: `${t('common.close')} zsh 1` }))
-  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('unconfirmed'))
+  expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
   if (selectFile) await user.click(screen.getByRole('tab', { name: 'README.md' }))
   mounted.rerender(<App active={active} />)
   resources = [{ ...resources[0], cleanup: 'confirmed', revision: resources[0].revision + 1 }]
@@ -942,6 +983,52 @@ it('joins repeated close requests and preserves a file selected during cleanup',
   expect(screen.getByRole('tab', { name: 'README.md' })).toHaveAttribute('aria-selected', 'true')
 })
 
+it.each(['right', 'bottom'] as const)(
+  'starts a fresh shell in the exited terminal’s %s dock without closing its tab',
+  async (group) => {
+    resources = [
+      { ...original, process: { kind: 'exited', exitCode: 0, signal: null }, cleanup: 'confirmed' },
+      { ...original, id: '66666666-6666-4666-8666-666666666666' as TerminalResourceView['id'] }
+    ]
+    const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+    const nextId = '55555555-5555-4555-8555-555555555555' as TerminalResourceView['id']
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+      if (route === 'terminal.create') {
+        const next = { ...original, id: nextId }
+        resources = [...resources, next]
+        return { ok: true, data: { kind: 'resource', resource: next } }
+      }
+      return request(route, payload)
+    })
+    const user = userEvent.setup()
+    mount({ showBottomGroup: true })
+    const ended = await screen.findByRole('tab', { name: 'zsh 1' })
+    await user.click(ended)
+    if (group === 'bottom') {
+      await user.pointer({ target: ended, keys: '[MouseRight]' })
+      await user.click(await screen.findByRole('menuitem', { name: t('agent.workbench.move_tab_bottom') }))
+      await user.click(await within(screen.getByTestId('right-group-container')).findByRole('tab', { name: 'zsh 2' }))
+    }
+    await waitFor(() =>
+      expect(screen.getByLabelText(group === 'right' ? 'Right active tab' : 'Bottom active tab')).toHaveTextContent(
+        `terminal:${original.id}`
+      )
+    )
+    await user.click(
+      await within(
+        screen.getByTestId(group === 'right' ? 'right-group-container' : 'bottom-group-container')
+      ).findByRole('button', { name: t('terminal.new_terminal') })
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText(group === 'right' ? 'Right active tab' : 'Bottom active tab')).toHaveTextContent(
+        `terminal:${nextId}`
+      )
+    )
+    expect(screen.getByRole('tab', { name: 'zsh 1' })).toBeInTheDocument()
+    expect(stopCalls).toBe(0)
+  }
+)
+
 it('closes an already exited terminal without requesting another stop', async () => {
   resources = [{ ...original, process: { kind: 'exited', exitCode: 0, signal: null }, cleanup: 'confirmed' }]
   const user = userEvent.setup()
@@ -953,8 +1040,40 @@ it('closes an already exited terminal without requesting another stop', async ()
   expect(popup.confirm).not.toHaveBeenCalled()
 })
 
+it.each([undefined, 'capacity_exceeded'] as const)(
+  'reports an unavailable terminal host once and allows retry after %s',
+  async (previousRejection) => {
+    const user = userEvent.setup()
+    mount()
+    const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
+    const newTerminal = { name: new RegExp(`^${t('terminal.new_terminal')}`) }
+    if (previousRejection) {
+      rejectCreation = previousRejection
+      await user.pointer({ target: terminal, keys: '[MouseRight]' })
+      await user.click(await screen.findByRole('menuitem', newTerminal))
+      await waitFor(() => expect(screen.getByLabelText('Terminal error')).toHaveTextContent(previousRejection))
+      vi.mocked(toast.error).mockClear()
+    }
+    rejectCreation = 'admission_unavailable'
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    await user.click(await screen.findByRole('menuitem', newTerminal))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('本地终端暂时不可用，请稍后重试。'))
+    expect(toast.error).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    const retry = await screen.findByRole('menuitem', newTerminal)
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+    expect(toast.error).toHaveBeenLastCalledWith('本地终端暂时不可用，请稍后重试。')
+    expect(requests.filter((route) => route === 'terminal.create')).toHaveLength(previousRejection ? 3 : 2)
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+  }
+)
+
 it('reports a rejected terminal creation while a file is selected', async () => {
-  rejectCreation = true
+  rejectCreation = 'capacity_exceeded'
   const user = userEvent.setup()
   mount()
   const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
@@ -979,32 +1098,31 @@ it('promotes a pending Bash call without opening a tab or re-executing the comma
   ]
   const user = userEvent.setup()
   mount()
-  await user.click(await screen.findByRole('button', { name: t('terminal.run_background') }))
+  const promote = await screen.findByRole('button', { name: t('terminal.run_background') })
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
+  await user.click(promote)
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   )
   expect(screen.queryByRole('tab', { name: /bash/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: t('terminal.output') }))
-  expect(await screen.findByRole('tab', { name: /bash/ })).toBeInTheDocument()
-  expect(screen.getByLabelText('Selected terminal')).toHaveTextContent(original.id)
   expect(resources[0].retention).toEqual({ kind: 'session' })
   expect(requests.filter((route) => route === 'terminal.promote')).toEqual(['terminal.promote'])
   expect(requests).not.toContain('terminal.create')
 })
 
-it('keeps unconfirmed cleanup discoverable in the workbench More menu after conversation purge and retry unavailable', async () => {
+it('omits stale cleanup paths and retry actions after conversation purge', async () => {
   resources = []
   pendingCleanup = true
+  limited = true
   const user = userEvent.setup()
   mount()
   await user.click(screen.getByTestId('workbench-more-button'))
-  await user.click(await screen.findByRole('menuitem', { name: record.cwd }))
-  expect(await screen.findByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: t('terminal.retry_close') }))
-  await waitFor(() => expect(screen.getByRole('button', { name: t('terminal.retry_close') })).toBeEnabled())
-  expect(screen.getByText(t('terminal.cleanup.protected'))).toBeInTheDocument()
-  expect(requests).toContain('terminal.cleanup.retry')
-  expect(requests).not.toContain('terminal.stop')
+  const menu = within(await screen.findByRole('menu'))
+  expect(menu.getByTestId('workbench-restore-defaults')).toBeVisible()
+  expect(await menu.findByText(t('terminal.history_limited'))).toBeVisible()
+  expect(menu.queryByText(record.cwd)).not.toBeInTheDocument()
+  expect(requests).not.toContain('terminal.cleanup.list')
+  expect(requests).not.toContain('terminal.cleanup.status')
 })
 
 it('does not apply an old close receipt to another conversation', async () => {
@@ -1191,7 +1309,7 @@ it('keeps a delayed create receipt out of the next conversation', async () => {
   expect(screen.getByLabelText('Selected terminal')).toBeEmptyDOMElement()
 })
 
-it('opens each retained Bash task independently when two rounds reuse a call ID', async () => {
+it('matches a retained Bash task by task ID when two rounds reuse a call ID', async () => {
   const first = {
     ...original,
     kind: 'pipe',
@@ -1214,15 +1332,14 @@ it('opens each retained Bash task independently when two rounds reuse a call ID'
   limited = true
   const user = userEvent.setup()
   mount()
-  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: t('terminal.run_background') })).toHaveLength(1)
-  for (const [index, item] of resources.entries()) {
-    await user.click(screen.getAllByRole('button', { name: t('terminal.output') })[index])
-    expect(screen.getByLabelText('Selected terminal')).toHaveTextContent(item.id)
-  }
-  await user.click(screen.getByRole('button', { name: `${t('common.close')} bash 1` }))
-  await waitFor(() => expect(screen.queryByRole('tab', { name: 'bash 1' })).not.toBeInTheDocument())
-  expect(stopCalls).toBe(0)
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: t('terminal.run_background') }))
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
+  )
+  expect(resources.find((item) => item.id === second.id)?.retention).toEqual({ kind: 'session' })
 })
 
 it('finishes an accepted close after switching away even outside the bounded projection', async () => {
@@ -1230,7 +1347,8 @@ it('finishes an accepted close after switching away even outside the bounded pro
   const user = userEvent.setup()
   const mounted = mount()
   await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
-  await waitFor(() => expect(screen.getByLabelText('Terminal error')).not.toBeEmptyDOMElement())
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('unconfirmed'))
+  expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
   mounted.rerender(<App sessionId="another-conversation" />)
   resources = [{ ...resources[0], cleanup: 'confirmed', revision: 3 }]
   limited = true
@@ -1262,15 +1380,15 @@ it('observes lost Host cleanup with the terminal pane hidden', async () => {
     return () => {}
   })
   render(<App open={false} />)
-  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('none'))
   resources = [
     { ...original, cleanup: 'unconfirmed', process: { kind: 'lost', message: 'Host disconnected' }, revision: 2 }
   ]
   act(() => notify())
-  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('1'))
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('unconfirmed'))
   resources = [{ ...resources[0], cleanup: 'confirmed', revision: 3 }]
   act(() => notify())
-  await waitFor(() => expect(screen.getByLabelText('Cleanup warning')).toHaveTextContent('0'))
+  await waitFor(() => expect(screen.getByLabelText('Resource cleanup')).toHaveTextContent('confirmed'))
 })
 
 it.each([true, false])('refreshes hidden Bash results on settlement (initial miss %s)', async (miss) => {
@@ -1285,14 +1403,20 @@ it.each([true, false])('refreshes hidden Bash results on settlement (initial mis
   resources = miss ? [] : [running]
   bashRunning = true
   const view = render(<App open={false} />)
-  await waitFor(() => expect(screen.getByLabelText('Cleanup count')).toHaveTextContent('0'))
+  await waitFor(() => expect(requests).toContain('terminal.list'))
   if (!miss) expect(await screen.findByRole('button', { name: t('terminal.run_background') })).toBeInTheDocument()
   resources = [
-    { ...running, revision: 2, cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0, signal: null } }
+    {
+      ...running,
+      revision: 2,
+      controlRevision: 1,
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    }
   ]
   bashRunning = false
   view.rerender(<App open={false} />)
-  expect(await screen.findByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   )
@@ -1312,7 +1436,7 @@ it('refreshes once when completed shell cards first mount after the hidden pane 
     process: { kind: 'exited', exitCode: 0, signal: null }
   }))
   view.rerender(<App open={false} settled={['bash', 'powershell']} />)
-  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  await waitFor(() => expect(screen.getByLabelText('Terminal resource count')).toHaveTextContent('2'))
   expect(requests.filter((route) => route === 'terminal.list')).toHaveLength(1)
 })
 
@@ -1320,7 +1444,12 @@ it('does not look up nested file tools when the terminal list is truncated', asy
   limited = true
   resources = [{ ...original, toolCallId: 'pending-bash', toolTaskId: '1' }]
   const view = render(<App open={false} />)
-  await screen.findByRole('button', { name: t('terminal.output') })
+  await waitFor(() =>
+    expect(vi.mocked(window.api.ipcApi.request)).toHaveBeenCalledWith(
+      'terminal.list',
+      expect.objectContaining({ call: { toolCallId: 'pending-bash', toolTaskId: '1' } })
+    )
+  )
   requests = []
   await act(async () => view.rerender(<App open={false} settled={['read', 'write']} />))
   expect(requests).not.toContain('terminal.list')
@@ -1348,9 +1477,8 @@ it('refreshes a cached running command when its settled Bash card mounts with th
     }
   ]
   view.rerender(<App open={false} settled={['bash']} />)
-  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
-  expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
 })
 
 it('omits browser from workbench launcher and toolbar pins when browserEnabled is false', async () => {
@@ -1379,6 +1507,19 @@ it('closes Flow tab cleanly via owning state without resurrection while preservi
   expect(screen.queryByTestId('flow-body-flow-1')).not.toBeInTheDocument()
 })
 
+it('shows the Agent avatar and control state on executing browser and Agent-controlled terminal tabs', async () => {
+  const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
+  browser.update('resource-tabs-test', { title: 'Docs', executing: true }, docs)
+  resources = [{ ...original, control: { kind: 'agent', context: original.context } }]
+  mount({ agentAvatar: 'https://example.com/agent.png' })
+  const browserTab = await screen.findByRole('tab', { name: /^Docs/ })
+  expect(within(browserTab).getByText(t('terminal.agent_active'))).toBeInTheDocument()
+  expect(browserTab.querySelector('img[src="https://example.com/agent.png"]')).not.toBeNull()
+  const terminalTab = await screen.findByRole('tab', { name: /^zsh 1/ })
+  expect(within(terminalTab).getByText(t('terminal.agent_active'))).toBeInTheDocument()
+  expect(terminalTab.querySelector('img[src="https://example.com/agent.png"]')).not.toBeNull()
+})
+
 it('activates the executing fixed-pageId browser tab and clears opposite maximization on View', async () => {
   const user = userEvent.setup()
   const docs = browser.openPage('resource-tabs-test', 'https://example.com/docs')!
@@ -1405,4 +1546,22 @@ it('activates the executing fixed-pageId browser tab and clears opposite maximiz
     'aria-selected',
     'true'
   )
+})
+
+it('pins conversation only while maximized and can return to the same resource', async () => {
+  const user = userEvent.setup()
+  mount()
+  const conversation = { name: t('agent.session.group.conversation') }
+  const file = await screen.findByRole('tab', { name: 'README.md' })
+  await user.click(file)
+  expect(screen.queryByRole('button', conversation)).not.toBeInTheDocument()
+  await user.click(screen.getByTestId('probe-maximize-right'))
+  await user.click(screen.getByRole('button', conversation))
+  expect(file).toHaveAttribute('aria-selected', 'false')
+  await user.click(file)
+  expect(file).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', conversation))
+  await user.click(screen.getByTestId('probe-maximize-right'))
+  expect(screen.queryByRole('button', conversation)).not.toBeInTheDocument()
+  expect(file).toHaveAttribute('aria-selected', 'true')
 })

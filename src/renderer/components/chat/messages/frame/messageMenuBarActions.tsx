@@ -37,8 +37,14 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { removeTrailingDoubleSpaces } from '@renderer/utils/markdownLight'
 import { createComposerRichClipboardContentFromParts } from '@renderer/utils/message/composerClipboard'
-import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { getTranslationFromParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import { getAnswerPartsForCopy, getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
+import {
+  type AssistantMessageEditUnavailableReason,
+  getAssistantMessageEditUnavailableReason,
+  getTranslationFromParts,
+  hasTextParts,
+  hasTranslationParts
+} from '@renderer/utils/message/partsHelpers'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -56,7 +62,6 @@ import type { MessageListActions, MessageListItem, MessageListSelectionState } f
 import type { MessageMenuConfig } from '../types'
 import { getMessageListItemModelName } from '../utils/messageListItem'
 import {
-  renderDeleteToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
   renderTranslateToolbarAction
@@ -84,6 +89,7 @@ export interface MessageMenuBarActionContext {
   isUserMessage: boolean
   isSelectedForContext: boolean
   isEditable: boolean
+  editUnavailableReason?: AssistantMessageEditUnavailableReason
   translateLanguages: TranslateLanguage[]
   translationLanguagesStatus?: 'loading' | 'error' | 'ready'
   getTranslationLanguageLabel?: (language: TranslateLanguage, withEmoji?: boolean) => string | undefined
@@ -133,6 +139,15 @@ const logger = loggerService.withContext('MessageMenuBarActions')
 
 type MessageMenuState = ReturnType<typeof messageMenuState>
 
+function getAssistantMessageEditUnavailableText(
+  reason: AssistantMessageEditUnavailableReason | undefined,
+  t: TFunction
+): string {
+  if (reason === 'no-text') return t('chat.message.edit.unavailable.no_text')
+  if (reason === 'misplaced-file') return t('chat.message.edit.unavailable.misplaced_file')
+  return t('chat.message.edit.unavailable.generic')
+}
+
 function messageMenuState(context: MessageMenuBarActionContext) {
   const { message, actions, isTranslating, startEditingMessage } = context
   return {
@@ -145,6 +160,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
     isEditable: context.isEditable,
+    editUnavailableReason: context.editUnavailableReason,
     hasTranslationBlocks: context.hasTranslationBlocks,
     isSelectedForContext: context.isSelectedForContext,
     translateLanguages: context.translateLanguages,
@@ -246,9 +262,13 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
   if (liveParts === context.messageParts && liveExportParts === context.messageForExport.parts) {
     return context
   }
+  const refreshEdit =
+    liveParts !== context.messageParts && context.isAssistantMessage && !context.actions.canEditMessage
+  const editUnavailableReason = refreshEdit ? getAssistantMessageEditUnavailableReason(liveParts) : undefined
   return {
     ...context,
     messageParts: liveParts,
+    ...(refreshEdit && { editUnavailableReason, isEditable: editUnavailableReason === undefined }),
     messageForExport:
       liveExportParts === context.messageForExport.parts
         ? context.messageForExport
@@ -262,7 +282,7 @@ function withLiveMessageParts(context: MessageMenuBarActionContext): MessageMenu
 
 const handlers: Record<string, (context: MessageMenuBarActionContext) => void | Promise<void>> = {
   'message.copy': async ({ actions, messageParts, setCopied, t }) => {
-    const copyParts = messageParts.map(projectGenUiPartForCopy)
+    const copyParts = getAnswerPartsForCopy(messageParts.map(projectGenUiPartForCopy))
     const richContent = actions.copyRichContent ? createComposerRichClipboardContentFromParts(copyParts) : null
     if (richContent) {
       // Match the plain copy path's text/plain normalization; the private fragment
@@ -505,7 +525,6 @@ const items: ActionDescriptor<MessageMenuState>[] = [
   }),
   toolbarItem({
     id: 'delete',
-    renderToolbar: renderDeleteToolbarAction,
     commandId: 'message.delete',
     label: ({ t }) => t('common.delete'),
     icon: <DeleteIcon size={15} />,
@@ -537,8 +556,14 @@ const items: ActionDescriptor<MessageMenuState>[] = [
     group: 'write',
     order: 10,
     surface: 'menu',
-    availability: (context) =>
-      context.isEditable && (context.isUserMessage || context.isAssistantMessage) && context.canEdit
+    availability: (context) => {
+      if (!context.canEdit || !(context.isUserMessage || context.isAssistantMessage)) return false
+      if (context.isEditable) return true
+      if (!context.isAssistantMessage) return false
+
+      const reason = context.editUnavailableReason ?? getAssistantMessageEditUnavailableReason(context.messageParts)
+      return { visible: true, enabled: false, reason: getAssistantMessageEditUnavailableText(reason, context.t) }
+    }
   },
   {
     id: 'new-branch',

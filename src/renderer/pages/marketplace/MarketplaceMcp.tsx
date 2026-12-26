@@ -314,6 +314,7 @@ export function MarketplaceMcp({
         empty={!visible.length}
         retry={() => catalog.retry().catch(() => {})}
       />
+      {!preview && visible.length > 0 && <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.servers')}</h2>}
       <MarketplaceGrid
         items={visible}
         renderItem={(preset) => (

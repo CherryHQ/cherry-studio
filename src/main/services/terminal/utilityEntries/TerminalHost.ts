@@ -273,8 +273,6 @@ export class TerminalHost {
       if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
       if (this.resources.get(command.id)) return rejected('identity_conflict')
-      if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
-        return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
       return this.start(command)
     }
@@ -368,20 +366,20 @@ export class TerminalHost {
       if (submitted === null || submitted === undefined) return rejected('outcome_unknown')
       if (Buffer.byteLength(submitted) > 32 * 1024 || !submitted || submitted.includes('\0'))
         return rejected('unsupported')
-      const quoted =
-        resource.state.shell === 'bash'
-          ? Array.from(Buffer.from(submitted), (byte) => {
-              if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
-              const character = String.fromCharCode(byte)
-              return character === "'" || character === '\\' ? `\\${character}` : character
-            }).join('')
-          : submitted.replaceAll("'", "'\\''")
+      const ansiC = resource.state.shell === 'bash' || resource.state.shell === 'zsh'
+      const quoted = ansiC
+        ? Array.from(Buffer.from(submitted), (byte) => {
+            if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
+            const character = String.fromCharCode(byte)
+            return character === "'" || character === '\\' ? `\\${character}` : character
+          }).join('')
+        : submitted.replaceAll("'", "'\\''")
       const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
           ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${ansiC ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
@@ -512,8 +510,9 @@ export class TerminalHost {
     )
   }
 
-  private async engine(): Promise<GhosttyRuntime> {
-    return (this.runtime ??= (async () => {
+  private engine(): Promise<GhosttyRuntime> {
+    if (this.runtime) return this.runtime
+    const pending = (async () => {
       const directory = this.init.ghosttyDirectory
       const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
         ghosttyRevision: string
@@ -534,7 +533,12 @@ export class TerminalHost {
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
-    })())
+    })()
+    this.runtime = pending
+    void pending.catch(() => {
+      if (this.runtime === pending) this.runtime = undefined
+    })
+    return pending
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
@@ -1224,7 +1228,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }

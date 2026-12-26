@@ -264,6 +264,11 @@ function isNavigationKey(e: KeyboardEvent): boolean {
   return !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Shift')
 }
 
+/**
+ * @quirk tooltip-pointer-focus-restore: Suppress tooltip focus-open when last non-modifier input was pointer
+ * @why Chromium marks Radix Menu's script trigger.focus() on close as :focus-visible whenever nothing was focused prior to mouse open
+ * @revisit When Chromium stops applying :focus-visible to script focus restoration after pointer-initiated menu dismissal
+ */
 function trackInputModality(): void {
   const capture = { capture: true, passive: true }
   document.addEventListener('pointerdown', () => (lastInputWasPointer = true), capture)

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import useSWRMutation from 'swr/mutation'
 
-import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -143,7 +143,7 @@ export function ComputerUseSettings() {
               <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="flex-nowrap">
                 <div className="min-w-0 flex-1">
-                  <SettingRowTitle className={cn(disabled && 'text-foreground-tertiary')}>
+                  <SettingRowTitle className={cn(disabled && 'text-muted-foreground')}>
                     <span id={id}>{label}</span>
                     <HelpTooltip content={help} />
                   </SettingRowTitle>
@@ -185,21 +185,19 @@ export function ComputerUseSettings() {
           <span role="heading" aria-level={2}>
             {t('settings.computerUse.permissions')}
           </span>
-          <Tooltip content={t('settings.computerUse.recheck')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label={t('settings.computerUse.recheck')}
-              disabled={busy}
-              onClick={() => {
-                reset()
-                void mutate()
-              }}>
-              <RefreshCw aria-hidden className="size-3.5" />
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground"
+            aria-label={t('settings.computerUse.recheck')}
+            disabled={busy}
+            onClick={() => {
+              reset()
+              void mutate()
+            }}>
+            <RefreshCw aria-hidden className="size-3.5" />
+          </Button>
         </SettingTitle>
         <SettingDivider className={settingsFlatDividerClassName} />
         {busy && (

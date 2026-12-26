@@ -36,7 +36,6 @@ export interface ExtensionsCustomMcpOptions {
 
 export interface ExtensionsAddSourceOptions {
   returnFocusTo?: HTMLElement | null
-  fallbackFocusTo?: HTMLElement | null
 }
 
 export interface RecentExtensionItem {
@@ -44,8 +43,6 @@ export interface RecentExtensionItem {
   entityId: string
   kind: 'plugin' | 'skill' | 'mcp'
   name: string
-  /** Where a skill was installed from; drives the repository avatar. */
-  sourceUrl?: string | null
   timestamp: number
 }
 
@@ -62,7 +59,6 @@ export interface ExtensionsContextValue {
   counts: {
     plugins: number
     skills: number
-    agents: number
     mcp: number
   }
   recentInstalls: readonly RecentExtensionItem[]
@@ -81,7 +77,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
-  const { data: agentsPage } = useQuery('/agents', { query: { limit: 1 } })
   const { mcpServers, addMcpServer, importMcpServers } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
@@ -99,11 +94,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
 
-  const addSourceFocusRef = useRef<{
-    primary: HTMLElement | null
-    fallback: HTMLElement | null
-    added: boolean
-  } | null>(null)
+  const addSourceFocusRef = useRef<HTMLElement | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -172,10 +163,9 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     () => ({
       plugins: truePlugins.length,
       skills: skills.length,
-      agents: agentsPage?.total ?? 0,
       mcp: nonBrowserMcpServers.length
     }),
-    [truePlugins.length, skills.length, agentsPage?.total, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
@@ -207,7 +197,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         entityId: skill.id,
         kind: 'skill',
         name: skill.name,
-        sourceUrl: skill.sourceUrl,
         timestamp
       })
     }
@@ -251,30 +240,17 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(({ returnFocusTo, fallbackFocusTo }: ExtensionsAddSourceOptions = {}) => {
+  const openAddSource = useCallback(({ returnFocusTo }: ExtensionsAddSourceOptions = {}) => {
     const active = document.activeElement
-    addSourceFocusRef.current = {
-      primary:
-        returnFocusTo instanceof HTMLElement
-          ? returnFocusTo
-          : active instanceof HTMLElement && active !== document.body
-            ? active
-            : null,
-      fallback: fallbackFocusTo instanceof HTMLElement ? fallbackFocusTo : null,
-      added: false
-    }
+    addSourceFocusRef.current =
+      returnFocusTo ?? (active instanceof HTMLElement && active !== document.body ? active : null)
     setAddSourceOpen(true)
   }, [])
 
   const returnAddSourceFocus = useCallback(() => {
-    const focus = addSourceFocusRef.current
+    const trigger = addSourceFocusRef.current
     addSourceFocusRef.current = null
-    if (!focus) return
-
-    // The empty-state action can disappear after the dialog has already closed.
-    const { primary, fallback, added } = focus
-    if (fallback?.isConnected && (added || !primary?.isConnected)) fallback.focus()
-    else if (primary?.isConnected) primary.focus()
+    if (trigger?.isConnected) trigger.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -369,7 +345,6 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdded={() => {
-          if (addSourceFocusRef.current) addSourceFocusRef.current.added = true
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}

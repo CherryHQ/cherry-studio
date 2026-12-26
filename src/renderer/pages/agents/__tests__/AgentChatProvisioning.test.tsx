@@ -103,6 +103,7 @@ vi.mock('../components/AgentRightPane', () => ({
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentWorkbench: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
@@ -1096,12 +1097,23 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       // Dismissing confirmation aborts before provisioning or dispatching.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(false)
       expect(confirmSpy).toHaveBeenCalledTimes(1)
+      const confirmation = render(confirmSpy.mock.calls[0][0].content)
+      expect(confirmation.container).toHaveTextContent(baseSession.name)
+      expect(confirmation.container).toHaveTextContent(workspace.name)
+      expect(confirmation.container).toHaveTextContent(workspace.path)
       expect(callOrder).toEqual([])
 
       // Approving confirmation provisions pending worktree before dispatching plugin turn.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(true)
       expect(confirmSpy).toHaveBeenCalledTimes(2)
       expect(callOrder).toEqual(['create_session', 'plugin.agent.turns.submit'])
+      expect(ipcApi.request).toHaveBeenCalledWith(
+        'plugin.host.call',
+        expect.objectContaining({
+          path: ['agent', 'turns', 'submit'],
+          input: { sessionId: baseSession.id, text: 'Fix CI prompt' }
+        })
+      )
       expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
 
       // Hidden empty session with a new pending worktree selection must not bypass provisioning.
@@ -1128,5 +1140,61 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       unmount()
       registration.dispose()
     }
+  })
+  it('captures image and file attachments in the pending prompt preview', async () => {
+    let rejectCreate: ((error: unknown) => void) | undefined
+    vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((_resolve, reject) => {
+          rejectCreate = reject
+        })
+      }
+      if (route === 'agent.workspace.environment.cancel') {
+        rejectCreate?.(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
+        return Promise.resolve(undefined) as never
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    render(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+
+    let pending!: Promise<boolean>
+    act(() => {
+      pending = mocks.sendViaComposer!({ text: 'Check attachment' }, {
+        body: {
+          userMessageParts: [
+            { type: 'text', text: 'Check attachment' },
+            { type: 'file', mediaType: 'image/png', url: 'file:///tmp/shot.png', filename: 'shot.png' },
+            { type: 'file', mediaType: 'application/pdf', url: 'file:///tmp/spec.pdf', filename: 'spec.pdf' }
+          ]
+        }
+      } as never)
+    })
+
+    expect(agentWorkspaceProvisioningService.getSnapshot(baseSession.id).activity).toMatchObject({
+      text: 'Check attachment',
+      files: ['spec.pdf'],
+      images: [{ url: 'file:///tmp/shot.png' }]
+    })
+
+    await act(async () => {
+      agentWorkspaceProvisioningService.cancel(baseSession.id)
+      await pending
+    })
   })
 })

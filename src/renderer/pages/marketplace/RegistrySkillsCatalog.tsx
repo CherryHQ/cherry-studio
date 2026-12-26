@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
-import { EmptyState, Skeleton } from '@cherrystudio/ui'
+import { EmptyState } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useInstalledSkills, useSkillInstall, useSkillRepository } from '@renderer/hooks/useSkills'
 import { toast } from '@renderer/services/toast'
@@ -14,7 +14,13 @@ import type { RepositorySkillRegistry, SkillSearchResult } from '@shared/types/s
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseRepositorySkillSource, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { MarketplaceCard, MarketplaceCardAction, MarketplaceGrid, MarketplaceLoadState } from './MarketplaceComponents'
+import {
+  MarketplaceSkeleton,
+  MarketplaceCard,
+  MarketplaceCardAction,
+  MarketplaceGrid,
+  MarketplaceLoadState
+} from './MarketplaceComponents'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import {
@@ -28,27 +34,6 @@ import {
 import { RepositorySkillsDialog } from './RepositorySkillsDialog'
 
 const DISPLAY_PAGE_SIZE = 30
-
-function RegistrySkeleton({ count }: { count: number }) {
-  const { t } = useTranslation()
-  return (
-    <div
-      role="status"
-      aria-label={t('common.loading')}
-      className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
-      {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
-          <Skeleton className="size-10 rounded-xl" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-2/5" />
-            <Skeleton className="h-2.5 w-3/5" />
-            <Skeleton className="h-2.5 w-1/4" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
 
 const RegistrySkillCard = memo(function RegistrySkillCard({
   item,
@@ -384,7 +369,7 @@ export function RegistrySkillsCatalog({
           className="py-12"
         />
       ) : loading && !displayItems.length ? (
-        <RegistrySkeleton count={16} />
+        <MarketplaceSkeleton count={16} />
       ) : (
         <MarketplaceLoadState
           error={keyword ? search.error : error}
@@ -415,8 +400,8 @@ export function RegistrySkillsCatalog({
       ) : (
         <MarketplaceGrid items={displayItems} renderItem={renderRegistryItem} />
       )}
-      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-8" /> : null}
-      {!keyword && isValidating && !loading && visibleCount > ranked.length ? <RegistrySkeleton count={2} /> : null}
+      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-2" /> : null}
+      {!keyword && isValidating && !loading && visibleCount > ranked.length ? <MarketplaceSkeleton count={2} /> : null}
       {groupPresence.value && (
         <RepositorySkillsDialog
           key={groupPresence.value.id}

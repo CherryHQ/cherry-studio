@@ -189,6 +189,24 @@ describe('stripUnsupportedModelParams', () => {
     })
   })
 
+  it.each([
+    ['dashscope', 'qwen-long', 2, 1.9],
+    ['zhipu', 'glm-5.1', 1.5, 1]
+  ])(
+    'applies the %s preset constraints to a copied provider with temperature %j',
+    (presetProviderId, apiModelId, temperature, expected) => {
+      const providerId = 'copied-provider-uuid'
+      const model = makeModel({ id: `${providerId}::${apiModelId}`, providerId, apiModelId })
+      const result = stripUnsupportedModelParams(
+        { standardParams: { temperature }, providerOptions: {}, bodyParams: { temperature } },
+        model,
+        { id: providerId, presetProviderId }
+      )
+      expect(result.standardParams.temperature).toBe(expected)
+      expect(result.bodyParams.temperature).toBe(expected)
+    }
+  )
+
   it.each(['gemini-4-argon', 'google/gemini-4-argon', 'models/gemini-4-argon'])(
     'removes Argon sampling and explicit cache references after overrides for %s',
     (apiModelId) => {
@@ -228,6 +246,41 @@ describe('stripUnsupportedModelParams', () => {
       expect(getTemperature(makeSampling(), model, OMIT_REASONING)).toBeUndefined()
       expect(getTopP(makeSampling({ enableTopP: true }), model, OMIT_REASONING)).toBeUndefined()
       expect(parameters.cachedContent).toBe('cachedContents/old')
+    }
+  )
+
+  it.each(['gemini-3-pro', 'google/gemini-3-pro', 'models/gemini-3-pro', 'gemini-flash-latest'])(
+    'removes Gemini 3.x top-k overrides from every request container for %s',
+    (apiModelId) => {
+      const parameters = Object.freeze({
+        temperature: 0.5,
+        topP: 0.8,
+        top_p: 0.8,
+        topK: 40,
+        top_k: 40,
+        maxOutputTokens: 131072,
+        metadata: { top_k: 'application data' }
+      })
+      const model = makeModel({ id: `gemini::${apiModelId}`, providerId: 'gemini', apiModelId })
+      const cleaned = stripUnsupportedModelParams(
+        {
+          standardParams: parameters,
+          providerOptions: { google: parameters, vertex: parameters },
+          bodyParams: parameters
+        },
+        model
+      )
+      const expected = {
+        maxOutputTokens: 131072,
+        metadata: { top_k: 'application data' }
+      }
+      expect(cleaned).toEqual({
+        standardParams: expected,
+        providerOptions: { google: expected, vertex: expected },
+        bodyParams: expected
+      })
+      expect(parameters.topK).toBe(40)
+      expect(parameters.top_k).toBe(40)
     }
   )
 

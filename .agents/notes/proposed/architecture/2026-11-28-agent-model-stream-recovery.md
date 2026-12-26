@@ -6,7 +6,7 @@ English | [中文](2026-11-28-agent-model-stream-recovery.zh.md)
 
 ## Problem
 
-Desktop Pi and Pi Durable send model requests through the internal Gateway. The Gateway retries transient errors before forwarding the first content part. If a model stream fails after forwarding content, Pi Durable records a failed generation because the desktop disables its native provider retries. Reopening the store recovers nonterminal work after process exit, so that recovery cannot pick up a generation already marked failed while the app was running. [Existing desktop retry policy](../../implemented/bug-fix/2026-11-19-subagent-retry-error-projection.md)
+Desktop Pi and Pi Durable send model requests through the internal Gateway. The Gateway retries transient errors before forwarding the first content part. If a model stream fails after forwarding content, Pi Durable records a failed generation because the desktop disables its native provider retries. Reopening the store recovers nonterminal work after process exit, so that recovery cannot pick up a generation already marked failed while the app was running. [Existing desktop retry policy](../../archived/bug-fix/2026-11-19-subagent-retry-error-projection.md)
 
 ## Proposal
 

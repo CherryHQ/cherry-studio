@@ -1,6 +1,8 @@
 import { and, asc, eq } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import {
   type PluginComponentKind,
   type PluginComponentRow,
@@ -176,9 +178,24 @@ export class PluginComponentService {
       return updated
     }
 
+    const enabled =
+      input.kind === 'mcp'
+        ? tx
+            .select({ enabled: mcpServerTable.isActive })
+            .from(mcpServerTable)
+            .where(eq(mcpServerTable.id, input.targetId))
+            .get()?.enabled
+        : input.kind === 'skill'
+          ? tx
+              .select({ enabled: agentGlobalSkillTable.isEnabled })
+              .from(agentGlobalSkillTable)
+              .where(eq(agentGlobalSkillTable.id, input.targetId))
+              .get()?.enabled
+          : undefined
     const [inserted] = tx
       .insert(pluginComponentTable)
       .values({
+        enabled,
         pluginId: input.pluginId,
         kind: input.kind,
         componentKey: input.componentKey,
@@ -207,7 +224,7 @@ export class PluginComponentService {
     const existing = this.listByPluginAndKindTx(tx, pluginId, kind)
 
     for (const stale of existing) {
-      if (!desiredTargetIds.has(stale.targetId)) {
+      if (stale.targetId === null || !desiredTargetIds.has(stale.targetId)) {
         tx.delete(pluginComponentTable).where(eq(pluginComponentTable.id, stale.id)).run()
       }
     }
@@ -220,6 +237,20 @@ export class PluginComponentService {
         targetId: entry.targetId,
         relativePath: entry.relativePath
       })
+    )
+  }
+
+  setEnabledByIdTx(tx: DbOrTx, id: string, enabled: boolean) {
+    return tx.update(pluginComponentTable).set({ enabled }).where(eq(pluginComponentTable.id, id)).run().changes > 0
+  }
+
+  setEnabledByTargetTx(tx: DbOrTx, kind: PluginComponentKind, targetId: string, enabled: boolean) {
+    return (
+      tx
+        .update(pluginComponentTable)
+        .set({ enabled })
+        .where(and(eq(pluginComponentTable.kind, kind), eq(pluginComponentTable.targetId, targetId)))
+        .run().changes > 0
     )
   }
 

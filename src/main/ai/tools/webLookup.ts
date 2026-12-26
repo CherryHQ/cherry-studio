@@ -28,8 +28,10 @@ import type { WebSearchResponse } from '@shared/data/types/webSearch'
 
 const logger = loggerService.withContext('WebLookup')
 
+export const WEB_SEARCH_TITLE = 'Search the web'
 export const WEB_SEARCH_DESCRIPTION = `Search the web for current or uncertain facts. Retry in the likely source language; cite with [cite:id].`
 
+export const WEB_FETCH_TITLE = 'Fetch web pages'
 export const WEB_FETCH_DESCRIPTION = `Fetch readable text from known URLs. Use after web_search when snippets are insufficient; cite with [cite:id].`
 
 /**

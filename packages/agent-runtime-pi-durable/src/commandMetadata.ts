@@ -1,5 +1,6 @@
-import { goalCommandDescriptor } from '@cherrystudio/agent-behavior'
 import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
+
+import { goalCommandDescriptor } from './behavior/core/goal/goalCommand'
 
 export const piBuiltinCommands = [
   {

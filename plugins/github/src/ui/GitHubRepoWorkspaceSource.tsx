@@ -109,9 +109,12 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
       setEndCursor(repoResult.endCursor ?? null)
       setReposRoot(repoResult.reposRoot)
       setExistingWorkspacePaths(new Set(registeredWorkspaces.map((ws) => normalizeLocalPathForMatch(ws.path))))
-      setSelectedNameWithOwner((prev) =>
-        prev && repoResult.items.some((item) => item.nameWithOwner === prev) ? prev : null
-      )
+      // A cached or partial list cannot rule out a selection on a later page.
+      if (!repoResult.stale && !repoResult.hasMore) {
+        setSelectedNameWithOwner((prev) =>
+          prev && repoResult.items.some((item) => item.nameWithOwner === prev) ? prev : null
+        )
+      }
     },
     []
   )
