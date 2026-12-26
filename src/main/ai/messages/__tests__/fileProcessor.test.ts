@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { crc32 } from 'node:zlib'
 
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
@@ -503,6 +504,97 @@ describe('compressImagePayload — CherryIN image compression', () => {
       expect(pixels[3]).toBe(0)
       const center = (140 * 420 + 210) * 4
       expect([...pixels.subarray(center, center + 4)]).toEqual([255, 255, 255, 255])
+    }
+  )
+
+  function pngChunk(type: string, data: Buffer) {
+    const chunk = Buffer.alloc(data.length + 12)
+    chunk.writeUInt32BE(data.length)
+    chunk.write(type, 4)
+    data.copy(chunk, 8)
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4)
+    return chunk
+  }
+
+  it.each(['sRGB', 'ICC', 'invalid CRC'])(
+    'compresses transparent PNGs whose gamma is superseded or invalid (%s)',
+    async (profile) => {
+      const input = sharp({
+        create: { width: 420, height: 280, channels: 4, background: { r: 64, g: 64, b: 64, alpha: 0.8 } }
+      })
+      if (profile === 'ICC') input.withIccProfile('srgb')
+      const original = await input.png({ compressionLevel: 0 }).toBuffer()
+      const gamma = Buffer.alloc(4)
+      gamma.writeUInt32BE(100000)
+      const chunks = [pngChunk('gAMA', gamma)]
+      if (profile === 'invalid CRC') chunks[0][15] ^= 1
+      if (profile === 'sRGB') chunks.push(pngChunk('sRGB', Buffer.from([0])))
+      const png = Buffer.concat([original.subarray(0, 33), ...chunks, original.subarray(33)])
+      const out = await compressImagePayload(png, 'image/png', 'full')
+      expect(out?.mediaType).toBe('image/png')
+      expect(Buffer.from(out!.base64, 'base64').length).toBeLessThan(png.length)
+      const pixels = await sharp(Buffer.from(out!.base64, 'base64')).raw().toBuffer()
+      expect([...pixels.subarray(0, 4)]).toEqual([64, 64, 64, 204])
+    }
+  )
+
+  it.each(['full', 'preserve-geometry'] as const)(
+    'retains the original color encoding of a gamma-tagged transparent PNG in %s mode',
+    async (mode) => {
+      const original = await sharp({
+        create: { width: 420, height: 280, channels: 4, background: { r: 64, g: 64, b: 64, alpha: 0.8 } }
+      })
+        .png({ compressionLevel: 0 })
+        .toBuffer()
+      const gamma = Buffer.alloc(4)
+      gamma.writeUInt32BE(100000)
+      const png = Buffer.concat([original.subarray(0, 33), pngChunk('gAMA', gamma), original.subarray(33)])
+      expect(png.length).toBeGreaterThan(128 * 1024)
+
+      const out = await compressImagePayload(png, 'image/png', mode)
+      expect(out?.mediaType).toBe('image/png')
+      const compressed = Buffer.from(out!.base64, 'base64')
+      expect(compressed.length).toBeLessThan(png.length)
+      expect(await sharp(compressed).metadata()).toMatchObject({ width: 420, height: 280, hasAlpha: true })
+      expect(await sharp(compressed).raw().toBuffer()).toEqual(await sharp(png).raw().toBuffer())
+      const colorChunks: string[] = []
+      for (let offset = 8; offset + 12 <= compressed.length; offset += compressed.readUInt32BE(offset) + 12) {
+        const type = compressed.toString('ascii', offset + 4, offset + 8)
+        if (['gAMA', 'sRGB', 'iCCP', 'cHRM'].includes(type)) colorChunks.push(type)
+        if (type === 'gAMA') expect(compressed.subarray(offset, offset + 16)).toEqual(pngChunk('gAMA', gamma))
+      }
+      expect(colorChunks).toEqual(['gAMA'])
+    }
+  )
+
+  it.each(['resized', 'opaque', 'custom chromaticity', '16-bit'])(
+    'retains original gamma-tagged PNG bytes when re-encoding is %s',
+    async (scenario) => {
+      const image = sharp({
+        create: {
+          width: scenario === 'resized' ? 2400 : 420,
+          height: 280,
+          channels: 4,
+          background: { r: 64, g: 64, b: 64, alpha: scenario === 'opaque' ? 1 : 0.8 }
+        }
+      })
+      if (scenario === '16-bit') image.toColourspace('rgb16')
+      const original = await image.png({ compressionLevel: 0 }).toBuffer()
+      if (scenario === '16-bit') {
+        expect(await sharp(original).metadata()).toMatchObject({ bitsPerSample: 16, hasAlpha: true })
+      }
+      const gamma = Buffer.alloc(4)
+      gamma.writeUInt32BE(100000)
+      const chunks = [pngChunk('gAMA', gamma)]
+      if (scenario === 'custom chromaticity') {
+        const chroma = Buffer.alloc(32)
+        ;[31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000].forEach((value, i) =>
+          chroma.writeUInt32BE(value, i * 4)
+        )
+        chunks.push(pngChunk('cHRM', chroma))
+      }
+      const png = Buffer.concat([original.subarray(0, 33), ...chunks, original.subarray(33)])
+      expect(await compressImagePayload(png, 'image/png', 'full')).toBeNull()
     }
   )
 

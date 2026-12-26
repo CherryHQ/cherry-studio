@@ -96,7 +96,11 @@ Decided per file part in `prepareChatMessages`
   with any transparency. Without resizing, the middleware only re-encodes
   opaque images >= 64 KiB and transparent PNGs >= 128 KiB, using the same
   formats. Both modes keep the original unless the replacement base64 is
-  strictly shorter. Placing compression on the serving
+  strictly shorter. Lossless, unresized 8-bit transparent PNGs retain their gamma
+  chunk when no sRGB or ICC profile overrides it. Other gamma-tagged PNGs without
+  an overriding profile retain their original bytes, including those with custom
+  chromaticities, because re-encoding could alter their visible colors.
+  Placing compression on the serving
   model's middleware keeps the upstream prompt untouched so cross-provider
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
   fallback still compresses on its own attempt. Animated GIF/WebP inputs and
