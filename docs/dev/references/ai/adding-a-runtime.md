@@ -93,6 +93,10 @@ Create `src/main/ai/runtime/<name>/` implementing the contract in
      own native validation and opaque checkpoint remapping here, stage artifacts through
      the host, and declare the artifact paths the runtime owns. See
      [Managed workspace relocation](./agent-session-runtime.md#managed-workspace-relocation).
+   - Implement `canReadDelegatedAttachments(sessionId, agent)` only if the
+     runtime can enforce the handed-off file and current tool restrictions.
+     Main passes the effective session settings at admission and claim.
+     Omission rejects attached work without affecting text-only delegation.
    - Optional desktop history: implement `fork` and a synchronous, side-effect-free
      `isForkCheckpoint(value)` using the adapter's native checkpoint schema. Message
      listing uses this predicate without loading the SDK, opening storage or starting

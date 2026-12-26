@@ -679,10 +679,23 @@ When several eligible inputs share a turn, supply the intended message's
 and plan management require a selection in this case. A single eligible
 input can be implicit.
 
+A global coordinator can look up saved project instructions without
+starting the project coordinator. On an unscoped interactive user input,
+find an active project in `list_work`, then pass its `workspace_id` to
+the same tool. The response includes `project.instructions`, the project
+revision and the caller's authorized work in that scope. The filter lasts
+for one read. It cannot select a different target for subsequent actions.
+An admitted project input, a project coordinator and a scheduled turn
+remain limited to their existing scope. A background receipt cannot
+select another project.
+
 In an interactive user turn, either coordinator can select an eligible
 ordinary Agent conversation by `session_id` without manual linking.
 `list_work` offers recent targets in scope. Pass `work_id` to inspect one
-deliverable and its verified receipt when available. A known ID can be
+deliverable and its verified receipt when available. For a public top-level
+result, `receipt.delivered` reports whether the existing message projection
+confirms delivery to the user. Completion alone gives no such assurance.
+A known ID can be
 reused across inputs. Main checks the target, branch, workspace, environment and runtime
 again at admission. The model neither supplies nor receives a `grant_id`.
 Chat topics, coordinators, private workers and dedicated task conversations
@@ -768,12 +781,20 @@ turn alone and reports the unresolved request. Recovery checks the original
 native input and preserves an already committed result. A paused native
 delivery waits for confirmation of the original outcome. Ordinary delivery
 queries omit managed requests and receipts. The local conversation can show
-handed-off instructions without publishing internal addresses.
+handed-off instructions without publishing internal addresses. Desktop
+branch selection and deletion require a visible target, even when branch
+traversal follows internal messages. Removing the handoff preserves the
+privacy of its replies. A desktop edit may remove a handed-off attachment,
+but cannot add or substitute files in the original delivery.
 
 If Pi places an input before Main records its acknowledgement, the first
 active snapshot identifies the unfinished input on reopen. Main confirms
 the pending root only when the stored input binding, store and thread all
 match. The resumed worker must still pass the live tool and material checks.
+A restored Pi Durable turn can be interrupted for its original delivery
+only if the persisted reply still has that one input and matching context.
+Shared replies, independent background work and successor turns do not
+qualify for this cancellation.
 
 ### Project assignments and replies
 
@@ -800,6 +821,9 @@ An unqualified `reply` requires one unambiguous target. Otherwise select
 the `assignment_id` from the reminder or `list_work`. It is the original
 project start's `delivery_id`, even on a later child receipt. If a turn
 can replay a final and report on an open assignment, specify which one.
+An accepted assignment that has not started cannot take a report yet.
+Wait for that input. A final report requires `outcome` and progress omits
+it. Only success or partial reports can carry attachments.
 A successful reply returns `reported`, `final`, `assignment_id` and the
 report's own `message_id`. A progress notice leaves
 `deliveryInReplyTo` empty and keeps the original review time. Only the final
@@ -951,12 +975,18 @@ Inaccessible and unknown targets remain indistinguishable.
 
 A managed Pi delivery uses attachment handles for `read_file`,
 `to_markdown` and `save_attachment`. The active root tool call must own the
-delivery. A private PA worker revising the same work in the same session can
-reuse a previously selected upload along an unbroken chain of authorized
-revisions. Main rechecks the original selection and any project handoff.
-Changing the recipient or clearing the relevant history breaks continuity.
-Reusing an ordinary session does not hand off its historical attachments.
-Scheduled work uses only its plan's sources.
+delivery. At each handoff, Main verifies the sender's selection and commits
+the recipient's file reference with the work. For managed uploads, subsequent
+reads use that reference, the file entry and the active delivery. They do not
+depend on retaining every upstream attachment reference. Missing or trashed
+files, removed target references and revoked work remain unavailable.
+
+A private worker or an ordinary session acting on a revision can read an
+earlier upload along the same unbroken chain of authorized revisions.
+An ordinary session requires the exact handle. Other work, unrelated
+conversation uploads and other branches stay out of scope. This access
+does not authorize saving a copy or publishing it. Scheduled work uses
+only its plan's sources.
 
 For `read_file`, pass the attachment handle as `filename`. If the caller
 uses a display name that uniquely identifies an authorized attachment in
@@ -972,8 +1002,9 @@ through the project coordinator can pass the selected file within that
 project. Main rechecks the source, project and file when reading it. A
 changed binding, escaping symlink, removed source or revoked grant prevents
 another authorized read. An invalid selection does not hide other files
-with valid grants. Main checks mounted readers and disabled tools at
-acceptance and again when the executor claims the input.
+with valid grants. Main asks the selected session driver for its current
+attachment capability at acceptance and again when the executor claims
+the input. Pi checks mounted readers and disabled tools at both points.
 
 Main streams a verified snapshot of a live workspace attachment into a
 temporary internal entry for `read_file` and `save_attachment`. It releases

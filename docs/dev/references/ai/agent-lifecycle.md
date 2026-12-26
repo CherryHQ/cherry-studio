@@ -73,7 +73,11 @@ derived resources.
 
 Restore applies to the explicitly selected entity. Independent related Sessions
 remain independently restorable. Owned child archives follow their root Session's
-archive, restore, and permanent deletion; they are not independent restore targets.
+archive, restore, and permanent deletion. This includes a private background
+archive created while an ordinary session was executing delegated work.
+Main verifies the root and ownership before cascading the change. A child
+cannot be targeted independently, and an open assignment still protects
+the session.
 Reassigning the root to another Agent updates its child archives in the same
 transaction. Cross-runtime reassignment only closes mismatched live connections and updates
 `agent_session.agentId` (clearing incompatible model overrides); it leaves existing
