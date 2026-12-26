@@ -22,6 +22,7 @@ type TestModel = {
 
 const state = vi.hoisted(() => ({
   readClipboard: false,
+  translate: vi.fn(),
   quickAssistantId: '',
   defaultModel: {
     id: 'cherryai::qwen',
@@ -78,6 +79,7 @@ vi.mock('@data/hooks/usePreference', () => ({
       'feature.quick_assistant.read_clipboard_at_startup': state.readClipboard,
       'feature.quick_assistant.assistant_id': state.quickAssistantId,
       'feature.voice.auto_read.enabled': state.autoReadEnabled,
+      'feature.translate.mini_window.target_lang': 'en',
       'app.language': 'en-US',
       'ui.window_style': state.windowStyle
     }
@@ -100,7 +102,11 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useDefaultModel: () => ({ defaultModel: state.defaultModel, quickModel: state.quickModel })
+  useDefaultModel: () => ({
+    defaultModel: state.defaultModel,
+    quickModel: state.quickModel,
+    translateModel: state.defaultModel
+  })
 }))
 
 vi.mock('@renderer/hooks/useTemporaryTopic', () => ({
@@ -264,9 +270,11 @@ vi.mock('../../chat/components/Messages', () => ({
   }
 }))
 
-vi.mock('../../translate/TranslateWindow', () => ({
-  default: () => <div data-testid="translate-window" />
+vi.mock('@renderer/hooks/translate', () => ({
+  useTranslate: () => ({ translate: state.translate, cancel: vi.fn(), isTranslating: false })
 }))
+
+vi.mock('@renderer/components/LanguageSelect', () => ({ default: () => null }))
 
 describe('finalizeReply', () => {
   afterEach(() => {
@@ -437,6 +445,38 @@ describe('QuickAssistantView', () => {
 
     expect(screen.getByTestId('quick-input')).toHaveValue('hello')
     expect(screen.queryByTestId('clipboard-preview')).not.toBeInTheDocument()
+  })
+
+  it('does not translate a retained draft again when the clipboard refresh finishes', async () => {
+    state.readClipboard = true
+    const refresh = Promise.withResolvers<string>()
+    const readText = vi.fn().mockResolvedValueOnce('old notes').mockReturnValueOnce(refresh.promise)
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    render(<QuickAssistantView windowControls={controls} />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent('old notes')
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'draft' } })
+
+    act(() => {
+      subscribeShown.mock.calls[0][0]()
+    })
+    expect(readText).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Translate route' }))
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('draft', 'en'))
+
+    await act(async () => {
+      refresh.resolve('old notes')
+      await refresh.promise
+    })
+    expect(state.translate).toHaveBeenCalledTimes(1)
   })
 
   it.each(['empty', 'denied', 'disabled'])('drops previous clipboard text when the clipboard is %s', async (reason) => {
