@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({
         'message.tools.sessionCreate.inheritedContext': 'Using this agent and workspace',
         'message.tools.sessionCreate.open': 'Open session',
         'message.tools.sessionCreate.sessionId': 'Session ID',
+        'agent.toolPermission.workingDirectory': 'Working directory',
         'agent.session_delivery.status.delivering': 'Delivering',
         'message.tools.cancelled': 'Cancelled',
         'message.tools.error': 'Error',
@@ -130,6 +131,33 @@ describe('SessionCreateTool', () => {
     expect(screen.getByText('Research pricing')).toBeInTheDocument()
     expect(screen.getByText('Using this agent and workspace')).toBeInTheDocument()
     expect(screen.queryByText(/Various Scripts/)).toBeNull()
+  })
+
+  it.each([
+    { target: { cwd: '/projects/data' }, shown: '/projects/data' },
+    { target: { workspace_id: 'workspace-data' }, shown: undefined }
+  ])('does not claim an inherited workspace when the caller chose one: $target', ({ target, shown }) => {
+    render(
+      <Harness
+        input={{ title: 'Process data', message: 'Read data.csv.', ...target }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                sessionId: 'session-data',
+                delivery: { sender: { agentId: 'agent-a' }, receiver: { agentId: 'agent-a' } }
+              })
+            }
+          ]
+        }}
+      />
+    )
+
+    expect(screen.queryByText('Using this agent and workspace')).toBeNull()
+    if (shown) expect(screen.getByText(shown)).toBeInTheDocument()
+    else expect(screen.queryByText(/Working directory/)).toBeNull()
   })
 
   it('copies the durable session id', async () => {

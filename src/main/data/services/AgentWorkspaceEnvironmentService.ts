@@ -268,6 +268,49 @@ export class AgentWorkspaceEnvironmentService {
       .map((row) => row.path)
   }
 
+  /**
+   * Resolves the user workspace, or the active environment, whose root is `directory`.
+   * Literal paths win; otherwise symlink aliases of the same directory match.
+   */
+  findSessionTargetByDirectory(directory: string): { workspaceId: string; environmentId?: string } | null {
+    const db = application.get('DbService').getDb()
+    const workspaces = db
+      .select({ workspaceId: agentWorkspaceTable.id, path: agentWorkspaceTable.path })
+      .from(agentWorkspaceTable)
+      .where(eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER))
+      .orderBy(asc(agentWorkspaceTable.orderKey), asc(agentWorkspaceTable.id))
+      .all()
+    const environments = db
+      .select({
+        workspaceId: agentWorkspaceEnvironmentTable.workspaceId,
+        environmentId: agentWorkspaceEnvironmentTable.id,
+        path: agentWorkspaceEnvironmentTable.path
+      })
+      .from(agentWorkspaceEnvironmentTable)
+      .where(isNull(agentWorkspaceEnvironmentTable.releasedAt))
+      .orderBy(asc(agentWorkspaceEnvironmentTable.createdAt), asc(agentWorkspaceEnvironmentTable.id))
+      .all()
+      .flatMap(({ workspaceId, ...row }) => (workspaceId === null ? [] : [{ ...row, workspaceId }]))
+    const candidates: Array<{ workspaceId: string; environmentId?: string; path: string }> = [
+      ...workspaces,
+      ...environments
+    ]
+
+    const normalized = normalizeEnvironmentPath(directory)
+    let match = candidates.find((candidate) => candidate.path === normalized)
+    if (!match) {
+      const target = resolvePathVariantsSafe(normalized)
+      match = candidates.find((candidate) =>
+        resolvePathVariantsSafe(candidate.path).variants.some((variant) => target.variants.includes(variant))
+      )
+    }
+    if (!match) return null
+    return {
+      workspaceId: match.workspaceId,
+      ...(match.environmentId ? { environmentId: match.environmentId } : {})
+    }
+  }
+
   /** True when an existing `agent_workspace` row equals or sits inside `targetPath` (canonical, segment-aware). */
   isClaimedByWorkspace(targetPath: string): boolean {
     const target = resolvePathVariantsSafe(targetPath)

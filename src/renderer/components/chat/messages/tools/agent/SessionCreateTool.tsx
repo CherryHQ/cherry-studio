@@ -17,6 +17,8 @@ import { getSessionCreateTargetAgentName, parseSessionCreateResult } from './ses
 interface SessionCreateInput {
   message?: string
   title?: string
+  workspaceId?: string
+  cwd?: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,7 +30,9 @@ function getInput(input: ToolInput | Record<string, unknown> | undefined): Sessi
   const record = input as Record<string, unknown>
   return {
     message: typeof record.message === 'string' ? record.message : undefined,
-    title: typeof record.title === 'string' ? record.title : undefined
+    title: typeof record.title === 'string' ? record.title : undefined,
+    workspaceId: typeof record.workspace_id === 'string' ? record.workspace_id : undefined,
+    cwd: typeof record.cwd === 'string' ? record.cwd : undefined
   }
 }
 
@@ -84,6 +88,7 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
   const senderId = result?.delivery?.sender?.agentId
   const sameAgent = senderId && senderId === (result?.delivery?.receiver?.agentId ?? result?.agentId)
   const message = sessionInput.message?.trim()
+  const cwd = sessionInput.cwd?.trim()
   const errorText = hasError ? extractToolErrorText(output) : undefined
 
   const copySessionId = () => {
@@ -95,8 +100,13 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
 
   return (
     <div className="min-w-0">
-      {sameAgent && (
+      {sameAgent && !sessionInput.workspaceId && !cwd && (
         <div className="text-xs text-muted-foreground">{t('message.tools.sessionCreate.inheritedContext')}</div>
+      )}
+      {cwd && (
+        <div className="selectable break-all text-xs text-muted-foreground">
+          {t('agent.toolPermission.workingDirectory')}: <span className="font-mono">{cwd}</span>
+        </div>
       )}
       {message && (
         <div className="selectable whitespace-pre-wrap break-words text-sm leading-5">

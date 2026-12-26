@@ -648,7 +648,7 @@ blocks new calls on existing connections and leaves accepted deliveries intact.
   Session keeps its strongest message evidence, and `metadataMatches` identifies name/description
   hits instead of overloading an empty message-match list;
 - `session_create` — atomically create a Session plus its first completion request, optionally
-  choosing another Agent with `target_agent_id`;
+  choosing another Agent with `target_agent_id` and a working directory with `workspace_id` or `cwd`;
 - `agent_delegate` — create a dedicated local Agent Session in the caller's project or an explicit
   existing user `workspace_id`, with one durable completion request;
 - `session_send` — send one-way or request an asynchronous terminal completion;
@@ -678,7 +678,20 @@ durable request reaches `accepted`; it never waits for scheduling or target exec
 same-Agent Session; providing it creates a Session owned by the selected Agent. The sender remains
 the trusted calling Agent/Session. A same-Agent Session continues the sender's workspace; a
 cross-Agent Session continues the target Agent's most recent workspace, falling back to the
-sender's workspace when that Agent has no Session. The new Session starts with its owning
+sender's workspace when that Agent has no Session.
+
+An explicit target replaces those defaults for both same-Agent and cross-Agent Sessions:
+
+- `workspace_id` selects an existing user workspace and starts in its project root, even when
+  the sender runs in an environment of that workspace;
+- `cwd` selects the user workspace or active workspace environment rooted at that absolute path.
+  Symlink aliases of the root match. An environment match binds the new Session to it.
+
+The two are mutually exclusive. A target that matches neither, including a subdirectory of a
+project or a managed workspace, fails with `TARGET_WORKSPACE_NOT_FOUND` before creation. The tool
+never registers a new project and never falls back to a default workspace.
+
+The new Session starts with its owning
 Agent's default model. Deliveries to existing Sessions use the target's configured model
 with the Agent default as a fallback. Claude Code delivery connections retain the Agent's configured
 Plan and Small models when the captured primary still matches that effective target model.
