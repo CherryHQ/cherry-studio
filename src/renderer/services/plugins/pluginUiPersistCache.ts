@@ -139,11 +139,14 @@ function migrateEntriesAtomically(storageKey: string, entries: ReadonlyArray<rea
   return true
 }
 
-function populateEntries(state: PluginUiPersistState, rawBucket: unknown): void {
-  state.entries.clear()
+function mergeMissingLegacyEntries(state: PluginUiPersistState, rawBucket: unknown): Array<readonly [string, unknown]> {
+  const missing: Array<readonly [string, unknown]> = []
   for (const [key, value] of Object.entries(readPlainRecord(rawBucket))) {
+    if (state.entries.has(key)) continue
     state.entries.set(key, value)
+    missing.push([key, value])
   }
+  return missing
 }
 
 function broadcastKeySync(pluginId: string, entryKey: string, value: unknown): void {
@@ -238,23 +241,20 @@ function ensureState(pluginId: string): PluginUiPersistState {
   if (storage) {
     const prefix = `${state.storageKey}.`
     const perKeyStorageKeys = listPluginEntryStorageKeys(storage, state.storageKey)
-    if (perKeyStorageKeys.length > 0) {
-      for (const itemKey of perKeyStorageKeys) {
-        const entryKey = decodePluginCacheSegment(itemKey.slice(prefix.length))
-        if (entryKey === null) continue
-        try {
-          const stored = storage.getItem(itemKey)
-          if (stored !== null && stored !== undefined) {
-            state.entries.set(entryKey, JSON.parse(stored))
-          }
-        } catch {
-          // Ignore corrupt per-key entry.
+    for (const itemKey of perKeyStorageKeys) {
+      const entryKey = decodePluginCacheSegment(itemKey.slice(prefix.length))
+      if (entryKey === null) continue
+      try {
+        const stored = storage.getItem(itemKey)
+        if (stored !== null && stored !== undefined) {
+          state.entries.set(entryKey, JSON.parse(stored))
         }
+      } catch {
+        // Ignore corrupt per-key entry.
       }
-      return state
     }
 
-    // Upgrade any earlier single-bucket per-plugin localStorage item into disjoint per-key entries.
+    // Upgrade any earlier single-bucket per-plugin localStorage item without overwriting newer per-key entries.
     let rawSingleBucket: unknown
     try {
       const stored = storage.getItem(state.storageKey)
@@ -263,23 +263,22 @@ function ensureState(pluginId: string): PluginUiPersistState {
       rawSingleBucket = undefined
     }
     if (rawSingleBucket !== undefined && rawSingleBucket !== null) {
-      populateEntries(state, rawSingleBucket)
-      if (migrateEntriesAtomically(state.storageKey, [...state.entries.entries()])) {
+      const missing = mergeMissingLegacyEntries(state, rawSingleBucket)
+      if (migrateEntriesAtomically(state.storageKey, missing)) {
         try {
           storage.removeItem(state.storageKey)
         } catch {
           // Best-effort cleanup of single-bucket item.
         }
       }
-      return state
     }
   }
 
-  // Write-before-delete migration: retire the legacy global bucket only after every per-key entry saves.
+  // Write-before-delete migration: always merge missing legacy keys even when newer per-key entries already exist.
   const legacyBucket = readLegacyPluginBucket(pluginId)
   if (legacyBucket !== null) {
-    populateEntries(state, legacyBucket)
-    if (migrateEntriesAtomically(state.storageKey, [...state.entries.entries()])) {
+    const missing = mergeMissingLegacyEntries(state, legacyBucket)
+    if (migrateEntriesAtomically(state.storageKey, missing)) {
       retireLegacyPluginBucket(pluginId)
     }
   }
@@ -318,6 +317,7 @@ export function clearPluginUiPersistCache(pluginId: string, options?: { readonly
     notifyState(state)
   }
   removeAllPluginStorageEntries(getStorage(), storageKey)
+  retireLegacyPluginBucket(pluginId)
   if (options?.broadcast !== false) {
     broadcastClearSync(pluginId)
   }
