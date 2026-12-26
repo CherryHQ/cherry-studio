@@ -2,12 +2,39 @@ import { ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Skeleton } from '@cherrystudio/ui'
+import { Button, Skeleton, Switch } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { CherryCloudQuotaUsage } from '@renderer/components/CherryCloudQuotaUsage'
 import { SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal, openCherryCloudFaq } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+
+function CherryAIVisibilitySetting() {
+  const { t } = useTranslation()
+  const [isCherryAIHidden, setCherryAIHidden] = usePersistCache('ui.model_selector.cherryai_hidden')
+
+  return (
+    <div>
+      <h3 className="mb-2 text-sm font-medium">{t('settings.subscription.cherryai_visibility.title')}</h3>
+      <SettingGroup className="mt-0">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{t('settings.subscription.cherryai_visibility.show_models')}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t('settings.subscription.cherryai_visibility.description')}
+            </p>
+          </div>
+          <Switch
+            checked={!isCherryAIHidden}
+            onCheckedChange={(checked) => setCherryAIHidden(!checked)}
+            aria-label={t('settings.subscription.cherryai_visibility.show_models')}
+          />
+        </div>
+      </SettingGroup>
+    </div>
+  )
+}
 
 export function SubscriptionSettings() {
   const { t } = useTranslation()
@@ -76,6 +103,7 @@ export function SubscriptionSettings() {
             )}
           </div>
         </SettingGroup>
+        <CherryAIVisibilitySetting />
         <div>
           <h3 className="mb-2 text-sm font-medium">{t('settings.subscription.usage')}</h3>
           <SettingGroup className="mt-0">
@@ -145,6 +173,7 @@ export function SubscriptionSettings() {
           )}
         </SettingGroup>
       </div>
+      <CherryAIVisibilitySetting />
     </div>
   )
 }

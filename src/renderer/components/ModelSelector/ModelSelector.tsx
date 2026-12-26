@@ -576,7 +576,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     onMultiSelectModeChange,
     onSettingsNavigate,
     shortcut,
-    composition
+    composition,
+    visibilityFilter: visibilityFilterProp
   } = props
   const { t } = useTranslation()
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
@@ -732,6 +733,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     (model) => !recoveryProviderId || model.providerId === recoveryProviderId,
     [recoveryProviderId]
   )
+  const visibilityFilter = useCallback<ModelSelectorFilter>(
+    (model, provider) => recoveryFilter(model, provider) && (visibilityFilterProp?.(model, provider) ?? true),
+    [recoveryFilter, visibilityFilterProp]
+  )
 
   const setMultiSelectMode = useCallback(
     (nextEnabled: boolean) => {
@@ -784,7 +789,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     maxSelectedCount: multiple && multiSelectMode ? undefined : 1,
     searchText: deferredSearchText,
     filter,
-    visibilityFilter: recoveryFilter,
+    visibilityFilter,
     prioritizedProviderIds,
     showPinnedModels,
     showTagFilter,
