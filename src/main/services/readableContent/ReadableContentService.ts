@@ -22,6 +22,11 @@ export type ReadableContentOptions = {
   readonly timeoutMs?: number
 }
 
+export type ReadableMarkdownOptions = ReadableContentOptions & {
+  /** URL of the fetched page; relative links in the markdown resolve against it. */
+  readonly baseUrl?: string
+}
+
 export type PreviewTextOptions = ReadableContentOptions & {
   readonly inputKind: 'html' | 'text'
   readonly maxLength: number
@@ -44,8 +49,9 @@ function createTimeoutError(timeoutMs: number): Error {
 export class ReadableContentService {
   private readonly queue = new PQueue({ concurrency: 3 })
 
-  extractReadableMarkdown(html: string, options: ReadableContentOptions = {}): Promise<ReadableContentResult> {
-    return this.enqueue({ format: 'markdown', inputKind: 'html', source: html }, options)
+  extractReadableMarkdown(html: string, options: ReadableMarkdownOptions = {}): Promise<ReadableContentResult> {
+    const { baseUrl, ...workerOptions } = options
+    return this.enqueue({ format: 'markdown', inputKind: 'html', source: html, baseUrl }, workerOptions)
   }
 
   async extractPreviewText(source: string, options: PreviewTextOptions): Promise<string> {
