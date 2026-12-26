@@ -226,7 +226,9 @@ test.describe('Worker tool approvals', () => {
       title,
       message: prompt
     })
-    const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
+    const details = surface(page).getByRole('complementary', { name: title, exact: true })
+    const approval = details.getByRole('region', { name: 'Approval required', exact: true })
+    const viewContent = approval.getByRole('button', { name: 'View content', exact: true })
     const worker = await workerRequest(model, prompt)
     const [work] = (await conversation(page)).work
     await expectDelegationSettled(surface(page), model, work, dispatch)
@@ -243,6 +245,7 @@ test.describe('Worker tool approvals', () => {
     const final = { path: 'report.md', content: 'The reviewed weekly report.' }
     const denied = model.call(worker, 'offer the draft', paTools.write, draft)
     await expect(approval).toContainText(draft.path, { timeout })
+    await viewContent.click()
     await expect(approval).toContainText(draft.content)
     await approval.getByRole('button', { name: 'Deny', exact: true }).click()
     const next = await model.follow('worker receives the denial', denied)
@@ -251,9 +254,10 @@ test.describe('Worker tool approvals', () => {
 
     const approved = model.call(next, 'offer the final report', paTools.write, final)
     await expect(approval).toContainText(final.path, { timeout })
+    await viewContent.click()
     await expect(approval).toContainText(final.content)
-    await expect(approval).toContainText(title)
-    await expect(approval).toContainText(agent)
+    await expect(details.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    await expect(details).toContainText(agent)
     await expect(approval).toContainText(/write/i)
     expect(existsSync(join(path, final.path))).toBe(false)
     await approval.getByRole('button', { name: 'Approve', exact: true }).click()
@@ -309,10 +313,6 @@ test.describe('Worker tool approvals', () => {
     }
     const audience = await dispatch('Release audience', 'Clarify who should receive the release notes.')
     const format = await dispatch('Report format', 'Clarify the release report format.')
-    // Give both windows enough history to scroll past a full viewport regardless of the work row height.
-    const checklist = Array.from({ length: 20 }, (_, i) => `- Release check ${i + 1} reviewed`).join('\n')
-    const file = await dispatch('Release checklist', 'Save the reviewed release checklist.', checklist)
-    expect(new Set([audience.work.session_id, format.work.session_id, file.work.session_id]).size).toBe(3)
 
     const publishCompletion = async (
       job: Awaited<ReturnType<typeof dispatch>>,
@@ -338,8 +338,8 @@ test.describe('Worker tool approvals', () => {
     }
 
     const input = surface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
-    const draft = 'Unsent request about next week'
-    await input.fill(draft)
+    const showSidebar = surface(page).getByRole('button', { name: 'Show Sidebar', exact: true })
+    await input.focus()
     const audienceQuestion = 'Who should receive the release notes?'
     const formatQuestion = 'Which report format should I use?'
     const audienceCall = model.call(audience.request, 'ask the audience', 'AskUserQuestion', {
@@ -356,7 +356,10 @@ test.describe('Worker tool approvals', () => {
       ]
     })
     const questionCard = (view: Page, workTitle: string) =>
-      surface(view).getByRole('region', { name: 'Questions from Agent', exact: true }).filter({ hasText: workTitle })
+      surface(view)
+        .getByRole('log')
+        .getByRole('region', { name: 'Questions from Agent', exact: true })
+        .filter({ hasText: workTitle })
     const firstAnswer = model.follow('receive the audience selection', audienceCall)
     await Promise.race([
       expect(questionCard(page, audience.workTitle).getByText(audienceQuestion, { exact: true })).toBeVisible({
@@ -366,7 +369,15 @@ test.describe('Worker tool approvals', () => {
         throw new Error(`The Worker finished asking before the user answered: ${toolText(result, audienceCall)}`)
       })
     ])
+    await expect(showSidebar).toContainText('1 pending')
     await expect(input).toBeFocused()
+
+    // Separate the questions by more than a viewport so a jump to the wrong card cannot pass.
+    const checklist = Array.from({ length: 50 }, (_, i) => `- Release check ${i + 1} reviewed`).join('\n')
+    const file = await dispatch('Release checklist', 'Save the reviewed release checklist.', checklist)
+    expect(new Set([audience.work.session_id, format.work.session_id, file.work.session_id]).size).toBe(3)
+    const draft = 'Unsent request about next week'
+    await input.fill(draft)
     const formatCall = model.call(format.request, 'ask the report format', 'AskUserQuestion', {
       questions: [
         {
@@ -386,24 +397,28 @@ test.describe('Worker tool approvals', () => {
         throw new Error(`The Worker finished asking before the user answered: ${toolText(result, formatCall)}`)
       })
     ])
+    await expect(showSidebar).toContainText('2 pending')
+    await expect(input).toBeFocused()
     const final = { path: 'release-checklist.md', content: 'The release checklist is reviewed.' }
     const writeCall = model.call(file.request, 'request write approval', paTools.write, final)
-    const approval = (view: Page) => surface(view).getByRole('region', { name: 'Approval required', exact: true })
+    const details = (view: Page) => surface(view).getByRole('complementary', { name: file.workTitle, exact: true })
+    const approval = (view: Page) => details(view).getByRole('region', { name: 'Approval required', exact: true })
     await expect(approval(page)).toContainText(final.path, { timeout })
     await expect(input).toBeFocused()
     await expect(input).toHaveText(draft)
     await expect(surface(page).getByRole('region', { name: 'Questions from Agent', exact: true })).toHaveCount(2)
-    await page.screenshot({ path: testInfo.outputPath('concurrent-requests.png') })
     const log = surface(page).getByRole('log', { name: 'Conversation', exact: true })
     await expect(log.getByRole('region', { name: 'Questions from Agent', exact: true })).toHaveCount(2)
-    await expect(log.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(1)
+    await expect(log.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
+    const latest = questionCard(page, format.workTitle)
     const firstPrompt = log.getByText(audience.prompt, { exact: true })
     const scroller = (view: Page) => surface(view).locator('[data-message-virtual-list-scroller]:visible')
     const position = (view: Page) =>
       scroller(view).evaluate((element) => ({
         top: element.scrollTop,
         height: element.scrollHeight,
-        viewport: element.clientHeight
+        viewport: element.clientHeight,
+        width: element.clientWidth
       }))
     const atBottom = async (view: Page) => {
       await expect
@@ -413,7 +428,7 @@ test.describe('Worker tool approvals', () => {
         })
         .toBeLessThanOrEqual(24)
     }
-    const wheel = async (view: Page, delta: number) => {
+    const wheel = async (view: Page, edge: 'top' | 'bottom') => {
       let previous: Awaited<ReturnType<typeof position>> | undefined
       let stable = 0
       await expect
@@ -424,7 +439,8 @@ test.describe('Worker tool approvals', () => {
               previous &&
               current.top === previous.top &&
               current.height === previous.height &&
-              current.viewport === previous.viewport
+              current.viewport === previous.viewport &&
+              current.width === previous.width
                 ? stable + 1
                 : 0
             previous = current
@@ -436,16 +452,17 @@ test.describe('Worker tool approvals', () => {
       const bounds = await scroller(view).boundingBox()
       if (!bounds) throw new Error('Missing Personal Assistant conversation')
       await view.mouse.move(bounds.x + 32, bounds.y + bounds.height / 2)
-      await view.mouse.wheel(0, delta)
+      const { height } = await position(view)
+      await view.mouse.wheel(0, edge === 'top' ? -height : height)
     }
     await atBottom(page)
-    await wheel(page, -3700)
+    await wheel(page, 'top')
     await expect(firstPrompt).toBeInViewport()
-    await expect(approval(page)).not.toBeInViewport()
+    await expect(latest).not.toBeInViewport()
     await expect(input).toBeFocused()
     await expect(input).toHaveText(draft)
-    await wheel(page, 3700)
-    await expect(approval(page)).toBeInViewport()
+    await wheel(page, 'bottom')
+    await expect(latest).toBeInViewport()
     await expect(input).toBeInViewport()
     await expect(input).toBeFocused()
     await expect(input).toHaveText(draft)
@@ -454,11 +471,12 @@ test.describe('Worker tool approvals', () => {
       file.work.session_id
     )
     expect(existsSync(join(path, final.path))).toBe(false)
+    await page.screenshot({ path: testInfo.outputPath('concurrent-requests.png') })
     record('Two Worker questions and one write approval are pending while the PA draft is focused')
 
-    await wheel(page, -3700)
+    await wheel(page, 'top')
     await expect(firstPrompt).toBeInViewport()
-    await expect(approval(page)).not.toBeInViewport()
+    await expect(latest).not.toBeInViewport()
     const backToBottom = surface(page).getByRole('button', { name: 'Back to bottom', exact: true })
     const { height, viewport, top } = await position(page)
     expect(height - viewport - top).toBeGreaterThan(viewport)
@@ -466,12 +484,12 @@ test.describe('Worker tool approvals', () => {
     await page.screenshot({ path: testInfo.outputPath('return-to-latest.png') })
     await backToBottom.click()
     await atBottom(page)
-    await expect(approval(page)).toBeInViewport()
+    await expect(latest).toBeInViewport()
     await expect(input).toHaveText(draft)
 
-    await wheel(page, -3700)
+    await wheel(page, 'top')
     await expect(firstPrompt).toBeInViewport()
-    await expect(approval(page)).not.toBeInViewport()
+    await expect(latest).not.toBeInViewport()
     const anchor = await firstPrompt.boundingBox()
     if (!anchor) throw new Error('Missing history reading anchor')
     await page.screenshot({ path: testInfo.outputPath('viewing-history.png') })
@@ -481,6 +499,7 @@ test.describe('Worker tool approvals', () => {
     const permission = approval(other)
     await expect(audienceCard.getByText(audienceQuestion, { exact: true })).toBeVisible({ timeout })
     await expect(formatCard.getByText(formatQuestion, { exact: true })).toBeVisible({ timeout })
+    await permission.getByRole('button', { name: 'View content', exact: true }).click()
     await expect(permission).toContainText(final.content, { timeout })
     const pending = (await other.evaluate(() =>
       window.api.ipcApi.request('ai.personal_assistant.approvals.list')
@@ -500,52 +519,73 @@ test.describe('Worker tool approvals', () => {
     const note = 'Include the platform team'
     const notes = audienceCard.getByRole('textbox', { name: 'Enter your answer...' })
     await atBottom(other)
-    await wheel(other, -450)
+    await expect(audienceCard).not.toBeInViewport()
+    await details(other).getByRole('button', { name: 'Back', exact: true }).click()
+    const tasks = surface(other).getByRole('complementary', { name: 'Tasks', exact: true })
+    const answerRow = (question: string) =>
+      tasks.getByRole('button', { name: /Answer →/ }).filter({ hasText: question })
+    const review = tasks.getByRole('button', { name: /Review →/ }).filter({ hasText: file.workTitle })
+    await expect(tasks.getByRole('heading', { name: 'Needs your attention' })).toBeVisible()
+    await expect(review).toBeVisible()
+    await expect(answerRow(formatQuestion)).toContainText(format.workTitle)
+    await expect(answerRow(audienceQuestion)).toContainText(audience.workTitle)
+    await other.screenshot({ path: testInfo.outputPath('pending-requests.png') })
+    await answerRow(audienceQuestion).click()
     await expect(engineering).toBeInViewport()
+    await expect(formatCard).not.toBeInViewport()
+    await other.screenshot({ path: testInfo.outputPath('audience-question.png') })
     await engineering.click()
     await notes.fill(note)
     const toggle = audienceCard.getByRole('button', { expanded: true })
     await toggle.click()
     await expect(engineering).toBeHidden()
     await expect(formatCard.getByText(formatQuestion, { exact: true })).toBeVisible()
-    await expect(permission.getByRole('button', { name: 'Approve', exact: true })).toBeVisible()
-    await wheel(other, -3700)
-    await expect(audienceCard).not.toBeInViewport()
-    await wheel(other, 3700)
-    await expect(permission).toBeInViewport()
-    await expect(audienceCard.getByRole('button', { expanded: false })).toBeVisible()
-    await expect(engineering).toBeHidden()
     await other.screenshot({ path: testInfo.outputPath('independently-collapsed.png') })
 
-    await formatCard.getByRole('button', { name: /Brief/ }).click()
+    await answerRow(formatQuestion).click()
+    const brief = formatCard.getByRole('button', { name: /Brief/ })
+    await expect(brief).toBeInViewport()
+    await expect(audienceCard).not.toBeInViewport()
+    await expect(audienceCard.getByRole('button', { expanded: false })).toBeVisible()
+    await expect(engineering).toBeHidden()
+    await brief.click()
     const formatResult = await secondAnswer
     expect(toolText(formatResult, formatCall)).toContain(`"${formatQuestion}" = "Brief"`)
     expect(toolText(formatResult, formatCall)).not.toContain(audienceQuestion)
-    await expect(questionCard(page, format.workTitle)).toHaveCount(0)
+    await expect(latest).toHaveCount(0)
+    await expect(answerRow(formatQuestion)).toHaveCount(0)
+    await expect(answerRow(audienceQuestion)).toBeVisible()
     await expect(audienceCard).toBeVisible()
     const completion = await publishCompletion(format, formatResult, other)
     await expect(firstPrompt).toBeInViewport()
     await expect
       .poll(async () => Math.abs(((await firstPrompt.boundingBox())?.y ?? Infinity) - anchor.y))
       .toBeLessThanOrEqual(4)
-    await expect(approval(page)).not.toBeInViewport()
+    await expect(log.getByText(completion, { exact: true })).not.toBeInViewport()
     await expect(input).toHaveText(draft)
     await page.screenshot({ path: testInfo.outputPath('history-after-completion.png') })
-    await wheel(page, 3700)
+    await wheel(page, 'bottom')
     await expect(log.getByText(completion, { exact: true })).toBeInViewport()
-    await expect(
-      questionCard(page, audience.workTitle)
-        .or(approval(page))
-        .or(log.getByText(completion, { exact: true }))
-    ).toHaveText([/Release audience/, /release-checklist\.md/, completion])
+    await expect(questionCard(page, audience.workTitle).or(log.getByText(completion, { exact: true }))).toHaveText([
+      /Release audience/,
+      completion
+    ])
+    await expect(approval(page)).toBeInViewport()
     await page.screenshot({ path: testInfo.outputPath('message-after-requests.png') })
+    await review.click()
+    await expect(permission).toContainText(final.path)
     await permission.getByRole('button', { name: 'Approve', exact: true }).click()
     const writeResult = await model.follow('receive the authorized write', writeCall)
     expect(toolText(writeResult, writeCall)).toMatch(/successfully wrote/i)
     expect(await readFile(join(path, final.path), 'utf8')).toBe(final.content)
     await expect(approval(page)).toHaveCount(0)
 
-    await audienceCard.getByRole('button', { expanded: false }).click()
+    await details(other).getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(review).toHaveCount(0)
+    await answerRow(audienceQuestion).click()
+    const expand = audienceCard.getByRole('button', { expanded: false })
+    await expect(expand).toBeInViewport()
+    await expand.click()
     await expect(engineering).toHaveAttribute('aria-pressed', 'true')
     await expect(notes).toHaveValue(note)
     await audienceCard.getByRole('button', { name: 'Submit', exact: true }).filter({ hasText: 'Submit' }).click()
@@ -555,6 +595,8 @@ test.describe('Worker tool approvals', () => {
     expect(toolText(audienceResult, audienceCall)).not.toContain(formatQuestion)
     await expect(questionCard(page, audience.workTitle)).toHaveCount(0)
     await expect(audienceCard).toHaveCount(0)
+    await expect(tasks).toBeVisible()
+    await expect(answerRow(audienceQuestion)).toHaveCount(0)
     const duplicate = await other.evaluate(
       ({ approvalId, question }) =>
         window.api.ipcApi.request('ai.personal_assistant.approvals.respond', {

@@ -20,7 +20,6 @@ export const LAUNCHPAD_APP_ICONS: Record<SidebarAppId, string | undefined> = {
   assistants: assistantsIcon,
   agents: agentsIcon,
   personal_assistant: undefined,
-  projects: undefined,
   paintings: paintingsIcon,
   translate: translateIcon,
   mini_app: miniAppIcon,

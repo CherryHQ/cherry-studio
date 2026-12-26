@@ -23,14 +23,41 @@ import { WorkProcess } from './WorkProcess'
 
 export type SidebarTab = 'work' | 'plans'
 
+type QuestionRow = Pick<PersonalAssistantApproval, 'approvalId' | 'source'> & { title: string }
+
+export function groupSidebarWork(
+  works: readonly WorkCardData[],
+  pendingApprovalWorkRefs: ReadonlySet<string>,
+  timeline: readonly PersonalAssistantApproval[]
+) {
+  // Questions have individual cards. Tool approvals share their work's details panel.
+  const awaiting: (QuestionRow | WorkCardData)[] = []
+  const questioned = new Set<string>()
+  for (const { approvalId, preview, source } of timeline) {
+    if (preview.kind !== 'question') continue
+    awaiting.push({ approvalId, title: preview.questions[0].question, source })
+    if (source?.workRef) questioned.add(source.workRef)
+  }
+  const running: WorkCardData[] = []
+  const recent: WorkCardData[] = []
+  for (const work of works) {
+    if (pendingApprovalWorkRefs.has(work.workRef)) awaiting.push(work)
+    else if (!questioned.has(work.workRef)) {
+      if (work.status === 'running') running.push(work)
+      else recent.push(work)
+    }
+  }
+  return { awaiting, running, recent }
+}
+
 type Details = {
   tab: SidebarTab
   onTabChange: (tab: SidebarTab) => void
   schedulingEnabled?: boolean
   onOpenSettings: () => void
-  works: readonly WorkCardData[]
+  groups: ReturnType<typeof groupSidebarWork>
   workspaceLabels: ReadonlyMap<string, string>
-  pendingApprovalWorkRefs: ReadonlySet<string>
+  onShowQuestion: (approvalId: string) => void
   onBackToList: () => void
   workRef?: string
   work?: WorkCardData
@@ -45,8 +72,8 @@ type Details = {
 
 type Scope = Details & { title: string }
 
-function WorkListDot({ status, awaiting }: { status: WorkCardData['status']; awaiting: boolean }) {
-  if (awaiting) return <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" />
+function WorkListDot({ status }: { status: WorkCardData['status'] | 'awaiting' }) {
+  if (status === 'awaiting') return <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-warning" />
   if (status === 'running')
     return <Loader2 aria-hidden className="mt-0.5 size-3.5 shrink-0 text-info motion-safe:animate-spin" />
   if (status === 'completed') return <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-success" />
@@ -65,9 +92,9 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
     onTabChange,
     schedulingEnabled,
     onOpenSettings,
-    works,
+    groups,
     workspaceLabels,
-    pendingApprovalWorkRefs,
+    onShowQuestion,
     onBackToList,
     workRef,
     work,
@@ -83,13 +110,11 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
   const available = work ? work.blocker !== 'unavailable' : false
   const showPlans = schedulingEnabled === true && tab === 'plans'
 
-  const awaitingWork = works.filter((item) => pendingApprovalWorkRefs.has(item.workRef))
-  const runningWork = works.filter((item) => item.status === 'running' && !pendingApprovalWorkRefs.has(item.workRef))
-  const recentWork = works.filter((item) => item.status !== 'running' && !pendingApprovalWorkRefs.has(item.workRef))
+  const count = groups.awaiting.length + groups.running.length + groups.recent.length
   const workGroups = [
-    { key: 'awaiting', label: t('personal_assistant.work.group.awaiting'), items: awaitingWork, awaiting: true },
-    { key: 'running', label: t('personal_assistant.work.group.running'), items: runningWork, awaiting: false },
-    { key: 'recent', label: t('personal_assistant.work.group.recent'), items: recentWork, awaiting: false }
+    { key: 'awaiting', label: t('personal_assistant.work.group.awaiting'), items: groups.awaiting, awaiting: true },
+    { key: 'running', label: t('personal_assistant.work.group.running'), items: groups.running, awaiting: false },
+    { key: 'recent', label: t('personal_assistant.work.group.recent'), items: groups.recent, awaiting: false }
   ].filter((group) => group.items.length > 0)
 
   return (
@@ -112,10 +137,10 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
                     : 'text-muted-foreground hover:text-foreground'
                 )}>
                 <span>{t('personal_assistant.work.list')}</span>
-                {pendingApprovalWorkRefs.size > 0 ? (
+                {groups.awaiting.length > 0 ? (
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-                ) : works.length > 0 ? (
-                  <span className="tabular-nums text-muted-foreground">{works.length}</span>
+                ) : count > 0 ? (
+                  <span className="tabular-nums text-muted-foreground">{count}</span>
                 ) : null}
               </button>
               <button
@@ -134,16 +159,16 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
           ) : (
             <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <span className="truncate">{workRef ? title : t('personal_assistant.work.list')}</span>
-              {!workRef && works.length > 0 ? (
+              {!workRef && count > 0 ? (
                 <>
                   <span aria-hidden>·</span>
-                  <span className="tabular-nums">{works.length}</span>
+                  <span className="tabular-nums">{count}</span>
                 </>
               ) : null}
             </div>
           )}
-          {!showPlans && workRef && hasPendingApprovals ? (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-warning">
+          {schedulingEnabled !== true && workRef && hasPendingApprovals ? (
+            <span className="min-w-0 truncate rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-warning">
               {t('personal_assistant.work.needs_confirmation_badge')}
             </span>
           ) : null}
@@ -281,7 +306,7 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
         )
       ) : (
         <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-3.5' }}>
-          {works.length === 0 ? (
+          {count === 0 ? (
             <p className="py-8 text-center text-xs text-muted-foreground">{t('personal_assistant.work.empty')}</p>
           ) : (
             <div className="flex flex-col gap-4">
@@ -290,21 +315,29 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
                   <h3 className="px-2 text-xs font-medium text-muted-foreground">{group.label}</h3>
                   <div className="space-y-1">
                     {group.items.map((item) => {
-                      const itemWorkspace = item.workspaceId ? workspaceLabels.get(item.workspaceId) : undefined
-                      const subtitle = [item.owner, itemWorkspace].filter(Boolean).join(' · ')
+                      const question = 'approvalId' in item
+                      const subtitle = question
+                        ? [item.source?.workTitle, item.source?.agentName]
+                        : [item.owner, item.workspaceId && workspaceLabels.get(item.workspaceId)]
+                      const context = subtitle.filter(Boolean).join(' · ')
                       return (
                         <button
-                          key={item.workRef}
+                          key={question ? `question:${item.approvalId}` : item.workRef}
                           type="button"
-                          onClick={() => onPreviewWork?.(item.workRef)}
+                          onClick={() => (question ? onShowQuestion(item.approvalId) : onPreviewWork?.(item.workRef))}
                           className="flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/60">
-                          <WorkListDot status={item.status} awaiting={group.awaiting} />
+                          <WorkListDot status={question || group.awaiting ? 'awaiting' : item.status} />
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-foreground">
+                            <span
+                              title={question ? item.title : undefined}
+                              className={cn(
+                                'text-sm font-medium text-foreground',
+                                question ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'block truncate'
+                              )}>
                               {item.title || t('personal_assistant.work.placeholder')}
                             </span>
-                            {subtitle ? (
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{subtitle}</span>
+                            {context ? (
+                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">{context}</span>
                             ) : null}
                           </span>
                           <span
@@ -313,9 +346,11 @@ function WorkDetails({ scope }: RightPanelComponentProps<Scope>) {
                                 ? 'mt-0.5 shrink-0 text-xs font-medium text-warning'
                                 : 'mt-0.5 shrink-0 text-xs text-muted-foreground'
                             }>
-                            {group.awaiting
-                              ? t('personal_assistant.work.review_approval')
-                              : t(workStatusKeys[item.status])}
+                            {question
+                              ? t('personal_assistant.work.answer_question')
+                              : group.awaiting
+                                ? t('personal_assistant.work.review_approval')
+                                : t(workStatusKeys[item.status])}
                           </span>
                         </button>
                       )

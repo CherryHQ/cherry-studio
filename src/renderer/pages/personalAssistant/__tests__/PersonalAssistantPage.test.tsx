@@ -459,10 +459,82 @@ it('allows a second worker decision while the first permission is being delivere
   await waitFor(() => expect(screen.queryByText('Draft')).not.toBeInTheDocument())
 })
 
+it('lists questions for the same work independently and keeps the draft active when they arrive', async () => {
+  const user = userEvent.setup()
+  let notify!: () => void
+  vi.spyOn(window.api.ipcApi, 'on').mockImplementation((name, callback) => {
+    if (name === 'ai.personal_assistant.approvals.changed') notify = () => callback(undefined)
+    return () => {}
+  })
+  const question = (approvalId: string, text: string, createdAt: number): PersonalAssistantApproval => ({
+    approvalId,
+    createdAt,
+    source: { workRef: 'first', workTitle: 'Weekly report', agentName: 'Writer' },
+    preview: {
+      kind: 'question',
+      questions: [
+        {
+          question: text,
+          header: approvalId,
+          multiSelect: false,
+          options: [{ label: `Add ${approvalId}` }, { label: 'Skip' }]
+        }
+      ]
+    }
+  })
+  const figures = question('Figures', 'Include figures?', 600)
+  const sources = question('Sources', 'Include sources?', 650)
+  const { send } = await openPage({
+    work: [{ ...makeWork('first', 1), status: 'blocked', blocker: 'awaiting_answer' }]
+  })
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  await user.type(composer, 'Independent draft')
+  let pending = [figures, sources]
+  send.mockImplementation(async (route, input) => {
+    if (route === 'ai.personal_assistant.approvals.list') return pending
+    if (
+      route === 'ai.personal_assistant.approvals.respond' &&
+      input &&
+      typeof input === 'object' &&
+      'approvalId' in input
+    ) {
+      pending = pending.filter((request) => request.approvalId !== input.approvalId)
+      return { ok: true }
+    }
+    throw new Error('Unexpected request ' + route)
+  })
+  act(notify)
+  const log = within(screen.getByRole('log'))
+  await log.findByText('Include sources?')
+  expect(composer).toHaveFocus()
+  await user.click(screen.getByRole('button', { name: en['navbar.show_sidebar'] }))
+  const panel = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  await waitFor(() => expect(panel).toBeVisible())
+  const list = within(panel)
+  expect(list.getByRole('heading', { name: en['personal_assistant.work.group.awaiting'] })).toBeVisible()
+  expect(list.queryByRole('heading', { name: en['personal_assistant.work.group.recent'] })).not.toBeInTheDocument()
+  const figuresRow = list.getByRole('button', { name: /Include figures/ })
+  expect(figuresRow).toHaveTextContent('Weekly report')
+  expect(figuresRow).toHaveTextContent(en['personal_assistant.work.answer_question'])
+  expect(list.getByRole('button', { name: /Include sources/ })).toBeVisible()
+  expect(list.queryByRole('region', { name: en['agent.askUserQuestion.title'] })).not.toBeInTheDocument()
+
+  await user.click(figuresRow)
+  await user.click(log.getByRole('button', { name: /Add Figures/ }))
+  await waitFor(() => expect(list.queryByRole('button', { name: /Include figures/ })).not.toBeInTheDocument())
+  expect(list.getByRole('button', { name: /Include sources/ })).toBeVisible()
+  await user.click(log.getByRole('button', { name: en['agent.askUserQuestion.close'] }))
+  await waitFor(() =>
+    expect(list.queryByRole('heading', { name: en['personal_assistant.work.group.awaiting'] })).not.toBeInTheDocument()
+  )
+  expect(composer).toHaveValue('Independent draft')
+})
+
 it('keeps a rejected answer editable and dismisses the question without sending the draft', async () => {
   const user = userEvent.setup()
   const notify = vi.spyOn(toast, 'error').mockReturnValue('question-toast')
   const { send } = await openPage({
+    work: [],
     approval: {
       kind: 'question',
       questions: [
@@ -476,6 +548,10 @@ it('keeps a rejected answer editable and dismisses the question without sending 
     }
   })
   const card = within(await screen.findByRole('region', { name: en['agent.askUserQuestion.title'] }))
+  await user.click(screen.getByRole('button', { name: en['navbar.show_sidebar'] }))
+  const panel = await screen.findByRole('complementary', { name: en['personal_assistant.work.list'] })
+  await waitFor(() => expect(panel).toBeVisible())
+  const list = within(panel)
   const answer = card.getByRole('textbox')
   await user.type(answer, 'Appendix')
   send.mockResolvedValueOnce({ ok: false, reason: 'rejected' })
@@ -483,6 +559,7 @@ it('keeps a rejected answer editable and dismisses the question without sending 
   await waitFor(() => expect(notify).toHaveBeenCalledWith(en['personal_assistant.approval.unavailable']))
   expect(answer).toBeEnabled()
   expect(answer).toHaveValue('Appendix')
+  expect(list.getByRole('button', { name: /What should we publish/ })).toBeVisible()
   await user.click(card.getByRole('button', { name: en['agent.askUserQuestion.close'] }))
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
     approvalId: 'preview',

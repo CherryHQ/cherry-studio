@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import type { MessageVirtualListHandle } from '@renderer/components/chat/messages/list/MessageVirtualList'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -19,11 +20,11 @@ import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 
 import { BindingRecovery, isBindingConflict } from './BindingRecovery'
-import CoordinatorTimeline from './CoordinatorTimeline'
+import CoordinatorTimeline, { requestKey } from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
 import { AssistantSettingsDialog } from './SharedAssistantSettings'
-import { type SidebarTab, WorkDetailsPanel } from './WorkDetailsPanel'
+import { groupSidebarWork, type SidebarTab, WorkDetailsPanel } from './WorkDetailsPanel'
 
 const EMPTY_SUGGESTIONS = [
   {
@@ -135,6 +136,7 @@ export function CoordinatorConversation({
   const detailWork = previewRef ? data?.work.find((work) => work.workRef === previewRef) : undefined
   const message = submissionError?.workRef === selected?.workRef ? submissionError?.text : undefined
   const blocked = stale ? t('personal_assistant.work.changed') : undefined
+  const timelineRef = useRef<MessageVirtualListHandle>(null)
   const approvals = usePersonalAssistantApprovals()
   const availableWorkRefs = useMemo(
     () => new Set((data?.work ?? []).filter((work) => work.blocker !== 'unavailable').map((work) => work.workRef)),
@@ -287,17 +289,14 @@ export function CoordinatorConversation({
     )
   if (!data || !agent) return <Loading />
 
-  const awaitingWork = data.work.filter((work) => pendingApprovalWorkRefs.has(work.workRef))
-  const runningWork = data.work.filter(
-    (work) => work.status === 'running' && !pendingApprovalWorkRefs.has(work.workRef)
-  )
-  const needsApprovalCount = awaitingWork.length
+  const groups = groupSidebarWork(data.work, pendingApprovalWorkRefs, timelineApprovals)
+  const pendingCount = groups.awaiting.length
   const activeSidebarTab: SidebarTab = data.schedulingEnabled === true ? sidebarTab : 'work'
   const paAvatar = getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc, agent.id)
 
   const handleOpenCollapsedSidebar = () => {
-    const firstAwaiting = awaitingWork[0]?.workRef
-    if (firstAwaiting) preview(firstAwaiting)
+    const first = groups.awaiting[0]
+    if (first && 'workRef' in first) preview(first.workRef)
     else openSidebar('work')
   }
 
@@ -314,7 +313,7 @@ export function CoordinatorConversation({
 
       {!sidebarOpen ? (
         <div className="pointer-events-auto absolute top-3 right-4 flex items-center">
-          {needsApprovalCount > 0 ? (
+          {pendingCount > 0 ? (
             <Button
               type="button"
               size="sm"
@@ -324,11 +323,11 @@ export function CoordinatorConversation({
               className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
               <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
               <span className="tabular-nums">
-                {t('personal_assistant.work.count_awaiting', { count: needsApprovalCount })}
+                {t('personal_assistant.work.count_awaiting', { count: pendingCount })}
               </span>
               <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             </Button>
-          ) : runningWork.length > 0 ? (
+          ) : groups.running.length > 0 ? (
             <Button
               type="button"
               size="sm"
@@ -338,7 +337,7 @@ export function CoordinatorConversation({
               className="h-8 gap-1.5 rounded-full border border-border-subtle bg-background/85 px-3 text-xs font-medium text-foreground shadow-xs backdrop-blur-md hover:bg-muted/80">
               <Loader2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
               <span className="tabular-nums">
-                {t('personal_assistant.work.count_running', { count: runningWork.length })}
+                {t('personal_assistant.work.count_running', { count: groups.running.length })}
               </span>
               <PanelRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             </Button>
@@ -375,6 +374,7 @@ export function CoordinatorConversation({
 
   const main = empty ? null : (
     <CoordinatorTimeline
+      listRef={timelineRef}
       agent={agent}
       sessionId={binding.mainSessionId}
       conversation={data}
@@ -471,9 +471,9 @@ export function CoordinatorConversation({
         schedulingEnabled={data.schedulingEnabled}
         onOpenSettings={() => setSettingsOpen(true)}
         centerTopOverlay={centerTopOverlay}
-        works={data.work}
+        groups={groups}
         workspaceLabels={workspaceLabels}
-        pendingApprovalWorkRefs={pendingApprovalWorkRefs}
+        onShowQuestion={(id) => timelineRef.current?.scrollToKey(requestKey(id), 'center')}
         workRef={previewRef}
         work={detailWork}
         workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}

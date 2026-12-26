@@ -1,7 +1,7 @@
 import dayjs from 'dayjs'
 import { isEqual } from 'es-toolkit'
 import { FileSymlink } from 'lucide-react'
-import { Fragment, memo, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, type Ref, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -21,7 +21,10 @@ import { useMessageMenuConfig } from '@renderer/components/chat/messages/hooks/u
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
 import { MessageBody, MessagesContainer } from '@renderer/components/chat/messages/layout/shared'
 import { useMessageMountLeases } from '@renderer/components/chat/messages/list/MessageMountLeaseContext'
-import { MessageVirtualList } from '@renderer/components/chat/messages/list/MessageVirtualList'
+import {
+  MessageVirtualList,
+  type MessageVirtualListHandle
+} from '@renderer/components/chat/messages/list/MessageVirtualList'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import { MessageGenUiContent } from '@renderer/components/chat/messages/tools/genUi/MessageGenUi'
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
@@ -284,7 +287,12 @@ const PublicMessage = memo(function PublicMessage({
   )
 })
 
+export function requestKey(approvalId: string) {
+  return `request:${approvalId}`
+}
+
 export default function CoordinatorTimeline({
+  listRef,
   sessionId,
   agent,
   conversation,
@@ -297,6 +305,7 @@ export default function CoordinatorTimeline({
   onContinue,
   onPreview
 }: {
+  listRef: Ref<MessageVirtualListHandle>
   agent: AgentEntity
   conversation: AssistantConversation
   approvals: ReturnType<typeof usePersonalAssistantApprovals>
@@ -388,7 +397,7 @@ export default function CoordinatorTimeline({
   const keepMountedKeys = useMemo(
     () => [
       ...leasedMessageIds.map((id) => `message:${id}`),
-      ...(approvals.pending ?? []).map(({ approvalId }) => `request:${approvalId}`)
+      ...(approvals.pending ?? []).map(({ approvalId }) => requestKey(approvalId))
     ],
     [approvals.pending, leasedMessageIds]
   )
@@ -467,13 +476,14 @@ export default function CoordinatorTimeline({
           </div>
         ) : null}
         <MessageVirtualList
+          handleRef={listRef}
           topicId={topicId}
           items={items}
           getItemKey={(item) =>
             'message' in item
               ? `message:${item.entries[0].id}`
               : 'approvalId' in item
-                ? `request:${item.approvalId}`
+                ? requestKey(item.approvalId)
                 : `work:${item.workRef}`
           }
           keepMountedKeys={keepMountedKeys}
