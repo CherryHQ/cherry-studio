@@ -663,6 +663,53 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING })
   })
 
+  it('lets a paused chat model with kept files delete them from the menu', async () => {
+    const user = userEvent.setup()
+    const id = 'qwen3.5-4b-q4_k_m'
+    const keptBytes = 24 * 1024 ** 2
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.remove') {
+        publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      }
+      return { status: 'not_downloaded', percent: 0, keptBytes }
+    })
+    publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen3.5 4B' })
+    expect(within(card).getByText('settings.dependencies.localModels.notice.short.partial')).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id }))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'settings.dependencies.localModels.uninstallConfirm' })
+    )
+  })
+
+  it('keeps delete local files available for a paused embedding model with kept files', async () => {
+    const user = userEvent.setup()
+    mockRoutes((route) => {
+      if (route === 'local_model.remove') {
+        publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      }
+      return undefined
+    })
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0, keptBytes: 600 * 1024 ** 2 })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen3 Embedding 0.6B' })
+    await user.click(within(card).getByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING }))
+  })
+
   it('shows an explicit unsupported state once both cards report unsupported (e.g. Intel Mac)', async () => {
     mockRoutes(() => Promise.resolve())
     publishLocalModelStatus(EMBEDDING, { status: 'unsupported', percent: 0 })

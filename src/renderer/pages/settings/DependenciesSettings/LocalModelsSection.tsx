@@ -381,6 +381,7 @@ const ModelRow = memo(function ModelRow({
   const downloadProgress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
+  const hasLocalFiles = ready || Boolean(keptBytes) || Boolean(versions?.pending)
   const [pending, setPending] = useState(false)
   const manage = async (
     route: 'local_model.load' | 'local_model.unload' | 'local_model.cancel_load' | 'local_model.update_runtime'
@@ -593,7 +594,7 @@ const ModelRow = memo(function ModelRow({
       ) : (
         action
       )}
-      {(ready || isChat || sources.length > 0) && (
+      {(hasLocalFiles || isChat || sources.length > 0) && (
         <DropdownMenu modal={false}>
           <Tooltip title={t('common.more')} asChild>
             <DropdownMenuTrigger asChild>
@@ -652,7 +653,7 @@ const ModelRow = memo(function ModelRow({
                 ))}
               </>
             )}
-            {ready && (
+            {hasLocalFiles && (
               <>
                 {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
                 <DropdownMenuItem
