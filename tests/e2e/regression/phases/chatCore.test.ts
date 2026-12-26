@@ -19,6 +19,7 @@ import { openAttachmentPicker, sendChatMarker, submitChatMarker } from '../helpe
 import { selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
+import { branchPreviewNulText } from '../scenarios/branchPreviewNulText'
 import { chatEfficiency } from '../scenarios/chatEfficiency'
 import { chatImageGeneration } from '../scenarios/chatImageGeneration'
 import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
@@ -925,4 +926,9 @@ test(...caseDefinition('MP-188'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-197'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await htmlArtifactDefaultView(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-203'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await branchPreviewNulText(app, mainWindow, testInfo)
 })
