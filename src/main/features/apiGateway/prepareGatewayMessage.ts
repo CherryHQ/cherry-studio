@@ -126,7 +126,6 @@ export async function prepareGatewayMessage(
       : undefined
   const converter = MessageConverterFactory.create(inputFormat, {
     ...(replay ? { getReplayMetadata: replay.getMetadata } : { googleReasoningCache, openRouterReasoningCache }),
-    ...(request.resolvedModel.replayRouteId ? { replayRouteId: request.resolvedModel.replayRouteId } : {}),
     ...(cacheControlTtl ? { cacheControlTtl } : {})
   })
 
@@ -144,20 +143,50 @@ export async function prepareGatewayMessage(
   const convertedMessages = converter.toUIMessages(
     responsesInstructions !== undefined ? { ...effectiveParams, instructions: undefined } : effectiveParams
   )
+  const thoughtSignatureScope =
+    config.agentContext && request.resolvedModel.replayRouteId
+      ? {
+          replayRouteId: request.resolvedModel.replayRouteId,
+          agentSessionId: config.agentContext.agentSessionId,
+          agentContextId: config.agentContext.agentContextId,
+          cacheSessionId: config.agentContext.cacheSessionId
+        }
+      : undefined
   const omitSignatures = config.agentContext?.omitGeminiSignaturesFor
-  if ((inputFormat === 'gemini' || inputFormat === 'openai') && omitSignatures?.size) {
+  let baseToolOrdinal = 0
+  if (inputFormat === 'gemini' || inputFormat === 'openai') {
     // Native Gemini can omit or normalize call IDs. The converter preserves call order.
-    let ordinal = 0
     for (const message of convertedMessages) {
       for (const part of message.parts) {
+        if (part.type !== 'dynamic-tool') continue
+        const ordinal = baseToolOrdinal++
+        if (omitSignatures?.has(ordinal)) {
+          if (!hasGeminiSignature(part.callProviderMetadata)) {
+            part.callProviderMetadata = {
+              ...part.callProviderMetadata,
+              cherry: { ...part.callProviderMetadata?.cherry, omitGeminiThoughtSignature: true }
+            }
+          }
+          // Never restore cached signatures for foreign tool calls.
+          continue
+        }
         if (
-          part.type === 'dynamic-tool' &&
-          omitSignatures.has(ordinal++) &&
+          inputFormat === 'openai' &&
+          thoughtSignatureScope &&
+          part.toolCallId &&
           !hasGeminiSignature(part.callProviderMetadata)
         ) {
-          part.callProviderMetadata = {
-            ...part.callProviderMetadata,
-            cherry: { ...part.callProviderMetadata?.cherry, omitGeminiThoughtSignature: true }
+          const cached = googleReasoningCache.get(
+            openaiThoughtSignatureCacheKey({
+              ...thoughtSignatureScope,
+              ordinal,
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              input: part.input
+            })
+          )
+          if (typeof cached === 'string' && cached.trim()) {
+            part.callProviderMetadata = { ...part.callProviderMetadata, google: { thoughtSignature: cached } }
           }
         }
       }
@@ -272,10 +301,17 @@ export async function prepareGatewayMessage(
       captureReplay: (blocks) => saveClaudeCodeReplay(claudeCodeSession, modelAddress, endpoint.endpointType, blocks)
     }),
     ...(outputFormat === 'openai' &&
-      request.resolvedModel.replayRouteId && {
-        onToolThoughtSignature: (toolCallId, thoughtSignature) => {
+      thoughtSignatureScope &&
+      !config.agentContext?.readOnlyFork && {
+        onToolThoughtSignature: ({ index, toolCallId, toolName, input, thoughtSignature }) => {
           googleReasoningCache.set(
-            openaiThoughtSignatureCacheKey(request.resolvedModel.replayRouteId!, toolCallId),
+            openaiThoughtSignatureCacheKey({
+              ...thoughtSignatureScope,
+              ordinal: baseToolOrdinal + index,
+              toolCallId,
+              toolName,
+              input
+            }),
             thoughtSignature
           )
         }

@@ -28,6 +28,7 @@ export interface AgentGatewayContext {
   agentContextId?: string
   cacheSessionId?: string
   agentSessionId: string
+  readOnlyFork?: boolean
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>
   reasoningEffort: ReasoningEffortOption

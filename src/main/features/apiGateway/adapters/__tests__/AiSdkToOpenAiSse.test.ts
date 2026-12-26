@@ -182,7 +182,13 @@ describe('AiSdkToOpenAiSse', () => {
         id: 'call_sig_1',
         extra_content: { google: { thought_signature: 'real-sig-1' } }
       })
-      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith('call_sig_1', 'real-sig-1')
+      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith({
+        index: 0,
+        toolCallId: 'call_sig_1',
+        toolName: 'read',
+        input: { path: 'a.ts' },
+        thoughtSignature: 'real-sig-1'
+      })
     })
 
     it('emits extra_content.google.thought_signature and reports it for incremental tool calls', async () => {
@@ -211,7 +217,13 @@ describe('AiSdkToOpenAiSse', () => {
         id: 'call_sig_2',
         extra_content: { google: { thought_signature: 'real-sig-2' } }
       })
-      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith('call_sig_2', 'real-sig-2')
+      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith({
+        index: 0,
+        toolCallId: 'call_sig_2',
+        toolName: 'read',
+        input: { path: 'a.ts' },
+        thoughtSignature: 'real-sig-2'
+      })
     })
 
     it('omits extra_content and does not invoke onToolThoughtSignature when no signature is present', async () => {
@@ -227,6 +239,38 @@ describe('AiSdkToOpenAiSse', () => {
       expect(toolChunk?.choices[0].delta.tool_calls?.[0]).not.toHaveProperty('extra_content')
       expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls?.[0]).not.toHaveProperty('extra_content')
       expect(onToolThoughtSignature).not.toHaveBeenCalled()
+    })
+
+    it('reports the per-response index and normalized input once per completed tool call', async () => {
+      const onToolThoughtSignature = vi.fn()
+      const adapter = new AiSdkToOpenAiSse({ model: 'moonshot:gemini-4-carbon', onToolThoughtSignature })
+      const stream = createMockStream([
+        { type: 'tool-input-available', toolCallId: 'call_0', toolName: 'read', input: {} },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call_1',
+          toolName: ' list_files ',
+          input: undefined,
+          providerMetadata: { moonshot: { thoughtSignature: 'real-sig-idx-1' } }
+        },
+        {
+          type: 'tool-input-available',
+          toolCallId: 'call_1',
+          toolName: ' list_files ',
+          input: undefined,
+          providerMetadata: { moonshot: { thoughtSignature: 'duplicate-ignored' } }
+        },
+        createFinish('tool-calls')
+      ])
+      await collectEvents(adapter.transform(stream))
+
+      expect(onToolThoughtSignature).toHaveBeenCalledExactlyOnceWith({
+        index: 1,
+        toolCallId: 'call_1',
+        toolName: 'list_files',
+        input: {},
+        thoughtSignature: 'real-sig-idx-1'
+      })
     })
   })
 

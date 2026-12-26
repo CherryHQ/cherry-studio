@@ -53,6 +53,14 @@ function extractToolThoughtSignature(metadata: SharedV3ProviderMetadata | undefi
   return typeof nested === 'string' && nested.trim() ? nested : undefined
 }
 
+function parseToolCallArguments(raw: string): unknown {
+  try {
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return { raw }
+  }
+}
+
 /**
  * Extended delta type with reasoning_content support (DeepSeek-style)
  */
@@ -220,7 +228,6 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       case 'tool-input-error':
       case 'tool-input-available': {
         const thoughtSignature = extractToolThoughtSignature(chunk.providerMetadata)
-        if (thoughtSignature) this.onToolThoughtSignature?.(chunk.toolCallId, thoughtSignature)
         this.handleToolCall({
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
@@ -387,6 +394,15 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         thoughtSignature
       )
       call.completed = true
+      if (thoughtSignature) {
+        this.onToolThoughtSignature?.({
+          index: call.index,
+          toolCallId: call.id,
+          toolName: call.name.trim(),
+          input: parseToolCallArguments(call.arguments),
+          thoughtSignature
+        })
+      }
       this.finishReason = 'tool_calls'
       return
     }
@@ -419,6 +435,15 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       )
     }
     existing.completed = true
+    if (thoughtSignature) {
+      this.onToolThoughtSignature?.({
+        index: existing.index,
+        toolCallId: existing.id,
+        toolName: existing.name.trim(),
+        input: parseToolCallArguments(existing.arguments),
+        thoughtSignature
+      })
+    }
     this.finishReason = 'tool_calls'
   }
 

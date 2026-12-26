@@ -4,7 +4,6 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { openaiThoughtSignatureCacheKey } from '../../reasoningCache'
 import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
 
 const converter = new OpenAiMessageConverter()
@@ -478,34 +477,26 @@ describe('OpenAiMessageConverter.toAiSdkTools blank names', () => {
     })
   })
 
-  it('restores cached tool thought signature only when replayRouteId matches', () => {
-    const cache = new Map<string, string>([
-      [openaiThoughtSignatureCacheKey('route-origin', 'call_cached'), 'cached-sig']
-    ])
-    const googleReasoningCache = { get: (key: string) => cache.get(key) }
+  it('leaves callProviderMetadata unset when incoming tool calls have no extra_content', () => {
     const request = params({
       messages: [
         {
           role: 'assistant',
           content: null,
-          tool_calls: [{ id: 'call_cached', type: 'function', function: { name: 'read', arguments: '{}' } }]
+          tool_calls: [{ id: 'call_plain', type: 'function', function: { name: 'read', arguments: '{}' } }]
         },
-        { role: 'tool', tool_call_id: 'call_cached', content: 'ok' }
+        { role: 'tool', tool_call_id: 'call_plain', content: 'ok' }
       ]
     })
 
-    const matching = new OpenAiMessageConverter({ googleReasoningCache, replayRouteId: 'route-origin' }).toUIMessages(
-      request
-    )
-    expect(matching[0]?.parts[0]).toMatchObject({
+    const messages = converter.toUIMessages(request)
+    expect(messages[0]?.parts[0]).toMatchObject({
       type: 'dynamic-tool',
-      toolCallId: 'call_cached',
-      callProviderMetadata: { google: { thoughtSignature: 'cached-sig' } }
+      toolCallId: 'call_plain',
+      state: 'output-available',
+      input: {},
+      output: 'ok'
     })
-
-    const foreign = new OpenAiMessageConverter({ googleReasoningCache, replayRouteId: 'route-other' }).toUIMessages(
-      request
-    )
-    expect(foreign[0]?.parts[0]).not.toHaveProperty('callProviderMetadata')
+    expect(messages[0]?.parts[0]).not.toHaveProperty('callProviderMetadata')
   })
 })
