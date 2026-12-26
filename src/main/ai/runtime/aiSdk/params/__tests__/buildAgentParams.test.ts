@@ -20,6 +20,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -2920,6 +2921,94 @@ describe('buildAgentParams web-tool routing', () => {
       expect(Number(hasClientFetch) + Number(hasServerFetch)).toBe(1)
     }
   )
+
+  describe.each(['qwen-turbo', 'qwen-plus-2025-01-25'])('DashScope Responses fallback for %s', (apiModelId) => {
+    it.each([true, false])('injects client search only when ready: %s', async (ready) => {
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const dashscopeEntry = bundledCatalog.providers.providers.find(({ id }) => id === 'dashscope')!
+      const dashscopeProvider = makeProvider({
+        id: 'dashscope',
+        presetProviderId: 'dashscope',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' } },
+        serverTools: dashscopeEntry.serverTools
+      })
+      const dashscopeModel = makeModel({
+        id: `dashscope::${apiModelId}`,
+        providerId: 'dashscope',
+        apiModelId,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+      })
+      const preferences = new Map<string, unknown>([
+        ['app.developer_mode.enabled', false],
+        ['chat.web_search.model_tools_preferred', true],
+        ['chat.web_search.default_search_keywords_provider', ready ? 'exa-mcp' : null],
+        ['chat.web_search.provider_overrides', {}],
+        ['chat.web_search.max_results', 5],
+        ['chat.web_search.exclude_domains', []]
+      ])
+      preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+      registry.register(clientSearchEntry)
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider: dashscopeProvider,
+        model: dashscopeModel,
+        assistant
+      })
+
+      expect(result.tools?.web_search).toBe(ready ? clientSearchEntry.tool : undefined)
+      expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+    })
+  })
+
+  it('attaches provider-native webSearch plugin for DashScope qwen-plus on Responses', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const dashscopeEntry = bundledCatalog.providers.providers.find(({ id }) => id === 'dashscope')!
+    const dashscopeProvider = makeProvider({
+      id: 'dashscope',
+      presetProviderId: 'dashscope',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'openai' } },
+      serverTools: dashscopeEntry.serverTools
+    })
+    const dashscopeModel = makeModel({
+      id: 'dashscope::qwen-plus',
+      providerId: 'dashscope',
+      apiModelId: 'qwen-plus',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', 'exa-mcp'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: dashscopeProvider,
+      model: dashscopeModel,
+      assistant
+    })
+
+    expect(result.tools?.web_search).toBeUndefined()
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
+  })
 
   it('keeps client search available through ExaMCP when the selected provider has no key', async () => {
     const preferences = new Map<string, unknown>([

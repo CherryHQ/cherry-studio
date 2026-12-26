@@ -122,6 +122,139 @@ describe('server-tool model eligibility', () => {
     }
   )
 
+  describe.each(['dashscope', 'dashscope-copy'])('%s Responses search delivery', (providerId) => {
+    const preset = bundledProviders.providers.find((p) => p.id === 'dashscope')! as unknown as Provider
+    const host = { ...preset, id: providerId, presetProviderId: 'dashscope' }
+    const allEndpoints = [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ] as const
+
+    it.each([
+      'qwen-plus',
+      'qwen-flash',
+      'qwen3-5-plus',
+      'deepseek-v4-pro',
+      'deepseek-v4-flash',
+      'deepseek-v4.1-flash',
+      'qwen-turbo',
+      'qwq-plus',
+      'qwen-plus-character',
+      'qwen-flash-character',
+      'deepseek-v3',
+      'deepseek-v3.2',
+      'MiniMax-M2.1',
+      'glm-5.2',
+      'kimi-k3',
+      'kimi/kimi-k3',
+      'deepseek-v4-flash-vision-exp'
+    ])('keeps registry eligibility aligned with runtime availability for %s', (apiModelId) => {
+      const m = model(apiModelId)
+      for (const endpoint of allEndpoints) {
+        if (
+          endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES &&
+          (apiModelId === 'deepseek-v4-flash' || apiModelId === 'deepseek-v4.1-flash')
+        ) {
+          // Anthropic dated-snapshot guard rejects undated DeepSeek V4/V4.1 aliases.
+          expect(isBuiltinWebSearchAvailable(m, host, endpoint)).toBe(false)
+          continue
+        }
+        expect(isBuiltinWebSearchAvailable(m, host, endpoint)).toBe(
+          isServerToolModelEligible(m, host, SERVER_TOOL.WEB_SEARCH, endpoint)
+        )
+      }
+    })
+
+    it.each(['qwen-plus', 'qwen-flash', 'qwen3-5-plus', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4.1-flash'])(
+      'serves native %s search on both Chat and Responses',
+      (apiModelId) => {
+        expect(isBuiltinWebSearchAvailable(model(apiModelId), host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(true)
+        expect(isBuiltinWebSearchAvailable(model(apiModelId), host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(true)
+      }
+    )
+
+    it.each([
+      'qwen-turbo',
+      'qwq-plus',
+      'qwen-plus-character',
+      'qwen-flash-character',
+      'deepseek-v3',
+      'deepseek-v3.2',
+      'MiniMax-M2.1'
+    ])('keeps %s Chat-only and falls back to client search on Responses', (apiModelId) => {
+      const m = model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+      expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(true)
+      expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+      expect(
+        resolveWebToolRoutes(m, host, {
+          webSearchEnabled: true,
+          modelToolsPreferred: true,
+          clientSearchAvailable: true,
+          clientFetchAvailable: false,
+          endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
+        }).webSearch
+      ).toBe('client')
+    })
+
+    it('withholds qwen-plus-2025-01-25 on Responses while keeping Chat search available', () => {
+      const dated = model('qwen-plus-2025-01-25', { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+      expect(isBuiltinWebSearchAvailable(dated, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(true)
+      expect(isBuiltinWebSearchAvailable(dated, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+      expect(
+        isBuiltinWebSearchAvailable(
+          dated,
+          { ...host, serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'all-chat-models' }] },
+          ENDPOINT_TYPE.OPENAI_RESPONSES
+        )
+      ).toBe(false)
+      expect(
+        resolveWebToolRoutes(dated, host, {
+          webSearchEnabled: true,
+          modelToolsPreferred: true,
+          clientSearchAvailable: true,
+          clientFetchAvailable: false,
+          endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES
+        }).webSearch
+      ).toBe('client')
+    })
+
+    it('avoids url-context half-splits on Responses and preserves Chat agent_max extraction', () => {
+      for (const apiModelId of ['qwen-plus-character', 'qwen-flash-character', 'qwen-plus-2025-01-25', 'qwen-turbo']) {
+        const m = model(apiModelId, { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+        expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+      }
+      for (const apiModelId of ['qwen-plus', 'qwen-flash']) {
+        const m = model(apiModelId)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(true)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+      }
+      for (const apiModelId of ['glm-5.2', 'kimi-k3', 'kimi/kimi-k3']) {
+        const m = model(apiModelId)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(true)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+      }
+      for (const apiModelId of ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.8-max-preview']) {
+        const m = model(apiModelId)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(true)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+      }
+      for (const wireId of ['glm-5-2', 'GLM-5.2', 'other/glm-5.2', 'other/kimi-k3', 'glm-5.2-2026-10-01']) {
+        const m = model(wireId, { apiModelId: wireId === 'glm-5-2' ? undefined : wireId })
+        expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+        expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+        expect(isBuiltinWebFetchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+      }
+    })
+
+    it('excludes deepseek-v4-flash-vision-exp on both Chat and Responses', () => {
+      const m = model('deepseek-v4-flash-vision-exp')
+      expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+      expect(isBuiltinWebSearchAvailable(m, host, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe(false)
+    })
+  })
   it.each([
     ['dashscope', 'qwen3-max-preview'],
     ['openai', 'gpt-5.2-chat-latest'],
@@ -595,7 +728,10 @@ describe('DashScope hosted search endpoint contract', () => {
       id,
       presetProviderId: 'dashscope',
       defaultChatEndpoint: chat,
-      serverTools: [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' }]
+      serverTools: [
+        { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' },
+        { id: SERVER_TOOL.URL_CONTEXT, modelScope: 'model-dependent' }
+      ]
     }) as Provider
   const route = (m: Model, p: Provider, endpointType: typeof chat | typeof responses, overrides = {}) =>
     resolveWebToolRoutes(m, p, {
@@ -623,6 +759,9 @@ describe('DashScope hosted search endpoint contract', () => {
       expect(isBuiltinWebSearchAvailable(m, p, chat)).toBe(false)
       expect(isBuiltinWebSearchAvailable(m, p, responses)).toBe(true)
       expect(isBuiltinWebSearchAvailable(m, p, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe(true)
+      expect(isBuiltinWebFetchAvailable(m, p, chat)).toBe(false)
+      expect(isBuiltinWebFetchAvailable(m, p, responses)).toBe(true)
+      expect(isBuiltinWebFetchAvailable(m, p, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe(true)
       expect(isBuiltinWebSearchAvailable(m, p)).toBe(false)
       const responseFirst = { ...m, endpointTypes: [responses, chat] }
       expect(isBuiltinWebSearchAvailable(responseFirst, p)).toBe(true)
@@ -687,6 +826,9 @@ describe('DashScope hosted search endpoint contract', () => {
       const m = model(wireId, { apiModelId: undefined })
       expect(isBuiltinWebSearchAvailable(m, host(), chat)).toBe(false)
       expect(isBuiltinWebSearchAvailable(m, host(), responses)).toBe(false)
+      expect(isBuiltinWebFetchAvailable(m, host(), chat)).toBe(false)
+      expect(isBuiltinWebFetchAvailable(m, host(), responses)).toBe(false)
+      expect(isBuiltinWebFetchAvailable(m, host(), ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe(false)
     }
   )
 

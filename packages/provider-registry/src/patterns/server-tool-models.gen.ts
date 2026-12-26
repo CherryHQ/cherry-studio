@@ -538,11 +538,9 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'deepseek-v3-1-terminus',
           'deepseek-v3-2',
           'deepseek-v3-2-exp',
+          'deepseek-v4-1-flash',
           'deepseek-v4-flash',
-          'deepseek-v4-flash-vision-exp',
           'deepseek-v4-pro',
-          'glm-5-2',
-          'kimi-k3',
           'minimax-m2-1',
           'qwen-flash',
           'qwen-flash-character',
@@ -568,7 +566,35 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'qwen3-max-preview',
           'qwq-plus'
         ],
-        endpointTypes: ['openai-chat-completions', 'openai-responses']
+        endpointTypes: ['openai-chat-completions']
+      },
+      {
+        ids: [
+          'deepseek-v4-1-flash',
+          'deepseek-v4-flash',
+          'deepseek-v4-pro',
+          'glm-5-2',
+          'kimi-k3',
+          'qwen-flash',
+          'qwen-plus',
+          'qwen3-5-flash',
+          'qwen3-5-flash-02-23',
+          'qwen3-5-plus',
+          'qwen3-5-plus-02-15',
+          'qwen3-6-flash',
+          'qwen3-6-max-preview',
+          'qwen3-6-plus',
+          'qwen3-7-max',
+          'qwen3-7-plus',
+          'qwen3-8-flash',
+          'qwen3-8-flash-next',
+          'qwen3-8-max',
+          'qwen3-8-max-preview',
+          'qwen3-8-max-prime',
+          'qwen3-max',
+          'qwen3-max-preview'
+        ],
+        endpointTypes: ['openai-responses']
       },
       {
         ids: [
@@ -598,10 +624,25 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
       {
         ids: [
           'qwen-flash',
-          'qwen-flash-character',
           'qwen-plus',
-          'qwen-plus-character',
-          'qwen-plus-character-ja',
+          'qwen3-5-flash',
+          'qwen3-5-flash-02-23',
+          'qwen3-5-plus',
+          'qwen3-5-plus-02-15',
+          'qwen3-6-flash',
+          'qwen3-6-max-preview',
+          'qwen3-6-plus',
+          'qwen3-7-max',
+          'qwen3-7-plus',
+          'qwen3-max',
+          'qwen3-max-preview'
+        ],
+        endpointTypes: ['openai-chat-completions']
+      },
+      {
+        ids: [
+          'glm-5-2',
+          'kimi-k3',
           'qwen3-5-flash',
           'qwen3-5-flash-02-23',
           'qwen3-5-plus',
@@ -619,7 +660,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'qwen3-max',
           'qwen3-max-preview'
         ],
-        endpointTypes: ['openai-chat-completions', 'openai-responses']
+        endpointTypes: ['openai-responses']
       },
       {
         ids: [

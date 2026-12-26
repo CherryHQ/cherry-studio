@@ -32,6 +32,7 @@ import {
 import { isGenerateImageModel } from '@shared/utils/model'
 import {
   isAzureOpenAIProvider,
+  isBuiltinWebFetchAvailable,
   isGeminiProvider,
   isOllamaProvider,
   isVertexProvider,
@@ -414,8 +415,11 @@ export async function resolveProviderAiSdkConfig(
             imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
           }
         }
+        const shouldAppendWebExtractor =
+          ctx.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES &&
+          isBuiltinWebFetchAvailable(ctx.model, ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES)
         config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-          const body = appendDashScopeWebExtractor(init?.body)
+          const body = shouldAppendWebExtractor ? appendDashScopeWebExtractor(init?.body) : init?.body
           return customFetch(input, {
             ...init,
             body: ctx.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? normalizeDashScopeResponsesCallIds(body) : body
