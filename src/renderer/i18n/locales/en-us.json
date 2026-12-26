@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Assistant",
   "chat.topics.display.time": "Time",
   "chat.topics.display.title": "Group by",
-  "chat.topics.draft": "Draft",
+  "chat.topics.draft": "Draft: ",
   "chat.topics.edit.placeholder": "Enter new name",
   "chat.topics.edit.title": "Edit conversation name",
   "chat.topics.edit.title_tip": "Tips: Double-click the conversation name to rename it directly in place",

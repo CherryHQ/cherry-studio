@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Βοηθός",
   "chat.topics.display.time": "Χρόνος",
   "chat.topics.display.title": "Ομαδοποίηση κατά",
-  "chat.topics.draft": "Προσχέδιο",
+  "chat.topics.draft": "Προσχέδιο: ",
   "chat.topics.edit.placeholder": "Εισαγάγετε το νέο όνομα",
   "chat.topics.edit.title": "Επεξεργασία ονόματος θέματος",
   "chat.topics.edit.title_tip": "Συμβουλές: Διπλό κλικ στο όνομα του θέματος για να το μετονομάσετε απευθείας",

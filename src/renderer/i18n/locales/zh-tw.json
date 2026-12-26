@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "助理",
   "chat.topics.display.time": "時間",
   "chat.topics.display.title": "分組方式",
-  "chat.topics.draft": "草稿",
+  "chat.topics.draft": "草稿：",
   "chat.topics.edit.placeholder": "輸入新名稱",
   "chat.topics.edit.title": "編輯對話名稱",
   "chat.topics.edit.title_tip": "提示：雙擊對話名稱可以直接就地重新命名",

@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Asistente",
   "chat.topics.display.time": "Tiempo",
   "chat.topics.display.title": "Agrupar por",
-  "chat.topics.draft": "Borrador",
+  "chat.topics.draft": "Borrador: ",
   "chat.topics.edit.placeholder": "Introduce nuevo nombre",
   "chat.topics.edit.title": "Editar nombre del tema",
   "chat.topics.edit.title_tip": "Consejos: hacer doble clic en el nombre del tema permite cambiar el nombre directamente en el lugar",

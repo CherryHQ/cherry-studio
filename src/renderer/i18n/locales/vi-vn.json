@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Trợ lý",
   "chat.topics.display.time": "Thời gian",
   "chat.topics.display.title": "Nhóm theo",
-  "chat.topics.draft": "Bản nháp",
+  "chat.topics.draft": "Bản nháp: ",
   "chat.topics.edit.placeholder": "Nhập tên mới",
   "chat.topics.edit.title": "Chỉnh sửa Tên",
   "chat.topics.edit.title_tip": "Mẹo: Nhấp đúp vào tên cuộc trò chuyện để đổi tên ngay tại chỗ",

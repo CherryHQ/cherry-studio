@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Assistent",
   "chat.topics.display.time": "Zeit",
   "chat.topics.display.title": "Gruppieren nach",
-  "chat.topics.draft": "Entwurf",
+  "chat.topics.draft": "Entwurf: ",
   "chat.topics.edit.placeholder": "Neuen Namen eingeben",
   "chat.topics.edit.title": "Themenname bearbeiten",
   "chat.topics.edit.title_tip": "Tipp: Doppelklicken Sie auf den Themennamen, um ihn direkt umzubenennen",

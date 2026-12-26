@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "Asistan",
   "chat.topics.display.time": "Zaman",
   "chat.topics.display.title": "Gruplandırma ölçütü",
-  "chat.topics.draft": "Taslak",
+  "chat.topics.draft": "Taslak: ",
   "chat.topics.edit.placeholder": "Yeni adı girin",
   "chat.topics.edit.title": "Konuşma adını düzenle",
   "chat.topics.edit.title_tip": "İpucu: Konuşma adını bulunduğu yerde doğrudan değiştirmek için ada çift tıklayın",

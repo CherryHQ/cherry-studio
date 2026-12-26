@@ -1520,7 +1520,7 @@
   "chat.topics.display.assistant": "ผู้ช่วย",
   "chat.topics.display.time": "เวลา",
   "chat.topics.display.title": "จัดกลุ่มตาม",
-  "chat.topics.draft": "ฉบับร่าง",
+  "chat.topics.draft": "ฉบับร่าง: ",
   "chat.topics.edit.placeholder": "ป้อนชื่อใหม่",
   "chat.topics.edit.title": "แก้ไขชื่อสนทนา",
   "chat.topics.edit.title_tip": "เคล็ดลับ: ดับเบิลคลิกชื่อสนทนาเพื่อเปลี่ยนชื่อได้ทันที",
