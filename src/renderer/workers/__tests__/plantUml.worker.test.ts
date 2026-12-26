@@ -42,6 +42,56 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it.each(['newpage', '@enduml\n@startuml'])('renders both sides of %s after a pause', async (boundary) => {
+    const result = await renderInWorker(`@startuml
+Alice -> Bob: First page
+@pause
+/' ignored source text
+newpage
+@unpause
+${boundary}
+Bob -> Alice: Second page
+@enduml`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
+  it.each(["/'\n@startuml draft\n'/", '@startuml draft'])('keeps the rendered diagram before %j', async (tail) => {
+    const result = await renderInWorker(`@startuml\nAlice -> Bob: active\n@end\n${tail}`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('active')] })
+  })
+
+  it('preserves directive-like text in a continued message', async () => {
+    const source = ['@startuml', 'Alice -> Bob: first \\', '@enduml \\', '@startuml second', '@enduml'].join('\r\n')
+    expect(await renderInWorker(source)).toEqual({ svgs: [expect.stringContaining('first @enduml @startuml second')] })
+  })
+
+  it('renders consecutive diagrams closed with bare @end in order', async () => {
+    const source = '@startuml\nAlice -> Bob: First message\n@end\n@startuml\nBob -> Alice: Second message\n@end'
+    expect(await renderInWorker(source)).toEqual({
+      svgs: [expect.stringContaining('First message'), expect.stringContaining('Second message')]
+    })
+  })
+
+  it('renders every page of consecutive diagrams with different wrappers', async () => {
+    const result = await renderInWorker(`@startuml checkout
+Customer -> Shop: Place order
+newpage
+Shop -> Courier: Dispatch order
+@enduml
+
+@startmindmap
+* Delivery plan
+** Shipped
+@endmindmap`)
+    expect(result).toEqual({
+      svgs: [
+        expect.stringContaining('Place order'),
+        expect.stringContaining('Dispatch order'),
+        expect.stringContaining('Shipped')
+      ]
+    })
+  })
+
   it.each([
     ['', '#FFFFFF'],
     ['skinparam backgroundColor black', '#000000'],

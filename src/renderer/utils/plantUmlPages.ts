@@ -1,17 +1,11 @@
-const OPEN_DIRECTIVE = /^\s*@start\S*/
-const CLOSE_DIRECTIVE = /^\s*@end\S*/
-const NEW_PAGE = /^\s*newpage\b.*$/i
+const OPEN_DIRECTIVE = /^[ \t]*@start\w+/
+const CLOSE_DIRECTIVE = /^[ \t]*@end\w*\b/
+const NEW_PAGE = /^[ \t]*newpage\b/i
 
-/**
- * Split a PlantUML source into one source per page.
- *
- * PlantUML renders only the first page of a multi-page (`newpage`) diagram,
- * so the preview splits the source and renders each page separately. Sources
- * without an `@start...`/`@end...` wrapper or without `newpage` are returned
- * unchanged as a single page.
- */
-export function splitPlantUmlPages(source: string): string[] {
-  const lines = source.split(/\r?\n/)
+/** The offline engine renders only the first page of a diagram containing `newpage`. */
+function splitDiagramPages(diagram: string[], trim: boolean): string[] {
+  const source = trim ? diagram.join('').trim() : diagram.join('')
+  const lines = diagram.map((line) => line.replace(/\r?\n$/, ''))
 
   const openIndex = lines.findIndex((line) => OPEN_DIRECTIVE.test(line))
   if (openIndex === -1) return [source]
@@ -47,4 +41,62 @@ export function splitPlantUmlPages(source: string): string[] {
     .map((page) => page.trim())
     .filter((page) => page.length > 0)
     .map((page) => `${open}\n${page}\n${close}`)
+}
+
+/** The engine accepts one diagram per render. A source can contain several, each with its own pages. */
+export function splitPlantUmlPages(source: string): string[] {
+  const diagrams: string[][] = []
+  let lines: string[] = []
+  let diagramEnded = false
+  let nextStart = -1
+  let continued = false
+  let inComment = false
+  let paused = false
+  for (const line of source.split(/(?<=\n)/)) {
+    if (paused) {
+      if (OPEN_DIRECTIVE.test(line) || CLOSE_DIRECTIVE.test(line)) {
+        paused = false
+      } else {
+        lines[lines.length - 1] += line
+        paused = !/^[ \t]*[@\\]unpause/.test(line)
+        continue
+      }
+    }
+    if (inComment) {
+      lines[lines.length - 1] += line
+      inComment = !line.includes("'/")
+      continue
+    }
+    if (!continued && line.trimStart().startsWith("/'")) {
+      inComment = !line.trimStart().slice(2).includes("'/")
+      lines.push(line)
+      continue
+    }
+    if (!continued && /^[ \t]*[@\\]pause/.test(line)) {
+      lines.push(line)
+      paused = true
+      continue
+    }
+    if (continued) {
+      lines[lines.length - 1] += line
+    } else {
+      if (OPEN_DIRECTIVE.test(line)) {
+        if (diagramEnded) {
+          nextStart = lines.length
+        }
+      } else if (CLOSE_DIRECTIVE.test(line)) {
+        if (nextStart !== -1) {
+          diagrams.push(lines.slice(0, nextStart))
+          lines = lines.slice(nextStart)
+          nextStart = -1
+        }
+        diagramEnded = true
+      }
+      lines.push(line)
+    }
+    // PlantUML continues a line ending in one backslash, but treats doubled backslashes as literal text.
+    continued = /(?<!\\)\\\r?\n$/.test(line)
+  }
+  diagrams.push(lines)
+  return diagrams.flatMap((diagram) => splitDiagramPages(diagram, diagrams.length > 1))
 }
