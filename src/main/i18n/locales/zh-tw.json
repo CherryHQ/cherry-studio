@@ -210,6 +210,7 @@
   "common.agent_context": "上下文",
   "common.agent_context_usage": "已用 {{used}} / {{window}} ({{percent}}) · 輸出預留 {{output}} · 壓縮緩衝 {{buffer}} · 可用 {{free}}",
   "common.agent_session_cleared": "已開啟全新對話，上下文已清空。",
+  "common.agent_slash_command_unavailable": "已連接的代理程式無法處理 {{command}}。該命令未作為訊息傳送。",
   "common.channel_available_commands": "可用指令：",
   "common.channel_command_processing_error": "⚠️ 處理指令時發生錯誤。請稍後再試。",
   "common.channel_error": "錯誤：{{error}}",

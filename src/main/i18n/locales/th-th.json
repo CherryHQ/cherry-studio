@@ -210,6 +210,7 @@
   "common.agent_context": "บริบท",
   "common.agent_context_usage": "ใช้แล้ว {{used}} / {{window}} ({{percent}}) · สำรองสำหรับคำตอบ {{output}} · บัฟเฟอร์การบีบอัด {{buffer}} · ว่าง {{free}}",
   "common.agent_session_cleared": "เริ่มการสนทนาใหม่ด้วยคอนเท็กซ์ว่างเปล่าแล้ว",
+  "common.agent_slash_command_unavailable": "เอเจนต์ที่เชื่อมต่อไม่สามารถจัดการ {{command}} ได้ ไม่ได้ส่งเป็นข้อความ",
   "common.channel_available_commands": "คำสั่งที่ใช้ได้:",
   "common.channel_command_processing_error": "⚠️ เกิดข้อผิดพลาดในการประมวลผลคำสั่ง โปรดลองอีกครั้งภายหลัง",
   "common.channel_error": "ข้อผิดพลาด: {{error}}",

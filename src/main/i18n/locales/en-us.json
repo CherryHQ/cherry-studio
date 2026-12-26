@@ -210,6 +210,7 @@
   "common.agent_context": "Context",
   "common.agent_context_usage": "Used {{used}} / {{window}} ({{percent}}) · Output reserved {{output}} · Compact buffer {{buffer}} · Free {{free}}",
   "common.agent_session_cleared": "Started a new conversation with empty context.",
+  "common.agent_slash_command_unavailable": "The connected agent cannot handle {{command}}. It was not sent as a message.",
   "common.channel_available_commands": "Available commands:",
   "common.channel_command_processing_error": "⚠️ An error occurred while processing the command. Please try again later.",
   "common.channel_error": "Error: {{error}}",

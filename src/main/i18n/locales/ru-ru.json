@@ -210,6 +210,7 @@
   "common.agent_context": "Контекст",
   "common.agent_context_usage": "Использовано {{used}} / {{window}} ({{percent}}) · Зарезервировано для ответа {{output}} · Буфер сжатия {{buffer}} · Свободно {{free}}",
   "common.agent_session_cleared": "Начат новый разговор с пустым контекстом.",
+  "common.agent_slash_command_unavailable": "Подключённый агент не может обработать {{command}}. Команда не была отправлена как сообщение.",
   "common.channel_available_commands": "Доступные команды:",
   "common.channel_command_processing_error": "⚠️ При обработке команды произошла ошибка. Повторите попытку позже.",
   "common.channel_error": "Ошибка: {{error}}",

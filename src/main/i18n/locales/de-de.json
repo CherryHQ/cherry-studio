@@ -210,6 +210,7 @@
   "common.agent_context": "Kontext",
   "common.agent_context_usage": "Verwendet {{used}} / {{window}} ({{percent}}) · Für Ausgabe reserviert {{output}} · Komprimierungspuffer {{buffer}} · Frei {{free}}",
   "common.agent_session_cleared": "Neue Konversation mit leerem Kontext gestartet.",
+  "common.agent_slash_command_unavailable": "Der verbundene Agent kann {{command}} nicht verarbeiten. Es wurde nicht als Nachricht gesendet.",
   "common.channel_available_commands": "Verfügbare Befehle:",
   "common.channel_command_processing_error": "⚠️ Beim Verarbeiten des Befehls ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
   "common.channel_error": "Fehler: {{error}}",
