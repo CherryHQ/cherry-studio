@@ -191,18 +191,7 @@ export class AgentBrowserRuntimeService {
   update(sessionId: string, patch: Partial<Omit<AgentBrowserResource, 'sessionId' | 'pageId'>>, pageId?: string): void {
     const existing = this.get(sessionId, pageId)
     const session = this.sessions.get(sessionId)
-    if (
-      !existing ||
-      !session ||
-      Object.entries(patch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)
-    )
-      return
-    if (
-      patch.url !== undefined &&
-      existing.securityProfile === WebviewSecurityProfile.AgentBrowser &&
-      session.activePageId === existing.pageId
-    )
-      rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
+    if (!existing || !session) return
     const isPendingEntry = this.pendingEntryNavigations.get(sessionId)?.has(existing.pageId) ?? false
     const uncommittedPendingEntry =
       existing.ready &&
@@ -228,6 +217,13 @@ export class AgentBrowserRuntimeService {
     ) {
       this.clearPendingEntry(sessionId, existing.pageId)
     }
+    if (Object.entries(nextPatch).every(([key, value]) => existing[key as keyof AgentBrowserResource] === value)) return
+    if (
+      patch.url !== undefined &&
+      existing.securityProfile === WebviewSecurityProfile.AgentBrowser &&
+      session.activePageId === existing.pageId
+    )
+      rememberBrowserPageUrl(`${this.scope}:${sessionId}`, patch.url)
     this.sessions.set(sessionId, {
       ...session,
       pages: session.pages.map((page) => (page === existing ? { ...page, ...nextPatch } : page))

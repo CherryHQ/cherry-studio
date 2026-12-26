@@ -175,9 +175,30 @@ describe('conversation browser pages', () => {
     runtime.update('one', { loading: true, failed: false }, tab)
     runtime.update('one', { loading: false }, tab)
 
-    // Subsequent in-webview navigation to B must not leave B reusable under the download URL.
-    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    // Immediately reopening the download URL must not reuse the existing tab.
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
     const reopened = runtime.openPage('one', 'https://example.com/download.zip')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('preserves entryUrl when a navigate() target redirects back to the current URL', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Address-bar navigation to a short URL that redirects back to the already-displayed URL A.
+    runtime.navigate('one', tab, 'https://example.com/short')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { url: 'https://example.com/a' }, tab)
+    runtime.update('one', { title: 'Page A' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.openPage('one', 'https://example.com/short')).toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(1)
+
+    // Subsequent in-webview navigation to B still clears entryUrl.
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    const reopened = runtime.openPage('one', 'https://example.com/short')
     expect(reopened).not.toBe(tab)
     expect(runtime.getPages('one')).toHaveLength(2)
   })
