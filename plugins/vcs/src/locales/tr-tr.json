@@ -64,6 +64,7 @@
   "changes.toast.action_success": "İşlem tamamlandı",
   "changes.toast.pull_success": "Dal güncellendi",
   "common.cancel": "İptal",
+  "common.clear": "Temizle",
   "common.loading": "Yükleniyor...",
   "panel.diff.title": "Değişiklikler",
   "plugin.description": "Ajanlar için yalıtılmış Git çalışma ağaçları ve dal bağlamı",

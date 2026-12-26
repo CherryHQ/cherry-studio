@@ -95,6 +95,36 @@ export {
 } from './composites/page-side-panel'
 export { SearchInput, type SearchInputProps } from './composites/search-input'
 export { SelectDropdown, type SelectDropdownProps } from './composites/select-dropdown'
+export {
+  Selector,
+  type SelectorActions,
+  SelectorContent,
+  type SelectorContentProps,
+  SelectorContext,
+  type SelectorContextValue,
+  SelectorFooter,
+  type SelectorFooterProps,
+  type SelectorItemMeta,
+  SelectorList,
+  type SelectorListProps,
+  type SelectorMeta,
+  SelectorOption,
+  SelectorOptionContext,
+  type SelectorOptionContextValue,
+  type SelectorOptionProps,
+  SelectorRoot,
+  type SelectorRootProps,
+  SelectorSearch,
+  type SelectorSearchProps,
+  type SelectorState,
+  SelectorTrigger,
+  type SelectorTriggerProps,
+  SelectorVirtualList,
+  type SelectorVirtualListProps,
+  useOptionalSelector,
+  useSelector,
+  useSelectorOption
+} from './composites/selector'
 
 // Icon Components — import from '@cherrystudio/ui/icons' path
 export type { CompoundIcon, IconAvatarProps, IconComponent, IconMeta, IconProps } from './icons/types'

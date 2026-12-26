@@ -64,6 +64,7 @@
   "changes.toast.action_success": "Acción completada",
   "changes.toast.pull_success": "Rama actualizada",
   "common.cancel": "Cancelar",
+  "common.clear": "Limpiar",
   "common.loading": "Cargando...",
   "panel.diff.title": "Cambios",
   "plugin.description": "Worktrees de Git aislados y contexto de ramas para Agentes",
