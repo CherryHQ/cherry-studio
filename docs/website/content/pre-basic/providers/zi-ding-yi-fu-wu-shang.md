@@ -123,6 +123,19 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **Anthropic 端点地址：** `https://api.inference.net/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `moonshotai/kimi-k3.1-pro`、`kimi-k3.1-pro-cyber`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017-cyber`、`glm-5.3` 等模型 ID。完整实时模型列表与价格可查看 [https://inference.net/models.json](https://inference.net/models.json)。
 
+## 使用 SparkRay 作为自定义 AI 服务商
+
+[SparkRay](https://sparkray.ai/) 提供兼容 OpenAI 与 Anthropic 的托管对话接口，同时支持图像、视频与音频模型，通过统一美元按量计费余额调用（详情见 [实时价格](https://sparkray.ai/pricing) 与 [OpenAI 兼容接口文档](https://sparkray.ai/docs/openai-compatible)）。
+
+1. **获取 API 密钥：** 在 [SparkRay 控制台](https://sparkray.ai/console/keys) 创建 API Key（`sk-sr-...`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `SparkRay`
+   * **API 密钥：** 填入您的 SparkRay API Key（`sk-sr-...`）。
+   * **OpenAI 端点地址：** `https://api.sparkray.ai/v1`
+   * **Anthropic 端点地址：** `https://api.sparkray.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+   * **更多设置（可选）：** **OpenAI Responses**、**图像生成 Base URL** 与 **图像编辑 Base URL** 同样填写 `https://api.sparkray.ai/v1`。
+3. **同步模型列表：** 点击“获取模型列表”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加以 `/chat` 结尾的对话模型 ID，如 `anthropic/claude-sonnet-5.6/chat`、`anthropic/claude-opus-5.6/chat`、`openai/gpt-6.2-sol/chat`、`google/gemini-helium/chat`、`deepseek/v4.1-flash/chat`。完整实时模型目录与价格可查看 [https://sparkray.ai/models](https://sparkray.ai/models)（JSON 目录：[https://sparkray.ai/api/agent](https://sparkray.ai/api/agent)）。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
