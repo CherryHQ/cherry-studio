@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-25-local-inference-execution.md
+2026-12-25-local-inference-execution.md: ead1fc5267b3061e709e3f10bd58ff977d637967
+2026-12-25-local-inference-execution.zh.md: 4ae3982d2c24be1a4e2d5f36d023af6da15d1255

@@ -8,6 +8,7 @@ export const poolsideEnvironmentKeys = {
 
 export const poolsideCli = {
   id: 'poolside',
+  capabilities: { mcpTransports: ['stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   modelEndpoints: ['openai-chat-completions'],
   modelSupport: { endpoints: ['openai-chat-completions'] },
   terminalArgs: [],

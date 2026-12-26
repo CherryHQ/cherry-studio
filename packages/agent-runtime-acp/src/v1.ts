@@ -22,7 +22,8 @@ export {
   connectAcpManagementStdio,
   connectAcpStdio,
   formatAcpError,
-  type AcpManagementAgent
+  type AcpManagementAgent,
+  type AcpStdioOptions
 } from './host'
 export type {
   AcpAccountReader,
@@ -35,7 +36,7 @@ export type {
   AcpNativeTurn
 } from './harness'
 export type { AcpTerminalDetail, AcpToolCallState } from './tools'
-export { acpCommandCatalog, type AcpDesktopEvents } from './desktopUpdates'
+export { acpCommandCatalog, type AcpSessionEvents } from './sessionEvents'
 export { updateAcpCompactionSummary } from './compactionSummary'
 export { acpPermissionChoice, acpPermissionControl } from './permissionMode'
 export { mapAcpPermissionOptions, type AcpPermissionOption, type AcpPermissionRequest } from './permissions'
@@ -52,6 +53,7 @@ export type {
   AcpObservationFrame,
   AcpRuntime,
   AcpRuntimeOptions,
+  AcpSessionCallOptions,
   AcpSessionConfiguration,
   AcpSessionMessageState,
   AcpSessionState,

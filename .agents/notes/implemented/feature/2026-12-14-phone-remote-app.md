@@ -61,7 +61,7 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 - The mobile app (`CherryHQ/cherry-studio-app`) still tells users to open "Device Connections" on the computer. Until a follow-up there renames that copy, those users find the entry by its unchanged Settings position and `MonitorSmartphone` icon, or in the sidebar.
 - Starting a scan in one panel invalidates the QR code in every other panel; the other panels show the replaced state instead of a silently dead QR code. Switching away from a tab that shows a QR code and back requires starting the scan again.
 - The developer reference `docs/dev/references/api-gateway/README.md` and the public guides under `docs/website/content/` describe the new name and entry points; screenshots in the public guides still show the previous title.
-- The same change removes `.agents/notes/proposed/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`.
+- The same change removes `.agents/notes/implemented/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`.
 
 ## Verification
 

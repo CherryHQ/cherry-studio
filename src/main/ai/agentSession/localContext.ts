@@ -16,7 +16,12 @@ import {
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
 
-import { inspectTurnBranchTx, resolveBranchOwnershipTx, resolveExecutionTransition } from './threadOwnership'
+import {
+  inspectTurnBranchTx,
+  planSessionTransitionTx,
+  resolveBranchContextAllocationTx,
+  resolveBranchOwnershipTx
+} from './threadOwnership'
 
 export type LocalLaunchTarget = {
   providerId: string
@@ -77,23 +82,22 @@ export function resolveLocalLaunch(
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
   }
-  const ownership = sessionId ? resolveLocalOwnershipTx(db, sessionId, head) : undefined
-  const plan =
-    ownership &&
-    resolveExecutionTransition({
-      target: {
-        kind: 'local',
-        agentId,
-        agentUpdatedAt: '',
-        localProviderId: providerId
-      },
-      branchContext: ownership.branchContext,
-      branchHead: ownership.branchHead,
-      hasVisibleHistory: ownership.hasVisibleHistory
-    })
+  const anchor = sessionId ? (head ?? getAgentSessionHead(db, sessionId)) : undefined
+  const transition = anchor
+    ? planSessionTransitionTx(
+        db,
+        sessionId,
+        {
+          kind: 'local',
+          localProviderId: providerId
+        },
+        anchor
+      )
+    : undefined
+  const plan = transition?.plan
   const target: LocalLaunchTarget =
-    plan?.kind === 'reuse' && ownership?.branchContext
-      ? { ...identity, kind: 'resume', context: ownership.branchContext.row }
+    plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta'
+      ? { ...identity, kind: 'resume', context: contexts.context(plan.context.id) }
       : {
           ...identity,
           kind: 'new',
@@ -104,6 +108,8 @@ export function resolveLocalLaunch(
         }
   return {
     target,
+    hasVisibleHistory: transition?.hasVisibleHistory ?? false,
+    latestContext: transition?.latestContext,
     config: {
       ...resolveLocalAgentCredentials(provider),
       ...localAgentModelConfig(model),
@@ -149,45 +155,60 @@ export function localContext(
   db?: DbOrTx,
   headless = false
 ) {
+  let detached: ReturnType<typeof contexts.detachBranchTx> | undefined
   const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
     const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
     if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
-    const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local')
-    const existing = branchContext?.row
     const replaces = target.kind === 'new' ? target.replaces : undefined
-    let detached: ReturnType<typeof contexts.detachBranchTx> | undefined
+    let handoffCutoff: string | null = null
     if (replaces) {
-      if (
-        existing?.id !== replaces.id ||
-        existing.runtimeKind !== 'local' ||
-        existing.localProviderId !== target.providerId
-      ) {
+      const { branchContext } = resolveBranchOwnershipTx(tx, sessionId, anchorMessageId, 'local')
+      const existing = branchContext?.row
+      const compatibleExisting =
+        existing &&
+        existing.status !== 'reclaimable' &&
+        existing.runtimeKind === 'local' &&
+        existing.localProviderId === target.providerId
+          ? existing
+          : undefined
+      const transition = !compatibleExisting
+        ? planSessionTransitionTx(tx, sessionId, { kind: 'local', localProviderId: target.providerId }, anchorMessageId)
+        : undefined
+      const matchingActive =
+        transition?.plan.kind === 'reuse' || transition?.plan.kind === 'resume_with_delta'
+          ? contexts.contextTx(tx, transition.plan.context.id)
+          : undefined
+      const targetRow =
+        existing?.id === replaces.id ? existing : matchingActive?.id === replaces.id ? matchingActive : undefined
+      if (!targetRow || targetRow.runtimeKind !== 'local' || targetRow.localProviderId !== target.providerId) {
         return
       }
-      detached = contexts.detachBranchTx(tx, existing.id)
-    } else if (
-      existing &&
-      existing.status !== 'reclaimable' &&
-      existing.runtimeKind === 'local' &&
-      existing.localProviderId === target.providerId
-    ) {
-      if (!nativeId || !existing.nativeThreadId || existing.nativeThreadId === nativeId) {
-        return existing
+      detached = contexts.detachBranchTx(tx, targetRow.id)
+      handoffCutoff =
+        existing?.id === replaces.id
+          ? (contexts.latestMessageIdForContextTx(tx, sessionId, replaces.id) ?? anchorMessageId)
+          : (transition?.preTurnBranchHead ?? anchorMessageId)
+    } else {
+      const allocation = resolveBranchContextAllocationTx(
+        tx,
+        sessionId,
+        { kind: 'local', localProviderId: target.providerId },
+        anchorMessageId,
+        { canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+      )
+      if (allocation.kind === 'reuse') {
+        return allocation.context
       }
+      handoffCutoff =
+        target.kind === 'new'
+          ? target.handoffCutoffMessageId !== undefined
+            ? target.handoffCutoffMessageId
+            : allocation.hasVisibleHistory
+              ? anchorMessageId
+              : null
+          : null
     }
-    const replacesCutoff = replaces
-      ? (contexts.latestMessageIdForContextTx(tx, sessionId, replaces.id) ?? anchorMessageId)
-      : null
-    const handoffCutoff = replaces
-      ? replacesCutoff
-      : target.kind === 'new'
-        ? target.handoffCutoffMessageId !== undefined
-          ? target.handoffCutoffMessageId
-          : hasVisibleHistory
-            ? anchorMessageId
-            : null
-        : null
     const reserved = contexts.reserveBranchTx(tx, {
       id: provisional?.id,
       sessionId,
@@ -205,7 +226,9 @@ export function localContext(
     })
     return reserved
   }
-  return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
+  const result = db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
+  if (!db && detached) contexts.notifyReclaimable([detached])
+  return result
 }
 
 export function bindLocalContext(contextId: string, nativeId: string) {

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as Ui from '@cherrystudio/ui'
 import type * as Naming from '@renderer/utils/naming'
 
-import type { MessageListMeta } from '../../types'
+import type { MessageListMeta, MessageRenderConfig } from '../../types'
 import MessageHeader from '../MessageHeader'
 
 const providerState = vi.hoisted(() => ({
@@ -17,6 +17,7 @@ const providerState = vi.hoisted(() => ({
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
+  presentation: undefined as MessageRenderConfig['presentation'],
   meta: {} as Partial<MessageListMeta>,
   activityState: {
     isProcessing: false,
@@ -36,6 +37,7 @@ vi.mock('@cherrystudio/ui', async (original) => {
     EmojiIcon: actual.EmojiIcon,
     Badge: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) =>
       asChild ? <>{children}</> : <span>{children}</span>,
+    Button: actual.Button,
     Checkbox: ({
       className,
       ...props
@@ -59,7 +61,8 @@ vi.mock('@cherrystudio/ui', async (original) => {
 })
 
 vi.mock('@renderer/utils/model', () => ({
-  getModelLogoRef: () => undefined
+  getModelLogoRef: () => undefined,
+  getModelPresentationOverride: () => undefined
 }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({
@@ -84,15 +87,15 @@ vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageListItemActivityState: () => providerState.activityState,
   useMessageRenderConfig: () => ({
     userName: 'User',
-    messageStyle: 'plain'
+    messageStyle: 'plain',
+    presentation: providerState.presentation
   })
 }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, values?: { agent?: string; session?: string; round?: number }) => {
+    t: (key: string, values?: { agent?: string; session?: string }) => {
       if (key === 'agent.session_delivery.from') return `From ${values?.agent} / ${values?.session}`
-      if (key === 'agent.session_turn_origin.goal_round') return `Goal round ${values?.round}`
       return key
     }
   })
@@ -111,6 +114,7 @@ describe('MessageHeader', () => {
   beforeEach(() => {
     providerState.actions = {}
     providerState.selection = undefined
+    providerState.presentation = undefined
     providerState.meta = {}
     providerState.activityState = {
       isProcessing: false,
@@ -163,17 +167,35 @@ describe('MessageHeader', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
-  it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {
+  it('keeps focus in the body when the standard Run identity becomes visible', () => {
     const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
     const body = <button type="button">Tool approval</button>
-    const view = render(<MessageHeader message={message} showHeader={false} contentSlot={body} />)
-    const tool = screen.getByRole('button', { name: 'Tool approval' })
-    tool.focus()
+    const view = render(<MessageHeader message={message} showHeader={false} showModelIdentity contentSlot={body} />)
+    screen.getByRole('button', { name: 'Tool approval' }).focus()
     expect(screen.queryByText('Run author')).not.toBeInTheDocument()
-    view.rerender(<MessageHeader message={message} showHeader contentSlot={body} />)
+
+    view.rerender(<MessageHeader message={message} showHeader showModelIdentity contentSlot={body} />)
+
     expect(screen.getByText('Run author')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Tool approval' })).toBe(tool)
-    expect(tool).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Tool approval' })).toHaveFocus()
+  })
+
+  it('drops only the avatar and name when the author is hidden', () => {
+    const message = createMessage('assistant', {
+      model: { id: 'gpt-5', name: 'GPT-5', provider: 'openai' },
+      messageSnapshot: { id: 'agent', name: 'Run author', emoji: '🐱' }
+    })
+    const props = { message, showModelIdentity: true, isGroupContextMessage: true, contentSlot: 'Reply' }
+    const { container, rerender } = render(<MessageHeader {...props} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+
+    rerender(<MessageHeader {...props} showAuthor={false} />)
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    expect(screen.queryByText('🐱')).not.toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeVisible()
+    expect(container.querySelector('.lucide-sparkle')).toBeInTheDocument()
+    expect(screen.getByText('Reply')).toBeVisible()
   })
 
   it('updates historical author avatars and restores the snapshot after deletion', () => {
@@ -284,19 +306,27 @@ describe('MessageHeader', () => {
     expect(screen.queryByRole('button', { name: 'chat.profile_pane.open' })).toBeNull()
   })
 
-  it('explains a runtime-started assistant turn with its origin', () => {
-    // A goal round has no user message above it; the badge is the transcript's only explanation.
-    const { getByText } = render(
-      <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'goal-round', round: 2 } })} />
+  it('hides the author and model in simplified replies', () => {
+    providerState.meta = { assistantProfile: { id: 'writer', name: 'Writer', avatar: '✍️' } }
+    providerState.presentation = 'simplified'
+
+    render(
+      <MessageHeader
+        message={createMessage('assistant', {
+          model: { id: 'recorded-model', name: 'Recorded model', provider: 'provider' }
+        })}
+        showModelIdentity
+      />
     )
-    expect(getByText('Goal round 2')).toBeTruthy()
+
+    expect(screen.queryByText('Writer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Recorded model')).not.toBeInTheDocument()
   })
 
   it('renders no badge for a background continuation', () => {
     const { queryByText } = render(
       <MessageHeader message={createMessage('assistant', { turnOrigin: { kind: 'background-work' } })} />
     )
-    expect(queryByText(/Goal round/)).toBeNull()
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 

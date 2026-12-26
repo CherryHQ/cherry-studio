@@ -6,7 +6,7 @@ Implementation follows the [ACP Spec](../../.agents/notes/implemented/architectu
 
 ## Ownership
 
-Desktop chat uses `connectAcpStdio(stdin, stdout, options)` with the host's process join. After `initialize()`, `create` and negotiated `restore` return an `AcpThreadHandle`. Desktop and replay access share native session ownership, opening, controls, prompt dispatch, cancellation and shutdown. The desktop host receives incremental ACP updates. The [OpenClaw adapter](../agent-runtime-openclaw-acp/src/adapter.ts) prefers load on recovery, filters bridge titles and disables the working-directory prompt prefix.
+Streaming hosts can pass `events: AcpSessionEvents` (or `'per-session'`) directly to `createAcpRuntime` or use `connectAcpStdio(stdin, stdout, options)` with the host's process join. After `initialize()`, `create` and negotiated `restore` return an `AcpThreadHandle`. Streaming and replay access share native session ownership, opening, controls, prompt dispatch, cancellation, compaction, native-turn draining, and shutdown. The [OpenClaw adapter](../agent-runtime-openclaw-acp/src/adapter.ts) prefers load on recovery, filters bridge titles and disables the working-directory prompt prefix.
 
 Desktop chat and Settings use `launchAcpStdio` with the resolved command and the host's `SpawnStdio`. The launcher attempts native session close when supported, closes the protocol client and joins the owned process. Main owns desktop resource leases, user approval and the Cherry timeline.
 
@@ -25,7 +25,11 @@ command through the live ACP session and returns its prompt outcome.
 
 Chat adapters can register typed reverse requests through `AcpHarnessAdapter.registerRequests`. The SDK routes each reply to the incoming JSON-RPC request and supplies its cancellation signal. The Grok Build adapter owns the question and plan wire formats. The desktop host checks the active session and turn before presenting either request.
 
-Create one runtime per backend connection. `create` starts a native session; `open` reuses a live owner or loads native history using the host's saved configuration. Observing and releasing handles never prompt, reload, cancel, or close sessions. `shutdown` joins the host transport lease and drains published observations. A failed join returns `unknown` and may be retried.
+Create one runtime per backend connection. `create` starts a native session; `open(thread, configuration?)`
+reuses a compatible live owner or restores native history through negotiated `session/resume` or `session/load`,
+falling back to `loadConfiguration(thread)` when call-site configuration is omitted. Declared `refusedOptions`
+are rejected before connecting, and incompatible live-session MCP changes return `fresh-process-required`.
+Observing and releasing handles never prompt, reload, cancel, or close sessions. `shutdown` joins the host transport lease and drains published observations. A failed join returns `unknown` and may be retried.
 
 Only one local prompt may run per session. Submission acknowledges dispatch, not acceptance or durable placement. Interrupt waits for the captured prompt's response. Transport loss leaves the outcome unknown. No request is automatically retried.
 
@@ -94,7 +98,7 @@ only sessions with no injected MCP servers. With `session-mcp`, supply each
 session's own servers and credentials. With `unique-session-mcp`, also give each
 server a unique name within the process. These hints do not change the pool default.
 
-For desktop stdio clients, pass `events: 'per-session'` to `connectAcpStdio` and
+For multiplexed stdio clients, pass `events: 'per-session'` to `connectAcpStdio` (or `createAcpRuntime`) and
 call `client.initialize(events)` for each chat. Route host callbacks by native session
 ID. Releasing a scoped handle interrupts its pending prompt and detaches the session.
 Keep the client alive until every chat has released its handle, then call `client.shutdown()`.

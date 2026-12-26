@@ -1,6 +1,7 @@
 import type { Context, ReactNode } from 'react'
 import { createContext, use, useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
 
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import {
   buildCitationPartsRegistry,
@@ -101,6 +102,175 @@ const MessageListTopicIdContext = createContext<string | undefined>(undefined)
 const MessageListToolFlowActiveContext = createContext<((toolCallId: string) => boolean) | undefined>(undefined)
 const MessageListDataContext = createContext<MessageListDataValue | null>(null)
 const MessageListMessagesContext = createContext<MessageListMessagesValue | null>(null)
+type MessageFileActions = Pick<
+  MessageListActions,
+  'resolvePath' | 'openArtifactFile' | 'openPath' | 'isDirectory' | 'notifyError' | 'notifySuccess'
+>
+const MessageFileActionsContext = createContext<MessageFileActions | undefined>(undefined)
+type MarkdownActions = MessageFileActions &
+  Pick<
+    MessageListActions,
+    'openExternalUrl' | 'copyRichContent' | 'exportTableAsExcel' | 'saveCodeBlock' | 'navigateToRoute'
+  >
+const MarkdownActionsContext = createContext<MarkdownActions | undefined>(undefined)
+const actionKeys = {
+  tool: [
+    'addGeneratedImageToComposer',
+    'copyText',
+    'isAgentToolFlowActive',
+    'isDirectory',
+    'navigateToRoute',
+    'notifyError',
+    'notifySuccess',
+    'openAgentToolFlow',
+    'openArtifactFile',
+    'openDiagnosticReport',
+    'openDiffReview',
+    'openExternalUrl',
+    'openMcpApp',
+    'openFile',
+    'previewFile',
+    'previewInputFile',
+    'openPath',
+    'resolvePath',
+    'sendMessage',
+    'subscribeToolProgress'
+  ],
+  frame: [
+    'bindMessageRuntime',
+    'canEditMessage',
+    'editMessage',
+    'editUnsentMessage',
+    'messagePermissions',
+    'navigateToRoute',
+    'openFile',
+    'previewFile',
+    'previewInputFile',
+    'resendUnsentMessage',
+    'selectMessage',
+    'startEditing',
+    'startNewContext',
+    'openUserProfile',
+    'toggleAuthorProfile'
+  ],
+  group: [
+    'bindMessageGroupRuntime',
+    'setActiveBranch',
+    'updateMessageUiState',
+    'openBrowserUrl',
+    'deleteMessageGroupWithConfirm',
+    'getMessageDeleteAvailability',
+    'notifyError',
+    'notifyInfo',
+    'regenerateMessage',
+    'regenerateMessageUsingModel',
+    'updateRenderConfig'
+  ],
+  menu: [
+    'abortMessageTranslation',
+    'canDeleteMessage',
+    'canEditMessage',
+    'copyBranchToNewTopic',
+    'copyImage',
+    'copyRichContent',
+    'copyText',
+    'deleteMessage',
+    'editLabel',
+    'editMessage',
+    'exportMessageAsMarkdown',
+    'exportToJoplin',
+    'exportToNotes',
+    'exportToNotion',
+    'exportToObsidian',
+    'exportToSiyuan',
+    'exportToWord',
+    'exportToYuque',
+    'forkSession',
+    'getMessageDeleteAvailability',
+    'messagePermissions',
+    'notifyError',
+    'notifySuccess',
+    'notifyWarning',
+    'regenerateMessage',
+    'removeMessageTranslation',
+    'renderRegenerateModelPicker',
+    'requestTranslationLanguages',
+    'retryTranslationLanguages',
+    'saveImage',
+    'saveTextFile',
+    'saveToKnowledge',
+    'setActiveBranch',
+    'startMessageBranch',
+    'toggleMultiSelectMode',
+    'translateMessage'
+  ]
+} as const satisfies Record<string, readonly (keyof MessageListActions)[]>
+
+const ToolActionsContext = createContext<MessageListActions | null>(null)
+const FrameActionsContext = createContext<MessageListActions | null>(null)
+const GroupActionsContext = createContext<MessageListActions | null>(null)
+const MenuActionsContext = createContext<MessageListActions | null>(null)
+const actionContexts = {
+  tool: ToolActionsContext,
+  frame: FrameActionsContext,
+  group: GroupActionsContext,
+  menu: MenuActionsContext
+}
+
+type ActionScope = keyof typeof actionKeys
+type ScopedActions<S extends ActionScope> = Pick<MessageListActions, (typeof actionKeys)[S][number]>
+
+function useScopedActions(actions: MessageListActions, scope: ActionScope) {
+  const keys = actionKeys[scope]
+  const previous = useRef<MessageListActions | null>(null)
+  const cached = previous.current
+  if (cached && keys.every((key) => cached[key] === actions[key])) return cached
+  const selected = Object.fromEntries(keys.map((key) => [key, actions[key]]))
+  previous.current = selected
+  return selected
+}
+
+function ActionScopes({
+  actions: source,
+  topicId,
+  children
+}: {
+  actions: MessageListActions
+  topicId: string
+  children: ReactNode
+}) {
+  // Selection and settings setters may change independently of the capabilities they expose.
+  const owner = useMemo(() => ({ topicId }), [topicId])
+  const latest = useLatest({ owner, source })
+  const commands = useMemo(() => {
+    const current = () => (latest.current.owner === owner ? latest.current.source : undefined)
+    return {
+      toggleMultiSelectMode: (enabled) => current()?.toggleMultiSelectMode?.(enabled),
+      selectMessage: (id, selected) => current()?.selectMessage?.(id, selected),
+      updateRenderConfig: (updates) => current()?.updateRenderConfig?.(updates)
+    } satisfies MessageListActions
+  }, [latest, owner])
+  const actions = {
+    ...source,
+    toggleMultiSelectMode: source.toggleMultiSelectMode && commands.toggleMultiSelectMode,
+    selectMessage: source.selectMessage && commands.selectMessage,
+    updateRenderConfig: source.updateRenderConfig && commands.updateRenderConfig
+  }
+  const tool = useScopedActions(actions, 'tool')
+  const menu = useScopedActions(actions, 'menu')
+  const frame = useScopedActions(actions, 'frame')
+  const group = useScopedActions(actions, 'group')
+  return (
+    <ToolActionsContext value={tool}>
+      <MenuActionsContext value={menu}>
+        <FrameActionsContext value={frame}>
+          <GroupActionsContext value={group}>{children}</GroupActionsContext>
+        </FrameActionsContext>
+      </MenuActionsContext>
+    </ToolActionsContext>
+  )
+}
+
 const MessageListActionsContext = createContext<MessageListActions | null>(null)
 const MessageListMetaContext = createContext<MessageListMeta | null>(null)
 const MessageListRenderConfigContext = createContext<MessageRenderConfig | null>(null)
@@ -142,6 +312,16 @@ export const MessageListProvider = ({
   children: ReactNode
 }) => {
   const { state, actions, meta } = value
+  const { resolvePath, openArtifactFile, openPath, isDirectory, notifyError, notifySuccess } = actions
+  const fileActions = useMemo<MessageFileActions>(
+    () => ({ resolvePath, openArtifactFile, openPath, isDirectory, notifyError, notifySuccess }),
+    [resolvePath, openArtifactFile, openPath, isDirectory, notifyError, notifySuccess]
+  )
+  const { openExternalUrl, copyRichContent, exportTableAsExcel, saveCodeBlock, navigateToRoute } = actions
+  const markdownActions = useMemo<MarkdownActions>(
+    () => ({ ...fileActions, openExternalUrl, copyRichContent, exportTableAsExcel, saveCodeBlock, navigateToRoute }),
+    [fileActions, openExternalUrl, copyRichContent, exportTableAsExcel, saveCodeBlock, navigateToRoute]
+  )
   const defaultTarget = useMemo(() => ({ kind: 'topic' as const, topicId: state.topic.id }), [state.topic.id])
   const messageIds = useStableStringArray(useMemo(() => state.messages.map((message) => message.id), [state.messages]))
   const citationRegistry = useCitationPartsRegistry(state, messageIds)
@@ -243,7 +423,13 @@ export const MessageListProvider = ({
                               <MessageListActivityContext value={activity}>
                                 <MessageListTurnDiffStoreContext value={state.turnDiffStore}>
                                   <MessageListEditingContext value={state.editingMessageId ?? null}>
-                                    {children}
+                                    <MessageFileActionsContext value={fileActions}>
+                                      <MarkdownActionsContext value={markdownActions}>
+                                        <ActionScopes actions={actions} topicId={state.topic.id}>
+                                          {children}
+                                        </ActionScopes>
+                                      </MarkdownActionsContext>
+                                    </MessageFileActionsContext>
                                   </MessageListEditingContext>
                                 </MessageListTurnDiffStoreContext>
                               </MessageListActivityContext>
@@ -271,8 +457,13 @@ const useRequiredContext = <T,>(context: Context<T | null>, name: string): T => 
   return value
 }
 
-export const useOptionalMessageListActions = (): MessageListActions | undefined => {
-  return use(MessageListActionsContext) ?? undefined
+export const useOptionalMarkdownActions = () => use(MarkdownActionsContext)
+export const useOptionalMessageFileActions = () => use(MessageFileActionsContext)
+
+export function useOptionalMessageListActions(): MessageListActions | undefined
+export function useOptionalMessageListActions<S extends ActionScope>(scope: S): ScopedActions<S> | undefined
+export function useOptionalMessageListActions(scope?: ActionScope) {
+  return use(scope ? actionContexts[scope] : MessageListActionsContext) ?? undefined
 }
 
 /** Topic id of the surrounding message list; undefined in embeds without one. */
@@ -414,8 +605,30 @@ export const useMessageListActiveTurnStatus = (): ((placeholder: ReactNode) => R
   return use(MessageListDataContext)?.activeTurnStatus ?? null
 }
 
-export const useMessageListActions = (): MessageListActions => {
-  return useRequiredContext(MessageListActionsContext, 'useMessageListActions')
+export function useMessageListActions(): MessageListActions
+export function useMessageListActions<S extends ActionScope>(scope: S): ScopedActions<S>
+export function useMessageListActions(scope?: ActionScope) {
+  return useRequiredContext(scope ? actionContexts[scope] : MessageListActionsContext, 'useMessageListActions')
+}
+
+export function useMessageItemActions<S extends 'frame' | 'menu'>(
+  scope: S,
+  message: MessageListItem
+): ScopedActions<S> {
+  const actions = useRequiredContext(actionContexts[scope], 'useMessageItemActions')
+  const store = actions.messagePermissions
+  const subscribe = useCallback(
+    (listener: () => void) => (store ? store.subscribe(message, listener) : () => {}),
+    [message, store]
+  )
+  const getSnapshot = useCallback(() => store?.getSnapshot(message), [message, store])
+  const permission = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  return useMemo(() => {
+    if (permission === undefined) return actions
+    // Refresh the memoized menu and fork binding only when this row's permission changes.
+    if (actions.forkSession) return { ...actions, forkSession: { ...actions.forkSession } }
+    return { ...actions }
+  }, [actions, permission])
 }
 
 export const useMessageListMeta = (): MessageListMeta => {

@@ -5,7 +5,9 @@ import { ipcApi } from '@renderer/ipc'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CreateAssistantDto } from '@shared/data/api/schemas/assistants'
 import type { CreateMessageDto } from '@shared/data/api/schemas/messages'
+import { TOPIC_NAME_MAX_LENGTH } from '@shared/data/types/topic'
 import { isTrashTargetNotFoundError } from '@shared/ipc/errors/trash'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { AnthropicImporter } from './importers/AnthropicImporter'
 import { ChatgptImporter } from './importers/ChatgptImporter'
@@ -314,7 +316,7 @@ class ImportService {
         }, conversation.lastActivityAt)
       const createdTopic = await dataApiService.post('/topics', {
         body: {
-          name: conversation.name,
+          name: conversation.name.slice(0, clampSurrogateBoundary(conversation.name, TOPIC_NAME_MAX_LENGTH)),
           assistantId: assistant.id,
           createdAt,
           lastActivityAt: conversation.lastActivityAt

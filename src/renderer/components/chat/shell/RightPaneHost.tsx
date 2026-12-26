@@ -1,9 +1,11 @@
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'motion/react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import { cn } from '@renderer/utils/style'
@@ -13,11 +15,15 @@ import {
   ARTIFACT_RIGHT_PANE_CLOSE_DRAG_OVERSHOOT,
   ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH,
   ARTIFACT_RIGHT_PANE_MIN_WIDTH,
+  BROWSER_RIGHT_PANE_CACHE_KEY,
   CHAT_SHELL_PANE_WIDTH,
   CHAT_SHELL_TRANSITION,
   getRightPaneWindowCacheKey,
+  getRightPaneWidthPolicy,
   type MainRegionSize,
-  type RightPaneResizeCacheKey
+  resolveRightPaneWidth,
+  type RightPaneResizeCacheKey,
+  type RightPaneWidthPreset
 } from './paneLayout'
 import { buildDockedPaneWidthExpression, getPaneSpaceCap, resolveDockedPaneWidth } from './paneWidthPolicy'
 import {
@@ -54,6 +60,12 @@ export interface RightPaneSizingPolicy {
   readonly onResetWidth?: () => void
 }
 
+const RightPaneTransparencyContext = createContext(false)
+
+export function useRightPaneTransparency() {
+  return use(RightPaneTransparencyContext)
+}
+
 interface RightPaneFrameProps {
   children?: ReactNode
   width?: string | number
@@ -67,6 +79,7 @@ interface ResizableRightPaneProps extends RightPaneFrameProps {
   defaultWidth?: number
   maxWidth?: number
   cacheKey?: RightPaneResizeCacheKey
+  widthPreset?: RightPaneWidthPreset
 }
 
 export interface RightPaneHostProps extends RightPaneFrameProps {
@@ -136,8 +149,10 @@ function useRightPaneResize({
   minWidth,
   maxWidth,
   spaceCapRef,
-  onDragClose
+  onDragClose,
+  paneRef
 }: {
+  paneRef: RefObject<HTMLDivElement | null>
   cacheKey: RightPaneResizeCacheKey
   defaultWidth: number
   sizingPolicy?: RightPaneSizingPolicy
@@ -150,7 +165,6 @@ function useRightPaneResize({
   onDragClose?: () => void
 }) {
   const [storedWidth, setStoredWidth] = useWindowScopedPersistCache(cacheKey, getRightPaneWindowCacheKey(cacheKey))
-  const paneRef = useRef<HTMLDivElement>(null)
   const paneRightRef = useRef(0)
   const pendingDragCloseRef = useRef(false)
   const onDragCloseRef = useRef(onDragClose)
@@ -260,15 +274,20 @@ function useRightPaneResize({
       paneRightRef.current = paneRef.current?.getBoundingClientRect().right ?? event.clientX + paneWidth
       startResizeDrag(event)
     },
-    [paneWidth, startResizeDrag]
+    [paneRef, paneWidth, startResizeDrag]
   )
 
   const setPaneWidth = useCallback((nextWidth: number) => commitWidth(nextWidth), [commitWidth])
   const resetStoredWidth = useCallback(() => {
+    if (sizingPolicyRef.current?.resetWidth === undefined && cacheKey === BROWSER_RIGHT_PANE_CACHE_KEY) {
+      setStoredWidth(null)
+      sizingPolicyRef.current?.onResetWidth?.()
+      return
+    }
     const resetTarget = sizingPolicyRef.current?.resetWidth ?? clampRightPaneWidth(defaultWidth, minWidth, maxWidth)
     setStoredWidth(resetTarget)
     sizingPolicyRef.current?.onResetWidth?.()
-  }, [defaultWidth, maxWidth, minWidth, setStoredWidth])
+  }, [cacheKey, defaultWidth, maxWidth, minWidth, setStoredWidth])
 
   return {
     isResizing,
@@ -322,15 +341,35 @@ export function PersistentRightPaneHost({
   defaultWidth,
   maxWidth,
   cacheKey = ARTIFACT_RIGHT_PANE_CACHE_KEY,
+  widthPreset,
   onLayoutAnimationComplete,
   onFullWidthPhaseChange,
   onResizingChange,
   onDragClose
 }: PersistentRightPaneHostProps) {
   const { t } = useTranslation()
+  const minimalHome = useIsMinimalHome()
+  const isMacTransparentWindow = useMacTransparentWindow()
   const reduceMotion = useReducedMotion()
   const animationControls = useAnimationControls()
-  const resolvedDefaultWidth = defaultWidth ?? (typeof width === 'number' ? width : ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH)
+  const paneRef = useRef<HTMLDivElement>(null)
+  const [shellWidth, setShellWidth] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const shell = paneRef.current?.closest('[data-chat-app-shell-root]')
+    if (!shell || typeof ResizeObserver === 'undefined') return
+    const update = () => {
+      const measured = shell.getBoundingClientRect().width
+      setShellWidth(measured > 0 ? measured : null)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(shell)
+    return () => observer.disconnect()
+  }, [])
+  const resolvedDefaultWidth =
+    widthPreset === 'browser'
+      ? resolveRightPaneWidth(getRightPaneWidthPolicy(widthPreset), null, shellWidth)
+      : (defaultWidth ?? (typeof width === 'number' ? width : ARTIFACT_RIGHT_PANE_DEFAULT_WIDTH))
   const spaceCapRef = useRef<number | null>(null)
   const [mainRegionSizeState, setMainRegionSizeState] = useState<MainRegionSize | null>(null)
   const mainRegionWidth = mainRegionSizeState && mainRegionSizeState.width > 0 ? mainRegionSizeState.width : null
@@ -338,7 +377,8 @@ export function PersistentRightPaneHost({
     ? sizingPolicy.resolveMinWidth({ mainRegionWidth, minWidth })
     : minWidth
 
-  const { isResizing, paneRef, paneWidth, startResizing, setPaneWidth, resetStoredWidth } = useRightPaneResize({
+  const { isResizing, paneWidth, startResizing, setPaneWidth, resetStoredWidth } = useRightPaneResize({
+    paneRef,
     cacheKey,
     defaultWidth: resolvedDefaultWidth,
     sizingPolicy,
@@ -527,6 +567,7 @@ export function PersistentRightPaneHost({
     animationControls.set(plan.motionState)
   }, [animationControls, cacheKey, dockedWidthExpression, effectiveWidth, phase, presetTravelActive, targetMode])
 
+  const transparent = minimalHome && isMacTransparentWindow
   const composerInset = useElevatedComposerInset(paneRef, fullWidthLayout)
   const closed = isClosedRightPanePhase(phase)
   const interactionHidden = targetMode === 'closed'
@@ -581,7 +622,7 @@ export function PersistentRightPaneHost({
               onResize: setPaneWidth,
               invert: true
             })}
-            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize focus-visible:outline-none">
+            className="group/right-pane-resize-handle absolute inset-y-0 right-full z-30 w-2 cursor-col-resize [-webkit-app-region:no-drag] focus-visible:outline-none">
             <div className="absolute top-0 right-0 h-full w-0.5 bg-border opacity-0 transition-opacity group-hover/right-pane-resize-handle:opacity-100 group-focus-visible/right-pane-resize-handle:border-r-2 group-focus-visible/right-pane-resize-handle:border-ring group-focus-visible/right-pane-resize-handle:opacity-100 group-data-[resizing=true]/right-pane-resize-handle:bg-border-strong group-data-[resizing=true]/right-pane-resize-handle:opacity-100" />
           </div>
         )}
@@ -596,6 +637,7 @@ export function PersistentRightPaneHost({
         data-right-pane
         data-right-pane-mode={targetMode}
         data-right-pane-phase={phase}
+        data-transparent={transparent || undefined}
         data-resizing={pointerBlockedForResizing || undefined}
         data-shell-maximized-overlay={fullWidthLayout ? '' : undefined}
         className={cn(
@@ -609,15 +651,26 @@ export function PersistentRightPaneHost({
             composerInset === null ? undefined : ({ '--chat-composer-inset': `${composerInset}px` } as CSSProperties)
           }
           className={cn(
-            'relative h-full min-h-0 overflow-hidden bg-[image:var(--shell-conversation-top-background,none)]',
-            // Use the shell surface when the pane has its own space. Cover the chat in overlay phases.
-            reservesDockedSpace && !fullWidthLayout ? dockedPaneBackground : 'bg-chat-message-well-solid',
+            'relative h-full min-h-0 overflow-hidden pt-[var(--chat-right-pane-top-inset,0px)]',
+            !transparent && 'bg-[image:var(--shell-conversation-top-background,none)]',
+            transparent
+              ? 'bg-transparent [&_[data-right-pane-header]]:bg-transparent'
+              : reservesDockedSpace && !fullWidthLayout
+                ? dockedPaneBackground
+                : 'bg-chat-message-well-solid',
             !interactionHidden && 'pointer-events-auto',
             resizable && !fullWidthLayout && '[border-left:0.5px_solid_var(--border)]'
           )}>
           {/* Let document-level drag listeners keep receiving events over iframes. */}
-          <div className="h-full min-h-0 group-data-[resizing=true]/right-pane:pointer-events-none">
-            <ErrorBoundary>{children}</ErrorBoundary>
+          <div
+            className={cn(
+              'h-full min-h-0 group-data-[resizing=true]/right-pane:pointer-events-none',
+              minimalHome &&
+                '[&_[data-right-pane-header]]:[-webkit-app-region:drag] [&_[data-right-pane-header]_button]:[-webkit-app-region:no-drag]'
+            )}>
+            <RightPaneTransparencyContext value={transparent}>
+              <ErrorBoundary>{children}</ErrorBoundary>
+            </RightPaneTransparencyContext>
           </div>
         </div>
       </motion.div>

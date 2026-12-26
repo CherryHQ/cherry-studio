@@ -7,22 +7,27 @@ to the runtime entry when packaging a host.
 
 ```ts
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import { startPiSession } from '@cherrystudio/agent-runtime-pi'
+import { createPiRuntime } from '@cherrystudio/agent-runtime-pi'
 
-const handle = await startPiSession({
+const runtime = createPiRuntime({
   backendId: runtimeId('local-pi'),
   launch: { executable: piPath, args: ['--no-session'], cwd, env },
-  report: reportError,
+  report: reportError
+})
+const created = await runtime.create({
   mcpServers: [{ name: 'kb', url: knowledgeUrl, headers: knowledgeHeaders }]
 })
+if (created.status !== 'confirmed') throw new Error(created.error.message)
+const handle = created.value
 ```
 
 Node starts the specified executable by default. Hosts can supply a custom
 `SpawnStdio` for sandboxing or process tracking. Its
 `closeAndJoin` should end stdin, wait for process exit and handle a stalled
-child. Use the returned handle's `observe`, `input.submit`, `interrupt`,
-`compact`, `contextUsage` and `release` operations. One handle owns one process. Use
-Pi's session arguments to resume an existing session. Observation covers live
+child. Use `runtime.create(options)` for new sessions, `runtime.open(thread, { sessionFile })`
+to restore a saved session via `--session`, and `runtime.shutdown()` to release all handles.
+Use the returned handle's `observe`, `input.submit`, `interrupt`, `compact`, `contextUsage`,
+and `release` operations. One handle owns one process. Observation covers live
 turns from this connection. Use `onEvent` for additional native events.
 
 The adapter adds `--mode rpc`. One prompt can be active at a time. Acknowledgement
@@ -54,7 +59,8 @@ new process when switching to a different server configuration or trust boundary
 
 ## Native commands
 
-Use `startPiRpc(options)` for the full Pi 1.7.0 protocol. It owns a separate
+Use `createPiRuntime(options)` for the common `AgentRuntime` entry (`create`, `open(thread, { sessionFile })`,
+`shutdown`, and `piRuntimeCapabilities`). Use `startPiRpc(options)` for the full Pi 1.7.0 protocol. It owns a separate
 process. Omit `--no-session` for persistent history. Supply `onEvent` at startup
 to receive streaming, tool, retry and settlement events.
 

@@ -86,6 +86,7 @@ describe('readConversation', () => {
     })
 
     const page = topicOf(readConversation({ sessionId: topic.id, limit: 1 }))
+    expect(page.sessionName).toBe('readable topic')
     expect(page.messages).toHaveLength(1)
     expect(page.nextCursor).toBeDefined()
     expect(page.messages[0].message.id).toBe(second.id)
@@ -147,7 +148,11 @@ describe('readConversation', () => {
       })
     )
     const agentResult = readConversation({ sessionId: session.id, messageId: agentMessage.id })
-    expect(agentResult).toMatchObject({ source: 'agent', message: { id: agentMessage.id, sessionId: session.id } })
+    expect(agentResult).toMatchObject({
+      source: 'agent',
+      sessionName: 'Agent history',
+      message: { id: agentMessage.id, sessionId: session.id }
+    })
 
     const temporary = temporaryChatService.createTopic({ name: 'temporary' })
     temporaryTopicId = temporary.id
@@ -217,6 +222,7 @@ describe('readConversation', () => {
 
     expect(readConversation({ sessionId: runSession.id })).toMatchObject({
       source: 'agent',
+      sessionName: 'Run',
       messages: [{ id: message.id, sessionId: runSession.id }]
     })
   })

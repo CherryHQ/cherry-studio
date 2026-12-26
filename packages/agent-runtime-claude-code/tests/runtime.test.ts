@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 
-import { claudeThread } from '../src'
+import { claudeThread, createClaudeCodeRuntime } from '../src'
 import { readArchive } from '../src/archive'
 import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nativeFixture'
 import { wireFixture } from './wireFixture'
@@ -906,6 +906,44 @@ it('recovers real CLI API rejection identity from raw storage with a fresh owner
       view.snapshot.messages.find((message) => message.id === rejection.uuid)?.parts
     )
     expect(test.children).toHaveLength(1)
+  } finally {
+    await test.close()
+  }
+}, 30000)
+
+it('opens a saved Claude thread with call-site options and refuses declared unsupported options upfront', async () => {
+  const test = await fixture()
+  try {
+    const runtime = test.runtime()
+    const root = confirmed(await runtime.create(test.options))
+    const view = await observe(root)
+    const id = inputId()
+    await root.input!.steer!.submit({ inputId: id, text: 'Save this turn' })
+    const request = await test.request()
+    request.reply.block({ type: 'text', text: 'Persisted reply' })
+    request.reply.finish()
+    await expect.poll(() => view.snapshot.inputs.find((entry) => entry.inputId === id)?.outcome).toBe('completed')
+    confirmed(await runtime.shutdown())
+    await root.release()
+
+    const coldRuntime = createClaudeCodeRuntime({
+      backendId: root.thread.backendId,
+      configDir: test.configDir,
+      capabilities: {
+        mcpTransports: ['stdio', 'http'],
+        refusedOptions: { additionalDirectories: 'Extra directories disabled by policy' }
+      }
+    })
+    expect(coldRuntime.capabilities.mcpTransports).toEqual(['stdio', 'http'])
+    expect(await coldRuntime.open(root.thread, { ...test.options, additionalDirectories: ['/extra'] })).toMatchObject({
+      status: 'unsupported',
+      error: { operation: 'open', code: 'unsupported-option:additionalDirectories' }
+    })
+
+    const reopened = confirmed(await coldRuntime.open(root.thread, test.options))
+    const coldView = await observe(reopened)
+    await expect.poll(() => textOf(coldView.snapshot)).toContain('Persisted reply')
+    confirmed(await coldRuntime.shutdown())
   } finally {
     await test.close()
   }

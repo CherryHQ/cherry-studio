@@ -80,6 +80,15 @@ describe('cherry.clipboard', () => {
     expect(text).toHaveLength(MINI_APP_GUEST_LIMITS.clipboardTextChars)
   })
 
+  it('keeps surrogate pairs intact when clipping a read to the cap', async () => {
+    const cap = MINI_APP_GUEST_LIMITS.clipboardTextChars
+    readText.mockResolvedValueOnce(`${'a'.repeat(cap - 1)}🎉`)
+
+    const { text } = await clipboardCapability.read(A, SENDER)
+    expect(text).toBe('a'.repeat(cap - 1))
+    expect(text.isWellFormed()).toBe(true)
+  })
+
   it('rejects an over-long write before touching the clipboard', async () => {
     const text = 'x'.repeat(MINI_APP_GUEST_LIMITS.clipboardTextChars + 1)
 

@@ -1,11 +1,19 @@
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { CodexSession } from '@cherrystudio/agent-runtime-codex'
 import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
+import { RootMessageProjection } from '../../../agentSession/RootMessageProjection'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import { finalObservedParts } from '../../__tests__/observedParts'
 import type { AgentRuntimeEvent, AgentRuntimeUserInput } from '../../types'
@@ -344,6 +352,130 @@ describe('CodexSessionHost approval canonical tool projection', () => {
     } finally {
       await session.cleanup()
     }
+  })
+})
+
+describe('CodexSessionHost running command output', () => {
+  const dbh = setupTestDatabase()
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const command = (item: Record<string, unknown> = {}) => ({
+    id: 'cmd-1',
+    type: 'commandExecution',
+    command: 'pnpm build',
+    cwd: '/repo',
+    status: 'inProgress',
+    commandActions: [],
+    aggregatedOutput: null,
+    ...item
+  })
+
+  const shellOutput = (part: Parameters<typeof readCherryCallMeta>[0]) => {
+    const tool = readCherryCallMeta(part)?.canonicalTool
+    return tool?.kind === 'shell' ? tool.terminal?.output : undefined
+  }
+
+  /** Applies host events the way AgentSessionRuntimeService does and reports what the renderer is sent. */
+  function project(events: readonly AgentRuntimeEvent[]) {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Work', type: 'user', path: '/repo', orderKey: 'a0' })
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'provider-1', presetId: 'codex' }).run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({ id: 'session-1', workspaceId: 'ws-1', name: 'Root', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionContextTable)
+      .values({
+        id: 'local-context',
+        sessionId: 'session-1',
+        runtimeKind: 'local',
+        localProviderId: 'provider-1',
+        status: 'active',
+        nativeThreadId: 'root-thread'
+      })
+      .run()
+    const reply = messages.saveMessage({
+      sessionId: 'session-1',
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    const projection = new RootMessageProjection('local-context', { lastPos: 0 })
+    const accepted = events.flatMap((event) => {
+      if (event.type === 'message-projection') projection.accept(event.projection, reply.id)
+      if (event.type === 'message.parts') return projection.changePart(event)
+      return event.type === 'local-tool-terminal' ? projection.changeTerminal(event) : []
+    })
+    const card = projection.parts(reply.id)?.find((part) => part.type === 'dynamic-tool')
+    if (!card) throw new Error('Expected the command card')
+    return {
+      card,
+      sent: accepted.map(({ patch }) =>
+        patch.type === 'part-put' && patch.terminalPatch ? patch.terminalPatch : patch
+      )
+    }
+  }
+
+  it('sends each chunk once and keeps appending to the same card after a mid-turn message', async () => {
+    const chunks = ['  indented\n', 'second\n', '\n', 'after steer']
+    const session = await startHostSession()
+    session.host.emit({ type: 'tool', itemId: 'cmd-1', name: 'commandExecution', input: command() })
+    for (const delta of chunks) {
+      if (delta === chunks.at(-1)) session.host.emit({ type: 'steer-boundary', inputIds: [runtimeId('steer-1')] })
+      session.host.emit({ type: 'tool-output-delta', itemId: 'cmd-1', delta })
+    }
+    await session.cleanup()
+
+    const { card, sent } = project(session.events)
+    expect(sent.map((patch) => (patch.type === 'part-tool-terminal' ? patch.delta.append : patch.type))).toEqual([
+      'part-add',
+      ...chunks
+    ])
+    expect(shellOutput(card)).toBe(chunks.join(''))
+  })
+
+  it('keeps earlier output when a running command asks for approval', async () => {
+    const session = await startHostSession()
+    try {
+      session.host.emit({ type: 'tool', itemId: 'cmd-1', name: 'commandExecution', input: command() })
+      session.host.emit({ type: 'tool-output-delta', itemId: 'cmd-1', delta: 'before\n' })
+      const decision = session.host.approve(
+        { itemId: 'cmd-1', title: 'Codex: Command', input: command(), options: DEFAULT_APPROVAL_OPTIONS },
+        new AbortController().signal
+      )
+      const { request } = await session.waitForApprovalRequest('cmd-1')
+      expect(shellOutput({ callProviderMetadata: request.providerMetadata })).toBe('before\n')
+
+      toolApprovalRegistry.dispatch(request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'accept' }
+      })
+      await decision
+      session.host.emit({ type: 'tool-output-delta', itemId: 'cmd-1', delta: 'after\n' })
+    } finally {
+      await session.cleanup()
+    }
+
+    expect(shellOutput(project(session.events).card)).toBe('before\nafter\n')
+  })
+
+  it.each([
+    { kind: 'shell', commandActions: [] },
+    { kind: 'search', commandActions: [{ type: 'search', command: 'rg foo', query: 'foo', path: null }] }
+  ])('keeps the streamed output of a $kind command whose result carries none', async ({ commandActions }) => {
+    const session = await startHostSession()
+    const completed = command({ commandActions, status: 'completed', exitCode: 0 })
+    session.host.emit({ type: 'tool', itemId: 'cmd-1', name: 'commandExecution', input: command({ commandActions }) })
+    session.host.emit({ type: 'tool-output-delta', itemId: 'cmd-1', delta: 'a.ts:1:foo' })
+    session.host.emit({ type: 'tool', itemId: 'cmd-1', name: 'commandExecution', input: completed })
+    session.host.emit({ type: 'tool-result', itemId: 'cmd-1', output: completed, failed: false })
+    await session.cleanup()
+
+    expect(project(session.events).card).toMatchObject({ state: 'output-available', output: 'a.ts:1:foo' })
   })
 })
 

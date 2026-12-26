@@ -27,8 +27,8 @@ Full generation takes the source declarations, the upstream feeds, and the start
 
 | File | Role | Keyed by |
 | --- | --- | --- |
-| `data/local-runtimes.json` | Native archives generated from `src/localRuntimes.ts`. Bundled with the app and excluded from remote snapshots. | runtime id |
-| `data/local-models.json` | Local GGUF and MLX releases and hardware profiles generated offline from `src/localModels.ts`. Desktop selects installation paths and native runtimes. | release id |
+| `data/local-runtimes.json` | App-pinned JS bindings from `src/localRuntimes.ts` and remotely updatable executables from `src/engines/`. | runtime id |
+| `data/local-models.json` | Local GGUF and MLX releases and hardware profiles assembled by `src/localModels.ts` from `src/local-models/` and `src/hardware-profiles/`. Desktop selects installation paths and native runtimes. | release id |
 | `data/models.json` | **Creator catalog** — every model that exists, with intrinsic metadata: `capabilities`, `inputModalities` / `outputModalities`, `contextWindow`, `maxOutputTokens`, `ownedBy`. | canonical model id |
 | `data/providers.json` | **Connection config** — per provider: `endpointConfigs` (baseUrl + adapterFamily per endpoint type), `defaultChatEndpoint`, `apiFeatures`, `metadata.website`. | provider id |
 | `data/provider-models.json` | **M:N overrides** — one row per *(provider, model)* that needs non-derivable data: `apiModelId`, pricing, image transport, endpoint-keyed `reasoningContracts`, `disabled`, or a standalone vendor-exclusive model. | (providerId, modelId) |

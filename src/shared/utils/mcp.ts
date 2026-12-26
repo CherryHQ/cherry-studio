@@ -13,6 +13,7 @@ export function mcpToolTitle(tool: { title?: string; annotations?: { title?: str
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
+  empiriolabs: '@cherry/empiriolabs',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
   roam: '@cherry/roam',
@@ -25,6 +26,7 @@ export const BuiltinMcpServerNames = {
   difyKnowledge: '@cherry/dify-knowledge',
   python: '@cherry/python',
   didiMcp: '@cherry/didi-mcp',
+  cloudbase: '@cherry/cloudbase',
   browser: '@cherry/browser',
   nowledgeMem: '@cherry/nowledge-mem',
   hub: '@cherry/hub'
@@ -41,6 +43,7 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
   return (
     isBuiltinMcpServerName(name) &&
+    name !== BuiltinMcpServerNames.empiriolabs &&
     name !== BuiltinMcpServerNames.kling &&
     name !== BuiltinMcpServerNames.klingCn &&
     name !== BuiltinMcpServerNames.roam

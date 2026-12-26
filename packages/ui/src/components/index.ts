@@ -21,6 +21,7 @@ export {
   DialogPortalContainerProvider,
   type PortalContainer,
   PortalContainerProvider,
+  useDialogPortalContainer,
   usePortalContainer
 } from './primitives/portal-container'
 export { default as Spinner } from './primitives/spinner'
@@ -71,17 +72,6 @@ export {
 export { default as Ellipsis } from './composites/ellipsis'
 export { default as EmojiAvatar } from './composites/emoji-avatar'
 export { EmptyState, type EmptyStateIllustration, type EmptyStateProps } from './composites/empty-state'
-export {
-  type EntityItemBase,
-  EntitySelector,
-  type EntitySelectorContextMenuFactory,
-  type EntitySelectorMultiSelect,
-  type EntitySelectorPopoverContentProps,
-  type EntitySelectorProps,
-  type EntitySelectorRowContext,
-  type EntitySelectorSearch,
-  type EntitySelectorSection
-} from './composites/entity-selector'
 export { Box, Center, ColFlex, Flex, RowFlex, SpaceBetweenRowFlex } from './composites/flex'
 export { default as HorizontalScrollContainer } from './composites/horizontal-scroll-container'
 export {
@@ -95,6 +85,58 @@ export {
 } from './composites/page-side-panel'
 export { SearchInput, type SearchInputProps } from './composites/search-input'
 export { SelectDropdown, type SelectDropdownProps } from './composites/select-dropdown'
+export {
+  DEFAULT_SELECTOR_CONTENT_HEIGHT,
+  Selector,
+  SelectorAction,
+  type SelectorActionProps,
+  type SelectorActions,
+  SelectorBody,
+  type SelectorBodyProps,
+  SelectorContent,
+  type SelectorContentProps,
+  SelectorContext,
+  type SelectorContextValue,
+  SelectorDialogContent,
+  type SelectorDialogContentProps,
+  SelectorDialogRoot,
+  type SelectorDialogRootProps,
+  SelectorFilter,
+  type SelectorFilterProps,
+  SelectorFooter,
+  type SelectorFooterProps,
+  type SelectorItemMeta,
+  type SelectorLayout,
+  SelectorLayoutContext,
+  SelectorList,
+  type SelectorListProps,
+  type SelectorMeta,
+  type SelectorMountStrategy,
+  SelectorMultiSelectBar,
+  type SelectorMultiSelectBarProps,
+  SelectorOption,
+  SelectorOptionContext,
+  type SelectorOptionContextValue,
+  type SelectorOptionProps,
+  type SelectorPresentation,
+  SelectorRoot,
+  type SelectorRootProps,
+  SelectorSearch,
+  type SelectorSearchProps,
+  SelectorSelectableAction,
+  type SelectorSelectableActionProps,
+  type SelectorState,
+  SelectorTrigger,
+  type SelectorTriggerProps,
+  SelectorVirtualList,
+  type SelectorVirtualListProps,
+  useOptionalSelector,
+  useOptionalSelectorLayout,
+  useSelector,
+  useSelectorChromeRef,
+  useSelectorLayout,
+  useSelectorOption
+} from './composites/selector'
 
 // Icon Components — import from '@cherrystudio/ui/icons' path
 export type { CompoundIcon, IconAvatarProps, IconComponent, IconMeta, IconProps } from './icons/types'

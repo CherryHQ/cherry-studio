@@ -53,6 +53,7 @@ export interface MessageVirtualListHandle {
   scrollToRange(range: Range): void
   isFollowing(): boolean
   getScrollElement(): HTMLElement | null
+  getDistanceToBottom(): number
 }
 
 export interface ChatVirtualizerRuntimeOptions<T> {
@@ -341,14 +342,26 @@ export function useChatVirtualizerRuntime<T>({
       if (!el || !handle || itemsRef.current.length === 0) return
       if (bottomScrollAnimatingRef.current && behavior !== 'smooth') return
       smoothScroll.cancel()
-      const target = getRealBottom(el, bottomFollowInsetRef.current)
-      const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
-      if (isAwayFromBottom) {
-        suppressNextAutoscrollConfirm()
+      // Streaming updates follow the live edge through virtua's cached item offsets.
+      // Measuring the scroller here would force style and layout on every mutation.
+      const needsGeometry = behavior === 'smooth' || autoscrollCandidateRef.current || autoscrollActiveRef.current
+      if (needsGeometry) {
+        const target = getRealBottom(el, bottomFollowInsetRef.current)
+        const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
+        if (isAwayFromBottom) {
+          suppressNextAutoscrollConfirm()
+        }
+        // Virtua must own the scroll so pending measurements cannot discard
+        // historical rows as though the user had scrolled past them.
+        bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
+      } else {
+        bottomScrollAnimatingRef.current = false
       }
-      // Virtua must own the scroll so pending measurements cannot discard
-      // historical rows as though the user had scrolled past them.
-      bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
+      /**
+       * @quirk virtua-scroll-to-index-bottom: Follow bottom via VirtualizerHandle.scrollToIndex(lastIndex, { align: 'end' }) instead of setting DOM scrollTop
+       * @why Writing DOM scrollTop directly overshoots unmeasured rows and causes Virtua to drop trailing buffer and unmount historical messages
+       * @revisit Permanent Virtua programmatic scroll contract
+       */
       handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
       if (
         bottomScrollAnimatingRef.current &&
@@ -366,6 +379,23 @@ export function useChatVirtualizerRuntime<T>({
     isFollowing: viewportFollow.isFollowing,
     stickToBottom: stickToEffectiveBottom
   })
+  const autoStickFrameRef = useRef<number | null>(null)
+  const cancelAutoStickFrame = useCallback(() => {
+    if (autoStickFrameRef.current === null) return
+    cancelAnimationFrame(autoStickFrameRef.current)
+    autoStickFrameRef.current = null
+  }, [])
+  const flushAutoStick = useCallback(() => {
+    cancelAutoStickFrame()
+    autoStick.onContentSizeChange()
+  }, [autoStick, cancelAutoStickFrame])
+  const requestAutoStick = useCallback(() => {
+    if (autoStickFrameRef.current !== null) return
+    autoStickFrameRef.current = requestAnimationFrame(() => {
+      autoStickFrameRef.current = null
+      autoStick.onContentSizeChange()
+    })
+  }, [autoStick])
 
   const updateScrollToBottomButtonVisibility = useCallback(() => {
     const el = scrollerRef.current
@@ -771,7 +801,7 @@ export function useChatVirtualizerRuntime<T>({
         // the frozen viewport.
         maintainFreezeScrollRange()
       }
-      autoStick.onContentSizeChange()
+      flushAutoStick()
       if (shouldHoldRestingViewport) {
         // The single writer while the user drives: hold the frozen viewport
         // against whatever just resized (streaming growth, block toggles,
@@ -785,7 +815,7 @@ export function useChatVirtualizerRuntime<T>({
           reassertFreeze()
         }
       }
-      updateScrollToBottomButtonVisibility()
+      if (!viewportFollow.isFollowing()) updateScrollToBottomButtonVisibility()
     })
     observer.observe(content)
     // Also observe the scroller — the composer can expand (long paste) and
@@ -795,7 +825,7 @@ export function useChatVirtualizerRuntime<T>({
     if (scroller) observer.observe(scroller)
     return () => observer.disconnect()
   }, [
-    autoStick,
+    flushAutoStick,
     isUserScrollIntentPending,
     maintainFreezeScrollRange,
     reassertFreeze,
@@ -807,10 +837,23 @@ export function useChatVirtualizerRuntime<T>({
     const content = contentRef.current
     if (!content || typeof MutationObserver === 'undefined') return
 
-    const observer = new MutationObserver(() => autoStick.onContentSizeChange())
+    // Text updates arrive many times per frame while streaming; coalesce them into
+    // one live-edge reconciliation. Structural additions (new messages or blocks)
+    // still reconcile before paint.
+    const observer = new MutationObserver((records) => {
+      const addedElement = records.some(
+        (record) =>
+          record.type === 'childList' && [...record.addedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE)
+      )
+      if (addedElement) flushAutoStick()
+      else requestAutoStick()
+    })
     observer.observe(content, { childList: true, characterData: true, subtree: true })
-    return () => observer.disconnect()
-  }, [autoStick])
+    return () => {
+      observer.disconnect()
+      cancelAutoStickFrame()
+    }
+  }, [cancelAutoStickFrame, flushAutoStick, requestAutoStick])
 
   // Initial scroll on mount is owned by `useScrollPositionMemory` above: it
   // restores the saved anchor for this topic, or scrolls to the newest message
@@ -1210,7 +1253,11 @@ export function useChatVirtualizerRuntime<T>({
       scrollToElement,
       scrollToRange,
       isFollowing: viewportFollow.isFollowing,
-      getScrollElement: () => scrollerRef.current
+      getScrollElement: () => scrollerRef.current,
+      getDistanceToBottom: () => {
+        const scroller = scrollerRef.current
+        return scroller ? getDistanceToBottom(scroller, bottomFollowInsetRef.current) : Infinity
+      }
     }),
     [
       clampToReachable,

@@ -1,5 +1,30 @@
 # @cherrystudio/agent-runtime-qwen-acp
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30227](https://github.com/CherryHQ/cherry-studio/pull/30227) [`f6dc368`](https://github.com/CherryHQ/cherry-studio/commit/f6dc3685c167885d0e68c026782a052ce28c6397) Thanks [@1lck](https://github.com/1lck)! - Keep Qwen subagent shell command tool titles from emitting half a surrogate pair when truncated.
+
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
+## 0.3.0
+
+### Minor Changes
+
+- [#29863](https://github.com/CherryHQ/cherry-studio/pull/29863) [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35) Thanks [@DeJeune](https://github.com/DeJeune)! - Unify `AgentRuntime` open/create generics and add measured `RuntimeCapabilities` (`refusedOptions`, `resumeSemantics`, `mcpTransports`, `mcpToolsListChanged`) across runtime packages. Unify `AcpThreadHandle`, support call-site `open(thread, configuration?)` with `session/resume` negotiation and `fresh-process-required` guards, add `createPiRuntime()`, remove redundant `startPiSession`, and declare verified capabilities on tested ACP CLI presets.
+
+### Patch Changes
+
+- [#29950](https://github.com/CherryHQ/cherry-studio/pull/29950) [`5594359`](https://github.com/CherryHQ/cherry-studio/commit/5594359857cd2704916dd886fd08b69bcf9bec1e) Thanks [@DeJeune](https://github.com/DeJeune)! - Report the `placed` input fact when ACP mid-turn steers are immediately dispatched (`steerWithPrompt`) or injected (`outcome: "injected"` / `craft/drainMidTurnQueue`) so hosts can place them on the session timeline.
+- Updated dependencies [[`c188fcf`](https://github.com/CherryHQ/cherry-studio/commit/c188fcfecb549ce54205f32f95d6c1b231f77015), [`5594359`](https://github.com/CherryHQ/cherry-studio/commit/5594359857cd2704916dd886fd08b69bcf9bec1e), [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime-acp@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

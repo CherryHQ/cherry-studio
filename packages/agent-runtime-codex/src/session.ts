@@ -7,6 +7,7 @@ import {
   runtimeId,
   type InputId,
   type OperationResult,
+  type RuntimeCapabilities,
   type RuntimeCommandInvocation,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
@@ -1445,7 +1446,11 @@ export class CodexSession {
       steer.settle(endedSteer(turn, inputId))
     }
     if (turn.id) {
-      // An interrupt can finish the turn and close stdio before cancelled approvals reach the server.
+      /**
+       * @quirk codex-approval-cancel-before-interrupt: Flush pending approval cancellation replies to stdio before turn/interrupt
+       * @why Codex App Server can finish an interrupted turn and trigger process exit before async server-request cancellation replies are written
+       * @revisit When Codex App Server drains outstanding server-request responses before acknowledging turn/interrupt
+       */
       if (this.options.signal.aborted) await this.client.flushServerReplies(this.shared ? this.id : undefined)
       if (this.turn === turn) await this.client.request('turn/interrupt', { threadId: this.id, turnId: turn.id })
     }
@@ -1460,6 +1465,11 @@ function endedSteer(turn: ActiveTurn, inputId: InputId): SubmitResult {
   return turn.interruptRequested
     ? rejectedSteer(inputId, 'cancelled-before-dispatch', 'Codex stopped before dispatching the input')
     : rejectedSteer(inputId, 'turn-ended', 'The original Codex turn ended')
+}
+
+export const codexRuntimeCapabilities: RuntimeCapabilities = {
+  mcpTransports: ['http', 'stdio'],
+  resumeSemantics: { mcpServersMode: 'replace' }
 }
 
 export const listCodexBuiltinCommands = CodexSession.listBuiltinCommands

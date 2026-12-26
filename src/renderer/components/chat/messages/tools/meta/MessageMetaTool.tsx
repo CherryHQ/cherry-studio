@@ -29,7 +29,7 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
   const [copied, setCopied] = useState(false)
   const { setTimeoutTimer } = useTimer()
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
 

@@ -103,7 +103,7 @@ export function createQwen3SpeechModel(options: SpeechOptions): SpeechModelV3 {
       if (
         !voice ||
         !language ||
-        !LANGUAGES[language] ||
+        !Object.hasOwn(LANGUAGES, language) ||
         !Number.isFinite(speed) ||
         speed < MIN_SPEECH_SPEED ||
         speed > MAX_SPEECH_SPEED ||
@@ -158,7 +158,7 @@ function startPcmSpeech(
     if (
       !voice ||
       !language ||
-      !LANGUAGES[language] ||
+      !Object.hasOwn(LANGUAGES, language) ||
       !Number.isFinite(speed) ||
       speed < MIN_SPEECH_SPEED ||
       speed > MAX_SPEECH_SPEED
@@ -276,7 +276,7 @@ export const qwen3SpeechDefinition: SpeechModelDefinition = {
   },
   getDefaultVoice: async (language, signal) => {
     checkAbort(signal)
-    if (language && !LANGUAGES[language]) return null
+    if (language && !Object.hasOwn(LANGUAGES, language)) return null
     return VOICES.find((voice) => voice.locale === language) ?? VOICES[0]
   },
   download: () =>

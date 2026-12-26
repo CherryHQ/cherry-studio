@@ -3,6 +3,7 @@ import type { CliInstaller } from '@cherrystudio/agent-runtime/cli'
 
 export const antigravityCli = {
   processSharing: 'unique-session-mcp',
+  capabilities: { mcpTransports: ['http', 'stdio'], resumeSemantics: { mcpServersMode: 'replace' } },
   id: 'antigravity-acp',
   legacyCliId: 'antigravity-cli',
   modelSupport: { endpoints: ['google-generate-content'], providerPolicy: 'gemini-with-aggregators' },

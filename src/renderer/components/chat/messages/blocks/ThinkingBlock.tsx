@@ -2,7 +2,7 @@ import { type CSSProperties, memo, use, useCallback, useEffect, useId, useMemo, 
 import { useTranslation } from 'react-i18next'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamFollow, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -73,7 +73,7 @@ export const ThinkingBlockContent = memo(
             fontSize
           } as CSSProperties
         }>
-        <StreamText source={content} live={isStreaming} settings={technical} markdown>
+        <StreamText source={content} live={isStreaming} settings={sourceCode} markdown>
           {(shown, busy) => (
             <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />
           )}

@@ -10,15 +10,23 @@ it('serves detection and streaming translation with distinct usage through aiMoc
       body: JSON.stringify({ model: 'translation-model', messages, stream, stream_options: { include_usage: true } })
     })
   try {
-    const detected = await request([
-      { role: 'system', content: `You precisely identify the language. <text>${server.inputs[0]}</text>` },
-      { role: 'user', content: 'follow system prompt' }
-    ])
-    expect(detected.status).toBe(200)
-    expect(await detected.json()).toMatchObject({
-      choices: [{ message: { content: 'zh-cn' } }],
-      usage: { prompt_tokens: 17, completion_tokens: 3, total_tokens: 20 }
-    })
+    for (const messages of [
+      [
+        { role: 'system', content: 'Detect the language in the user message.' },
+        { role: 'user', content: server.inputs[0] }
+      ],
+      [
+        { role: 'system', content: `You precisely identify the language. <text>${server.inputs[0]}</text>` },
+        { role: 'user', content: 'follow system prompt' }
+      ]
+    ]) {
+      const detected = await request(messages)
+      expect(detected.status).toBe(200)
+      expect(await detected.json()).toMatchObject({
+        choices: [{ message: { content: 'zh-cn' } }],
+        usage: { prompt_tokens: 17, completion_tokens: 3, total_tokens: 20 }
+      })
+    }
     const translated = await request([{ role: 'user', content: server.inputs[1] }], true)
     expect(translated.status).toBe(200)
     const chunks = (await translated.text())
@@ -38,8 +46,8 @@ it('serves detection and streaming translation with distinct usage through aiMoc
     const unmatched = await request([{ role: 'user', content: 'not a translation fixture' }])
     expect(unmatched.status).toBe(503)
     await unmatched.text()
-    expect(server.requests).toHaveLength(3)
-    expect(server.requests[1]).toMatchObject({ model: 'translation-model', stream: true })
+    expect(server.requests).toHaveLength(4)
+    expect(server.requests[2]).toMatchObject({ model: 'translation-model', stream: true })
   } finally {
     await server.close()
   }

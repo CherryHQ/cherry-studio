@@ -3,12 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { type CanonicalToolCall, isPlainRecord, nonEmptyString } from '@cherrystudio/agent-runtime/tools'
 import { Button, Tooltip } from '@cherrystudio/ui'
-import { AssistantAvatarImage, AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
-import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { extractSubagentAvatarIdentity, SubagentAvatar } from '@renderer/components/Avatar/SubagentAvatar'
 import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
-import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
-import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
 import type { ToolInput } from '../shared/agentToolTypes'
@@ -24,22 +21,6 @@ export interface SubagentTaskRowProps {
   hasError?: boolean
   selected?: boolean
   onOpenFlow: () => void
-}
-
-function SubagentAvatar({ agentId, role, fallback }: { agentId?: string; role?: string; fallback: string }) {
-  const { agents } = useAgents({ includeDisabledLocal: true })
-  const named = !agentId && role ? agents.filter((agent) => agent.name === role) : []
-  const agent = agentId ? agents.find((agent) => agent.id === agentId) : named.length === 1 ? named[0] : undefined
-  const emoji = agent ? getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id) : fallback
-  return (
-    <AssistantAvatarImage
-      src={agent?.avatarSrc}
-      alt=""
-      size={16}
-      className="rounded-full object-cover"
-      fallback={<AvatarGlyph emoji={emoji} size={16} />}
-    />
-  )
 }
 
 export function SubagentTaskRow({
@@ -58,9 +39,7 @@ export function SubagentTaskRow({
   const isSelected = selected ?? (toolCallId ? (isToolFlowActive?.(toolCallId) ?? false) : false)
   const args: Record<string, unknown> = isPlainRecord(input) ? input : {}
   const subagent = canonicalTool?.kind === 'subagent' ? canonicalTool : undefined
-  const agentId = nonEmptyString(args.agentId ?? args.agent_id)
-  const role = nonEmptyString(subagent?.subagentType ?? args.subagent_type)
-  const fallback = deriveCherryIpAvatar(toolCallId || title)
+  const { agentId, role } = extractSubagentAvatarIdentity(input, canonicalTool)
   const requestedModel = nonEmptyString(subagent?.model) ?? nonEmptyString(args.model)
   const running = status === 'streaming' || status === 'invoking'
   const stopped = status === 'cancelled'
@@ -89,13 +68,7 @@ export function SubagentTaskRow({
           (working || stopped) && 'text-muted-foreground',
           isSelected && 'bg-accent'
         )}>
-        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
-          {agentId || role ? (
-            <SubagentAvatar agentId={agentId} role={role} fallback={fallback} />
-          ) : (
-            <AvatarGlyph emoji={fallback} size={16} />
-          )}
-        </span>
+        <SubagentAvatar toolCallId={toolCallId} title={title} agentId={agentId} role={role} size={16} />
         <span ref={titleRef} className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>
           {title}
         </span>

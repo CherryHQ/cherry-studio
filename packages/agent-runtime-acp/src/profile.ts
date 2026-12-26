@@ -3,7 +3,8 @@ import type { Document } from 'yaml'
 import {
   cliConfigRecord as acpConfigRecord,
   type CliPreset,
-  type JsonModelProfile
+  type JsonModelProfile,
+  type RuntimeCapabilities
 } from '@cherrystudio/agent-runtime/cli'
 
 import type { AcpPermissionModes } from './permissionMode'
@@ -11,7 +12,7 @@ import type { AcpPermissionModes } from './permissionMode'
 export { acpConfigRecord }
 export { tomlModelField, type TomlModelProfile } from '@cherrystudio/agent-runtime/cli'
 
-export type { PermissionModeCatalog } from '@cherrystudio/agent-runtime/cli'
+export type { PermissionModeCatalog, RuntimeCapabilities } from '@cherrystudio/agent-runtime/cli'
 export type { AcpPermissionModes } from './permissionMode'
 
 export type AcpEnv = Record<string, string | undefined>
@@ -39,6 +40,8 @@ export interface AcpLoginProfile {
 export interface AcpCliOptions {
   /** Verified concurrent session support. Omit to isolate each launch. */
   processSharing?: 'without-mcp' | 'session-mcp' | 'unique-session-mcp'
+  /** Measured session capabilities such as MCP resume behavior and transports. */
+  capabilities?: RuntimeCapabilities
   accountArgs?: readonly string[]
   auth?: AcpLoginProfile
   gatewayModelEndpoint?: AcpGatewayModelEndpoint

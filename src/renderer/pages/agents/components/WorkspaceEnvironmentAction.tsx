@@ -11,7 +11,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
@@ -58,6 +57,7 @@ export interface WorkspaceEnvironmentComposerBarProps {
   readonly leadingControl?: ReactNode
   readonly pendingProvision: PendingEnvironmentProvision | null
   readonly onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
+  readonly onWorkspaceModeChange?: (next: PendingEnvironmentProvision | null) => void
   readonly onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   readonly environmentChanging?: boolean
   readonly operationId: string | null
@@ -76,6 +76,7 @@ export function WorkspaceEnvironmentComposerBar({
   leadingControl,
   pendingProvision,
   onPendingProvisionChange,
+  onWorkspaceModeChange,
   onSelectEnvironment,
   environmentChanging = false,
   operationId,
@@ -90,7 +91,7 @@ export function WorkspaceEnvironmentComposerBar({
   const workspaceId = getUserWorkspaceId(session)
   const fetchedData = useWorkspaceEnvironmentBarData(prefetchedData ? null : workspaceId)
   const resolvedData = prefetchedData ?? fetchedData
-  const { workspacePath, provisioners, environments } = resolvedData
+  const { workspacePath, provisioners } = resolvedData
 
   const optionsEntry = useMemo(() => {
     snapshot.version
@@ -109,7 +110,7 @@ export function WorkspaceEnvironmentComposerBar({
     return registry.getExtensions(agentWorkspaceInlineStatusSlot)
   }, [registry, snapshot.version])
 
-  const hasModeChoices = provisioners.length > 0 || environments.length > 0
+  const hasModeChoices = provisioners.length > 0
   if (!leadingControl && (!workspaceId || (!hasModeChoices && statusEntries.length === 0))) return null
 
   const isBusy = operationId !== null || environmentChanging
@@ -134,7 +135,7 @@ export function WorkspaceEnvironmentComposerBar({
   const resolvedParentPath = workspacePath ?? session.workspace?.path ?? ''
   const activeWorkingDirectory = session.environment?.path ?? session.workspace?.path ?? ''
 
-  const renderEnvironmentDropdown = (compact: boolean) => (
+  const renderEnvironmentDropdown = () => (
     <DropdownMenu
       onOpenChange={(open) => {
         if (open) resolvedData.refresh()
@@ -145,32 +146,14 @@ export function WorkspaceEnvironmentComposerBar({
           variant="ghost"
           size="sm"
           data-testid="derived-workspace-mode-trigger"
-          aria-label={compact && !isIsolatedSession ? t('agent.session.derived_workspace.menu_title') : undefined}
-          className={cn(
-            'h-6.5 gap-1 rounded-md text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground',
-            compact ? (isIsolatedSession ? 'max-w-44 px-1.5' : 'px-1.5') : 'max-w-64 gap-1.5 px-2'
-          )}>
-          {compact ? (
-            isIsolatedSession ? (
-              <>
-                <Copy className="size-3 shrink-0" />
-                <span className="truncate">{activeEnvironment.name}</span>
-                <ChevronDown className="size-3 shrink-0" />
-              </>
-            ) : (
-              <ChevronDown className="size-3.5 shrink-0" />
-            )
+          className="h-6.5 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground">
+          {pendingProvision || isIsolatedSession ? (
+            <Copy className="size-3.5 shrink-0" />
           ) : (
-            <>
-              {pendingProvision || isIsolatedSession ? (
-                <Copy className="size-3.5 shrink-0" />
-              ) : (
-                <Folder className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">{triggerLabel}</span>
-              <ChevronDown className="size-3 shrink-0" />
-            </>
+            <Folder className="size-3.5 shrink-0" />
           )}
+          <span className="truncate">{triggerLabel}</span>
+          <ChevronDown className="size-3 shrink-0" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-72">
@@ -180,6 +163,7 @@ export function WorkspaceEnvironmentComposerBar({
         <DropdownMenuItem
           onSelect={() => {
             onPendingProvisionChange(null)
+            onWorkspaceModeChange?.(null)
             if (activeEnvironment !== null) {
               void onSelectEnvironment(null)
             }
@@ -195,14 +179,16 @@ export function WorkspaceEnvironmentComposerBar({
           return (
             <DropdownMenuItem
               key={`${provisioner.pluginId}:${provisioner.provisionerId}`}
-              onSelect={() =>
-                onPendingProvisionChange({
+              onSelect={() => {
+                const next = {
                   pluginId: provisioner.pluginId,
                   provisionerId: provisioner.provisionerId,
                   labelKey: provisioner.labelKey,
                   options: {}
-                })
-              }>
+                }
+                onPendingProvisionChange(next)
+                onWorkspaceModeChange?.(next)
+              }}>
               <Copy className="size-3.5 shrink-0" />
               <span className="flex-1 truncate">
                 <PluginLabel pluginId={provisioner.pluginId} labelKey={provisioner.labelKey} />
@@ -211,38 +197,13 @@ export function WorkspaceEnvironmentComposerBar({
             </DropdownMenuItem>
           )
         })}
-        {environments.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            {environments.map((env) => {
-              const selected = !pendingProvision && activeEnvironment?.id === env.id
-              return (
-                <DropdownMenuItem
-                  key={env.id}
-                  onSelect={() => {
-                    onPendingProvisionChange(null)
-                    if (activeEnvironment?.id !== env.id) {
-                      void onSelectEnvironment(env.id)
-                    }
-                  }}>
-                  <Copy className="size-3.5 shrink-0" />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-medium">{env.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{env.path}</span>
-                  </div>
-                  {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-                </DropdownMenuItem>
-              )
-            })}
-          </>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
 
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex max-w-full min-w-0 items-center gap-1.5 [&>button]:min-w-0 [&>button]:shrink">
         {leadingControl}
         {leadingControl && workspaceId !== null && hasModeChoices ? (
           <span aria-hidden className="h-3.5 w-px shrink-0 bg-border/70" />
@@ -267,14 +228,17 @@ export function WorkspaceEnvironmentComposerBar({
                   disabled={isBusy}
                   onCheckedChange={(checked) => {
                     if (checked === true) {
-                      onPendingProvisionChange({
+                      const next = {
                         pluginId: singleProvisioner.pluginId,
                         provisionerId: singleProvisioner.provisionerId,
                         labelKey: singleProvisioner.labelKey,
                         options: {}
-                      })
+                      }
+                      onPendingProvisionChange(next)
+                      onWorkspaceModeChange?.(next)
                     } else {
                       onPendingProvisionChange(null)
+                      onWorkspaceModeChange?.(null)
                       if (activeEnvironment !== null) {
                         void onSelectEnvironment(null)
                       }
@@ -285,16 +249,15 @@ export function WorkspaceEnvironmentComposerBar({
                   <PluginLabel pluginId={singleProvisioner.pluginId} labelKey={singleProvisioner.labelKey} />
                 </span>
               </label>
-              {environments.length > 0 ? renderEnvironmentDropdown(true) : null}
             </>
           ) : (
-            renderEnvironmentDropdown(false)
+            renderEnvironmentDropdown()
           )
         ) : null}
       </div>
 
       {workspaceId !== null ? (
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 grow basis-20 items-center justify-end gap-1.5 empty:hidden [&>*]:min-w-0 [&>*]:shrink">
           {operationId !== null ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               {progress ? (
@@ -316,6 +279,7 @@ export function WorkspaceEnvironmentComposerBar({
               <SlotOutlet
                 entry={optionsEntry}
                 intent="create"
+                workspaceId={workspaceId}
                 parentPath={resolvedParentPath}
                 value={pendingProvision.options}
                 onChange={(options: unknown) => onPendingProvisionChange({ ...pendingProvision, options })}
