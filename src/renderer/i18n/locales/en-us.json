@@ -3240,7 +3240,7 @@
   "local_agents.auto_update_hint": "Automatically update enabled CLIs that support in-app upgrades. Active conversations are not interrupted.",
   "local_agents.badge": "Local",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Agents is currently in beta. Functionality and CLI compatibility are continuously improving.",
+  "local_agents.beta_tooltip": "Agents are currently in beta. Functionality and CLI compatibility are continuously improving.",
   "local_agents.browser_control": "Built-in browser control",
   "local_agents.browser_control_custom_hint": "Custom ACP executables keep built-in browser control disabled until you opt in.",
   "local_agents.browser_control_disabled": "Disabled",

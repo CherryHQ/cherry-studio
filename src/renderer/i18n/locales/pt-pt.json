@@ -3240,7 +3240,7 @@
   "local_agents.auto_update_hint": "Atualiza automaticamente os CLIs ativados que suportam atualizações na aplicação. As conversas ativas não são interrompidas.",
   "local_agents.badge": "Local",
   "local_agents.beta_badge": "Beta",
-  "local_agents.beta_tooltip": "Agentes está atualmente em versão beta. As funcionalidades e a compatibilidade com CLI estão em melhoria contínua.",
+  "local_agents.beta_tooltip": "Os Agentes estão atualmente em versão beta. As funcionalidades e a compatibilidade com CLI estão em melhoria contínua.",
   "local_agents.browser_control": "Controlo do navegador integrado",
   "local_agents.browser_control_custom_hint": "Os executáveis ACP personalizados mantêm o controlo do navegador desativado por predefinição.",
   "local_agents.browser_control_disabled": "Desativado",
