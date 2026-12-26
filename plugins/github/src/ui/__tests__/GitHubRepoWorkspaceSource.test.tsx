@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GITHUB_CLONE_PROGRESS_EVENT, type GitHubCloneProgressPayload } from '../../events'
@@ -432,8 +432,9 @@ describe('GitHubRepoWorkspaceSource', () => {
     expect(screen.queryByText('Pagination timeout')).toBeNull()
   })
 
-  it('surfaces errors and retries loading account repositories without flashing the empty list', async () => {
-    mockReposList.mockRejectedValueOnce(new Error('GitHub rate limit exceeded'))
+  it('shows one rate limit notice and retries loading account repositories without flashing the empty list', async () => {
+    const notice = 'GitHub API rate limit exceeded. Please wait a moment and retry.'
+    mockReposList.mockRejectedValueOnce(new PluginError(PluginErrorCode.RATE_LIMITED, notice))
 
     let resolveRetry!: (value: {
       viewerLogin: string
@@ -450,11 +451,14 @@ describe('GitHubRepoWorkspaceSource', () => {
 
     render(<GitHubRepoWorkspaceSource disabled={false} onDraftChange={() => {}} />)
 
-    expect(await screen.findByText('GitHub rate limit exceeded')).toBeTruthy()
+    expect(await screen.findByText(notice)).toBeTruthy()
+    expect(document.body.textContent?.match(/rate limit/gi)).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(/documentation_url|"status"|[{}]/)
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
 
     await waitFor(() => expect(mockReposList).toHaveBeenCalledTimes(2))
-    expect(screen.getByText('GitHub rate limit exceeded')).toBeTruthy()
+    expect(mockReposList).toHaveBeenLastCalledWith({ limit: 50, force: true }, expect.anything())
+    expect(screen.getByText(notice)).toBeTruthy()
     expect(screen.queryByText('workspace.source.github_repo.empty')).toBeNull()
 
     resolveRetry({
@@ -465,6 +469,7 @@ describe('GitHubRepoWorkspaceSource', () => {
     })
 
     expect(await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
   })
 
   it('invalidates selection when refresh fails, discloses truncated lists, and supports composite listbox arrow navigation', async () => {

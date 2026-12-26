@@ -771,26 +771,150 @@ function isNoPrFoundError(error: unknown): boolean {
   )
 }
 
-function sanitizeGitHubErrorMessage(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
+// gh can append an inline or pretty-printed response to the diagnostic on stderr.
+function jsonObjectEnd(text: string, start: number): number {
+  let depth = 0
+  let quoted = false
+  for (let i = start; i < text.length; i++) {
+    const char = text[i]
+    if (quoted && char === '\\') {
+      i++
+    } else if (char === '"') {
+      quoted = !quoted
+    } else if (!quoted && char === '{') {
+      depth++
+    } else if (!quoted && char === '}' && --depth === 0) {
+      return i + 1
+    }
+  }
+  return text.length
+}
 
-  const looksLikeHtml = /<(!doctype|html|head|body|style|script|title)\b/i.test(trimmed)
-  if (looksLikeHtml) {
-    const statusMatch = /\bHTTP\s+(50[0-4]|429|52\d)\b/i.exec(trimmed) ?? /\b(502|503|504)\b/.exec(trimmed)
-    const status = statusMatch?.[1]
-    if (status === '504') {
-      return 'GitHub API timed out (HTTP 504). The query took too long to respond — please retry.'
+function truncateGitHubDiagnostic(text: string, maxLength = 280): string {
+  if (text.length <= maxLength) return text
+  for (const match of text.matchAll(/https?:\/\/\S+/gi)) {
+    if (match.index >= maxLength) break
+    const end = match.index + match[0].length
+    if (end >= maxLength && match[0].length <= 2048) {
+      return end === text.length ? text : text.slice(0, end) + ' …'
     }
-    if (status === '502' || status === '503') {
-      return `GitHub API is temporarily unavailable (HTTP ${status}). Please retry in a moment.`
+  }
+  return text.slice(0, maxLength).trimEnd() + '…'
+}
+
+function summarizeGitHubError(lines: string[]): string {
+  // gh may wrap the recovery URL onto the next line or print it after a long diagnostic.
+  const notices = new Map<string, string>()
+  const diagnostic = lines
+    .map((line) =>
+      sanitizeCloneLogLine(line)
+        .replace(/^gh:\s*/i, '')
+        .replace(/\s+/g, ' ')
+    )
+    .join('\n')
+    .replace(/Authorize in your web browser:\s*(https?:\/\/\S+)/gi, (_, url: string) => {
+      if (!notices.has(url.toLowerCase())) notices.set(url.toLowerCase(), `Authorize in your web browser: ${url}`)
+      return ''
+    })
+
+  const distinct: string[] = []
+  for (const line of diagnostic.split('\n')) {
+    const value = line.trim().replace(/ +/g, ' ')
+    const lower = value.toLowerCase()
+    if (!value || distinct.some((prev) => prev.toLowerCase().includes(lower))) continue
+    for (let i = distinct.length - 1; i >= 0; i--) {
+      if (lower.includes(distinct[i].toLowerCase())) distinct.splice(i, 1)
     }
-    return status
-      ? `GitHub API returned an HTML error page (HTTP ${status}). Please retry.`
-      : 'GitHub API returned an unexpected HTML error response. Please retry.'
+    distinct.push(value)
+    if (distinct.length >= 20 || distinct.join(' ').length > 2048) break
+  }
+  const lead = truncateGitHubDiagnostic(distinct.join(' '))
+  return [lead, ...notices.values()].filter(Boolean).join(' ')
+}
+
+function parseGitHubError(raw: string): { message: string; rateLimited?: boolean } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { message: '' }
+  if (/<(!doctype|html|head|body|style|script|title)\b/i.test(trimmed)) {
+    return { message: githubHtmlError(trimmed) }
   }
 
-  return sanitizeCloneLogLine(trimmed)
+  const text = sanitizeCloneLogLine(trimmed)
+  const messages: string[] = []
+  let status = ''
+  let rateLimited = false
+  let diagnostic = ''
+  let cursor = 0
+  const objectStart = /\{\s*"/g
+  for (let match = objectStart.exec(text); match; match = objectStart.exec(text)) {
+    const end = jsonObjectEnd(text, match.index)
+    objectStart.lastIndex = end
+    const body = text.slice(match.index, end)
+    try {
+      const response = JSON.parse(body) as Record<string, unknown>
+      const apiKeys = ['message', 'documentation_url', 'status', 'errors', 'data', 'error']
+      if (!apiKeys.some((key) => key in response)) continue
+      if (typeof response.message === 'string') messages.push(response.message)
+      if (Array.isArray(response.errors)) {
+        for (const error of response.errors) {
+          if (typeof error?.message === 'string') messages.push(error.message)
+          if (error?.type === 'RATE_LIMITED') rateLimited = true
+        }
+      }
+      if (/^[45]\d\d$/.test(String(response.status))) {
+        status = String(response.status)
+        if (status === '429') rateLimited = true
+      }
+    } catch {
+      // Discard incomplete response bodies even when only the first field survived.
+      const message = /"message"\s*:\s*"([^"\\]*)"/.exec(body)?.[1]
+      if (message) messages.push(message)
+    }
+    diagnostic += text.slice(cursor, match.index) + '\n'
+    cursor = end
+  }
+  diagnostic += text.slice(cursor)
+  const details = [diagnostic, ...messages].join('\n')
+  if (/secondary rate limit|abuse detection/i.test(details)) {
+    return {
+      message: 'GitHub API secondary rate limit exceeded. Please wait a few minutes and retry.',
+      rateLimited: true
+    }
+  }
+  if (
+    rateLimited ||
+    /\b(rate limit (?:already )?exceeded|rate_limited|too many requests|HTTP\s+429)\b/i.test(details)
+  ) {
+    return { message: 'GitHub API rate limit exceeded. Please wait a moment and retry.', rateLimited: true }
+  }
+
+  const summary = summarizeGitHubError(diagnostic.split(/\r?\n/))
+  if (summary) return { message: summary }
+  const message = summarizeGitHubError(messages)
+  return { message: message && status && !message.includes(status) ? `${message} (HTTP ${status})` : message }
+}
+
+function githubHtmlError(trimmed: string): string {
+  const statusMatch = /\bHTTP\s+(50[0-4]|429|52\d)\b/i.exec(trimmed) ?? /\b(502|503|504)\b/.exec(trimmed)
+  const status = statusMatch?.[1]
+  if (status === '504') {
+    return 'GitHub API timed out (HTTP 504). The query took too long to respond — please retry.'
+  }
+  if (status === '502' || status === '503') {
+    return `GitHub API is temporarily unavailable (HTTP ${status}). Please retry in a moment.`
+  }
+  return status
+    ? `GitHub API returned an HTML error page (HTTP ${status}). Please retry.`
+    : 'GitHub API returned an unexpected HTML error response. Please retry.'
+}
+
+function rawGitHubError(error: unknown): string {
+  if (error instanceof CliCommandError) return `${error.stderr}\n${error.stdout}`
+  return error instanceof Error ? error.message : String(error)
+}
+
+function sanitizeGitHubErrorMessage(error: unknown): string {
+  return parseGitHubError(rawGitHubError(error)).message
 }
 
 function isTransientGatewayError(error: unknown): boolean {
@@ -825,19 +949,17 @@ function mapAdapterError(error: unknown, fallbackMessage: string): never {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
-    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
-      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
-        outcome: 'response-received',
-        cause: error
-      })
+    const raw = rawGitHubError(error)
+    const { message, rateLimited } = parseGitHubError(raw)
+    const options = { outcome: 'response-received', cause: error } as const
+    if (/not logged into any github|authentication failed|gh auth login/i.test(raw)) {
+      const guidance = rateLimited || !message ? 'GitHub CLI is not authenticated.' : message
+      throw new PluginError('GH_UNAUTHENTICATED', guidance, options)
     }
-    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
-      outcome: 'response-received',
-      cause: error
-    })
+    const code = rateLimited ? PluginErrorCode.RATE_LIMITED : PluginErrorCode.INTERNAL
+    throw new PluginError(code, message || fallbackMessage, options)
   }
-  const message = error instanceof Error ? sanitizeGitHubErrorMessage(error.message) : fallbackMessage
+  const message = error instanceof Error ? sanitizeGitHubErrorMessage(error) : fallbackMessage
   throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
     outcome: 'response-received',
     cause: error
@@ -3718,7 +3840,7 @@ export function createGhCliGitHubAdapter(
         }
       } catch (err) {
         if (!isNoPrFoundError(err)) {
-          prError = err instanceof Error ? err.message : String(err)
+          prError = sanitizeGitHubErrorMessage(err) || 'Failed to load GitHub pull request'
         }
       }
     }
@@ -4610,7 +4732,7 @@ export function createGhCliGitHubAdapter(
             for (const entry of results) {
               if (entry.settled.status === 'rejected') {
                 const reason = entry.settled.reason
-                const rawMsg = reason instanceof Error ? sanitizeGitHubErrorMessage(reason.message) : String(reason)
+                const rawMsg = sanitizeGitHubErrorMessage(reason)
                 partialFailures.push({
                   category: entry.cat,
                   message: rawMsg || 'Failed to load category'
