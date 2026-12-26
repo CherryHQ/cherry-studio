@@ -1622,4 +1622,62 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(screen.getByText('Fresh body B')).toBeTruthy()
     expect(screen.queryByText('Stale body A')).toBeNull()
   })
+
+  it('verifies new account via loadInbox on github.auth.changed without racing a forced detail read under the old tab', async () => {
+    const aliceViewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValueOnce({
+      ...aliceViewer,
+      items: [makePrItem(401, { title: 'Alice PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(401, { title: 'Alice PR', body: 'Alice body' }))
+
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(screen.getByText('Alice body')).toBeTruthy())
+    mockInboxDetail.mockClear()
+
+    // Account switches to Bob: hold auth.status pending so we can verify NO forced detail read fires under Alice's tab.
+    const pendingBobAuth = Promise.withResolvers<GhAuthStatus>()
+    mockAuthStatus.mockReturnValueOnce(pendingBobAuth.promise)
+    mockInboxList.mockResolvedValueOnce({
+      viewerLogin: 'bob',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(402, { title: 'Bob PR', author: 'bob' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(402, { title: 'Bob PR', body: 'Bob body' }))
+
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'github.com',
+        authenticated: true,
+        username: 'bob'
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    // Crucially, Alice's tab (401) MUST NOT be force-fetched while Bob's auth is still verifying.
+    expect(mockInboxDetail).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pendingBobAuth.resolve({
+        installed: true,
+        authenticated: true,
+        binaryPath: '/opt/homebrew/bin/gh',
+        version: '2.65.0',
+        host: 'github.com',
+        username: 'bob'
+      })
+    })
+    await waitFor(() => expect(screen.getByText('Bob body')).toBeTruthy())
+    expect(mockInboxDetail).not.toHaveBeenCalledWith(expect.objectContaining({ number: 401 }))
+  })
 })

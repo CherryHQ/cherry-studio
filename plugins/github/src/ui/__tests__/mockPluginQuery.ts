@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 
 import type { PluginEventToken } from '@cherrystudio/plugin-sdk'
-import type { PluginQueryOptions, PluginQueryResult } from '@cherrystudio/plugin-sdk/ui'
+import type { PluginQueryEventSubscription, PluginQueryOptions, PluginQueryResult } from '@cherrystudio/plugin-sdk/ui'
 
-import { subscribeGitHubCacheCleared, subscribeGitHubPrCacheReset } from '../githubDataCache'
+import { subscribeGitHubCacheCleared } from '../githubDataCache'
 
 interface MockQueryEntry {
   data: unknown
@@ -17,11 +17,28 @@ interface MockQueryEntry {
   seq: number
 }
 
+interface EventRuleRef {
+  readonly queryKey: string
+  readonly match?: (payload: unknown) => boolean
+}
+
 const entries = new Map<string, MockQueryEntry>()
 const listeners = new Set<() => void>()
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
-const eventToQueryKeys = new Map<string, Set<string>>()
+const eventToQueryRules = new Map<string, Set<EventRuleRef>>()
+const scheduledRevalidates = new Map<string, { trigger: (force: boolean) => void; force: boolean }>()
 let storeGeneration = 0
+
+function normalizeSub(sub: PluginQueryEventSubscription): {
+  readonly token: PluginEventToken<any>
+  readonly force: boolean
+  readonly match?: (payload: any) => boolean
+} {
+  if ('token' in sub) {
+    return { token: sub.token, force: Boolean(sub.force), match: sub.match }
+  }
+  return { token: sub, force: false }
+}
 
 function notify(): void {
   for (const listener of [...listeners]) listener()
@@ -42,24 +59,26 @@ export function clearMockPluginQueries(): void {
     entry.controller?.abort()
   }
   entries.clear()
-  eventToQueryKeys.clear()
+  eventToQueryRules.clear()
+  scheduledRevalidates.clear()
   notify()
 }
 
 export function emitMockPluginEvent(tokenOrName: PluginEventToken | string, payload: unknown): void {
   const key = typeof tokenOrName === 'string' ? tokenOrName : `${tokenOrName.pluginId}:${tokenOrName.event}`
-  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries subscribed to this event.
-  const trackedKeys = eventToQueryKeys.get(key)
-  if (trackedKeys) {
+  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries matching this event.
+  const trackedRules = eventToQueryRules.get(key)
+  if (trackedRules) {
     let evicted = false
-    for (const queryKey of [...trackedKeys]) {
-      const entry = entries.get(queryKey)
+    for (const rule of [...trackedRules]) {
+      const entry = entries.get(rule.queryKey)
       if (!entry || entry.activeCount > 0) continue
-      entries.delete(queryKey)
-      trackedKeys.delete(queryKey)
+      if (rule.match && !rule.match(payload)) continue
+      entries.delete(rule.queryKey)
+      trackedRules.delete(rule)
       evicted = true
     }
-    if (trackedKeys.size === 0) eventToQueryKeys.delete(key)
+    if (trackedRules.size === 0) eventToQueryRules.delete(key)
     if (evicted) notify()
   }
   for (const listener of [...(eventListeners.get(key) ?? [])]) {
@@ -91,8 +110,8 @@ export function useMockPluginEvent(tokenOrName: PluginEventToken | string, handl
   }, [key])
 }
 
+// Mirror only host Clear Cache (`plugin.storage_cleared`), never GitHub-internal PR resets.
 subscribeGitHubCacheCleared(clearMockPluginQueries)
-subscribeGitHubPrCacheReset(clearMockPluginQueries)
 
 let snapshotVersion = 0
 const subscribeStore = (cb: () => void) => {
@@ -117,10 +136,10 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
   const currentGen = Number(generation.split(':')[1])
 
   const runFetch = useCallback(
-    async (force: boolean): Promise<T | undefined> => {
+    async (force: boolean, bypassInFlight = false): Promise<T | undefined> => {
       if (!enabled) return undefined
       const entry = getOrCreateEntry(key)
-      if (!force && entry.inFlight) {
+      if (!force && !bypassInFlight && entry.inFlight) {
         return (await entry.inFlight) as T
       }
       if (force) {
@@ -190,34 +209,56 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
     }
   }, [currentGen, enabled, key, runFetch, staleTimeMs])
 
-  const eventsKey = (options.events ?? []).map((t) => `${t.pluginId}:${t.event}`).join('\u0001')
+  const eventsKey = (options.events ?? [])
+    .map((sub) => {
+      const normalized = normalizeSub(sub)
+      return `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`
+    })
+    .join('\u0001')
+
   useEffect(() => {
     if (!enabled) return
-    const tokens = optionsRef.current.events ?? []
-    if (tokens.length === 0) return
+    const rules = (optionsRef.current.events ?? []).map(normalizeSub)
+    if (rules.length === 0) return
     const unsubs: Array<() => void> = []
-    for (const token of tokens) {
-      const k = `${token.pluginId}:${token.event}`
+    for (const rule of rules) {
+      const k = `${rule.token.pluginId}:${rule.token.event}`
       let set = eventListeners.get(k)
       if (!set) {
         set = new Set()
         eventListeners.set(k, set)
       }
-      // Match production PluginQueryHostManager.scheduleEventRevalidate: queue ordinary async mutation.
-      const handler = () => {
+      // Match production PluginQueryHostManager.scheduleEventRevalidate + SWR mutate(key) (`dedupe: false`):
+      // coalesce same-tick events, upgrade force, and initiate a fresh flight instead of joining a pending read.
+      const handler = (payload: unknown) => {
+        if (rule.match && !rule.match(payload)) return
+        const trigger = (force: boolean) => {
+          void runFetch(force, true)
+        }
+        const existing = scheduledRevalidates.get(key)
+        if (existing) {
+          existing.force = existing.force || rule.force
+          existing.trigger = trigger
+          return
+        }
+        scheduledRevalidates.set(key, { trigger, force: rule.force })
         queueMicrotask(() => {
+          const pending = scheduledRevalidates.get(key)
+          if (!pending) return
+          scheduledRevalidates.delete(key)
           const current = entries.get(key)
           if (!current || current.activeCount === 0) return
-          void runFetch(false)
+          pending.trigger(pending.force)
         })
       }
       set.add(handler)
-      let tracked = eventToQueryKeys.get(k)
+      let tracked = eventToQueryRules.get(k)
       if (!tracked) {
         tracked = new Set()
-        eventToQueryKeys.set(k, tracked)
+        eventToQueryRules.set(k, tracked)
       }
-      tracked.add(key)
+      const ruleRef: EventRuleRef = { queryKey: key, match: rule.match }
+      tracked.add(ruleRef)
       unsubs.push(() => {
         set?.delete(handler)
         if (set && set.size === 0) eventListeners.delete(k)
@@ -241,7 +282,7 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
   }, [enabled, key, refreshOnFocus, runFetch, staleTimeMs])
 
   const refresh = useCallback(
-    async (refreshOpts?: { readonly force?: boolean }) => runFetch(refreshOpts?.force !== false),
+    async (refreshOpts?: { readonly force?: boolean }) => runFetch(refreshOpts?.force !== false, true),
     [runFetch]
   )
 

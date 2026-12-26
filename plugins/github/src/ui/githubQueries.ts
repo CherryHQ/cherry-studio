@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import {
-  usePluginEvent,
   usePluginQuery,
   usePluginRpcClient,
+  type PluginEventToken,
+  type PluginQueryEventSubscription,
   type PluginQueryOptions,
   type PluginQueryResult
 } from '@cherrystudio/plugin-sdk/ui'
@@ -25,7 +26,9 @@ import {
   dedupeSessionOverviewPrEntries,
   prInboxCacheKey,
   type SessionOverviewPrEntry,
-  sessionOverviewPrKey
+  sessionOverviewPrKey,
+  subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset
 } from './githubDataCache'
 
 export const GITHUB_AUTH_EVENTS = [githubEvents.tokens['github.auth.changed']] as const
@@ -36,15 +39,76 @@ export const GITHUB_PR_EVENTS = [
   githubEvents.tokens['github.auth.changed']
 ] as const
 
-// `vcsTargetBranchChangedEvent` is handled via a dedicated workspace-scoped forced refresh below
-// so an ordinary revalidation never races or supersedes the forced target-branch read.
 export const GITHUB_WORKSPACE_EVENTS = [
   githubEvents.tokens['github.pr.updated'],
   githubEvents.tokens['github.pr.merged'],
-  githubEvents.tokens['github.auth.changed']
+  githubEvents.tokens['github.auth.changed'],
+  vcsTargetBranchChangedEvent
 ] as const
 
-const pendingVcsTargetRefreshes = new Set<string>()
+let prResetVersion = 0
+const prResetListeners = new Set<() => void>()
+
+function bumpPrResetVersion(): void {
+  prResetVersion += 1
+  for (const listener of [...prResetListeners]) listener()
+}
+
+subscribeGitHubPrCacheReset(bumpPrResetVersion)
+subscribeGitHubCacheCleared(bumpPrResetVersion)
+
+function subscribePrResetVersion(listener: () => void): () => void {
+  prResetListeners.add(listener)
+  return () => prResetListeners.delete(listener)
+}
+
+function useGitHubPrResetVersion(): number {
+  return useSyncExternalStore(
+    subscribePrResetVersion,
+    () => prResetVersion,
+    () => prResetVersion
+  )
+}
+
+function matchesWorkspacePrEvent(
+  payload: { readonly workspacePath?: string } | undefined,
+  workspacePath: string | null | undefined
+): boolean {
+  if (!payload?.workspacePath || !workspacePath) return true
+  return payload.workspacePath === workspacePath
+}
+
+function matchesRepoPrTarget(
+  payload:
+    | {
+        readonly workspacePath?: string
+        readonly owner?: string
+        readonly repo?: string
+        readonly number?: number
+      }
+    | undefined,
+  target: {
+    readonly workspacePath?: string
+    readonly owner?: string
+    readonly repo?: string
+    readonly number?: number
+  }
+): boolean {
+  if (!payload) return true
+  if (payload.workspacePath && target.workspacePath && payload.workspacePath !== target.workspacePath) {
+    return false
+  }
+  if (payload.owner && target.owner && payload.owner.toLowerCase() !== target.owner.toLowerCase()) {
+    return false
+  }
+  if (payload.repo && target.repo && payload.repo.toLowerCase() !== target.repo.toLowerCase()) {
+    return false
+  }
+  if (payload.number !== undefined && target.number !== undefined && payload.number !== target.number) {
+    return false
+  }
+  return true
+}
 
 export function workspaceStatusQueryKey(workspacePath: string | null | undefined, sessionId?: string | null): string {
   return `workspace-status:${workspacePath ?? ''}\u0000${sessionId ?? ''}`
@@ -85,13 +149,33 @@ export function useWorkspaceGitHubStatusQuery(
   }
 ): PluginQueryResult<WorkspaceGitHubStatus> {
   const client = usePluginRpcClient<GitHubRpcContract>()
+  const resetVersion = useGitHubPrResetVersion()
   const enabled = Boolean(workspacePath) && options?.enabled !== false
   const runFetch = options?.runFetch
+  const workspaceEvents = useMemo<readonly PluginQueryEventSubscription[]>(
+    () => [
+      {
+        token: githubEvents.tokens['github.pr.updated'],
+        match: (payload) => matchesWorkspacePrEvent(payload, workspacePath)
+      },
+      {
+        token: githubEvents.tokens['github.pr.merged'],
+        match: (payload) => matchesWorkspacePrEvent(payload, workspacePath)
+      },
+      githubEvents.tokens['github.auth.changed'],
+      {
+        token: vcsTargetBranchChangedEvent as PluginEventToken<{ readonly workspacePath?: string }>,
+        force: true,
+        match: (payload) => matchesWorkspacePrEvent(payload, workspacePath)
+      }
+    ],
+    [workspacePath]
+  )
   const query = usePluginQuery<WorkspaceGitHubStatus>({
-    key: workspaceStatusQueryKey(workspacePath, sessionId),
+    key: `${workspaceStatusQueryKey(workspacePath, sessionId)}\u0000v${resetVersion}`,
     enabled,
     staleTimeMs: options?.staleTimeMs ?? 30_000,
-    events: GITHUB_WORKSPACE_EVENTS,
+    events: workspaceEvents,
     refreshOn: options?.refreshOn,
     poll: options?.poll,
     fetcher: ({ signal, force }) => {
@@ -116,19 +200,6 @@ export function useWorkspaceGitHubStatusQuery(
     })
   }, [enabled, refresh, workspacePath])
 
-  // Server workspace cache key excludes target branch; force-bypass it once across all slots sharing this query key.
-  usePluginEvent(vcsTargetBranchChangedEvent, (payload) => {
-    if (!enabled || !workspacePath) return
-    if (payload?.workspacePath && payload.workspacePath !== workspacePath) return
-    const queryKey = workspaceStatusQueryKey(workspacePath, sessionId)
-    if (pendingVcsTargetRefreshes.has(queryKey)) return
-    pendingVcsTargetRefreshes.add(queryKey)
-    queueMicrotask(() => {
-      pendingVcsTargetRefreshes.delete(queryKey)
-    })
-    void refresh({ force: true })
-  })
-
   return query
 }
 
@@ -144,20 +215,36 @@ export function useSessionBoundPrDetailsQuery(
   }
 ): PluginQueryResult<readonly SessionOverviewPrEntry[]> {
   const client = usePluginRpcClient<GitHubRpcContract>()
+  const resetVersion = useGitHubPrResetVersion()
   const runFetch = options?.runFetch
   const sortedKey = useMemo(() => {
-    if (boundPrRefs.length === 0) return 'bound-prs:empty'
+    if (boundPrRefs.length === 0) return `bound-prs:empty\u0000v${resetVersion}`
     return `bound-prs:${boundPrRefs
       .map((ref) => sessionOverviewPrKey(ref))
       .sort()
-      .join('\u0001')}`
-  }, [boundPrRefs])
+      .join('\u0001')}\u0000v${resetVersion}`
+  }, [boundPrRefs, resetVersion])
+
+  const boundPrEvents = useMemo<readonly PluginQueryEventSubscription[]>(
+    () => [
+      {
+        token: githubEvents.tokens['github.pr.updated'],
+        match: (payload) => boundPrRefs.some((ref) => matchesRepoPrTarget(payload, ref))
+      },
+      {
+        token: githubEvents.tokens['github.pr.merged'],
+        match: (payload) => boundPrRefs.some((ref) => matchesRepoPrTarget(payload, ref))
+      },
+      githubEvents.tokens['github.auth.changed']
+    ],
+    [boundPrRefs]
+  )
 
   return usePluginQuery<readonly SessionOverviewPrEntry[]>({
     key: sortedKey,
     enabled: boundPrRefs.length > 0 && options?.enabled !== false,
     staleTimeMs: options?.staleTimeMs ?? 30_000,
-    events: GITHUB_PR_EVENTS,
+    events: boundPrEvents,
     fetcher: ({ signal, force }) => {
       const exec = async () => {
         const details = await Promise.all(
@@ -237,12 +324,37 @@ export function usePullRequestDetailQuery(
   }
 ): PluginQueryResult<PullRequestDetail | AccountPullRequestDetail | null> {
   const client = usePluginRpcClient<GitHubRpcContract>()
+  const resetVersion = useGitHubPrResetVersion()
   const enabled = Boolean(target) && options?.enabled !== false
+  const detailEvents = useMemo<readonly PluginQueryEventSubscription[]>(() => {
+    const matchTarget = (payload: {
+      readonly workspacePath?: string
+      readonly owner?: string
+      readonly repo?: string
+      readonly number?: number
+    }) => {
+      if (!target) return false
+      if (target.mode === 'repo') {
+        return matchesRepoPrTarget(payload, { owner: target.owner, repo: target.repo, number: target.number })
+      }
+      return matchesRepoPrTarget(payload, {
+        workspacePath: target.workspacePath,
+        owner: target.expectedRepo?.owner,
+        repo: target.expectedRepo?.repo,
+        number: target.number
+      })
+    }
+    return [
+      { token: githubEvents.tokens['github.pr.updated'], match: matchTarget },
+      { token: githubEvents.tokens['github.pr.merged'], match: matchTarget },
+      githubEvents.tokens['github.auth.changed']
+    ]
+  }, [target])
   return usePluginQuery<PullRequestDetail | AccountPullRequestDetail | null>({
-    key: pullRequestDetailQueryKey(target),
+    key: `${pullRequestDetailQueryKey(target)}\u0000v${resetVersion}`,
     enabled,
     staleTimeMs: options?.staleTimeMs ?? 30_000,
-    events: GITHUB_PR_EVENTS,
+    events: detailEvents,
     refreshOn: options?.refreshOn,
     poll: options?.poll,
     fetcher: ({ signal, force }) => {

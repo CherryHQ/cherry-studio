@@ -685,7 +685,6 @@ export function GitHubPrInboxPage() {
   const loadInboxRef = useRef(loadInbox)
   loadInboxRef.current = loadInbox
 
-  // Coalesce same-tick paired events (e.g. `github.pr.merged` + `github.pr.updated`) into one refresh.
   const handleSemanticPrEvent = useCallback(() => {
     invalidatePrCaches()
     if (semanticRefreshPendingRef.current) return
@@ -701,9 +700,15 @@ export function GitHubPrInboxPage() {
     })
   }, [])
 
+  // Handle auth changes separately: drop cached auth and let loadInbox verify the new account before clearing/reloading tabs.
+  const handleAuthChangedEvent = useCallback(() => {
+    authStatusCache.delete('default')
+    void loadInboxRef.current(true, true, displayedInboxRef.current)
+  }, [])
+
   usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
   usePluginEvent(githubEvents.tokens['github.pr.merged'], handleSemanticPrEvent)
-  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleSemanticPrEvent)
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleAuthChangedEvent)
 
   const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
   const currentQueryKey = accountKey ? prInboxCacheKey({ ...listQuery, identityKey: accountKey }) : null
@@ -760,8 +765,6 @@ export function GitHubPrInboxPage() {
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
       if (activeIdentityRef.current !== tab.identityKey) return
-      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
-      detailLoadSeqByKeyRef.current.set(tab.key, seq)
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
@@ -776,6 +779,9 @@ export function GitHubPrInboxPage() {
         setDetailsByKey((prev) => (prev[tab.key] ? prev : mergePendingBody(prev, cached.value)))
         if (!cached.isStale) return
       }
+      // Allocate sequence only when issuing a network fetch so fresh cache hits never supersede a pending forced refresh.
+      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      detailLoadSeqByKeyRef.current.set(tab.key, seq)
       setLoadingDetailKey(tab.key)
       try {
         const detail = await prDetailCache.fetch(

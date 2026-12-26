@@ -20,6 +20,7 @@ import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   useAgent,
   usePersistCache,
+  usePluginEvent,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
@@ -54,6 +55,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { githubEvents } from '../events'
 import type {
   ExpectedGitHubRepo,
   GitHubRpcContract,
@@ -75,7 +77,7 @@ import {
   subscribeSelectedGitHubPr
 } from './events'
 import { buildAutofixPrompt, buildReviewAddressPrompt } from './gitActionsLogic'
-import { subscribeGitHubCacheCleared } from './githubDataCache'
+import { subscribeGitHubCacheCleared, subscribeGitHubPrCacheReset } from './githubDataCache'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
 import {
@@ -327,16 +329,23 @@ export function GitHubPrRightPanel({
     return subscribeSelectedGitHubPr(workspacePath, setSelectedPr)
   }, [workspacePath])
 
-  useEffect(
-    () =>
-      subscribeGitHubCacheCleared(() => {
-        setDraftsByPrKey({})
-        setPendingMerge(null)
-        setReviewPopoverOpen(false)
-        setExpandedLogs({})
-      }),
-    []
-  )
+  const resetWritableUiState = useCallback(() => {
+    setDraftsByPrKey({})
+    setPendingMerge(null)
+    setReviewPopoverOpen(false)
+    setExpandedLogs({})
+  }, [])
+
+  useEffect(() => {
+    const unsubClear = subscribeGitHubCacheCleared(resetWritableUiState)
+    const unsubPrReset = subscribeGitHubPrCacheReset(resetWritableUiState)
+    return () => {
+      unsubClear()
+      unsubPrReset()
+    }
+  }, [resetWritableUiState])
+
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], resetWritableUiState)
 
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
@@ -465,7 +474,9 @@ export function GitHubPrRightPanel({
   const activePrDraftKey = useMemo(() => {
     if (!detail) return null
     const repoIdentity = verifiedRepoTarget ?? expectedWorkspaceRepo
-    return getPrTargetKey(repoIdentity, detail.number)
+    const baseKey = getPrTargetKey(repoIdentity, detail.number)
+    const viewer = detail.viewerLogin?.trim().toLowerCase() ?? ''
+    return viewer ? `${baseKey}::${viewer}` : baseKey
   }, [detail, expectedWorkspaceRepo, verifiedRepoTarget])
 
   const activeDraft = activePrDraftKey ? (draftsByPrKey[activePrDraftKey] ?? EMPTY_PR_DRAFT) : EMPTY_PR_DRAFT

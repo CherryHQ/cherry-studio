@@ -149,14 +149,15 @@ export const githubServerPlugin = defineServerPlugin({
               repo: input.expectedRepo?.repo,
               number: input.number
             })
+          } else {
+            githubEvents.emit(ctx.events, 'github.pr.updated', {
+              workspacePath: input.workspacePath,
+              host: input.expectedRepo?.host,
+              owner: input.expectedRepo?.owner,
+              repo: input.expectedRepo?.repo,
+              number: input.number
+            })
           }
-          githubEvents.emit(ctx.events, 'github.pr.updated', {
-            workspacePath: input.workspacePath,
-            host: input.expectedRepo?.host,
-            owner: input.expectedRepo?.owner,
-            repo: input.expectedRepo?.repo,
-            number: input.number
-          })
           return result
         })
       },
@@ -270,13 +271,14 @@ export const githubServerPlugin = defineServerPlugin({
               repo: input.repo,
               number: input.number
             })
+          } else {
+            githubEvents.emit(ctx.events, 'github.pr.updated', {
+              host: input.host,
+              owner: input.owner,
+              repo: input.repo,
+              number: input.number
+            })
           }
-          githubEvents.emit(ctx.events, 'github.pr.updated', {
-            host: input.host,
-            owner: input.owner,
-            repo: input.repo,
-            number: input.number
-          })
           return result
         }),
         setDraft: os.inbox.setDraft.handler(async ({ input, context }) => {

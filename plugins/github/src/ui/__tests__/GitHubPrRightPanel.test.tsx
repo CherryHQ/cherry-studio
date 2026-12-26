@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
 
+import { githubEvents } from '../../events'
 import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { clearAllGitHubUiCaches, syncGitHubIdentity } from '../githubDataCache'
@@ -904,7 +905,10 @@ describe('GitHubPrRightPanel', () => {
         state: 'OPEN',
         isDraft: false,
         url: 'https://github.com/OrgA/repo-a/pull/50',
+        headRefName: 'feat/pr-a',
+        baseRefName: 'main',
         reviewDecision: null,
+        checksTotal: 1,
         checksPassed: 1,
         checksFailed: 0,
         checksPending: 0
@@ -947,7 +951,10 @@ describe('GitHubPrRightPanel', () => {
           state: 'OPEN',
           isDraft: false,
           url: 'https://github.com/OrgB/repo-b/pull/50',
+          headRefName: 'feat/pr-b',
+          baseRefName: 'main',
           reviewDecision: null,
+          checksTotal: 1,
           checksPassed: 1,
           checksFailed: 0,
           checksPending: 0
@@ -969,6 +976,50 @@ describe('GitHubPrRightPanel', () => {
     })
     await waitFor(() => expect(screen.getByText('PR B on another remote')).toBeTruthy())
     expect(screen.queryByTestId('mock-dialog')).toBeNull()
+  })
+
+  it('evicts inactive workspace queries on vcsTargetBranchChangedEvent and retires writable state on github.auth.changed', async () => {
+    let targetBranch = 'main'
+    mockWorkspaceStatus.mockImplementation(async () => makeStatus({ targetBranch }))
+    mockPrDetail.mockResolvedValue(makeDetail({ viewerLogin: 'alice', title: 'Alice PR' }))
+
+    function PanelWithProbe({ show }: { readonly show: boolean }) {
+      return show ? (
+        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+      ) : (
+        <div />
+      )
+    }
+
+    const view = render(<PanelWithProbe show />)
+    await waitFor(() => expect(screen.getByText('Alice PR')).toBeTruthy())
+
+    // Open merge confirmation under Alice, then fire github.auth.changed (Bob) -> dialog MUST close immediately.
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'github.com',
+        authenticated: true,
+        username: 'bob'
+      })
+    })
+    await waitFor(() => expect(screen.queryByTestId('mock-dialog')).toBeNull())
+
+    // Unmount panel, fire vcsTargetBranchChangedEvent while inactive -> reopening within 30s MUST refetch.
+    view.rerender(<PanelWithProbe show={false} />)
+    mockWorkspaceStatus.mockClear()
+    targetBranch = 'release'
+    act(() => {
+      emitMockPluginEvent(vcsTargetBranchChangedEvent, {
+        workspacePath: '/ws',
+        sessionId: 's1',
+        target: 'release'
+      })
+    })
+
+    view.rerender(<PanelWithProbe show />)
+    await waitFor(() => expect(mockWorkspaceStatus).toHaveBeenCalledTimes(1))
   })
 
   it('preserves configured prDefaultDraft=true on warm mounts when header pre-populated shared workspace query', async () => {
