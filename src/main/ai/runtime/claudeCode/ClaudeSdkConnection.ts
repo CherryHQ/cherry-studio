@@ -34,7 +34,11 @@ import { projectRuntimeMessage } from '@main/ai/agentSession/ThreadMessageProjec
 import { contextRuntimeBackendKey } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
-import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
+import {
+  collectFileAttachments,
+  prepareChatMessages,
+  type ImageOcrFallbackEvent
+} from '@main/ai/messages/attachmentRouting'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import {
   appendAgentAttachmentPaths,
@@ -250,7 +254,8 @@ export abstract class ClaudeSdkConnection<
     }
     await this.checkInput()
 
-    const sdkMessage = await this.prepareSdkUserMessage(input)
+    const ocrImageNames = new Set<string>()
+    const sdkMessage = await this.prepareSdkUserMessage(input, ocrImageNames)
     if (this.closing) throw new Error('Claude session is unavailable')
     const contextId = this.context!.id
     const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, contextId, {
@@ -269,6 +274,7 @@ export abstract class ClaudeSdkConnection<
     const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
     if (result.status === 'acknowledged') {
       this.runActive = true
+      this.publishAttachmentNotice(input.message.id, ocrImageNames)
       if (admitted) {
         this.context = admitted
         if (this.pendingAdmissionContextId === contextId) this.pendingAdmissionContextId = undefined
@@ -280,17 +286,27 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
-  private async prepareSdkUserMessage({
-    message,
-    context,
-    systemReminder
-  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+  private async prepareSdkUserMessage(
+    { message, context, systemReminder }: AgentRuntimeCommand,
+    ocrImageNames: Set<string>
+  ): Promise<SDKUserMessage> {
     const promptMessage = this.localAgentProtocol
       ? message
       : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
     return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
+      onImageOcrFallback: ({ displayName }) => ocrImageNames.add(displayName),
       supportsAttachmentReads: this.assistantFileToolsEnabled,
       supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+    })
+  }
+
+  private publishAttachmentNotice(messageId: string, fileNames: Set<string>): void {
+    if (fileNames.size === 0) return
+    this.eventQueue.push({
+      type: 'data-attachment-notice',
+      inputId: messageId,
+      id: `attachment-notice:${messageId}`,
+      data: { kind: 'image-ocr', fileNames: [...fileNames] }
     })
   }
 
@@ -367,6 +383,7 @@ export abstract class ClaudeSdkConnection<
           const epoch = this.interruptEpoch
           const canSteer = () => !this.closing && this.handle === handle
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
+          const ocrImageNames = new Set<string>()
           try {
             await this.checkInput()
           } catch (error) {
@@ -375,7 +392,7 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
+            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder }, ocrImageNames)
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -383,7 +400,9 @@ export abstract class ClaudeSdkConnection<
             return reject('cancelled-before-dispatch', 'Claude stopped before dispatching the input')
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
           this.promptSuggestion.clear()
-          return steer.submit({ inputId, content: sdkMessage.message.content })
+          const result = await steer.submit({ inputId, content: sdkMessage.message.content })
+          if (result.status === 'acknowledged') this.publishAttachmentNotice(message.id, ocrImageNames)
+          return result
         }
       }
     }
@@ -1107,10 +1126,15 @@ async function toSdkUserMessage(
   systemReminder = false,
   {
     supportsAttachmentReads = false,
-    supportsImages = true
-  }: { supportsAttachmentReads?: boolean; supportsImages?: boolean } = {}
+    supportsImages = true,
+    onImageOcrFallback
+  }: {
+    supportsAttachmentReads?: boolean
+    supportsImages?: boolean
+    onImageOcrFallback?: (event: ImageOcrFallbackEvent) => void
+  } = {}
 ): Promise<SDKUserMessage> {
-  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads)
+  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads, onImageOcrFallback)
   if (systemReminder) {
     content = applySteerReminder(content)
   }
@@ -1156,7 +1180,8 @@ function applySteerReminder(content: SDKUserMessage['message']['content']): SDKU
 async function materializeUserContent(
   message: AgentSessionMessageEntity,
   supportsImages: boolean,
-  supportsAttachmentReads: boolean
+  supportsAttachmentReads: boolean,
+  onImageOcrFallback?: (event: ImageOcrFallbackEvent) => void
 ): Promise<SDKUserMessage['message']['content']> {
   const parts = message.data?.parts ?? []
   const firstPartyFileParts = parts.filter(
@@ -1189,6 +1214,7 @@ async function materializeUserContent(
     const attachments = supportsAttachmentReads ? turnAttachments : collectFileAttachments([userMessage])
     const [prepared] = await prepareChatMessages([userMessage], {
       attachments,
+      onImageOcrFallback,
       nativeSupport: { image: supportsImages, pdf: false, audio: false, video: false },
       isToolCapable: supportsAttachmentReads,
       // An unlisted-extension image (AVIF/HEIC — accepted wildcard on the agent surface) must
