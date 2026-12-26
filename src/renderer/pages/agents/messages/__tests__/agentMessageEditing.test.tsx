@@ -39,6 +39,43 @@ it('offers editing on earlier user messages and disables it while the session is
   expect(result.current.actions.canEditMessage!(firstUser)).toBe(false)
 })
 
+it('disables editing on other user messages while isEditing is true even when editBusy is false and re-enables on cancel', () => {
+  const messages: CherryUIMessage[] = [
+    { id: 'user-a', role: 'user', parts: [{ type: 'text', text: 'Question A' }] },
+    { id: 'assistant-a', role: 'assistant', parts: [{ type: 'text', text: 'Answer A' }] },
+    { id: 'user-b', role: 'user', parts: [{ type: 'text', text: 'Question B' }] }
+  ]
+  const { result, rerender } = renderHook(
+    ({ editBusy, isEditing }) =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
+        messages,
+        historyActions: {
+          'user-a': { fork: 'not_turn_boundary', edit: null },
+          'user-b': { fork: 'not_turn_boundary', edit: null }
+        },
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor',
+        startEditing: async () => {},
+        editBusy,
+        isEditing
+      }),
+    { initialProps: { editBusy: false, isEditing: false } }
+  )
+  const [firstUser, , lastUser] = result.current.state.messages
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(true)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(true)
+
+  rerender({ editBusy: false, isEditing: true })
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(false)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(false)
+
+  rerender({ editBusy: false, isEditing: false })
+  expect(result.current.actions.canEditMessage!(firstUser)).toBe(true)
+  expect(result.current.actions.canEditMessage!(lastUser)).toBe(true)
+})
+
 it('does not offer edit without Main checkpoint approval, including unsupported Durable history', () => {
   const { result } = renderHook(() =>
     useAgentMessageListProviderValue({

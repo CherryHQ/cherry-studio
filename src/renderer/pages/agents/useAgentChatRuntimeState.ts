@@ -729,14 +729,19 @@ export function useAgentChatRuntimeState({
         const targetMessage = index >= 0 ? historyMessages[index] : undefined
         const laterMessages = index >= 0 ? historyMessages.slice(index + 1) : []
         const onlyLater = laterMessages.length === 1 ? laterMessages[0] : undefined
-        const expectedReplyId = failedAssistantMessageId ?? targetMessage?.timeline?.replyId ?? undefined
+        const replacementScope = draft.replacementScope
+        const dbAllowsSkipConfirm =
+          replacementScope?.kind === 'none' ||
+          (replacementScope?.kind === 'failed_reply' &&
+            (!failedAssistantMessageId || replacementScope.messageId === failedAssistantMessageId))
         const isOnlyCurrentFailedReply =
+          dbAllowsSkipConfirm &&
           index >= 0 &&
           (laterMessages.length === 0 ||
             (onlyLater !== undefined &&
               onlyLater.role === 'assistant' &&
               onlyLater.metadata?.status === 'error' &&
-              (!expectedReplyId || onlyLater.id === expectedReplyId) &&
+              (!failedAssistantMessageId || onlyLater.id === failedAssistantMessageId) &&
               (!targetMessage?.timeline?.replyId || onlyLater.id === targetMessage.timeline.replyId) &&
               (!onlyLater.metadata?.parentId || onlyLater.metadata.parentId === draft.messageId) &&
               !getMessageSiblingsRef.current?.(onlyLater.id)))

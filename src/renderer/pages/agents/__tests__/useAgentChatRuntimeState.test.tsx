@@ -848,6 +848,7 @@ describe('useAgentChatRuntimeState', () => {
     const draftWithHandoff = {
       messageId: 'user-1',
       version: 'v1',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-failed' },
       parts: [
         {
           type: 'data-handoff' as const,
@@ -954,7 +955,12 @@ describe('useAgentChatRuntimeState', () => {
     }
   ])('requires confirmation before retryMessage on $name', async ({ messages, siblings }) => {
     const confirmSpy = vi.spyOn(popup, 'confirm')
-    const draft = { messageId: 'user-1', version: 'v1', parts: [{ type: 'text' as const, text: 'Original prompt' }] }
+    const draft = {
+      messageId: 'user-1',
+      version: 'v1',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-failed' },
+      parts: [{ type: 'text' as const, text: 'Original prompt' }]
+    }
     mocks.sendTurn.mockImplementation(async (input) => {
       const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
       await openStream(buildStreamRequest(input, ensureConversation()), input)
@@ -964,6 +970,67 @@ describe('useAgentChatRuntimeState', () => {
       ...mocks.useAgentSessionParts(),
       messages,
       getMessageSiblings: (id: string) => siblings[id] ?? null
+    })
+    mocks.editTarget.mockResolvedValue(draft)
+    mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })
+    confirmSpy.mockReset().mockResolvedValueOnce(false)
+    mocks.editResend.mockClear()
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(false))
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(mocks.editResend).not.toHaveBeenCalled()
+
+    confirmSpy.mockResolvedValueOnce(true)
+    await act(async () => expect(await result.current.retryMessage('user-1', 'assistant-failed')).toBe(true))
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(mocks.editResend).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      name: 'replacementScope is other (e.g. committed /clear not yet in renderer cache)',
+      replacementScope: { kind: 'other' as const }
+    },
+    {
+      name: 'replacementScope is missing (fail-safe)',
+      replacementScope: undefined
+    },
+    {
+      name: 'replacementScope points to a different failed reply ID',
+      replacementScope: { kind: 'failed_reply' as const, messageId: 'assistant-other' }
+    }
+  ])('requires confirmation on stale renderer cache when $name', async ({ replacementScope }) => {
+    const confirmSpy = vi.spyOn(popup, 'confirm')
+    const draft = {
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [{ type: 'text' as const, text: 'Original prompt' }],
+      ...(replacementScope === undefined ? {} : { replacementScope })
+    }
+    mocks.sendTurn.mockImplementation(async (input) => {
+      const { openStream, buildStreamRequest, ensureConversation } = mocks.controllerOptions.mock.lastCall![0]
+      await openStream(buildStreamRequest(input, ensureConversation()), input)
+      return true
+    })
+    const failedReply: CherryUIMessage = {
+      id: 'assistant-failed',
+      role: 'assistant',
+      parts: [],
+      metadata: { status: 'error', parentId: 'user-1' }
+    }
+    const targetUser: CherryUIMessage = {
+      id: 'user-1',
+      role: 'user',
+      parts: draft.parts,
+      timeline: { pos: 1, replyId: 'assistant-failed' }
+    }
+    mocks.useAgentSessionParts.mockReturnValue({
+      ...mocks.useAgentSessionParts(),
+      messages: [targetUser, failedReply],
+      getMessageSiblings: () => null
     })
     mocks.editTarget.mockResolvedValue(draft)
     mocks.editResend.mockResolvedValue({ mode: 'started', reservedMessages: [] })

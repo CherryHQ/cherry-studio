@@ -463,3 +463,67 @@ it('treats an unplaced-candidate user input at the top of an older page as place
   }
   expect(readHistoryActions(sessionId, [legacyUser.id]).get(legacyUser.id)?.edit).toBeNull()
 })
+
+it('returns authoritative replacementScope for failed reply and /clear boundary and rejects stale edit version', async () => {
+  user('First')
+  answer(durableCheckpoint('1'))
+  const second = user('Second')
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'none' })
+
+  const failed = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+  })
+  messages.linkReply(sessionId, [second.id], failed.id)
+
+  const beforeClear = await runtime.getEditTarget(sessionId, second.id)
+  expect(beforeClear.replacementScope).toEqual({ kind: 'failed_reply', messageId: failed.id })
+
+  const { anchor: clearId } = messages.persistContextBoundary(sessionId, failed.id, () => null)
+  const afterClear = await runtime.getEditTarget(sessionId, second.id)
+  expect(afterClear.replacementScope).toEqual({ kind: 'other' })
+  expect(afterClear.version).not.toBe(beforeClear.version)
+
+  await expect(
+    new AgentSessionForkOperations().edit(
+      sessionId,
+      { messageId: second.id, version: beforeClear.version },
+      async () => {},
+      () => {}
+    )
+  ).rejects.toMatchObject({ reason: 'history_changed' })
+  expect(messages.listSessionMessages(sessionId).items.some((row) => row.id === clearId)).toBe(true)
+})
+
+it('returns replacementScope other when an autonomous reply or inactive sibling branch exists', async () => {
+  user('First')
+  answer(durableCheckpoint('1'))
+  const second = user('Second')
+  const failed = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'error', data: { parts: [{ type: 'text', text: 'Failed' }] } }
+  })
+  messages.linkReply(sessionId, [second.id], failed.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({
+    kind: 'failed_reply',
+    messageId: failed.id
+  })
+
+  const sibling = messages.saveMessage({
+    sessionId,
+    parentId: second.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling' }] } }
+  })
+  messages.selectBranch(sessionId, failed.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'other' })
+
+  const autonomous = messages.saveMessage({
+    sessionId,
+    parentId: failed.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Auto' }] } }
+  })
+  expect(sibling.id).not.toBe(autonomous.id)
+  expect((await runtime.getEditTarget(sessionId, second.id)).replacementScope).toEqual({ kind: 'other' })
+})

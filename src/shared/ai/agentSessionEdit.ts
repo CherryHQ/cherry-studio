@@ -5,8 +5,14 @@ export interface AgentSessionEditTarget {
   version: string
 }
 
+export type AgentSessionEditReplacementScope =
+  | { kind: 'none' }
+  | { kind: 'failed_reply'; messageId: string }
+  | { kind: 'other' }
+
 export interface AgentSessionEditDraft extends AgentSessionEditTarget {
   parts: CherryMessagePart[]
+  replacementScope?: AgentSessionEditReplacementScope
 }
 
 export const agentSessionEditFailureReasons = [

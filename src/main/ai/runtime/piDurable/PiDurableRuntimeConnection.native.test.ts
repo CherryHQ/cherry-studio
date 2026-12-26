@@ -3056,21 +3056,38 @@ describe('desktop Pi Durable connection', () => {
   })
 
   it('classifies standalone /compact unprefixed content_filter errors as compaction_content_filtered', async () => {
+    snapshot.model.contextWindow = 100_000
+    script = respondingModel((call) =>
+      call.systemPrompt.startsWith('You are a context summarization assistant')
+        ? { ...assistantReply('', 'error'), errorMessage: 'Provider finish_reason: content_filter' }
+        : assistantReply('answer')
+    )
+    const first = await connect()
+    await first.connection.send({ message: message('Original objective') })
+    await savedAnswer(first)
+    first.events.length = 0
+    await first.connection.send({ message: message('Recent context '.repeat(8000)) })
+    await savedAnswer(first)
+    await first.connection.close()
+
     BaseService.resetInstances()
     const service = new AgentSessionRuntimeService()
     try {
       await service._doInit()
       sharedHosts()
-      const notice = (
-        service as unknown as {
-          compactionRejectionNotice: (reason: 'failed', error?: string) => { severity: string; title: string }
+      await expect(service.runSlashCommand(input.sessionId, '/compact')).resolves.toMatchObject({
+        accepted: false,
+        notice: {
+          severity: 'error',
+          title:
+            "Context compaction summary was blocked by the provider's content filter. Try switching models, trimming your message, or retrying.",
+          description: expect.stringContaining('Provider finish_reason: content_filter')
         }
-      ).compactionRejectionNotice('failed', 'Provider finish_reason: content_filter')
-      expect(notice).toMatchObject({
-        severity: 'error',
-        title:
-          "Context compaction summary was blocked by the provider's content filter. Try switching models, trimming your message, or retrying."
       })
+      expect(
+        script.calls.some((call) => call.systemPrompt.startsWith('You are a context summarization assistant'))
+      ).toBe(true)
+      expect(service.isSessionBusy(input.sessionId)).toBe(false)
     } finally {
       await service._doDestroy()
     }

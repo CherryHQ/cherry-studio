@@ -810,8 +810,8 @@ export function useAgentMessageListProviderValue({
 
   const messagePermissions = useMemo(() => new AgentMessagePermissions(topic.id), [topic.id])
   useLayoutEffect(() => {
-    messagePermissions.update(historyActions, !!editBusy)
-  }, [messagePermissions, historyActions, editBusy])
+    messagePermissions.update(historyActions, Boolean(editBusy) || Boolean(isEditing))
+  }, [messagePermissions, historyActions, editBusy, isEditing])
 
   const historyCommands = useMemo<MessageListActions>(
     () => ({

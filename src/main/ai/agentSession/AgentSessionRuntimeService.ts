@@ -602,7 +602,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!actions || actions.edit) throw new AgentSessionEditError(actions?.edit ?? 'checkpoint_unsupported')
     const parts = snapshot.user.data.parts ?? []
     await validateEditedInput(parts)
-    return { messageId, version: snapshot.version, parts }
+    return { messageId, version: snapshot.version, parts, replacementScope: snapshot.replacementScope }
   }
 
   async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
