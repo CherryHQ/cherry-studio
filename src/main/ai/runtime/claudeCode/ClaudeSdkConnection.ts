@@ -36,6 +36,7 @@ import { logAiFailure } from '@main/ai/errorReporting'
 import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { collectFileAttachments, prepareChatMessages } from '@main/ai/messages/attachmentRouting'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { HeifAttachmentError } from '@main/ai/messages/HeifAttachmentError'
 import {
   appendAgentAttachmentPaths,
   extractAgentMessageText,
@@ -54,7 +55,7 @@ import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiP
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { AsyncEventQueue } from '@shared/utils/async'
 import { parseDataUrl } from '@shared/utils/dataUrl'
-import { imageExts } from '@shared/utils/file'
+import { heifImageExts, imageExts } from '@shared/utils/file'
 import { isVisionModel } from '@shared/utils/model'
 
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -1231,8 +1232,24 @@ async function materializeUserContent(
     }
     let parsed = fileEntryId && preparedDataUrl?.isBase64 ? preparedDataUrl : null
     if (!parsed) {
+      // First-party HEIF that survived prepareChatMessages without becoming a data URL
+      // already failed or was deferred for path fallback; avoid decoding it twice.
+      if (fileEntryId && isHeifFilePart(originalPart)) {
+        routeWithoutImage(originalPart)
+        continue
+      }
       const inlineType = toClaudeImageMediaType(preparedDataUrl?.mediaType)
-      const materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      let materialized: FileUIPart | null
+      try {
+        materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      } catch (error) {
+        if (!(error instanceof HeifAttachmentError)) throw error
+        logger.warn('HEIF materialization failed for Claude Code; falling back to local path', {
+          filename: originalPart.filename,
+          detailI18nKey: error.detailI18nKey
+        })
+        materialized = null
+      }
       if (!materialized) {
         // Conversion found nothing sendable — the file itself may still be readable at its path.
         routeWithoutImage(originalPart)
@@ -1336,6 +1353,12 @@ async function extractAttachmentPaths(
     }
   }
   return { files, unavailable }
+}
+
+function isHeifFilePart(part: FileUIPart): boolean {
+  const filename = part.filename?.toLowerCase()
+  const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
+  return heifImageExts.some((extension) => filename?.endsWith(extension) || url?.endsWith(extension))
 }
 
 function isImageFilePart(part: FileUIPart): boolean {

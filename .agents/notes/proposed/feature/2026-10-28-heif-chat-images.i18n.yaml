@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-10-28-heif-chat-images.md
+2026-10-28-heif-chat-images.md: e8f8b3997d85334d43bb9d1ba685331d7cf90621
+2026-10-28-heif-chat-images.zh.md: 5e6e4f08d0dbcae2f2bd0f4f9f1295d19420d7a8

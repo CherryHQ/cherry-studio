@@ -6394,6 +6394,37 @@ describe('ChatComposer', () => {
     expect(forkAndResend).not.toHaveBeenCalled()
   })
 
+  it('rejects a HEIC attachment on a non-vision model with the HEIF-specific error toast', async () => {
+    mocks.model = { ...model, capabilities: [] }
+    const onSend = vi.fn()
+    render(
+      <MessageEditingProvider>
+        <ChatComposer topic={topic} onSend={onSend} />
+      </MessageEditingProvider>
+    )
+    const file = {
+      fileTokenSourceId: 'heic-source',
+      name: 'photo.heic',
+      origin_name: 'photo.heic',
+      path: '/tmp/photo.heic',
+      ext: '.HEIC',
+      size: 1024,
+      type: 'image'
+    } as any
+    act(() => {
+      mocks.files = [file]
+      mocks.surfaceProps?.onTextChange('describe')
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({
+        text: 'describe',
+        tokens: [{ id: 'file:heic-source', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+      })
+    })
+    expect(toast.error).toHaveBeenCalledWith('error.heif_non_vision_unsupported')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   type ReopenedTopic = 'assistant' | 'unanswered'
 
   async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic) {

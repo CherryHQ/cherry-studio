@@ -45,6 +45,7 @@ import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtr
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
 import { materializeNativeFilePart } from './fileProcessor'
+import { HeifAttachmentError } from './HeifAttachmentError'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -134,9 +135,9 @@ export interface PrepareChatContext {
   budget?: AttachmentBudget
   /**
    * Path-forwarding caller (agent runtime): keep a first-party part whose extension is
-   * unlisted (`FILE_TYPE.OTHER` — e.g. an AVIF/HEIC image) as a file part instead of
-   * replacing it with an unsupported-type note, so the caller's local-path fallback still
-   * has the file reference.
+   * unlisted (`FILE_TYPE.OTHER` — e.g. an AVIF image), or a HEIF part that cannot run OCR
+   * or fails conversion, as a file part instead of replacing it with a note or throwing,
+   * so the caller's local-path fallback still has the file reference.
    */
   keepUnroutableFileParts?: boolean
   signal?: AbortSignal
@@ -223,14 +224,15 @@ function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 't
 async function prepareChatMessage<T extends UIMessage>(
   message: T,
   ctx: PrepareChatContext,
-  pending: PendingInline[]
+  pending: PendingInline[],
+  isCurrentTurn = true
 ): Promise<T> {
   if (!message.parts?.length) return message
 
   const kept: UIMessage['parts'] = []
   const composerFileTokenIds = collectComposerFileTokenIds(message)
   const inlineNative = async (part: FileUIPart): Promise<boolean> => {
-    const inlined = await materializeNativeFilePart(part)
+    const inlined = await materializeNativeFilePart(part, ctx.signal)
     if (!inlined) return false
     kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
     return true
@@ -247,7 +249,7 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part)
+      const inlined = await materializeNativeFilePart(part, ctx.signal)
       if (!inlined) {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))
@@ -301,6 +303,25 @@ async function prepareChatMessage<T extends UIMessage>(
       // that is actionable and reproducible with any image. Gateway-backed
       // models can explicitly enable Vision.
       if (fileType === FILE_TYPE.IMAGE) {
+        if (/^\.?hei[cf]$/i.test(bareExt)) {
+          if (ctx.keepUnroutableFileParts) {
+            kept.push(part)
+            continue
+          }
+          if (!isCurrentTurn) {
+            logger.warn('Historical non-vision HEIF image omitted so later turns remain sendable', {
+              messageId: message.id,
+              displayName,
+              fileEntryId
+            })
+            kept.push({
+              type: 'text',
+              text: `[image attachment "${handle}" omitted: this model does not accept image input]`
+            })
+            continue
+          }
+          throw new HeifAttachmentError(undefined, true)
+        }
         const outcome = await ocrNonVisionImage(fileEntryId, ctx.signal)
         if (outcome.kind === 'empty') {
           logger.warn('Non-vision image has no readable text; omitting', {
@@ -339,7 +360,17 @@ async function prepareChatMessage<T extends UIMessage>(
       defer(kept, pending, handle, body)
     } catch (error) {
       if (ctx.signal?.aborted || isAbortError(error)) throw error
-      if (error instanceof NonVisionImageOcrError) throw error
+      if (error instanceof HeifAttachmentError && ctx.keepUnroutableFileParts) {
+        logger.warn('HEIF materialization failed for path-forwarding caller; keeping file part', {
+          messageId: message.id,
+          displayName,
+          fileEntryId,
+          detailI18nKey: error.detailI18nKey
+        })
+        kept.push(part)
+        continue
+      }
+      if (error instanceof NonVisionImageOcrError || error instanceof HeifAttachmentError) throw error
       logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })
       kept.push(noteOf(handle))
     }
@@ -350,15 +381,20 @@ async function prepareChatMessage<T extends UIMessage>(
 
 /**
  * Prepare chat messages for the model: native files stay inline, non-native
- * files become capped extracted text. A non-vision image with no OCR text
- * rejects before the provider call. Single pass, applied to every model.
+ * files become capped extracted text. A non-vision image with unconfigured or
+ * failing OCR (and a current-turn Chat non-vision HEIF) rejects before the
+ * provider call; historical non-vision HEIF degrades to an omission note.
+ * Single pass, applied to every model.
  */
 export async function prepareChatMessages<T extends UIMessage = UIMessage>(
   messages: T[],
   ctx: PrepareChatContext
 ): Promise<T[]> {
   const pending: PendingInline[] = []
-  const prepared = await Promise.all(messages.map((message) => prepareChatMessage(message, ctx, pending)))
+  const lastUserIndex = messages.findLastIndex((message) => message.role === 'user')
+  const prepared = await Promise.all(
+    messages.map((message, index) => prepareChatMessage(message, ctx, pending, index === lastUserIndex))
+  )
   await applyInlineCaps(pending, ctx)
   return prepared
 }

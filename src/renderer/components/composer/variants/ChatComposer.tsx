@@ -74,7 +74,7 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { imageExts, videoExts } from '@shared/utils/file'
+import { heifImageExts, imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
@@ -1735,8 +1735,13 @@ const ChatComposerInner = ({
     (attachments?: readonly { ext: string; size: number }[]) => {
       const rejected = attachments?.find((file) => !acceptsFile(file))
       if (!rejected) return true
-      const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      const ext = rejected.ext.toLowerCase()
+      const messageKey = heifImageExts.includes(ext)
+        ? 'error.heif_non_vision_unsupported'
+        : videoExts.includes(ext)
+          ? 'chat.input.file_not_supported'
+          : 'chat.input.unsupported_audio_file'
+      toast.error(t(messageKey))
       return false
     },
     [acceptsFile, t]

@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { HeifAttachmentError } from '@main/ai/messages/HeifAttachmentError'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
 import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
@@ -142,10 +143,29 @@ async function verifyLocalFile(filePath: string): Promise<string | undefined> {
 // with `attachment.unavailable` even though the file lands about a second
 // later. Retry the inline briefly before giving up.
 const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
+// Non-transient HEIF errors will never succeed on retry; skip the backoff and fall back immediately.
+const TERMINAL_HEIF_DETAILS = new Set(['heif_detail_too_large', 'heif_detail_unavailable', 'heif_detail_timeout'])
 
 export async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
   for (let attempt = 0; ; attempt++) {
-    const materialized = await materializeNativeFilePart(part)
+    let materialized: FileUIPart | null
+    try {
+      materialized = await materializeNativeFilePart(part)
+    } catch (error) {
+      if (!(error instanceof HeifAttachmentError)) throw error
+      if (TERMINAL_HEIF_DETAILS.has(error.detailI18nKey)) {
+        logger.warn('HEIF inline failed with terminal error; falling back to local path', {
+          filename: part.filename,
+          detailI18nKey: error.detailI18nKey
+        })
+        return null
+      }
+      logger.debug('HEIF inline failed; allowing retry before local-path fallback', {
+        filename: part.filename,
+        detailI18nKey: error.detailI18nKey
+      })
+      materialized = null
+    }
     const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
     if (parsed?.isBase64 && parsed.data) {
       return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }

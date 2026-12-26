@@ -51,11 +51,6 @@ const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, mediaType, open, r
 
   const handleVisibleChange = (visible: boolean) => {
     if (!visible) {
-      // Revoke the object URL on the close path (createObjectURL happens in
-      // imageInputToPreviewUrl for SVG elements and blobs).
-      if (src.startsWith('blob:')) {
-        URL.revokeObjectURL(src)
-      }
       resolve()
     }
   }
@@ -112,7 +107,11 @@ export class ImagePreviewService {
     try {
       const src = await imageInputToPreviewUrl(input, options)
       const mediaType = getPreviewMediaType(input, options)
-      await imagePreviewPopup.show(mediaType ? { src, mediaType } : { src })
+      try {
+        await imagePreviewPopup.show(mediaType ? { src, mediaType } : { src })
+      } finally {
+        if (src.startsWith('blob:')) URL.revokeObjectURL(src)
+      }
     } catch (error) {
       logger.error('Failed to show image preview:', error as Error)
       throw error

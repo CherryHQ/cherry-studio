@@ -79,6 +79,7 @@ import {
   FileObservationService,
   FileSaveStreamService
 } from '@main/services/file'
+import { HeifRenditionService } from '@main/services/HeifRenditionService'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
 import { LocalAgentAuthService, LocalAgentOverlayService } from '@main/services/localRuntime'
@@ -179,6 +180,7 @@ export const services = {
   LocalAgentAuthService,
   LocalAgentMcpBridgeService,
   FileManager,
+  HeifRenditionService,
   FileEditService,
   FileSaveStreamService,
   AttachmentPresenceService,
