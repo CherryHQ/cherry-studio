@@ -12,6 +12,10 @@ export interface GenUiContextValue {
   missingFieldHint?: string
   imageComponent?: GenUiImageComponent
   resolveImagePath?: (path: string) => string | undefined
+  /** Accessible name for a Chart node's pie legend toggle group when the node omits one. */
+  chartLegendLabel?: string
+  /** Display name for unnamed pie categories. */
+  chartUnnamedCategoryLabel?: string
   /** Field values as shown and each Button's state. */
   state: GenUiFormState
   setValue: (name: string, value: unknown) => void

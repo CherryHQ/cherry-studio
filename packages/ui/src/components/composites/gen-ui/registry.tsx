@@ -2,7 +2,7 @@ import { defineCatalog, type Spec } from '@json-render/core'
 import { defineRegistry } from '@json-render/react'
 import { schema } from '@json-render/react/schema'
 import { Minus, TrendingDown, TrendingUp } from 'lucide-react'
-import { Children, type ReactNode, useId } from 'react'
+import { Children, type ReactNode, useId, useMemo } from 'react'
 import type * as z from 'zod'
 
 import {
@@ -355,33 +355,38 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Divider: () => <Separator />,
     Chart: ({ props }) => {
-      const className = cn('w-full', CHART_HEIGHT[props.height])
-      const ariaLabel = props.title ?? props.type
-      let chart: ReactNode
-      if (props.pending) {
-        chart = <Skeleton className={cn(className, 'rounded-lg')} />
-      } else if (props.type === 'pie') {
-        const values = props.series[0]?.values
-        chart =
-          values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
-            <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
-              {props.categories.map((category, index) => (
-                <div key={index} className="flex min-w-0 justify-between gap-2">
-                  <dt className="min-w-0 wrap-anywhere">{category}</dt>
-                  <dd className="shrink-0 tabular-nums">{values[index]}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
+      const { chartLegendLabel, chartUnnamedCategoryLabel } = useGenUi()
+      // Memoized so unrelated form edits reuse the chart element: a rebuilt option replaces the legend and restores hidden sectors.
+      const chart = useMemo(() => {
+        const className = cn('w-full', CHART_HEIGHT[props.height])
+        const ariaLabel = props.title ?? props.type
+        if (props.pending) return <Skeleton className={cn(className, 'rounded-lg')} />
+        if (props.type === 'pie') {
+          const values = props.series[0]?.values
+          if (values !== undefined && values.length === props.categories.length && values.every((v) => v === 0)) {
+            return (
+              <dl className={cn(className, 'min-w-0 space-y-1 overflow-y-auto text-sm')}>
+                {props.categories.map((category, index) => (
+                  <div key={index} className="flex min-w-0 justify-between gap-2">
+                    <dt className="min-w-0 wrap-anywhere">{category}</dt>
+                    <dd className="shrink-0 tabular-nums">{values[index]}</dd>
+                  </div>
+                ))}
+              </dl>
+            )
+          }
+          return (
             <Chart
               type="pie"
               ariaLabel={ariaLabel}
               className={className}
               data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
+              legendLabel={props.legendLabel ?? chartLegendLabel}
+              unnamedCategoryLabel={chartUnnamedCategoryLabel}
             />
           )
-      } else {
-        chart = (
+        }
+        return (
           <Chart
             type={props.type}
             ariaLabel={ariaLabel}
@@ -392,7 +397,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             stack={props.stacked ? 'total' : undefined}
           />
         )
-      }
+      }, [props, chartLegendLabel, chartUnnamedCategoryLabel])
       return (
         <figure className="flex min-w-0 flex-col gap-2">
           {props.title && <figcaption className="text-sm font-medium wrap-anywhere">{props.title}</figcaption>}

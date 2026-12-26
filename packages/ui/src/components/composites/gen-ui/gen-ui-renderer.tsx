@@ -27,6 +27,10 @@ export interface GenUiRendererProps {
   resolveImagePath?: (path: string) => string | undefined
   /** Draws Images in place of a plain `img`. */
   imageComponent?: GenUiImageComponent
+  /** Default accessible name for a Chart node's pie legend toggle group, used when the node omits `legendLabel`. */
+  chartLegendLabel?: string
+  /** Display name for unnamed pie categories. */
+  chartUnnamedCategoryLabel?: string
   /** Shown until some element can render. */
   fallback?: ReactNode
   className?: string
@@ -43,6 +47,8 @@ export function GenUiRenderer({
   onValuesChange,
   resolveImagePath,
   imageComponent,
+  chartLegendLabel,
+  chartUnnamedCategoryLabel,
   fallback = null,
   className
 }: GenUiRendererProps) {
@@ -69,11 +75,25 @@ export function GenUiRenderer({
       missingFieldHint,
       imageComponent,
       resolveImagePath,
+      chartLegendLabel,
+      chartUnnamedCategoryLabel,
       state: document ? resolveGenUiForm(document, values) : { values: new Map(), buttons: new Map() },
       setValue,
       send: onSend
     }),
-    [interactive, streaming, missingFieldHint, imageComponent, resolveImagePath, document, values, setValue, onSend]
+    [
+      interactive,
+      streaming,
+      missingFieldHint,
+      imageComponent,
+      resolveImagePath,
+      chartLegendLabel,
+      chartUnnamedCategoryLabel,
+      document,
+      values,
+      setValue,
+      onSend
+    ]
   )
 
   if (!spec) return fallback

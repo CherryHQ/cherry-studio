@@ -268,7 +268,8 @@ export const genUiCatalog = {
       horizontal: z.boolean().optional(),
       title: z.string().optional(),
       categories: z.array(z.string()).min(1),
-      series: z.array(z.strictObject({ name: z.string(), values: z.array(z.number()) })).min(1)
+      series: z.array(z.strictObject({ name: z.string(), values: z.array(z.number()) })).min(1),
+      legendLabel: z.string().optional()
     })
   },
   Input: {

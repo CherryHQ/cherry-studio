@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { init, use as registerEchartsModules } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ChartTheme } from '../../use-chart-theme'
 import { buildPieChart } from '../build-pie-chart'
@@ -36,6 +36,53 @@ function renderedSvgTexts(option: ReturnType<typeof buildPieChart>) {
 }
 
 describe('buildPieChart', () => {
+  it('reports a single legend selection for blank categories without stealing a real name', () => {
+    const frames = [
+      {
+        label: 'Day 1',
+        data: [
+          { name: '', value: 10 },
+          { name: '\n', value: 20 },
+          { name: 'East', value: 30 }
+        ]
+      },
+      {
+        label: 'Day 2',
+        data: [
+          { name: 'Unnamed', value: 10 },
+          { name: '  ', value: 20 }
+        ]
+      }
+    ]
+    const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 400, height: 320 })
+    const onSelect = vi.fn()
+    const visibleSectors = () =>
+      chart
+        .getZr()
+        .storage.getDisplayList(true)
+        .filter((element) => element.type === 'sector')
+    try {
+      chart.setOption(buildPieChart({ data: frames[0].data, timeline: { currentIndex: 0, frames } }, false, THEME))
+      chart.on('legendselectchanged', onSelect)
+      expect(visibleSectors()).toHaveLength(3)
+      chart.dispatchAction({ type: 'legendToggleSelect', name: 'Unnamed (2)' })
+      expect(onSelect).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selected: { 'Unnamed (2)': false, East: true } })
+      )
+      expect(visibleSectors()).toHaveLength(1)
+
+      chart.dispatchAction({ type: 'timelineChange', currentIndex: 1 })
+      expect(visibleSectors()).toHaveLength(1)
+      chart.dispatchAction({ type: 'legendToggleSelect', name: 'Unnamed (2)' })
+      expect(onSelect).toHaveBeenLastCalledWith(
+        expect.objectContaining({ selected: { Unnamed: true, 'Unnamed (2)': true } })
+      )
+      expect(visibleSectors()).toHaveLength(2)
+    } finally {
+      chart.dispose()
+    }
+  })
+
   it('draws no usage sectors when switching the timeline to a day with zero usage', () => {
     const frames = [
       {
