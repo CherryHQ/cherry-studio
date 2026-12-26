@@ -1,6 +1,8 @@
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from '@standard-schema/spec'
 
-export type { StandardJSONSchemaV1, StandardSchemaV1 }
+import type { PluginEventMeta, PluginEventSource } from '@cherrystudio/protocol/domain/plugin-event'
+
+export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
 
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
 export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512
@@ -196,8 +198,15 @@ export function defineProvider<TProvider>(id: string): ProviderToken<TProvider> 
 }
 
 const REGISTERED_EVENTS = new WeakSet<object>()
+const EVENT_SCHEMAS = new WeakMap<object, StandardSchemaV1<unknown, unknown>>()
+
+let eventIdSeq = 0
 
 export type PluginEventVisibility = 'private' | 'public'
+
+export interface PluginEventEmitOptions extends PluginEventMeta {
+  readonly scope?: Readonly<Record<string, string>>
+}
 
 export interface PluginEventToken<TPayload = unknown> {
   readonly pluginId: string
@@ -210,7 +219,7 @@ export interface PluginEventToken<TPayload = unknown> {
 export function defineEvent<TPayload = unknown>(
   pluginId: string,
   event: string,
-  options?: { readonly visibility?: PluginEventVisibility }
+  options?: { readonly visibility?: PluginEventVisibility; readonly schema?: StandardSchemaV1<TPayload, TPayload> }
 ): PluginEventToken<TPayload> {
   assertValidPluginId(pluginId)
   if (typeof event !== 'string' || event.trim().length === 0) {
@@ -221,11 +230,249 @@ export function defineEvent<TPayload = unknown>(
   const visibility: PluginEventVisibility = options?.visibility === 'public' ? 'public' : 'private'
   const token: PluginEventToken<TPayload> = Object.freeze({ pluginId, event, visibility })
   REGISTERED_EVENTS.add(token)
+  if (options?.schema) EVENT_SCHEMAS.set(token, options.schema)
   return token
+}
+
+const MAX_CLONEABLE_DEPTH = 32
+
+function isInstanceOfGlobal(value: object, globalName: string): boolean {
+  const ctor = (globalThis as Record<string, unknown>)[globalName]
+  return typeof ctor === 'function' && value instanceof (ctor as new (...args: unknown[]) => object)
+}
+
+function isCloneableLeafObject(value: object): boolean {
+  if (value instanceof Date || value instanceof RegExp || value instanceof Error) return true
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true
+  if (isInstanceOfGlobal(value, 'URL') || isInstanceOfGlobal(value, 'Blob')) return true
+  return false
+}
+
+function isUncloneableObject(value: object): boolean {
+  if (value instanceof Promise || value instanceof WeakMap || value instanceof WeakSet) return true
+  if (
+    isInstanceOfGlobal(value, 'WeakRef') ||
+    isInstanceOfGlobal(value, 'FinalizationRegistry') ||
+    isInstanceOfGlobal(value, 'Node')
+  ) {
+    return true
+  }
+  return false
+}
+
+function visitCloneableValue(
+  value: unknown,
+  visiting: WeakSet<object>,
+  visited: WeakSet<object>,
+  depth: number,
+  maxDepth: number,
+  label: string
+): void {
+  if (value === null || value === undefined) return
+  const type = typeof value
+  if (type === 'string' || type === 'number' || type === 'boolean') return
+  if (type === 'function' || type === 'symbol' || type === 'bigint') {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable ${type}`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (depth > maxDepth) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} exceeds max nesting depth (${maxDepth})`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  if (type !== 'object') return
+  const obj = value
+  if (isUncloneableObject(obj)) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      `${label} contains non-cloneable ${obj.constructor?.name ?? 'object'}`,
+      { outcome: 'not-dispatched' }
+    )
+  }
+  if (isCloneableLeafObject(obj)) return
+  if (visiting.has(obj)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains a circular reference`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  // Memoize completed nodes so shared DAG subgraphs verify in O(N) instead of O(2^depth).
+  if (visited.has(obj)) return
+
+  visiting.add(obj)
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
+    }
+  } else if (obj instanceof Map) {
+    for (const [entryKey, entryVal] of obj.entries()) {
+      visitCloneableValue(entryKey, visiting, visited, depth + 1, maxDepth, label)
+      visitCloneableValue(entryVal, visiting, visited, depth + 1, maxDepth, label)
+    }
+  } else if (obj instanceof Set) {
+    for (const item of obj.values()) {
+      visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
+    }
+  } else {
+    if (Object.getOwnPropertySymbols(obj).length > 0) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `${label} contains non-serializable symbol keys`, {
+        outcome: 'not-dispatched'
+      })
+    }
+    for (const item of Object.values(obj as Record<string, unknown>)) {
+      visitCloneableValue(item, visiting, visited, depth + 1, maxDepth, label)
+    }
+  }
+  visiting.delete(obj)
+  visited.add(obj)
+}
+
+/**
+ * Validates that a value can cross Electron structured-clone IPC boundaries in O(N) time,
+ * rejecting functions, symbols, bigints, Promises, WeakMap/WeakSet, DOM nodes, cycles, and deep graphs.
+ */
+export function assertPluginValueCloneable(
+  value: unknown,
+  label = 'Plugin value',
+  maxDepth = MAX_CLONEABLE_DEPTH
+): void {
+  visitCloneableValue(value, new WeakSet(), new WeakSet(), 0, maxDepth, label)
 }
 
 export function isDefinedPluginEvent(value: unknown): value is PluginEventToken<unknown> {
   return typeof value === 'object' && value !== null && REGISTERED_EVENTS.has(value)
+}
+
+export function hasPluginEventSchema(token: PluginEventToken<unknown>): boolean {
+  return EVENT_SCHEMAS.has(token)
+}
+
+/** Idempotent synchronous wire-contract schema definition for a typed plugin event. */
+export interface PluginEventDefinition<TPayload = unknown> {
+  readonly visibility?: PluginEventVisibility
+  readonly schema: StandardSchemaV1<TPayload, TPayload>
+}
+
+export type PluginEventDefinitions = Record<string, PluginEventDefinition<any>>
+
+export type PluginEventPayload<D> = D extends PluginEventDefinition<infer TPayload> ? TPayload : never
+
+export interface PluginEventEmitter {
+  emit<TPayload>(
+    event: PluginEventToken<TPayload>,
+    payload: NoInfer<TPayload>,
+    scope?: Readonly<Record<string, string>>,
+    options?: PluginEventEmitOptions
+  ): void
+  emit<TPayload = unknown>(
+    event: string,
+    payload: TPayload,
+    scope?: Readonly<Record<string, string>>,
+    options?: PluginEventEmitOptions
+  ): void
+}
+
+export interface PluginEvents<TDefs extends PluginEventDefinitions> {
+  readonly pluginId: string
+  readonly tokens: { readonly [K in keyof TDefs & string]: PluginEventToken<PluginEventPayload<TDefs[K]>> }
+  token<K extends keyof TDefs & string>(name: K): PluginEventToken<PluginEventPayload<TDefs[K]>>
+  parse<K extends keyof TDefs & string>(name: K, payload: unknown): PluginEventPayload<TDefs[K]>
+  /** Typed emission wrapper; delegates single-pass validation to the host emitter. */
+  emit<K extends keyof TDefs & string>(
+    emitter: PluginEventEmitter,
+    name: K,
+    payload: NoInfer<PluginEventPayload<TDefs[K]>>,
+    options?: PluginEventEmitOptions
+  ): void
+}
+
+/**
+ * Validates an event payload against the token's registered idempotent wire schema (sync only)
+ * and verifies that the post-schema output is IPC structured-cloneable in O(N) time.
+ */
+export function validatePluginEventPayload<TPayload>(token: PluginEventToken<TPayload>, payload: unknown): TPayload {
+  const schema = EVENT_SCHEMAS.get(token)
+  let output: unknown = payload
+  if (schema) {
+    const result = schema['~standard'].validate(payload)
+    if (result !== null && typeof result === 'object' && typeof (result as PromiseLike<unknown>).then === 'function') {
+      // Attach a noop rejection handler so rejecting async schemas never leak unhandled rejections.
+      void Promise.resolve(result).catch(() => {})
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Async plugin event schemas are not supported', {
+        outcome: 'not-dispatched'
+      })
+    }
+    const resolved = result as { readonly value?: unknown; readonly issues?: readonly { readonly message?: string }[] }
+    if (resolved.issues && resolved.issues.length > 0) {
+      const message = resolved.issues
+        .map((issue) => issue.message)
+        .filter(Boolean)
+        .join('; ')
+      throw new PluginError(
+        PluginErrorCode.INVALID_ARGUMENT,
+        `Invalid plugin event payload: ${message || 'schema validation failed'}`,
+        { outcome: 'not-dispatched' }
+      )
+    }
+    if (!('value' in resolved)) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event schema returned no value', {
+        outcome: 'not-dispatched'
+      })
+    }
+    output = resolved.value
+  }
+  assertPluginValueCloneable(output, 'Plugin event payload')
+  return output as TPayload
+}
+
+export function createPluginEventMeta(options?: PluginEventEmitOptions): PluginEventMeta {
+  return {
+    eventId: options?.eventId ?? `evt-${++eventIdSeq}-${Date.now()}`,
+    occurredAt: options?.occurredAt ?? Date.now(),
+    source: options?.source ?? 'mutation',
+    ...(options?.version !== undefined ? { version: options.version } : {})
+  }
+}
+
+/** Defines a typed, schema-validated plugin event map with unforgeable frozen tokens. */
+export function defineEvents<const TDefs extends PluginEventDefinitions>(
+  pluginId: string,
+  definitions: TDefs
+): PluginEvents<TDefs> {
+  assertValidPluginId(pluginId)
+  const tokens = {} as Record<string, PluginEventToken>
+  for (const [name, definition] of Object.entries(definitions)) {
+    tokens[name] = defineEvent(pluginId, name, {
+      visibility: definition.visibility,
+      schema: definition.schema
+    })
+  }
+  const frozenTokens = Object.freeze(tokens) as PluginEvents<TDefs>['tokens']
+  const getToken = <K extends keyof TDefs & string>(name: K): PluginEventToken<PluginEventPayload<TDefs[K]>> => {
+    if (!Object.hasOwn(frozenTokens, name)) {
+      throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Unknown plugin event "${name}"`, {
+        outcome: 'not-dispatched'
+      })
+    }
+    return frozenTokens[name]
+  }
+  return Object.freeze({
+    pluginId,
+    tokens: frozenTokens,
+    token: getToken,
+    parse<K extends keyof TDefs & string>(name: K, payload: unknown): PluginEventPayload<TDefs[K]> {
+      return validatePluginEventPayload(getToken(name), payload)
+    },
+    emit<K extends keyof TDefs & string>(
+      emitter: PluginEventEmitter,
+      name: K,
+      payload: NoInfer<PluginEventPayload<TDefs[K]>>,
+      options?: PluginEventEmitOptions
+    ): void {
+      const token = getToken(name)
+      emitter.emit(token, payload, options?.scope, options)
+    }
+  })
 }
 
 export type PluginInstallState =

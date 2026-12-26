@@ -14,6 +14,10 @@
       "types": "./src/domain/entity.ts",
       "default": "./src/domain/entity.ts"
     },
+    "./domain/plugin-event": {
+      "types": "./src/domain/pluginEvent.ts",
+      "default": "./src/domain/pluginEvent.ts"
+    },
     "./ui/diff": {
       "types": "./src/ui/diff.ts",
       "default": "./src/ui/diff.ts"

@@ -29,6 +29,7 @@
       "@cherrystudio/protocol/domain/command-target": ["./packages/protocol/src/domain/commandTarget.ts"],
       "@cherrystudio/protocol/ui/menu": ["./packages/protocol/src/ui/menu.ts"],
       "@cherrystudio/protocol/domain/entity": ["./packages/protocol/src/domain/entity.ts"],
+      "@cherrystudio/protocol/domain/plugin-event": ["./packages/protocol/src/domain/pluginEvent.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],

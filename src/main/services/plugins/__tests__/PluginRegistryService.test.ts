@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  defineEvents,
+  MAX_PLUGIN_SETTING_KEY_LENGTH,
+  PluginError,
+  PluginErrorCode,
+  type StandardSchemaV1
+} from '@cherrystudio/plugin-sdk'
 import {
   type CallContext,
   defineCollectorHook,
@@ -408,6 +414,7 @@ describe('PluginRegistryService', () => {
 
     capturedCtx.persistCache.set('entry:1', { value: 'saved' })
     expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
+    expect(fs.existsSync(path.join(capturedCtx.paths.cache, 'persist-cache.json'))).toBe(true)
 
     const inFlight = service.invokeRpc({
       pluginId: 'fixture.alpha',
@@ -441,15 +448,79 @@ describe('PluginRegistryService', () => {
     capturedCtx.persistCache.set('zombie', true)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
-    expect(persistStore['fixture.alpha']?.['zombie']).toBeUndefined()
-    expect(persistStore['fixture.alpha']?.['entry:1']?.value).toEqual({ value: 'saved' })
+    expect(capturedCtx.persistCache.get('zombie')).toBeUndefined()
+    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
 
+    const epochBeforeClear = service.getPluginCacheEpoch('fixture.alpha')
     service.clearPluginCache('fixture.alpha')
-    expect(persistStore['fixture.alpha']).toBeUndefined()
+    expect(capturedCtx.persistCache.get('entry:1')).toBeUndefined()
+    expect(fs.existsSync(capturedCtx.paths.cache)).toBe(false)
+    expect(service.getPluginCacheEpoch('fixture.alpha')).toBe(epochBeforeClear + 1)
     expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
       pluginId: 'fixture.alpha',
-      scope: 'cache'
+      scope: 'cache',
+      cacheEpoch: epochBeforeClear + 1
     })
+  })
+
+  it('validates schema-backed events once on emit, respects options.scope fallback, and wires ctx.cache', async () => {
+    let schemaCalls = 0
+    const schema: StandardSchemaV1<{ number: number; state: string }, { number: number; state: string }> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate(value: unknown) {
+          schemaCalls += 1
+          if (typeof value !== 'object' || value === null) return { issues: [{ message: 'expected object' }] }
+          const rec = value as Record<string, unknown>
+          if (typeof rec.number !== 'number' || typeof rec.state !== 'string') {
+            return { issues: [{ message: 'invalid payload' }] }
+          }
+          return { value: { number: rec.number, state: rec.state } }
+        }
+      }
+    }
+    const events = defineEvents('fixture.schema-events', {
+      'item.updated': { visibility: 'public', schema }
+    } as const)
+    let ctx!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.schema-events',
+        setup(serverCtx) {
+          ctx = serverCtx
+        }
+      })
+    )
+
+    // Direct emit with options.scope fallback validates exactly once.
+    ctx.events.emit(events.tokens['item.updated'], { number: 7, state: 'OPEN' }, undefined, {
+      scope: { sessionId: 's-direct' },
+      source: 'webhook',
+      version: 3
+    })
+    expect(schemaCalls).toBe(1)
+    expect(broadcastSpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      pluginId: 'fixture.schema-events',
+      event: 'item.updated',
+      visibility: 'public',
+      payload: { number: 7, state: 'OPEN' },
+      scope: { sessionId: 's-direct' },
+      source: 'webhook',
+      version: 3
+    })
+
+    // Helper events.emit also validates exactly once (no double validation).
+    schemaCalls = 0
+    events.emit(ctx.events, 'item.updated', { number: 8, state: 'CLOSED' }, { scope: { sessionId: 's-helper' } })
+    expect(schemaCalls).toBe(1)
+
+    // Unified ctx.cache namespace is wired to host out-of-band cacheEpoch.
+    const ns = ctx.cache.namespace<string>('demo')
+    expect(await ns.read('k', async () => 'v1', { persistTtlMs: 60_000 })).toEqual({ value: 'v1', source: 'loader' })
+    expect(await ns.read('k', async () => 'v2')).toEqual({ value: 'v1', source: 'memory' })
+    service.clearPluginCache('fixture.schema-events')
+    expect(ns.get('k')).toBeUndefined()
   })
 
   it('enforces defineEvent token ownership on events.emit', async () => {
@@ -706,10 +777,12 @@ describe('PluginRegistryService', () => {
       runtimeState: 'active'
     })
 
+    const epochBeforeClear = service.getPluginCacheEpoch('fixture.ui-only')
     service.clearPluginCache('fixture.ui-only')
     expect(broadcastSpy).toHaveBeenCalledWith('plugin.storage_cleared', {
       pluginId: 'fixture.ui-only',
-      scope: 'cache'
+      scope: 'cache',
+      cacheEpoch: epochBeforeClear + 1
     })
   })
 

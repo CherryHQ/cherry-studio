@@ -1,4 +1,5 @@
 export {
+  type BoundPluginScope,
   createPluginRpcClient,
   type PluginUiHostBridge,
   PluginScopeProvider,

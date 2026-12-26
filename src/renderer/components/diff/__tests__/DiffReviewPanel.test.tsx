@@ -1155,6 +1155,14 @@ describe('DiffReviewPanel', () => {
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
