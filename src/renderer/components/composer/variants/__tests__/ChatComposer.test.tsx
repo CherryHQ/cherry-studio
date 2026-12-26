@@ -29,6 +29,10 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import {
+  COMPOSER_CLIPBOARD_FRAGMENT_MIME,
+  createComposerClipboardFragment
+} from '@renderer/utils/message/composerClipboard'
 import type { ContextUsageDisplayFormat, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import { PRESETS_WEB_SEARCH_PROVIDERS } from '@shared/data/presets/webSearchProviders'
@@ -39,6 +43,7 @@ import type * as SharedModelUtils from '@shared/utils/model'
 
 import type * as ComposerSurfaceModule from '../../ComposerSurface'
 import type { ComposerSurfaceProps } from '../../ComposerSurface'
+import * as toolRuntime from '../../ComposerToolRuntime'
 import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
@@ -1099,6 +1104,10 @@ describe('ChatComposer', () => {
     fireEvent.click(await within(notice).findByText('select model 2'))
 
     expect(mocks.setModel).toHaveBeenCalledWith(cloudModel, {})
+    expect(cacheService.get('chat.composer_draft.topic-1')).toMatchObject({
+      mentionedModelIds: [cloudModel.id],
+      modelMultiSelectMode: false
+    })
   })
 
   it('withholds the provider-failure notice while an edit locks the model selection', async () => {
@@ -2168,6 +2177,25 @@ describe('ChatComposer', () => {
         mentionedModels: [modelB.id]
       })
     )
+  })
+
+  it('reopens in single-select mode when the picker collapses two models in the same event', async () => {
+    mocks.assistant = undefined
+    const composer = <ChatHomeComposer topic={unlinkedTopic} onSend={vi.fn()} />
+    const view = render(composer)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    fireEvent.click(screen.getByText('select models 1 and 2'))
+    const picker = mocks.modelSelectorProps.at(-1)
+    expect(picker.value).toHaveLength(2)
+    act(() => {
+      picker.onMultiSelectModeChange(false)
+      picker.onSelect(picker.value.slice(0, 1))
+    })
+    view.unmount()
+    mocks.mentionedModels = undefined
+    render(composer)
+    await waitFor(() => expect(mocks.modelSelectorProps.at(-1).value.map((item: Model) => item.id)).toEqual([model.id]))
+    expect(screen.getByTestId('model-selector')).toHaveAttribute('data-multi-select-mode', 'false')
   })
 
   it('keeps the remaining model in the payload when multi-select is disabled', async () => {
@@ -5068,7 +5096,7 @@ describe('ChatComposer', () => {
     expect(await screen.findByText('late transcript')).toBeVisible()
   })
 
-  describe('non-chat model submission', () => {
+  describe('real editor', () => {
     beforeEach(async ({ onTestFinished }) => {
       const createRange = document.createRange.bind(document)
       const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
@@ -5079,6 +5107,78 @@ describe('ChatComposer', () => {
       })
       onTestFinished(() => rangeSpy.mockRestore())
       mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    })
+
+    it('can submit a rich clipboard file immediately after reopening the topic', async ({ onTestFinished }) => {
+      const runtime = await vi.importActual<typeof toolRuntime>('../../ComposerToolRuntime')
+      const provider = vi
+        .spyOn(toolRuntime, 'ComposerToolRuntimeProvider')
+        .mockImplementation(runtime.ComposerToolRuntimeProvider)
+      const state = vi.spyOn(toolRuntime, 'useComposerToolState').mockImplementation(runtime.useComposerToolState)
+      const dispatch = vi
+        .spyOn(toolRuntime, 'useComposerToolDispatch')
+        .mockImplementation(runtime.useComposerToolDispatch)
+      const reconcile = vi
+        .spyOn(toolRuntime, 'useComposerTokenReconcile')
+        .mockImplementation(runtime.useComposerTokenReconcile)
+      onTestFinished(() => {
+        provider.mockRestore()
+        state.mockRestore()
+        dispatch.mockRestore()
+        reconcile.mockRestore()
+      })
+      const file = {
+        fileTokenSourceId: 'report',
+        name: 'report.pdf',
+        origin_name: 'report.pdf',
+        path: '/tmp/report.pdf',
+        ext: '.pdf',
+        type: 'document',
+        size: 1024
+      }
+      const fragment = createComposerClipboardFragment([
+        {
+          type: 'token',
+          token: { id: 'file:report', kind: 'file', label: file.name, payload: file },
+          fallbackText: file.name
+        }
+      ])
+      const user = userEvent.setup()
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      const composer = (
+        <QuickPanelProvider>
+          <ChatComposer topic={topic} onSend={onSend} />
+        </QuickPanelProvider>
+      )
+      const view = render(composer)
+      await user.click(screen.getByRole('textbox'))
+      const editor = await findDraftEditor(view.container)
+      act(() => editor.focus())
+      fireEvent.paste(editor, {
+        clipboardData: {
+          files: [],
+          items: [],
+          types: [COMPOSER_CLIPBOARD_FRAGMENT_MIME, 'text/plain'],
+          getData: (type: string) =>
+            type === COMPOSER_CLIPBOARD_FRAGMENT_MIME ? fragment : type === 'text/plain' ? file.name : ''
+        }
+      })
+      view.unmount()
+      const reopened = render(composer)
+      await user.click(screen.getByRole('textbox'))
+      const restored = await findDraftEditor(reopened.container)
+      expect(restored).toHaveTextContent(file.name)
+      act(() => restored.focus())
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+      expect(onSend.mock.calls[0][1].userMessageParts).toMatchObject([
+        { type: 'text', providerMetadata: { cherry: { composer: { tokens: [{ id: 'file:report' }] } } } },
+        {
+          type: 'file',
+          filename: file.name,
+          providerMetadata: { cherry: { fileTokenSourceId: 'report', originalPath: file.path } }
+        }
+      ])
     })
 
     // Catches model loading pausing or dropping a queued draft instead of retrying when ready.

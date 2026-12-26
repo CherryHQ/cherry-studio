@@ -748,6 +748,7 @@ const ChatComposerInner = ({
   const {
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
+    mentionedModelMultiSelectModeRef,
     handleMentionedModelsSelect: selectMentionedModels,
     handleMentionedModelMultiSelectModeChange: changeMentionedModelMultiSelectMode,
     handleMentionedModelSelectorRestore: restoreMentionedModelSelector,
@@ -766,7 +767,6 @@ const ChatComposerInner = ({
     onModelSelect: handleModelSelect
   })
   const mentionedModelSelectorValueRef = useLatest(mentionedModelSelectorValue)
-  const mentionedModelMultiSelectModeRef = useLatest(mentionedModelMultiSelectMode)
 
   useEffect(() => {
     if (isMentionedModelDraftHydrated || !useMentionedModelSelector) return
