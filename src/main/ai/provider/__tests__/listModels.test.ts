@@ -56,6 +56,7 @@ vi.mock('@main/data/services/ProviderService', () => ({
 vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) => {
   const actual = await importOriginal<typeof ProviderRegistryModule>()
   return {
+    projectRuntimeReasoning: actual.projectRuntimeReasoning,
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
@@ -1079,6 +1080,89 @@ describe('listModels — openRouterFetcher image models', () => {
       endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
       name: 'Sourceful: Riverflow V2.5 Fast'
     })
+  })
+
+  it('keeps the declared effort vocabulary and reasoning capability of an unregistered OpenRouter model', async () => {
+    const provider = makeOpenRouterProvider()
+    aiSdkGetFromApiMock.mockImplementation(({ url }: { url: string }) => {
+      if (url.endsWith('/rerank/models') || url.endsWith('/embeddings/models') || url.endsWith('/images/models')) {
+        return Promise.resolve({ value: { data: [] } })
+      }
+      return Promise.resolve({
+        value: {
+          data: [
+            {
+              id: 'stealth/crouton-alpha',
+              supported_parameters: ['reasoning', 'reasoning_effort'],
+              reasoning: {
+                mandatory: true,
+                supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+                default_effort: 'max'
+              }
+            },
+            {
+              id: 'liquid/lfm-3-1.7b',
+              supported_parameters: ['reasoning'],
+              reasoning: { mandatory: true }
+            }
+          ]
+        }
+      })
+    })
+
+    const { models } = await listModels(provider)
+    const model = models.find((candidate) => candidate.apiModelId === 'stealth/crouton-alpha')
+    const fixedReasoner = models.find((candidate) => candidate.apiModelId === 'liquid/lfm-3-1.7b')
+
+    expect(model?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(model?.reasoning).toMatchObject({
+      controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }],
+      selectableEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+      defaultEffort: 'max'
+    })
+    expect(fixedReasoner?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(fixedReasoner?.reasoning).toBeUndefined()
+  })
+
+  it('parses reasoning metadata on cloned OpenRouter preset instances without dropping non-OpenRouter gateways with boolean reasoning', async () => {
+    const clonedOpenRouter = {
+      ...makeOpenRouterProvider(),
+      id: 'openrouter-custom',
+      presetProviderId: 'openrouter'
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [
+          {
+            id: 'stealth/crouton-alpha',
+            reasoning: { mandatory: false, supported_efforts: ['high', 'low'], default_effort: 'high' }
+          }
+        ]
+      })
+    })
+
+    const { models: clonedModels } = await listModels(clonedOpenRouter)
+    expect(clonedModels[0]).toMatchObject({
+      apiModelId: 'stealth/crouton-alpha',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: expect.objectContaining({
+        controls: [{ kind: 'effort', values: ['high', 'low'], default: 'high' }, { kind: 'toggle' }]
+      })
+    })
+
+    // A non-OpenRouter gateway returning boolean `reasoning` or object `supported_parameters` must stay parseable.
+    const genericGateway = {
+      ...makeOpenRouterProvider(),
+      id: 'custom-gateway',
+      presetProviderId: undefined
+    }
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: OpenAIModelsResponseSchema.parse({
+        data: [{ id: 'vendor/model-x', reasoning: true, supported_parameters: { reasoning: true } }]
+      })
+    })
+    const { models: genericModels } = await listModels(genericGateway)
+    expect(genericModels.map((m) => m.apiModelId)).toEqual(['vendor/model-x'])
   })
 
   it('keeps the primary and embedding catalogs when the image catalog fails in strict sync mode', async () => {
