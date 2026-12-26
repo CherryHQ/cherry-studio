@@ -8,6 +8,8 @@ import { readDefaultModel } from '@renderer/utils/model'
 import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
+  isDashScopeModerationError,
+  isGatewayInputInspectionRejection,
   isGroqServiceTierPermissionErrorMessage,
   isInvalidInlineImageMessage,
   isMcpErrorMessage,
@@ -167,9 +169,11 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     msg.includes('output_blocked') ||
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
-    msg.includes('blocked by safety')
+    msg.includes('blocked by safety') ||
+    isDashScopeModerationError(msg) ||
+    isGatewayInputInspectionRejection(msg)
   ) {
-    return `## Context\nThe provider's safety system blocked this request or response due to content policy. Suggest rephrasing the prompt, removing sensitive content, or switching to a model with looser safety filters. DO NOT suggest checking the API key or billing.\n`
+    return `## Context\nThe provider's safety system blocked this request or response due to content policy. Suggest rephrasing the prompt, removing sensitive content, or switching to a model with looser safety filters. If this is an agent session whose history already contains the flagged text, suggest deleting or editing the flagged message, or forking from before it, then retrying — otherwise every retry resends the same history and fails identically. DO NOT suggest checking the API key or billing.\n`
   }
 
   if (isMcpErrorMessage(msg)) {

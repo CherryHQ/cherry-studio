@@ -511,6 +511,50 @@ describe('classifyErrorCategory content-filter rejection wording', () => {
     )
   })
 
+  // #20174: third-party gateway wraps the provider rejection as
+  // `InternalError.AlgoInspectionFailed` / `data_inspection_failed` with
+  // "Input text data may contain inappropriate content".
+  it.each([
+    'API Error: 400 {"error":{"message":"<400> InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content.","type":"data_inspection_failed"}}',
+    'data_inspection_failed',
+    'DataInspectionFailed',
+    'InternalError.AlgoInspectionFailed: Input text data may contain inappropriate content',
+    'Input text data may contain inappropriate content'
+  ])('classifies provider input-inspection rejection as content: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it.each([
+    JSON.stringify({ error: { code: 'AlgoInspectionFailed', message: 'Request declined.' } }),
+    JSON.stringify({ error: { type: 'DataInspectionFailed', message: 'Request declined.' } }),
+    JSON.stringify({ error: { code: 'InternalError.AlgoInspectionFailed', message: 'Request declined.' } }),
+    JSON.stringify({ error: { code: 'algo_inspection_failed', message: 'Request declined.' } })
+  ])('classifies a structured gateway inspection code without the sentence: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it.each([
+    // Escaped echo inside a validation message is prose, not a structured
+    // code: the outer type stays invalid_request_error (#25867 review).
+    JSON.stringify({
+      error: { message: 'Unknown field "code":"AlgoInspectionFailed"', type: 'invalid_request_error' }
+    }),
+    JSON.stringify({
+      error: { message: 'Unknown field "code":"DataInspectionFailed"', type: 'invalid_request_error' }
+    })
+  ])('keeps a validation echo of a gateway code as bad_request: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('keeps a status-less prose echo of a gateway code out of content', () => {
+    const text = 'Unknown field "code":"AlgoInspectionFailed"'
+    expect(classifyErrorCategory({ text })).not.toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
   it.each(['content-filter', 'content_filter', 'SAFETY', 'RECITATION'])(
     'preserves structured finish reason %s even over HTTP 503',
     (finishReason) => {

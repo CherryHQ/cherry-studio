@@ -591,6 +591,38 @@ function isDashScopeModerationEvidence(
   )
 }
 
+// #20174: third-party gateways re-spell the DashScope input-inspection
+// rejection (`DataInspectionFailed`, `InternalError.AlgoInspectionFailed`).
+// Like the prefill_memory gate, only a standalone token or a structured
+// `"code"`/`"type"` value counts — prose that merely mentions the code
+// ("Unknown field data_inspection_failed", or an escaped `"code":"..."`
+// inside a validation message) stays a validation error. Structured
+// evidence comes from parsed JSON, so an escaped echo inside a `message`
+// string never reaches the structured-code check.
+const GATEWAY_INPUT_INSPECTION_CODES = ['datainspectionfailed', 'algoinspectionfailed', 'algo_inspection_failed']
+
+function isGatewayInputInspectionCode(value: string): boolean {
+  const code = value.trim().toLowerCase()
+  return GATEWAY_INPUT_INSPECTION_CODES.some((token) => code === token || code.endsWith(`.${token}`))
+}
+
+function isGatewayInputInspectionEvidence(
+  evidence: ContentClassificationEvidence,
+  suppressUnparsedStandaloneCode: boolean
+): boolean {
+  if (evidence.structuredCodes.some(isGatewayInputInspectionCode)) return true
+  if (suppressUnparsedStandaloneCode) return false
+  // Unparsed text only: a line-initial token, or a `code`/`type` value whose
+  // quotes are real JSON quotes (not `\"` escapes inside a serialized message).
+  return /(?:^(?:internalerror\.)?(?:datainspectionfailed|algoinspectionfailed|algo_inspection_failed)(?=$|[:\s])|(?<!\\)"(?:code|type)"\s*:\s*(?<!\\)"(?:internalerror\.)?(?:datainspectionfailed|algoinspectionfailed|algo_inspection_failed)(?="|$))/m.test(
+    evidence.unparsedProse
+  )
+}
+
+export function isGatewayInputInspectionRejection(msg: string): boolean {
+  return isGatewayInputInspectionEvidence(analyzeContentClassificationText(msg.toLowerCase()), false)
+}
+
 export function isDashScopeModerationError(msg: string): boolean {
   return isDashScopeModerationEvidence(analyzeContentClassificationText(msg.toLowerCase()), false)
 }
@@ -754,6 +786,11 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   }
 
   // Content filter signals are provider-specific and do not consistently use HTTP 400.
+  // Includes Alibaba/CommandCode-style `data_inspection_failed` /
+  // `AlgoInspectionFailed` rejections whose message names input inspection
+  // ("Input text data may contain inappropriate content") instead of a
+  // `content_filter` token — see #20174. The evidence helpers keep prose
+  // mentions (including escaped echoes in validation messages) out.
   const codeLines = rawCodes
     ? rawCodes
         .split(/\r?\n/)
@@ -778,6 +815,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('responsible_ai') ||
     contentMsg.includes('output_blocked') ||
     isDashScopeModerationEvidence(contentEvidence, hasParameterCode) ||
+    isGatewayInputInspectionEvidence(contentEvidence, hasParameterCode) ||
     contentMsg.includes('finishreason: safety') ||
     contentMsg.includes('"safety"') ||
     contentMsg.includes('recitation') ||

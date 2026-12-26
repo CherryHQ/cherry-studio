@@ -20,8 +20,8 @@ it('offers editing on earlier user messages and disables it while the session is
         topic: { id: 'agent-session:source', assistantId: 'agent-1', name: 'Source', messages: [] } as unknown as Topic,
         messages,
         historyActions: {
-          'user-a': { fork: 'not_turn_boundary', edit: null },
-          'user-b': { fork: 'not_turn_boundary', edit: null }
+          'user-a': { fork: 'not_turn_boundary', edit: null, delete: null },
+          'user-b': { fork: 'not_turn_boundary', edit: null, delete: null }
         },
         partsByMessageId: {},
         isLoading: false,
@@ -48,7 +48,7 @@ it('does not offer edit without Main checkpoint approval, including unsupported 
       isLoading: false,
       messageNavigation: 'anchor',
       startEditing: async () => {},
-      historyActions: { user: { fork: 'unsupported_checkpoint', edit: 'checkpoint_unsupported' } }
+      historyActions: { user: { fork: 'unsupported_checkpoint', edit: 'checkpoint_unsupported', delete: null } }
     })
   )
   expect(result.current.actions.canEditMessage!(result.current.state.messages[0])).toBe(false)
@@ -95,9 +95,9 @@ it('updates only the affected edit or source fork subscribers', () => {
       startEditing,
       editBusy: busy,
       historyActions: {
-        a: { edit: deny ? 'busy' : null, fork: 'not_turn_boundary' },
-        b: { edit: null, fork: 'not_turn_boundary' },
-        run: { edit: 'busy', fork: allowFork ? null : 'unsupported_checkpoint' }
+        a: { edit: deny ? 'busy' : null, fork: 'not_turn_boundary', delete: null },
+        b: { edit: null, fork: 'not_turn_boundary', delete: null },
+        run: { edit: 'busy', fork: allowFork ? null : 'unsupported_checkpoint', delete: null }
       }
     })
     return <MessageListProvider value={value}>{rows}</MessageListProvider>
@@ -116,4 +116,60 @@ it('updates only the affected edit or source fork subscribers', () => {
   view.rerender(<List deny allowFork busy />)
   expect(view.container).toHaveTextContent('a:nob:nosegment:yes')
   expect([...counts.keys()]).toEqual(['b'])
+})
+
+it('refreshes only the row whose Main delete eligibility flips', () => {
+  const topic = {
+    id: 'agent-session:delete-scope',
+    assistantId: 'agent-1',
+    name: 'Source',
+    messages: []
+  } as unknown as Topic
+  const messages: CherryUIMessage[] = []
+  const startEditing = async () => {}
+  const partsByMessageId = {}
+  const counts = new Map<string, number>()
+  function Menu({ message }: { message: MessageListItem }) {
+    const actions = useMessageItemActions('menu', message)
+    counts.set(message.id, (counts.get(message.id) ?? 0) + 1)
+    return <span>{`${message.id}:${actions.canDeleteMessage?.(message) ? 'yes' : 'no'}`}</span>
+  }
+  const rows = ['a', 'segment'].map((id) => (
+    <Menu
+      key={id}
+      message={{
+        id,
+        role: id === 'segment' ? 'assistant' : 'user',
+        sourceMessageId: id === 'segment' ? 'run' : undefined,
+        topicId: topic.id,
+        createdAt: '',
+        status: 'success'
+      }}
+    />
+  ))
+  function List({ lockA = false, lockRun = false }) {
+    const value = useAgentMessageListProviderValue({
+      topic,
+      messages,
+      partsByMessageId,
+      isLoading: false,
+      messageNavigation: 'none',
+      startEditing,
+      historyActions: {
+        a: { edit: null, fork: 'not_turn_boundary', delete: lockA ? 'native_input_binding' : null },
+        run: { edit: 'busy', fork: 'unsupported_checkpoint', delete: lockRun ? 'native_input_binding' : null }
+      }
+    })
+    return <MessageListProvider value={value}>{rows}</MessageListProvider>
+  }
+  const view = render(<List />)
+  expect(view.container).toHaveTextContent('a:yessegment:yes')
+  counts.clear()
+  view.rerender(<List lockA />)
+  expect(view.container).toHaveTextContent('a:nosegment:yes')
+  expect([...counts.keys()]).toEqual(['a'])
+  counts.clear()
+  view.rerender(<List lockA lockRun />)
+  expect(view.container).toHaveTextContent('a:nosegment:no')
+  expect([...counts.keys()]).toEqual(['segment'])
 })
