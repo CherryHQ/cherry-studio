@@ -41,11 +41,12 @@ vi.mock('@main/ai/utils/customFetch', async () => {
   }
 })
 
-import { modelService } from '@data/services/ModelService'
+import { modelHandlers } from '@data/api/handlers/models'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
-import { CreateModelSchema } from '@shared/data/api/schemas/models'
+import type { CreateModelDto } from '@shared/data/api/schemas/models'
+import { type HandlerResult, isCustomStatusResult } from '@shared/data/api/types'
 import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY, type Model, parseUniqueModelId } from '@shared/data/types/model'
 import { isEditImageModel, isNonChatModel } from '@shared/utils/model'
 
@@ -64,19 +65,24 @@ async function listen(server: Server): Promise<number> {
   return address.port
 }
 
-function toValidatedCreateModelDto(providerId: string, model: Partial<Model>) {
+function unwrapHandlerResult<T>(result: HandlerResult<T>): T {
+  return isCustomStatusResult(result) ? result.data : result
+}
+
+function toCreateModelDto(providerId: string, model: Partial<Model>, resolved?: Model): CreateModelDto {
   const modelId = model.apiModelId ?? (model.id ? parseUniqueModelId(model.id).modelId : '')
-  return CreateModelSchema.parse({
+  const keepFetchedName = !!model.name && model.name !== modelId
+  return {
     providerId,
     modelId,
-    name: model.name,
+    name: keepFetchedName ? model.name : (resolved?.name ?? model.name),
     ...(model.group !== undefined ? { group: model.group } : {}),
     ...(model.capabilities?.length ? { capabilities: [...model.capabilities] } : {}),
     ...(model.inputModalities?.length ? { inputModalities: [...model.inputModalities] } : {}),
     ...(model.outputModalities?.length ? { outputModalities: [...model.outputModalities] } : {}),
     ...(model.endpointTypes?.length ? { endpointTypes: [...model.endpointTypes] } : {}),
     ...(model.contextWindow ? { contextWindow: model.contextWindow } : {})
-  })
+  }
 }
 
 describe('listModels — OpenAI-compatible persistence integration', () => {
@@ -93,7 +99,7 @@ describe('listModels — OpenAI-compatible persistence integration', () => {
     )
   })
 
-  it('decodes raw HTTP /v2/models JSON, persists via SQLite ModelService, and enforces chat/edit/generation flags on read-back', async () => {
+  it('decodes raw HTTP /v2/models JSON, persists via DataApi modelHandlers, and enforces chat/edit/generation flags on read-back', async () => {
     const requestedUrls: string[] = []
     const port = await listen(
       createServer((request, response) => {
@@ -137,54 +143,91 @@ describe('listModels — OpenAI-compatible persistence integration', () => {
     const { models: listed } = await listModels(provider, undefined, { throwOnError: true })
     expect(requestedUrls).toEqual(['/v2/models'])
 
-    const dtos = listed.map((model) => toValidatedCreateModelDto(provider.id, model))
-    modelService.create(dtos.map((dto) => ({ dto })))
-
-    const savedById = new Map(modelService.list({ providerId: provider.id }).map((model) => [model.apiModelId, model]))
-
-    for (const id of ['agnes-chat-2.5', 'custom-omni', 'custom-mixed']) {
-      const saved = savedById.get(id)
-      expect(saved, `expected ${id} to be persisted`).toBeDefined()
-      expect(isNonChatModel(saved!), `expected ${id} to remain chat-capable`).toBe(false)
-      expect(isAgentModelSelectable('pi-durable', saved!, provider), `expected ${id} selectable in pi-durable`).toBe(
-        true
-      )
-      expect(isAgentModelSelectable('claude-code', saved!, provider), `expected ${id} selectable in claude-code`).toBe(
-        true
-      )
-    }
-
-    for (const id of ['agnes-video-2.5-flash', 'agnes-image-2.5-flash', 'custom-media']) {
-      const saved = savedById.get(id)
-      expect(saved, `expected ${id} to be persisted`).toBeDefined()
-      expect(isNonChatModel(saved!), `expected ${id} to be non-chat`).toBe(true)
-      expect(isAgentModelSelectable('pi-durable', saved!, provider), `expected ${id} blocked in pi-durable`).toBe(false)
-      expect(isAgentModelSelectable('claude-code', saved!, provider), `expected ${id} blocked in claude-code`).toBe(
-        false
-      )
-    }
-
-    expect(savedById.get('custom-media')).toMatchObject({
-      endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
-      capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
-      outputModalities: [MODALITY.VIDEO]
-    })
-
-    for (const id of ['custom-editor', 'agnes-image-edit']) {
-      const saved = savedById.get(id)
-      expect(saved, `expected ${id} to be persisted`).toBeDefined()
-      expect(saved).toMatchObject({
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
-        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
-        inputModalities: [MODALITY.IMAGE],
-        outputModalities: [MODALITY.IMAGE]
+    const resolvedCustomModels = unwrapHandlerResult(
+      await modelHandlers['/providers/:providerId/models:resolve'].GET({
+        params: { providerId: provider.id },
+        query: { ids: listed.map((model) => model.apiModelId!).filter(Boolean) }
       })
-      expect(isEditImageModel(saved!), `expected ${id} to be an image-edit model`).toBe(true)
-      expect(isNonChatModel(saved!), `expected ${id} to be non-chat`).toBe(true)
-      expect(isAgentModelSelectable('pi-durable', saved!, provider), `expected ${id} blocked in pi-durable`).toBe(false)
-      expect(isAgentModelSelectable('claude-code', saved!, provider), `expected ${id} blocked in claude-code`).toBe(
-        false
-      )
+    )
+    const resolvedById = new Map(
+      resolvedCustomModels.filter((model) => model.apiModelId).map((model) => [model.apiModelId!, model])
+    )
+    for (const id of ['agnes-video-2.5-flash', 'agnes-image-2.5-flash', 'custom-editor']) {
+      const resolved = resolvedById.get(id)
+      expect(resolved, `expected ${id} in resolve output`).toBeDefined()
+      expect(resolved?.presetModelId).toBeUndefined()
+      expect(resolved?.capabilities).toEqual([])
+      expect(resolved?.name.trim().length).toBeGreaterThan(0)
+      expect(resolved?.name).not.toBe(id)
+    }
+
+    const dtos = listed.map((model) =>
+      toCreateModelDto(provider.id, model, model.apiModelId ? resolvedById.get(model.apiModelId) : undefined)
+    )
+    const created = unwrapHandlerResult(await modelHandlers['/models'].POST({ body: dtos }))
+    const persisted = unwrapHandlerResult(await modelHandlers['/models'].GET({ query: { providerId: provider.id } }))
+
+    for (const [stage, rows] of [
+      ['created', created],
+      ['persisted', persisted]
+    ] as const) {
+      const byId = new Map(rows.map((model) => [model.apiModelId, model]))
+
+      for (const id of ['agnes-chat-2.5', 'custom-omni', 'custom-mixed']) {
+        const saved = byId.get(id)
+        expect(saved, `expected ${id} in ${stage}`).toBeDefined()
+        expect(isNonChatModel(saved!), `expected ${id} to remain chat-capable in ${stage}`).toBe(false)
+        expect(
+          isAgentModelSelectable('pi-durable', saved!, provider),
+          `expected ${id} selectable in pi-durable (${stage})`
+        ).toBe(true)
+        expect(
+          isAgentModelSelectable('claude-code', saved!, provider),
+          `expected ${id} selectable in claude-code (${stage})`
+        ).toBe(true)
+      }
+
+      for (const id of ['agnes-video-2.5-flash', 'agnes-image-2.5-flash', 'custom-media']) {
+        const saved = byId.get(id)
+        expect(saved, `expected ${id} in ${stage}`).toBeDefined()
+        expect(isNonChatModel(saved!), `expected ${id} to be non-chat in ${stage}`).toBe(true)
+        expect(
+          isAgentModelSelectable('pi-durable', saved!, provider),
+          `expected ${id} blocked in pi-durable (${stage})`
+        ).toBe(false)
+        expect(
+          isAgentModelSelectable('claude-code', saved!, provider),
+          `expected ${id} blocked in claude-code (${stage})`
+        ).toBe(false)
+      }
+
+      expect(byId.get('custom-media'), `expected custom-media shape in ${stage}`).toMatchObject({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
+        capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
+        outputModalities: [MODALITY.VIDEO]
+      })
+
+      for (const id of ['custom-editor', 'agnes-image-edit']) {
+        const saved = byId.get(id)
+        expect(saved, `expected ${id} in ${stage}`).toBeDefined()
+        expect(saved, `expected ${id} shape in ${stage}`).toMatchObject({
+          name: resolvedById.get(id)!.name,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+          capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
+          inputModalities: [MODALITY.IMAGE],
+          outputModalities: [MODALITY.IMAGE]
+        })
+        expect(isEditImageModel(saved!), `expected ${id} to be an image-edit model in ${stage}`).toBe(true)
+        expect(isNonChatModel(saved!), `expected ${id} to be non-chat in ${stage}`).toBe(true)
+        expect(
+          isAgentModelSelectable('pi-durable', saved!, provider),
+          `expected ${id} blocked in pi-durable (${stage})`
+        ).toBe(false)
+        expect(
+          isAgentModelSelectable('claude-code', saved!, provider),
+          `expected ${id} blocked in claude-code (${stage})`
+        ).toBe(false)
+      }
     }
   })
 })

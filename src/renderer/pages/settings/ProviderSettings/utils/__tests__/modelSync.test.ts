@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRegistry } from '@cherrystudio/provider-registry'
 import { getModelDisplayTags } from '@renderer/utils/model/tags'
-import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { CreateModelsSchema } from '@shared/data/api/schemas/models'
+import { createUniqueModelId, ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isEditImageModel, isNonChatModel } from '@shared/utils/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
@@ -411,7 +412,7 @@ it('preserves fetched Poe routing through registry enrichment and the create DTO
 it('forwards inputModalities and outputModalities for custom generation models while leaving preset-backed models inherited', async () => {
   const customModels = [
     {
-      id: 'agnes-custom::agnes-edit',
+      id: createUniqueModelId('agnes-custom', 'agnes-edit'),
       providerId: 'agnes-custom',
       apiModelId: 'agnes-edit',
       name: 'agnes-edit',
@@ -421,7 +422,7 @@ it('forwards inputModalities and outputModalities for custom generation models w
       outputModalities: [MODALITY.IMAGE]
     },
     {
-      id: 'agnes-custom::agnes-video',
+      id: createUniqueModelId('agnes-custom', 'agnes-video'),
       providerId: 'agnes-custom',
       apiModelId: 'agnes-video',
       name: 'agnes-video',
@@ -430,7 +431,7 @@ it('forwards inputModalities and outputModalities for custom generation models w
       outputModalities: [MODALITY.VIDEO]
     },
     {
-      id: 'agnes-custom::agnes-image',
+      id: createUniqueModelId('agnes-custom', 'agnes-image'),
       providerId: 'agnes-custom',
       apiModelId: 'agnes-image',
       name: 'agnes-image',
@@ -440,7 +441,38 @@ it('forwards inputModalities and outputModalities for custom generation models w
     }
   ]
   listModelsMock.mockResolvedValueOnce({ models: customModels })
-  dataApiGetMock.mockResolvedValueOnce([])
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      id: createUniqueModelId('agnes-custom', 'agnes-edit'),
+      providerId: 'agnes-custom',
+      apiModelId: 'agnes-edit',
+      name: 'Agnes Edit',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    },
+    {
+      id: createUniqueModelId('agnes-custom', 'agnes-video'),
+      providerId: 'agnes-custom',
+      apiModelId: 'agnes-video',
+      name: 'Agnes Video',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    },
+    {
+      id: createUniqueModelId('agnes-custom', 'agnes-image'),
+      providerId: 'agnes-custom',
+      apiModelId: 'agnes-image',
+      name: 'Agnes Image',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+  ])
 
   const { models } = await fetchResolvedProviderModels('agnes-custom')
   const dtos = new Map(models.map((model) => [model.apiModelId, toCreateModelDto('agnes-custom', model)]))
@@ -449,6 +481,7 @@ it('forwards inputModalities and outputModalities for custom generation models w
   expect(editDto).toMatchObject({
     providerId: 'agnes-custom',
     modelId: 'agnes-edit',
+    name: 'Agnes Edit',
     endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
     capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
     inputModalities: [MODALITY.IMAGE],
@@ -469,6 +502,7 @@ it('forwards inputModalities and outputModalities for custom generation models w
 
   const videoDto = dtos.get('agnes-video')!
   expect(videoDto).toMatchObject({
+    name: 'Agnes Video',
     endpointTypes: [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION],
     capabilities: [MODEL_CAPABILITY.VIDEO_GENERATION],
     outputModalities: [MODALITY.VIDEO]
@@ -487,6 +521,7 @@ it('forwards inputModalities and outputModalities for custom generation models w
 
   const imageDto = dtos.get('agnes-image')!
   expect(imageDto).toMatchObject({
+    name: 'Agnes Image',
     endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
     capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
     outputModalities: [MODALITY.IMAGE]
@@ -502,6 +537,8 @@ it('forwards inputModalities and outputModalities for custom generation models w
       isHidden: false
     })
   ).toBe(true)
+
+  expect(() => CreateModelsSchema.parse([editDto, videoDto, imageDto])).not.toThrow()
 
   const presetDto = toCreateModelDto('ppio', {
     id: 'ppio::flux-edit',
