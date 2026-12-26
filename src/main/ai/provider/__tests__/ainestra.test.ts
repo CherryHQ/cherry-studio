@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readProviderRegistry } from '@cherrystudio/provider-registry/node'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
 
+import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 
 vi.mock('@main/data/services/utils/registryDataPaths', () => ({
@@ -75,8 +76,19 @@ function buildAinestraProvider(overrides: Partial<Provider> = {}): Provider {
     id: 'ainestra',
     presetProviderId: 'ainestra',
     name: preset.name,
-    defaultChatEndpoint: preset.defaultChatEndpoint,
+    defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
     endpointConfigs: preset.endpointConfigs,
+    ...overrides
+  })
+}
+
+function toPersistedModel(discovered: Partial<Model>, overrides: Partial<Model> = {}): Model {
+  const apiModelId = discovered.apiModelId ?? 'unknown'
+  return makeModel({
+    ...discovered,
+    id: discovered.id ?? `ainestra::${apiModelId}`,
+    providerId: discovered.providerId ?? 'ainestra',
+    name: discovered.name ?? apiModelId,
     ...overrides
   })
 }
@@ -138,38 +150,38 @@ describe('Ainestra Cloud multi-protocol discovery and endpoint routing', () => {
 
     // 3. Sending to persisted non-Gemini models while defaultChatEndpoint is Gemini must still
     // format bare origins as /v1 (never /v1beta).
-    const claudeConfig = await providerToAiSdkConfig(geminiDefaultProvider, claudeModel!)
+    const claudeConfig = await providerToAiSdkConfig(geminiDefaultProvider, toPersistedModel(claudeModel!))
     expect(claudeConfig.providerId).toBe('anthropic')
     expect(claudeConfig.providerSettings).toMatchObject({ baseURL: 'https://api.ainestracloud.com/v1' })
 
-    const openaiChatConfig = await providerToAiSdkConfig(geminiDefaultProvider, {
-      ...openaiModel!,
-      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
-    })
+    const openaiChatConfig = await providerToAiSdkConfig(
+      geminiDefaultProvider,
+      toPersistedModel(openaiModel!, { endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+    )
     expect(openaiChatConfig.providerId).toBe('openai-compatible')
     expect(openaiChatConfig.providerSettings).toMatchObject({ baseURL: 'https://api.ainestracloud.com/v1' })
 
-    const openaiResponsesUnderGeminiConfig = await providerToAiSdkConfig(geminiDefaultProvider, {
-      ...openaiModel!,
-      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
-    })
+    const openaiResponsesUnderGeminiConfig = await providerToAiSdkConfig(
+      geminiDefaultProvider,
+      toPersistedModel(openaiModel!, { endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+    )
     expect(openaiResponsesUnderGeminiConfig.providerId).toBe('open-responses')
     expect(openaiResponsesUnderGeminiConfig.providerSettings).toMatchObject({
       url: 'https://api.ainestracloud.com/v1/responses'
     })
 
     // 4. Gemini models continue formatting to /v1beta, and default OpenAI Responses resolves open-responses at /v1/responses.
-    const geminiConfig = await providerToAiSdkConfig(geminiDefaultProvider, geminiModel!)
+    const geminiConfig = await providerToAiSdkConfig(geminiDefaultProvider, toPersistedModel(geminiModel!))
     expect(geminiConfig.providerId).toBe('google')
     expect(geminiConfig.providerSettings).toMatchObject({ baseURL: 'https://api.ainestracloud.com/v1beta' })
 
     const responsesDefaultProvider = buildAinestraProvider({
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
     })
-    const responsesConfig = await providerToAiSdkConfig(responsesDefaultProvider, {
-      ...openaiModel!,
-      endpointTypes: undefined
-    })
+    const responsesConfig = await providerToAiSdkConfig(
+      responsesDefaultProvider,
+      toPersistedModel(openaiModel!, { endpointTypes: undefined })
+    )
     expect(responsesConfig.providerId).toBe('open-responses')
     expect(responsesConfig.providerSettings).toMatchObject({ url: 'https://api.ainestracloud.com/v1/responses' })
   })
