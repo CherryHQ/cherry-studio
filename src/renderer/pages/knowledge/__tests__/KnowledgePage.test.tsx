@@ -2036,7 +2036,10 @@ describe('KnowledgePage', () => {
           return {
             ok: true,
             data: conflicts
-              ? { status: 'conflicts', conflicts: [{ type: 'directory', title: 'FolderDropFixture' }] }
+              ? {
+                  status: 'conflicts',
+                  conflicts: [{ type: 'directory', title: 'FolderDropFixture', origin: 'existing' }]
+                }
               : { status: 'added' }
           }
         }

@@ -807,7 +807,9 @@ export const DEFAULT_KNOWLEDGE_ADD_CONFLICT_STRATEGY: KnowledgeAddConflictStrate
  */
 export const KnowledgeAddItemConflictSchema = z.object({
   type: KnowledgeItemTypeSchema,
-  title: z.string()
+  title: z.string(),
+  /** Whether the name collides with stored roots, repeats in this batch, or both. */
+  origin: z.enum(['existing', 'batch', 'both'])
 })
 export type KnowledgeAddItemConflict = z.infer<typeof KnowledgeAddItemConflictSchema>
 

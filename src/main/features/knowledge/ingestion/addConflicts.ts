@@ -75,11 +75,12 @@ export function resolveKnowledgeAddConflicts(
     const existing = existingByKey.get(mapKey)
     const collides = existing !== undefined || seenBatchKeys.has(mapKey)
 
-    if (collides && !conflictsByKey.has(mapKey)) {
+    if (collides) {
       conflictsByKey.set(mapKey, {
         type: input.type,
         // First existing item per key gives a stable display title.
-        title: getKnowledgeItemDisplayTitle(existing?.[0] ?? input)
+        title: conflictsByKey.get(mapKey)?.title ?? getKnowledgeItemDisplayTitle(existing?.[0] ?? input),
+        origin: existing ? (seenBatchKeys.has(mapKey) ? 'both' : 'existing') : 'batch'
       })
     }
     if (existing) {

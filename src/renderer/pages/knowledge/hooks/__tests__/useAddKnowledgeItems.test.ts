@@ -58,7 +58,10 @@ describe('useAddKnowledgeItems', () => {
   })
 
   it('returns the conflicts result and skips the list refresh when the add reports conflicts', async () => {
-    const conflictsResult = { status: 'conflicts' as const, conflicts: [{ type: 'note' as const, title: 'Doc A' }] }
+    const conflictsResult = {
+      status: 'conflicts' as const,
+      conflicts: [{ type: 'note' as const, title: 'Doc A', origin: 'existing' }]
+    }
     mockIpcRequest.mockResolvedValueOnce(conflictsResult)
     const items = [{ type: 'note' as const, data: { source: 'Doc A', content: 'Doc A' } }]
 
