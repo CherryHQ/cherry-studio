@@ -308,7 +308,10 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     delegation: true,
     description:
       description +
-      ' Use items for multiple deliverables. Identical requests for the same input return the same receipt. Use distinct titles for independent copies. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
+      ' To send an uploaded file, put its file_ handle in attachments. Naming a file in message does not attach it.' +
+      ' For multiple deliverables, use items. Put attachments in the same item as the title, never in a separate item.' +
+      ' When revising the same work without new files, omit attachments.' +
+      ' Identical requests for the same input return the same receipt. Use distinct titles for independent copies. Results arrive automatically. Correct only failed items. You may finish other requests in this turn.',
     parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     describeApproval(origin, args) {
       if (!('items' in args)) {
@@ -479,7 +482,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     delegationTool(
       'coordinate_project',
-      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires title, workspace_id and acceptance. Include message for specific instructions.',
+      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request text is included automatically. Each assignment requires title, workspace_id and acceptance. Include message for specific instructions.',
       projectRequest,
       projectRequest.omit({ input_id: true }),
       resolveProject,
