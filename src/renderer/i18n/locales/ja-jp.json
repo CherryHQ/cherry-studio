@@ -2060,6 +2060,7 @@
   "error.diagnosis.dsh_route_conflict": "DeepSeek Harness のルートがローカル設定と競合しています。DeepSeek Harness の設定を確認するか、プロバイダーのモデルを直接選択してください。",
   "error.diagnosis.free_model_unavailable": "AI診断は一時的に利用できません",
   "error.diagnosis.go_to_settings": "設定へ移動",
+  "error.diagnosis.image_aspect_ratio": "添付画像が選択したモデルには横長または縦長すぎます。エラーの詳細で該当する画像を確認し、切り抜くか分割してから再試行してください。",
   "error.diagnosis.image_input_rejected": "プロバイダーがこのモデルへの画像入力を拒否しました。画像対応モデルを選択するか、画像を削除するか、画像の代わりにそのテキストを送信してください。",
   "error.diagnosis.knowledge": "ナレッジベースのベクトル化に失敗しました",
   "error.diagnosis.local_agent_auth": "ローカルエージェントにはサインインまたは認証設定が必要です。CLI でサインインするか、エージェントサービス設定を確認して再試行してください。",

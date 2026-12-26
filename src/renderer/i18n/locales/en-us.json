@@ -2060,6 +2060,7 @@
   "error.diagnosis.dsh_route_conflict": "A DeepSeek Harness route conflicts with its local configuration. Check the DeepSeek Harness settings or select a direct provider model.",
   "error.diagnosis.free_model_unavailable": "AI diagnosis is temporarily unavailable",
   "error.diagnosis.go_to_settings": "Go to Settings",
+  "error.diagnosis.image_aspect_ratio": "An attached image is too wide or too tall for the selected model. Check the error details to locate the image, then crop or split it before retrying.",
   "error.diagnosis.image_input_rejected": "The provider rejected image input for this model. Choose a vision-capable model, remove the image, or send its text instead.",
   "error.diagnosis.knowledge": "Knowledge base vectorization failed",
   "error.diagnosis.local_agent_auth": "Local agent requires sign-in or authentication configuration. Sign in via the CLI or check Agent Services settings and try again.",

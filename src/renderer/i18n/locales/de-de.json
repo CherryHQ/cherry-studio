@@ -2060,6 +2060,7 @@
   "error.diagnosis.dsh_route_conflict": "Eine DeepSeek-Harness-Route steht im Konflikt mit der lokalen Konfiguration. Prüfen Sie die Einstellungen von DeepSeek Harness oder wählen Sie ein Modell direkt beim Anbieter.",
   "error.diagnosis.free_model_unavailable": "Die KI-Diagnose ist vorübergehend nicht verfügbar.",
   "error.diagnosis.go_to_settings": "Zu Einstellungen",
+  "error.diagnosis.image_aspect_ratio": "Ein angehängtes Bild ist für das ausgewählte Modell zu breit oder zu hoch. Suchen Sie das Bild anhand der Fehlerdetails und schneiden oder teilen Sie es, bevor Sie es erneut versuchen.",
   "error.diagnosis.image_input_rejected": "Der Anbieter hat die Bildeingabe für dieses Modell abgelehnt. Wählen Sie ein Modell mit Bildunterstützung, entfernen Sie das Bild oder senden Sie stattdessen dessen Text.",
   "error.diagnosis.knowledge": "Vektorisierung der Wissensdatenbank fehlgeschlagen",
   "error.diagnosis.local_agent_auth": "Für den lokalen Agenten ist eine Anmeldung oder Authentifizierungskonfiguration erforderlich. Melden Sie sich über die CLI an oder prüfen Sie die Agent-Dienste-Einstellungen und versuchen Sie es erneut.",

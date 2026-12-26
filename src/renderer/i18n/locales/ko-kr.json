@@ -2060,6 +2060,7 @@
   "error.diagnosis.dsh_route_conflict": "DeepSeek Harness 경로가 로컬 구성과 충돌합니다. DeepSeek Harness 설정을 확인하거나 공급자의 모델을 직접 선택하세요.",
   "error.diagnosis.free_model_unavailable": "AI 진단을 일시적으로 사용할 수 없습니다",
   "error.diagnosis.go_to_settings": "설정으로 이동",
+  "error.diagnosis.image_aspect_ratio": "첨부 이미지가 선택한 모델에 비해 너무 넓거나 깁니다. 오류 세부 정보에서 이미지를 찾은 뒤 자르거나 분할하고 다시 시도하세요.",
   "error.diagnosis.image_input_rejected": "제공자가 이 모델의 이미지 입력을 거부했습니다. 이미지를 지원하는 모델을 선택하거나, 이미지를 제거하거나, 대신 이미지의 텍스트를 보내세요.",
   "error.diagnosis.knowledge": "지식 베이스 벡터화 실패",
   "error.diagnosis.local_agent_auth": "로컬 에이전트에 로그인 또는 인증 설정이 필요합니다. CLI에서 로그인하거나 에이전트 서비스 설정을 확인한 후 다시 시도하세요.",

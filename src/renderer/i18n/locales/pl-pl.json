@@ -2094,6 +2094,7 @@
   "error.diagnosis.dsh_route_conflict": "Trasa DeepSeek Harness jest w konflikcie z konfiguracją lokalną. Sprawdź ustawienia DeepSeek Harness lub wybierz model bezpośrednio u dostawcy.",
   "error.diagnosis.free_model_unavailable": "Diagnoza AI jest tymczasowo niedostępna",
   "error.diagnosis.go_to_settings": "Przejdź do Ustawień",
+  "error.diagnosis.image_aspect_ratio": "Załączony obraz jest zbyt szeroki lub zbyt wysoki dla wybranego modelu. Znajdź obraz w szczegółach błędu, a następnie przytnij go lub podziel przed ponowną próbą.",
   "error.diagnosis.image_input_rejected": "Dostawca odrzucił obraz jako dane wejściowe dla tego modelu. Wybierz model obsługujący obrazy, usuń obraz lub wyślij jego tekst.",
   "error.diagnosis.knowledge": "Wektoryzacja bazy wiedzy nie powiodła się",
   "error.diagnosis.local_agent_auth": "Lokalny agent wymaga zalogowania lub konfiguracji uwierzytelniania. Zaloguj się przez CLI lub sprawdź ustawienia w Usługach agentów i spróbuj ponownie.",
