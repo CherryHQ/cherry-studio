@@ -3107,7 +3107,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "NeuroRouters - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://neurorouters.com/api/v1",
+          "modelsApiUrls": {
+            "default": "https://neurorouters.com/api/v1/models"
+          }
+        }
+      },
+      "id": "neurorouters",
+      "metadata": {
+        "website": {
+          "apiKey": "https://neurorouters.com/billing?activeTab=api_keys",
+          "docs": "https://neurorouters.com/docs",
+          "models": "https://neurorouters.com/models",
+          "official": "https://neurorouters.com"
+        }
+      },
+      "name": "NeuroRouters"
     }
   ],
-  "version": "58f620cbc1caf47f"
+  "version": "09939dfe4a3d0573"
 }
