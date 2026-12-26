@@ -1,13 +1,16 @@
+import { randomUUID } from 'node:crypto'
+
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
 import type {
   SurfaceAction,
   SurfaceDeclaration,
   SurfaceProvider,
   SurfaceScope,
+  SurfacePageRequest,
   SurfaceSnapshot
 } from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
-import { surfaceSnapshot, surfaceDeclaration } from '@shared/utils/pluginSurfaces'
+import { type PageRoute, surfaceSnapshot, surfaceDeclaration } from '@shared/utils/pluginSurfaces'
 
 interface Owner {
   windowId: WindowId
@@ -22,20 +25,28 @@ interface View {
   bindings: Map<string, SurfaceAction>
 }
 
+function scopeKey(windowId: WindowId, scope: SurfaceScope) {
+  return JSON.stringify([windowId, scope.sessionId, scope.workspaceId, scope.workspacePath, scope.environmentId])
+}
+
 /** Owned by one plugin activation. Neither targets nor account identities cross the renderer boundary. */
 export class SurfacePublication {
   readonly declaration
   private readonly views = new Map<string, View>()
   private readonly lifetime = new AbortController()
+  private accountLifetime = new AbortController()
+  private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
   private account?: string
   private sequence = 0
   private observed = 0
 
   constructor(
     private readonly provider: SurfaceProvider,
+    private readonly pages: ReadonlyMap<string, string> = new Map(),
     private readonly onReset = () => {}
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
+    for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
   }
 
   private async identify(signal: AbortSignal, starting?: View) {
@@ -50,6 +61,9 @@ export class SurfacePublication {
     this.account = identity
     if (changed) {
       for (const view of this.views.values()) if (view !== starting) this.release(view.owner)
+      this.selections.clear()
+      this.accountLifetime.abort()
+      this.accountLifetime = new AbortController()
       if (starting) {
         starting.bindings.clear()
         starting.revision = 0
@@ -113,6 +127,47 @@ export class SurfacePublication {
     return action
   }
 
+  async select(owner: Owner, revision: number, ref: string, signal: AbortSignal) {
+    const action = await this.resolve(owner, revision, ref, signal)
+    const view = this.views.get(owner.instance)
+    if (!view || view.revision !== revision || view.owner.windowId !== owner.windowId) throw new Error('Stale action')
+    const token = randomUUID()
+    this.selections.set(scopeKey(owner.windowId, view.scope), { token, windowId: owner.windowId, action })
+    return token
+  }
+
+  async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
+    await this.identify(AbortSignal.any([signal, this.lifetime.signal]))
+    let request: SurfacePageRequest
+    if (source.kind === 'selection') {
+      const { scope, token } = source
+      const selection = this.selections.get(scopeKey(windowId, scope))
+      if (!selection || selection.token !== token) throw new Error('Unknown selection')
+      const { route, target } = selection.action
+      request = { route, target, scope, locale: scope.locale }
+    } else if (source.kind === 'header') {
+      const header = this.declaration.header
+      if (!header) throw new Error('Missing header')
+      request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
+    } else {
+      if (!this.declaration.routes.some((item) => item.id === source.route && item.launchpad))
+        throw new Error('Unknown launchpad route')
+      request = { route: source.route, locale: source.locale, target: {} }
+    }
+    const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
+    const html = this.pages.get(request.route)!
+    const read = async (signal: AbortSignal) => {
+      signal = AbortSignal.any([signal, lifetime])
+      await this.identify(signal)
+      signal.throwIfAborted()
+      const data = await this.provider.readPage?.(request, signal)
+      await this.identify(signal)
+      signal.throwIfAborted()
+      return data
+    }
+    return { request, lifetime, html, read }
+  }
+
   release(owner: Owner) {
     const view = this.views.get(owner.instance)
     if (view?.owner.windowId !== owner.windowId) return
@@ -121,11 +176,13 @@ export class SurfacePublication {
   }
 
   releaseWindow(windowId: WindowId) {
+    for (const [key, selection] of this.selections) if (selection.windowId === windowId) this.selections.delete(key)
     for (const { owner } of this.views.values()) if (owner.windowId === windowId) this.release(owner)
   }
 
   dispose() {
     this.lifetime.abort()
+    this.selections.clear()
     this.views.clear()
   }
 }

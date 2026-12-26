@@ -62,3 +62,11 @@ export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true 
     )
     .max(1024)
 })
+
+export const pageRoute = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('selection'), token: z.uuid(), scope: surfaceScope }),
+  z.strictObject({ kind: z.literal('header'), scope: surfaceScope }),
+  z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
+])
+export type PageRoute = z.infer<typeof pageRoute>
+export const pluginPagePartition = 'plugin-page:'

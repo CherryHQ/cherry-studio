@@ -57,6 +57,24 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
         signal
       )
     }),
+  'plugin.surface.select': ({ pluginId, generation, instance, revision, ref }, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces) throw new IpcError(IpcErrorCode.FORBIDDEN_SENDER)
+      return registry.runPluginOperation(
+        pluginId,
+        (ctx) => surfaces.select({ windowId, instance }, revision, ref, ctx.signal),
+        signal
+      )
+    }),
+  'plugin.page.open': (input, { senderId }) =>
+    withSendingWindow(senderId, (windowId, signal) =>
+      application.get('PluginPageService').open(windowId, input, signal)
+    ),
+  'plugin.page.close': async ({ id }, { senderId }) => {
+    if (senderId) application.get('PluginPageService').close(senderId, id)
+  },
   'plugin.surface.release': async ({ pluginId, generation, instance }, { senderId }) => {
     if (senderId)
       application

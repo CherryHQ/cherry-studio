@@ -37,7 +37,16 @@ export interface SurfaceSnapshot {
   readonly actions: readonly SurfaceAction[]
 }
 
+export interface SurfacePageRequest {
+  readonly route: string
+  readonly target: SurfaceAction['target']
+  readonly scope?: SurfaceScope
+  readonly locale: string
+}
+
 export interface SurfaceProvider {
+  /** Read a page model without issuing a write. Reopening a page repeats this call. */
+  readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<unknown>
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal): Promise<string>

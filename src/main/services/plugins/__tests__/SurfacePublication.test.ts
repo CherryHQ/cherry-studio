@@ -37,7 +37,7 @@ function fixture(header?: SurfaceDeclaration['header']) {
     identity: async () => identity,
     read
   }
-  const publication = new SurfacePublication(provider)
+  const publication = new SurfacePublication(provider, new Map([['detail', '<strong>detail</strong>']]))
   return {
     provider,
     publication,
@@ -232,4 +232,33 @@ it('cancels in-flight reads on release and rejects mixed or malformed action doc
     summary: { elements: [{ id: 'list', type: 'List', props: {}, children: ['missing'] }] }
   })
   await expect(publication.read(windowA, scope, signal)).rejects.toThrow(/Invalid summary/)
+})
+
+it('keeps the chosen target across unmount and reconnect, and forgets it on account change', async () => {
+  const { publication, account } = fixture()
+  const reading = await publication.read(windowA, scope, signal)
+  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  publication.release(windowA)
+  const route = { kind: 'selection' as const, token, scope }
+  await expect(publication.openPage('b', route, signal)).rejects.toThrow()
+  await expect(
+    publication.openPage('a', { ...route, scope: { ...scope, sessionId: 'other' } }, signal)
+  ).rejects.toThrow()
+  const first = await publication.openPage('a', route, signal)
+  expect(first.html).toBe('<strong>detail</strong>')
+  expect(first.request.target).toEqual({ number: 42, repo: 'demo' })
+  await publication.read(windowA, scope, signal)
+  const next = await publication.openPage('a', route, signal)
+  expect(next.request.target).toEqual(first.request.target)
+  await expect(
+    publication.openPage('a', { kind: 'launchpad', route: 'detail', locale: 'en-us' }, signal)
+  ).rejects.toThrow()
+  account('bob')
+  await expect(publication.openPage('a', route, signal)).rejects.toThrow()
+  expect(first.lifetime.aborted).toBe(true)
+})
+
+it('refuses the entire declaration when a referenced page is missing from the verified archive', () => {
+  const { provider } = fixture()
+  expect(() => new SurfacePublication(provider, new Map())).toThrow(/Missing packaged page/)
 })
