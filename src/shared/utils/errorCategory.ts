@@ -113,7 +113,9 @@ function isQuotaExhaustionMessage(message: string): boolean {
     message.includes('fewer max_tokens') ||
     message.includes('fewer max tokens') ||
     message.includes('can only afford') ||
-    message.includes('余额不足')
+    message.includes('余额不足') ||
+    message.includes('额度不足') ||
+    message.includes('预扣费额度失败')
   )
 }
 
@@ -930,6 +932,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
     msg.includes('invalid response') ||
+    msg.includes('invalid json response') ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||

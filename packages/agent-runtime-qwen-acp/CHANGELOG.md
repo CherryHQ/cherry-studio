@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-qwen-acp
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30227](https://github.com/CherryHQ/cherry-studio/pull/30227) [`f6dc368`](https://github.com/CherryHQ/cherry-studio/commit/f6dc3685c167885d0e68c026782a052ce28c6397) Thanks [@1lck](https://github.com/1lck)! - Keep Qwen subagent shell command tool titles from emitting half a surrogate pair when truncated.
+
 ## 0.3.1
 
 ### Patch Changes

@@ -204,6 +204,75 @@ describe('CodexSessionHost subagent projection', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('keeps surrogate pairs intact when a subagent task title is truncated from its prompt', async () => {
+    let emitSessionEvent: ((event: CodexSessionEvent) => void) | undefined
+    vi.spyOn(CodexSession, 'launch').mockImplementation(async (_launch, _options, host) => {
+      emitSessionEvent = host.emit
+      return {
+        id: 'root-thread',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const connection = new CodexSessionHost('session-1', 'agent-1', launch.config, launch.target, false)
+    const events: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) events.push(event)
+    })()
+
+    try {
+      await connection.start('/repo')
+      await connection.send({
+        message: { id: 'user-msg-1', data: { parts: [{ type: 'text', text: 'Inspect project' }] } }
+      } as AgentRuntimeUserInput)
+
+      emitSessionEvent?.({
+        type: 'subagent-update',
+        threadId: 'child-prompt-1',
+        parentToolCallId: 'call_spawn_prompt',
+        prompt: `${'a'.repeat(94)}😀tail`,
+        status: 'running'
+      })
+
+      emitSessionEvent?.({ type: 'finished', reason: 'stop' })
+
+      await vi.waitFor(() => {
+        expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+      })
+
+      const taskEvents = events
+        .filter(
+          (event): event is Extract<AgentRuntimeEvent, { type: 'background-task-event' }> =>
+            event.type === 'background-task-event' && event.data.taskId === 'child-prompt-1'
+        )
+        .map((event) => event.data)
+
+      expect(taskEvents[0]?.title).toBe(`${'a'.repeat(94)}…`)
+      expect(taskEvents[0]?.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+    } finally {
+      await connection.close()
+      await drained
+      vi.restoreAllMocks()
+    }
+  })
 })
 
 describe('CodexSessionHost subAgentActivity runtime projection', () => {
