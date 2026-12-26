@@ -232,9 +232,11 @@ function formatRunTaskUsage(
 
 export function TaskStatusIcon({
   status,
-  compact
+  compact,
+  dense
 }: {
   compact?: boolean
+  dense?: boolean
   status: AgentStatusTask['status'] | AgentRunTask['status']
 }) {
   const { t } = useTranslation()
@@ -255,7 +257,7 @@ export function TaskStatusIcon({
       icon = <Loader2 className="size-3.5 animate-spin" />
       break
     case 'error':
-      icon = compact ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
+      icon = compact || dense ? <TriangleAlert className="size-3.5 text-error" /> : <Circle className="size-3.5" />
       break
     case 'stopped':
       icon = <CircleStop className="size-3.5" />
@@ -270,8 +272,9 @@ export function TaskStatusIcon({
       role="img"
       aria-label={label}
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center',
-        compact && 'w-3.5',
+        'flex shrink-0 items-center justify-center',
+        dense ? 'size-4' : 'size-5',
+        compact && !dense && 'w-3.5',
         {
           completed: 'text-success',
           in_progress: 'text-info',
@@ -301,6 +304,49 @@ function ShowAllToggle({ expanded, total, onToggle }: { expanded: boolean; total
   )
 }
 
+export function AgentPlanTaskList({
+  tasks,
+  activeTaskId,
+  dimCompleted = true
+}: {
+  tasks: AgentStatusTask[]
+  activeTaskId?: string
+  dimCompleted?: boolean
+}) {
+  return (
+    <ol className="space-y-0.5">
+      {tasks.map((task) => {
+        const displayStatus = task.id === activeTaskId ? 'in_progress' : task.status
+        const label = displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title
+        return (
+          <li
+            key={task.id}
+            className={cn(
+              'flex min-w-0 items-start gap-1.5 rounded-md px-1.5 py-1.5',
+              displayStatus === 'in_progress' && 'bg-accent/50'
+            )}>
+            <TaskStatusIcon dense status={displayStatus} />
+            <span
+              title={label}
+              className={cn(
+                'line-clamp-2 min-w-0 flex-1 text-xs leading-4 wrap-break-word text-pretty',
+                displayStatus === 'error'
+                  ? 'text-error'
+                  : displayStatus === 'in_progress'
+                    ? 'font-medium text-foreground'
+                    : dimCompleted && displayStatus === 'completed'
+                      ? 'text-muted-foreground'
+                      : 'text-foreground'
+              )}>
+              {label}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
@@ -320,24 +366,9 @@ function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
         completed: status.completedTaskCount,
         total: status.totalTaskCount
       })}>
-      <ol className="space-y-0.5">
-        {visibleTasks.map((task) => (
-          <li key={task.id} className="flex items-start gap-1.5 py-0.5 text-xs leading-5">
-            <TaskStatusIcon compact status={task.status} />
-            <span
-              className={cn(
-                'min-w-0 flex-1 wrap-break-word',
-                task.status === 'error'
-                  ? 'text-error'
-                  : !allCompleted && task.status === 'completed'
-                    ? 'text-muted-foreground'
-                    : 'text-foreground'
-              )}>
-              {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <div className="-mx-1.5">
+        <AgentPlanTaskList tasks={visibleTasks} dimCompleted={!allCompleted} />
+      </div>
       {hasMore && (
         <ShowAllToggle expanded={showAll} total={status.tasks.length} onToggle={() => setShowAll((prev) => !prev)} />
       )}

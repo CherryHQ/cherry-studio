@@ -28,10 +28,6 @@ import {
   Button,
   CircularProgress,
   ConfirmDialog,
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-  ScrollArea,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
@@ -124,7 +120,6 @@ import { expandHomeRelativePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
-import { cn } from '@renderer/utils/style'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
@@ -142,6 +137,7 @@ import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBackgroundTaskSegment } from '../AgentSessionBackgroundTasks'
+import { AgentStatusCapsulePopover } from '../AgentStatusCapsulePopover'
 import { AgentBrowserView } from './AgentBrowserView'
 import { useOverviewNavigation } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
@@ -162,7 +158,11 @@ import {
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
-import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
+import {
+  AgentPlanTaskList,
+  AgentRunTaskStopsProvider,
+  AgentSessionDetailsSections
+} from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -2720,8 +2720,9 @@ export function AgentComposerStatusCapsule({
       data-testid={testId}>
       <ComposerFloatingCapsule className="gap-0 px-1.5">
         {planVisible && (
-          <HoverCard openDelay={120} closeDelay={100}>
-            <HoverCardTrigger asChild>
+          <AgentStatusCapsulePopover
+            viewportTestId="agent-task-progress-details"
+            trigger={
               <button
                 type="button"
                 className="flex min-w-0 items-center gap-1.5 rounded-full px-1.5 py-1 text-inherit outline-none hover:bg-muted focus-visible:bg-accent/50">
@@ -2744,33 +2745,18 @@ export function AgentComposerStatusCapsule({
                   {compactProgressLabel}
                 </span>
               </button>
-            </HoverCardTrigger>
-            <HoverCardContent
-              align="center"
-              side="top"
-              sideOffset={8}
-              className="w-64 max-w-[calc(100vw-2rem)] overflow-hidden p-2.5 shadow-lg">
-              <ScrollArea viewportProps={{ 'data-testid': 'agent-task-progress-details' }} className="max-h-64">
-                <ul className="space-y-1 pr-1">
-                  {status.tasks.map((task) => {
-                    const displayStatus = task.id === inferredActiveTaskId ? 'in_progress' : task.status
-                    return (
-                      <li key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1">
-                        <TaskStatusIcon status={displayStatus} />
-                        <span
-                          className={cn(
-                            'min-w-0 flex-1 text-xs leading-5 wrap-break-word whitespace-normal',
-                            displayStatus === 'completed' ? 'text-muted-foreground' : 'text-foreground'
-                          )}>
-                          {displayStatus === 'in_progress' && task.activeText ? task.activeText : task.title}
-                        </span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </ScrollArea>
-            </HoverCardContent>
-          </HoverCard>
+            }>
+            <div className="mb-1 flex items-baseline justify-between gap-2 border-b border-border-subtle px-1.5 pb-1.5 text-xs leading-4">
+              <span className="font-medium text-foreground">{t('agent.right_pane.info.plan')}</span>
+              <span className="text-muted-foreground tabular-nums">
+                {t('agent.right_pane.status.task_count', {
+                  completed: status.completedTaskCount,
+                  total: status.totalTaskCount
+                })}
+              </span>
+            </div>
+            <AgentPlanTaskList tasks={status.tasks} activeTaskId={inferredActiveTaskId} />
+          </AgentStatusCapsulePopover>
         )}
         {planVisible && hasBackground && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />}
         {hasBackground && sessionId && (
