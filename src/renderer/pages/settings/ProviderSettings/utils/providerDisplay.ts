@@ -63,13 +63,13 @@ export function matchKeywordsInProvider(keywords: string[], provider: Provider, 
 }
 
 /**
- * Replace the domain (host) in all endpointConfigs baseUrls while preserving URL paths
- * and other EndpointConfig fields (modelsApiUrls, adapterFamily).
- * Used by CherryIN/DMXAPI domain switching.
+ * Replace endpoint URL hostnames, preserving paths and endpoint metadata.
+ * When supplied, sourceOrigin limits the replacement to URLs on that origin.
  */
 export function replaceEndpointConfigDomain(
   endpointConfigs: Partial<Record<EndpointType, EndpointConfig>> | undefined,
-  newDomain: string
+  newDomain: string,
+  sourceOrigin?: string
 ): Partial<Record<EndpointType, EndpointConfig>> {
   if (!endpointConfigs) return {}
   const result: Partial<Record<EndpointType, EndpointConfig>> = {}
@@ -83,6 +83,10 @@ export function replaceEndpointConfigDomain(
     }
     try {
       const parsed = new URL(baseUrl)
+      if (sourceOrigin !== undefined && parsed.origin !== sourceOrigin) {
+        result[ep] = config
+        continue
+      }
       parsed.hostname = newDomain
       result[ep] = { ...config, baseUrl: parsed.toString().replace(/\/$/, '') }
     } catch {
