@@ -2,19 +2,12 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isStaticHiddenPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import { projectToolCall } from '../tools/model/projectToolCall'
 
-const HIDDEN_PART_TYPES = new Set([
-  'step-start',
-  'source-url',
-  'source-document',
-  'data-citation',
-  'data-agent-task-event',
-  'data-knowledge-scope',
-  'data-clear'
-])
+export { isTimelineMarkerPart }
 
 const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
   'TodoWrite',
@@ -54,10 +47,6 @@ export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   return Boolean(plan.markdown?.content.trim())
 }
 
-export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
-  return part.type === 'data-compaction-anchor' && part.data.phase !== 'in-loop'
-}
-
 export function isHiddenPart(part: CherryMessagePart): boolean {
   const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
   const cherry =
@@ -67,5 +56,5 @@ export function isHiddenPart(part: CherryMessagePart): boolean {
   if (cherry?.hidden === true) return true
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
   if (isHiddenTaskPlanToolPart(part)) return true
-  return HIDDEN_PART_TYPES.has(part.type)
+  return isStaticHiddenPart(part)
 }

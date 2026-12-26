@@ -2,7 +2,7 @@
 
 This page mirrors the model catalog bundled with Cherry Studio ([provider-registry](https://github.com/CherryHQ/cherry-studio/tree/main/packages/provider-registry)), synced automatically with the application repository. Information is for reference only: always confirm context length, capabilities and pricing with the model provider. A `-` means the source data does not provide that field.
 
-> **Data updated**: 2026-12-15 04:45:41 UTC / 2026-12-15 12:45:41 CST (Beijing time) (catalog version `912addba5def4fc4`)
+> **Data updated**: 2026-12-16 18:47:19 UTC / 2026-12-17 02:47:19 CST (Beijing time) (catalog version `c9103e6270ffe265`)
 
 ## Categories
 
@@ -11,7 +11,7 @@ This page mirrors the model catalog bundled with Cherry Studio ([provider-regist
 * [Image Generation](image-generation.md): 159 image generation models.
 * [Video Generation](video-generation.md): 60 video generation models.
 * [Audio](audio.md): 64 speech recognition and speech generation models.
-* [Embedding & Rerank](embedding-rerank.md): 104 vector embedding and rerank models.
+* [Embedding & Rerank](embedding-rerank.md): 112 vector embedding and rerank models.
 
 ***
 

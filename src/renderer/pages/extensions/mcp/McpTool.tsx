@@ -1,12 +1,14 @@
-import '@cherrystudio/ui/components/composites/markdown/styles'
 import type { Key } from 'react'
+
+import '@cherrystudio/ui/components/composites/markdown/styles'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, ColFlex, Flex, Markdown, RequiredMark, Switch, Tooltip } from '@cherrystudio/ui'
-import { useIsToolAutoApproved } from '@renderer/hooks/useMcpServer'
+import { Badge, ColFlex, Flex, Markdown, RequiredMark } from '@cherrystudio/ui'
+import { resolveMcpSourceToolSettings } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import McpPermissionTable from './McpPermissionTable'
 
@@ -14,8 +16,7 @@ interface McpToolsSectionProps {
   tools: McpTool[]
   server: McpServer
   searchText: string
-  onToggleTool: (tool: McpTool, enabled: boolean) => void
-  onToggleAutoApprove: (tool: McpTool, autoApprove: boolean) => void
+  onChange: (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => void
 }
 
 const MAX_NESTING_DEPTH = 5
@@ -34,45 +35,9 @@ type SchemaProperties = Record<string, SchemaProperty>
 const getToolSchemaProperties = (tool: McpTool): SchemaProperties | undefined =>
   tool.inputSchema?.properties as SchemaProperties | undefined
 
-const AutoApproveCell = ({
-  tool,
-  enabled,
-  onToggle
-}: {
-  tool: McpTool
-  enabled: boolean
-  onToggle: (tool: McpTool, autoApprove: boolean) => void
-}) => {
-  const { t } = useTranslation()
-  const isAutoApproved = useIsToolAutoApproved(tool)
-  return (
-    <Tooltip
-      content={
-        !enabled
-          ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
-          : isAutoApproved
-            ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
-            : t('settings.mcp.tools.autoApprove.tooltip.disabled')
-      }>
-      <Switch
-        size="xs"
-        aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${tool.name}`}
-        checked={isAutoApproved}
-        disabled={!enabled}
-        onCheckedChange={(checked) => onToggle(tool, checked)}
-      />
-    </Tooltip>
-  )
-}
-
-const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAutoApprove }: McpToolsSectionProps) => {
+const McpToolsSection = ({ tools, server, searchText, onChange }: McpToolsSectionProps) => {
   const { t } = useTranslation()
   const [expandedRowKeys, setExpandedRowKeys] = useState<Key[]>([])
-
-  // Check if a tool is enabled (not in the disabledTools array)
-  const isToolEnabled = (tool: McpTool) => {
-    return !server.disabledTools?.includes(tool.name)
-  }
 
   const getTypeBadgeClass = (type: string | undefined) => {
     switch (type) {
@@ -98,26 +63,27 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
     const itemType = type === 'array' && itemsType ? `${itemsType}[]` : type
 
     return (
-      <div key={key} data-schema-property={key} className="min-w-0 border-border border-b py-2 last:border-b-0">
+      <div key={key} data-schema-property={key} className="min-w-0 border-b border-border py-2 last:border-b-0">
         <Flex className="min-w-0 items-start gap-2">
           <Flex className="w-40 shrink-0 items-center gap-1">
-            <span className="wrap-anywhere min-w-0 font-semibold">{key}</span>
+            <span className="min-w-0 font-semibold wrap-anywhere">{key}</span>
             {required && (
-              <Tooltip content={t('common.required_field')}>
+              <>
                 <RequiredMark />
-              </Tooltip>
+                <span className="sr-only">{t('common.required_field')}</span>
+              </>
             )}
           </Flex>
           {itemType && <Badge className={`shrink-0 ${getTypeBadgeClass(type)}`}>{itemType}</Badge>}
           {description && (
-            <span className="wrap-break-word min-w-0 flex-1 text-muted-foreground text-sm leading-5">
+            <span className="min-w-0 flex-1 text-sm leading-5 wrap-break-word text-muted-foreground">
               {description}
             </span>
           )}
         </Flex>
         {property.enum && (
           <div className="mt-1 ml-42 flex flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground text-sm">
+            <span className="text-sm text-muted-foreground">
               {t('settings.mcp.tools.inputSchema.enum.allowedValues')}
             </span>
             {property.enum.map((enumValue, index) => (
@@ -133,7 +99,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
           renderSchemaProperties(property.properties, property.required, depth + 1)}
         {depth < MAX_NESTING_DEPTH && type === 'array' && itemsType === 'object' && items?.properties && (
           <div className="mt-2">
-            <span className="text-muted-foreground text-sm italic">items:</span>
+            <span className="text-sm text-muted-foreground italic">items:</span>
             {renderSchemaProperties(items.properties, items.required, depth + 1)}
           </div>
         )}
@@ -150,8 +116,8 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
       <div
         className={
           depth === 0
-            ? 'mt-1 min-w-0 select-text overflow-hidden rounded-md border border-border bg-background px-3'
-            : 'mt-2 ml-3 min-w-0 select-text border-border border-l pl-3'
+            ? 'mt-1 min-w-0 overflow-hidden rounded-md border border-border bg-background px-3 select-text'
+            : 'mt-2 ml-3 min-w-0 border-l border-border pl-3 select-text'
         }>
         {Object.entries(properties).map(([key, property]) =>
           renderProperty(key, property, required.includes(key), depth)
@@ -169,18 +135,23 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
       <ColFlex className="gap-4">
         {tool.description && (
           <div>
-            <h4 className="mb-2 font-bold text-foreground text-sm">{t('common.description')}</h4>
+            <h4 className="mb-2 text-sm font-bold text-foreground">{t('common.description')}</h4>
             <Markdown
               id={`mcp-tool-description-${tool.id}`}
               footnoteLabel={t('common.footnotes')}
-              className="font-normal text-muted-foreground text-sm">
+              linkLabels={{
+                externalLink: t('settings.doctor.actions.open_link'),
+                openLink: t('settings.doctor.actions.open_link'),
+                close: t('common.close')
+              }}
+              className="text-sm font-normal text-muted-foreground">
               {tool.description}
             </Markdown>
           </div>
         )}
         {hasInputSchema && properties && (
           <div>
-            <h4 className="mb-2 font-bold text-foreground text-sm">{t('settings.mcp.tools.inputSchema.label')}</h4>
+            <h4 className="mb-2 text-sm font-bold text-foreground">{t('settings.mcp.tools.inputSchema.label')}</h4>
             {renderSchemaProperties(properties, tool.inputSchema.required)}
           </div>
         )}
@@ -196,7 +167,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
     }
 
     return tools.filter((tool) =>
-      [tool.name, tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
+      [tool.name, mcpToolTitle(tool), tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
     )
   }, [searchText, tools])
 
@@ -205,11 +176,9 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
       data={filteredTools}
       nameLabel={t('settings.mcp.tools.availableTools')}
       enableLabel={t('settings.mcp.tools.enable')}
-      isEnabled={isToolEnabled}
-      onToggleEnabled={onToggleTool}
-      renderAutoApprove={(tool) => (
-        <AutoApproveCell tool={tool} enabled={isToolEnabled(tool)} onToggle={onToggleAutoApprove} />
-      )}
+      getSettings={(tool) => resolveMcpSourceToolSettings(server, tool)}
+      onChange={onChange}
+      onReset={(tool, field) => onChange(tool, field, null)}
       emptyText={searchText ? t('common.no_results') : t('settings.mcp.tools.noToolsAvailable')}
       expandedRowKeys={expandedRowKeys}
       onExpandedRowChange={setExpandedRowKeys}

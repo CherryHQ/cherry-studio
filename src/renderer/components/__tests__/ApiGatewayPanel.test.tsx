@@ -117,6 +117,8 @@ describe('ApiGatewayPanel', () => {
     const models = within(screen.getByRole('region', { name: 'Models' }))
     expect(await models.findByText('GPT 5')).toBeVisible()
     expect(models.getByText('Work Chat')).toBeVisible()
+    expect(models.getByText(id, { exact: true })).toBeVisible()
+    expect(models.getByText('Work provider')).toBeVisible()
     await user.type(models.getByRole('searchbox'), 'work chat')
     expect(models.queryByText('GPT 5')).not.toBeInTheDocument()
     await user.click(models.getByRole('button', { name: `Copy · ${id}` }))
@@ -152,6 +154,19 @@ describe('ApiGatewayPanel', () => {
     useApiGatewayMock.mockReturnValue(enabled)
     await act(async () => restart.resolve())
     expect(more()).toBeEnabled()
+  })
+
+  it('keeps the LAN label readable while sharing is unavailable and restores emphasis on start', () => {
+    const { rerender } = render(<ApiGatewayPanel />)
+    const name = en['apiGateway.connections.lan']
+    // The tertiary foreground fell below 4.5:1 in both themes (#28220).
+    expect(screen.getByText(name)).toHaveClass('text-muted-foreground')
+    expect(screen.getByRole('switch', { name })).toBeDisabled()
+
+    useApiGatewayMock.mockReturnValue({ ...gatewayState(), apiGatewayRunning: true })
+    rerender(<ApiGatewayPanel />)
+    expect(screen.getByText(name)).toHaveClass('text-foreground')
+    expect(screen.getByRole('switch', { name })).toBeEnabled()
   })
 
   it('moves the key from advanced settings into LAN sharing and remasks it after rotation', async () => {

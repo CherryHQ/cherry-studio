@@ -44,6 +44,20 @@ describe('useReindexKnowledgeItem', () => {
     expect(result.current.isReindexing).toBe(false)
   })
 
+  it('requests a forced reindex of one item', async () => {
+    const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
+
+    await act(async () => {
+      await result.current.reindexItem(createNoteItem({ id: 'note-1', content: '会议纪要' }), { force: true })
+    })
+
+    expect(mockIpcRequest).toHaveBeenCalledWith('knowledge.reindex_items', {
+      baseId: 'base-1',
+      itemIds: ['note-1'],
+      force: true
+    })
+  })
+
   it('reindexes multiple knowledge items through one orchestration IPC request and one cache refresh', async () => {
     const { result } = renderHook(() => useReindexKnowledgeItem('base-1'))
 

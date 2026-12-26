@@ -26,14 +26,14 @@ describe('collectAgentPluginContext', () => {
   function register(id: string, handler: (input: { workspacePath: string }, signal: AbortSignal) => Promise<unknown>) {
     return registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id,
         setup: (ctx) =>
           void ctx.hooks.tap(
             agentContextProviderHook,
             async (input, call) => (await handler(input, call.signal)) as AgentContextItem | null
           )
-      }),
-      { builtin: true }
+      })
     )
   }
 
@@ -52,6 +52,31 @@ describe('collectAgentPluginContext', () => {
         '<plugin_context id="zeta">\nbranch in /repo\n</plugin_context>'
       ].join('\n\n')
     )
+  })
+
+  it('keeps an astral character whole when item content hits the truncation limit', async () => {
+    const prefix = 'a'.repeat(3999)
+    await register('fixture.astral', async () => ({ id: 'astral', content: `${prefix}😀tail` }))
+
+    const result = await collectAgentPluginContext('/repo')
+    const content = result?.match(/<plugin_context id="astral">\n([\s\S]*)\n<\/plugin_context>/)?.[1]
+    expect(content?.length).toBe(prefix.length)
+    expect(content).toBe(prefix)
+  })
+
+  it('drops a late contribution after the source plugin has been reactivated', async () => {
+    const pending = Promise.withResolvers<AgentContextItem>()
+    const entered = Promise.withResolvers<void>()
+    await register('fixture.late', async () => {
+      entered.resolve()
+      return pending.promise
+    })
+    const first = collectAgentPluginContext('/repo')
+    await entered.promise
+    await registry.deactivatePlugin('fixture.late')
+    await registry.activatePlugin('fixture.late')
+    pending.resolve({ id: 'stale', content: 'from the old activation' })
+    expect(await first).toBeUndefined()
   })
 
   it('adds nothing when no plugin contributes', async () => {
@@ -81,6 +106,7 @@ describe('collectAgentPluginContext', () => {
     await register('fixture.fast', async () => ({ id: 'fast', content: 'branch=feat' }))
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.slow',
         setup: (ctx) =>
           void ctx.hooks.tap(
@@ -92,8 +118,7 @@ describe('collectAgentPluginContext', () => {
                 })
               })
           )
-      }),
-      { builtin: true }
+      })
     )
 
     const pending = collectAgentPluginContext('/repo')

@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, use, useCallback, useSyncExternalStore } from 'react'
 
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { ActionMenu } from '@renderer/components/chat/actions/bindMenu'
 
 import type {
   ResourceListGroupStateSnapshot,
@@ -147,7 +147,7 @@ export type ResourceListMeta<T extends ResourceListItemBase> = {
   getSectionHeaderAction?: (section: ResourceListSection) => ReactNode
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
   hasGroupHeaderContextMenu?: (group: ResourceListGroup) => boolean
-  getGroupHeaderContextMenu?: (group: ResourceListGroup) => readonly CommandContextMenuExtraItem[] | null | undefined
+  getGroupHeaderMenu?: (group: ResourceListGroup) => ActionMenu | null | undefined
   getGroupHeaderLeadingAction?: (group: ResourceListGroup, context: ResourceListGroupHeaderIconContext) => ReactNode
   getGroupHeaderIcon?: (group: ResourceListGroup, context: ResourceListGroupHeaderIconContext) => ReactNode
   isGroupHeaderIconVisible?: (group: ResourceListGroup, context: ResourceListGroupHeaderIconContext) => boolean
@@ -210,6 +210,7 @@ export type ResourceListViewGroup<T extends ResourceListItemBase> = {
 }
 
 export type ResourceListViewSection<T extends ResourceListItemBase> = {
+  showHeader: boolean
   section: ResourceListSection
   groups: ResourceListViewGroup<T>[]
   allItems: T[]

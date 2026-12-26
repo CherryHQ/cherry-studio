@@ -162,6 +162,19 @@ describe('resolveAiSdkProviderId', () => {
       expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('openai-compatible')
     })
 
+    it.each(['constructor', 'toString', '__proto__'])(
+      'returns openai-compatible when adapterFamily is an inherited object key (%s)',
+      (adapterFamily) => {
+        const provider = makeProvider({
+          id: 'anthropic',
+          endpointConfigs: {
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily }
+          }
+        })
+        expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('openai-compatible')
+      }
+    )
+
     it('returns openai-compatible when adapterFamily is missing entirely', () => {
       // Hand-rolled DataApi insert or test fixture without adapterFamily.
       // Resolver doesn't infer from provider.id or baseUrl — migration/seeder

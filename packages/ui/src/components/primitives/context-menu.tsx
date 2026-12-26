@@ -23,12 +23,12 @@ import { usePortalContainer } from './portal-container'
 const menuContentStyles = cn(
   // no-drag punches the popup's area out of any titlebar drag region it overlaps,
   // so hover/click reach the items instead of the window-drag hit test (Electron).
-  'z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 outline-none [-webkit-app-region:no-drag]',
+  'z-[80] max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 outline-none [-webkit-app-region:no-drag]',
   FLOATING_SURFACE_CLASS,
   FLOATING_MOTION_CLASS
 )
 const menuSubContentStyles = cn(
-  'z-50 min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden p-1 outline-none [-webkit-app-region:no-drag]',
+  'z-[80] min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-hidden p-1 outline-none [-webkit-app-region:no-drag]',
   FLOATING_SURFACE_CLASS,
   FLOATING_MOTION_CLASS
 )
@@ -394,12 +394,13 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
   )
 }
 
-function ContextMenuShortcut({ className, ...props }: React.ComponentProps<'kbd'>) {
+function ContextMenuShortcut({ className, ...props }: React.ComponentProps<'span'>) {
   return (
-    <kbd
+    <span
       data-slot="context-menu-shortcut"
       className={cn(
-        'pointer-events-none ms-auto shrink-0 font-sans text-xs tracking-widest whitespace-nowrap text-muted-foreground select-none',
+        // A span keeps the keycap out of `.markdown kbd`, which wins over utilities for a portaled menu.
+        'pointer-events-none ms-auto inline-flex shrink-0 items-center rounded-sm bg-muted px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium whitespace-nowrap text-muted-foreground select-none',
         className
       )}
       {...props}

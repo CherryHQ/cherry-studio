@@ -57,17 +57,19 @@ function getTaskId(record: Record<string, unknown>): string | undefined {
   return firstTaskString(record, ID_KEYS)
 }
 
-function getTaskTitle(record: Record<string, unknown>, fallback?: string): string | undefined {
+function getTaskTitle(record: Record<string, unknown>): string | undefined {
   for (const key of TITLE_KEYS) {
     const value = record[key]
     if (isPlainRecord(value)) {
       const nested = getTaskTitle(value)
-      if (nested && !isOrdinalTaskTitle(nested)) return nested
+      if (nested) return nested
     }
     const title = asTaskString(value)
-    if (title && !isOrdinalTaskTitle(title)) return title
+    if (!title) continue
+    if (key === 'subject' && typeof value === 'string') return title
+    if (!isOrdinalTaskTitle(title)) return title
   }
-  return fallback && !isOrdinalTaskTitle(fallback) ? fallback : undefined
+  return undefined
 }
 
 function getTaskActiveText(record: Record<string, unknown>): string | undefined {
@@ -220,7 +222,10 @@ function getTodoSnapshotEntries(part: ToolPart, canonical: CanonicalToolCall): L
   return entries
 }
 
-function getNextTaskOrdinalId(taskMap: ReadonlyMap<string, LocalAgentPlanEntry>): string {
+// Keep missing titles distinct from real titles that happen to equal their task ID.
+type LedgerTask = Pick<LocalAgentPlanEntry, 'status' | 'activeForm'> & { id: string; content?: string }
+
+function getNextTaskOrdinalId(taskMap: ReadonlyMap<string, LedgerTask>): string {
   for (let index = 1; index <= taskMap.size + 1; index += 1) {
     const id = String(index)
     if (!taskMap.has(id)) return id
@@ -229,7 +234,7 @@ function getNextTaskOrdinalId(taskMap: ReadonlyMap<string, LocalAgentPlanEntry>)
 }
 
 interface TaskPlanLedgerState {
-  tasks: Map<string, LocalAgentPlanEntry>
+  tasks: Map<string, LedgerTask>
   currentPlanTaskIds?: Set<string>
   planMessageId?: string
 }
@@ -258,6 +263,10 @@ function applyTaskLedgerPart(
   }
 
   if (toolName === 'TaskCreate') {
+    const inputRecord = isPlainRecord(input) ? input : {}
+    if (part.state === 'input-available' && !getTaskTitle(inputRecord) && !getTaskActiveText(inputRecord)) {
+      return 'ignored'
+    }
     const currentPlanCompleted = taskMap.size > 0 && taskMap.values().every((task) => task.status === 'completed')
     const startsFreshPlan =
       currentPlanCompleted || (state.planMessageId !== undefined && state.planMessageId !== messageId)
@@ -274,14 +283,13 @@ function applyTaskLedgerPart(
     }
 
     if (taskMap.size === 0) state.currentPlanTaskIds ??= new Set()
-    const inputRecord = isPlainRecord(input) ? input : {}
     const outputRecord = isPlainRecord(output) ? output : {}
     const outputTask = isPlainRecord(outputRecord.task) ? outputRecord.task : undefined
     const outputTextId =
       typeof output === 'string' ? output.match(/^Task #(\S+) created successfully:/)?.[1] : undefined
     const id =
       (outputTask ? getTaskId(outputTask) : undefined) ?? outputTextId ?? getNextTaskOrdinalId(taskMap) ?? fallbackId
-    const content = (outputTask ? getTaskTitle(outputTask) : undefined) ?? getTaskTitle(inputRecord, id) ?? id
+    const content = (outputTask ? getTaskTitle(outputTask) : undefined) ?? getTaskTitle(inputRecord)
     const activeForm = getTaskActiveText(inputRecord)
     taskMap.set(id, {
       id,
@@ -295,7 +303,8 @@ function applyTaskLedgerPart(
 
   if (toolName === 'TaskUpdate') {
     const inputRecord = isPlainRecord(input) ? input : {}
-    const id = getTaskId(inputRecord) ?? (isPlainRecord(output) ? getTaskId(output) : undefined) ?? fallbackId
+    const explicitId = getTaskId(inputRecord) ?? (isPlainRecord(output) ? getTaskId(output) : undefined)
+    const id = explicitId ?? fallbackId
     const taskStatus = inputRecord.status ?? (isPlainRecord(output) ? output.status : undefined)
     if (isDeletedTaskStatus(taskStatus)) {
       if (part.state !== 'output-available') return 'ignored'
@@ -305,11 +314,16 @@ function applyTaskLedgerPart(
       state.currentPlanTaskIds?.delete(id)
       return 'applied'
     }
-    state.planMessageId ??= messageId
     const existing = taskMap.get(id)
     const status = normalizeTaskStatus(inputRecord.status)
-    const content = getTaskTitle(inputRecord, existing?.content ?? id) ?? existing?.content ?? id
-    const activeForm = getTaskActiveText(inputRecord) ?? existing?.activeForm
+    const explicitTitle = getTaskTitle(inputRecord)
+    const explicitActiveText = getTaskActiveText(inputRecord)
+    if (!status && !explicitTitle && !explicitActiveText) return 'ignored'
+    state.planMessageId ??= messageId
+    // Description and spinner text can supply a missing title, but they do not rename a task.
+    const titleSource = existing?.content ? { subject: inputRecord.subject, task: inputRecord.task } : inputRecord
+    const content = getTaskTitle(titleSource) ?? existing?.content
+    const activeForm = explicitActiveText ?? existing?.activeForm
     taskMap.set(id, {
       id,
       content,
@@ -343,13 +357,14 @@ function applyTaskLedgerPart(
         state.currentPlanTaskIds?.delete(id)
         continue
       }
-      const content = getTaskTitle(task, id)
-      if (!content) continue
+      const existing = taskMap.get(id)
+      const content = getTaskTitle(task) ?? existing?.content
+      if (!content && isOrdinalTaskTitle(id)) continue
       if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
       taskMap.set(id, {
         id,
         content,
-        status: normalizeTaskStatus(task.status) ?? 'pending'
+        status: normalizeTaskStatus(task.status) ?? existing?.status ?? 'pending'
       })
     }
     for (const id of taskMap.keys()) {
@@ -487,7 +502,14 @@ export function createTaskPlanProjector(options?: { resolveDeferredOutput?: (ref
     applyMessage(messageId: string, parts: readonly CherryMessagePart[]): AppliedTaskPlanMessage {
       const { writer, hasUnresolvedDeferred } = advanceMessage(messageId, parts)
       const outcome: AppliedTaskPlanMessage = { writer }
-      if (writer === 'tool') outcome.entries = snapshotEntries ?? Array.from(ledgerState.tasks.values())
+      if (writer === 'tool') {
+        outcome.entries =
+          snapshotEntries ??
+          Array.from(ledgerState.tasks.values(), (task) => ({
+            ...task,
+            content: task.content ?? task.id
+          }))
+      }
       if (hasUnresolvedDeferred) outcome.hasUnresolvedDeferred = true
       return outcome
     }

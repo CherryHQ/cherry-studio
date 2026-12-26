@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { API, ModuleKind, ScriptTarget } from '@typescript/native/sync'
+import { afterAll, describe, expect, it } from 'vitest'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const manifest = JSON.parse(read('../../package.json')) as {
@@ -34,18 +34,15 @@ function importerDependencies(importer: string): string[] {
   return names
 }
 
-function transpile(entryRelativePath: string): string {
-  const fileUrl = new URL(entryRelativePath, import.meta.url)
-  return ts.transpileModule(readFileSync(fileUrl, 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      verbatimModuleSyntax: true
-    }
-  }).outputText
-}
-
 describe('@cherrystudio/protocol package boundary', () => {
+  const api = new API()
+  afterAll(() => api.close())
+
+  const transpile = (entryRelativePath: string) =>
+    api.transpileModule(read(entryRelativePath), {
+      compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext, verbatimModuleSyntax: true }
+    }).outputText
+
   it('declares zero runtime, peer, or optional dependencies and matches pnpm-lock.yaml', () => {
     expect(manifest.dependencies).toBeUndefined()
     expect(manifest.peerDependencies).toBeUndefined()
@@ -58,15 +55,19 @@ describe('@cherrystudio/protocol package boundary', () => {
       './domain/agent-session',
       './domain/entity',
       './ui/diff',
-      './ui/right-panel'
+      './ui/right-panel',
+      './domain/command-target',
+      './ui/menu'
     ])
   })
 
   it('erases to empty runtime modules with zero runtime imports', () => {
     for (const entry of [
       '../../src/domain/agentSession.ts',
+      '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/ui/diff.ts',
+      '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       const emitted = transpile(entry)
@@ -81,8 +82,10 @@ describe('@cherrystudio/protocol package boundary', () => {
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest|working-tree|staged|unstaged|branch-range|merge-base|commit|pull-request)\b/i
     for (const entry of [
       '../../src/domain/agentSession.ts',
+      '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/ui/diff.ts',
+      '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       expect(read(entry)).not.toMatch(forbidden)

@@ -19,6 +19,7 @@ import type { VoyageProviderSettings } from 'voyage-ai-provider'
 
 import { ProviderExtension, type ProviderExtensionConfig } from '@cherrystudio/ai-core/provider'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import type { AihubmixProviderSettings } from './custom/aihubmix/aihubmixProvider'
@@ -26,6 +27,7 @@ import type { ComfyuiProvider, ComfyuiProviderSettings } from './custom/comfyui/
 import type { DashScopeProviderSettings } from './custom/dashscope/dashscopeProvider'
 import type { DmxapiProviderSettings } from './custom/dmxapi/dmxapiProvider'
 import type { LocalEmbeddingProviderSettings } from './custom/localEmbedding/localEmbeddingProvider'
+import type { LocalLlmProviderSettings } from './custom/localLlm/localLlmProvider'
 import type { MinimaxProviderSettings } from './custom/minimax/minimaxProvider'
 import type { ModelscopeProviderSettings } from './custom/modelscope/modelscopeProvider'
 import type {
@@ -142,6 +144,11 @@ export const PerplexityExtension = ProviderExtension.create({
   create: async (settings) => (await import('@ai-sdk/perplexity')).createPerplexity(settings)
 } as const satisfies ProviderExtensionConfig<PerplexityProviderSettings, ProviderV3, 'perplexity'>)
 
+/**
+ * @quirk mistral-streaming-tool-call-id: Rely on patches/@ai-sdk__mistral@3.0.86.patch to tolerate missing tool_calls[].id and empty function.name skeleton deltas
+ * @why Upstream @ai-sdk/mistral chat chunk schema requires tool_calls[].id and non-empty function.name on the first delta, failing streams with TypeValidationError
+ * @revisit Drop patch when upstream @ai-sdk/mistral tolerates missing first-delta tool call IDs and passes mistralToolCallIdOptionalPatch.test.ts
+ */
 export const MistralExtension = ProviderExtension.create({
   name: 'mistral',
   supportsImageGeneration: false,
@@ -198,6 +205,11 @@ export const GroqExtension = ProviderExtension.create({
   create: async (settings) => (await import('@ai-sdk/groq')).createGroq(settings)
 } as const satisfies ProviderExtensionConfig<GroqProviderSettings, ProviderV3, 'groq'>)
 
+/**
+ * @quirk ollama-tool-call-arguments-object: Rely on patches/ollama-ai-provider-v2@3.3.1.patch to parse JSON-string tool-call inputs into objects for /api/chat
+ * @why ollama-ai-provider-v2 forwards string tool arguments verbatim to Ollama /api/chat function.arguments, which requires a JSON object
+ * @revisit Drop patch when upgrading ollama-ai-provider-v2 to a release that parses string tool-call arguments natively
+ */
 export const OllamaExtension = ProviderExtension.create({
   name: 'ollama',
   supportsImageGeneration: true,
@@ -419,6 +431,13 @@ export const LocalEmbeddingExtension = ProviderExtension.create({
   typeof LOCAL_EMBEDDING_PROVIDER_ID
 >)
 
+/** Local chat models managed by the local inference worker. Chat-only. */
+export const LocalLlmExtension = ProviderExtension.create({
+  name: LOCAL_LLM_PROVIDER_ID,
+  supportsImageGeneration: false,
+  create: async (settings) => (await import('./custom/localLlm/localLlmProvider')).createLocalLlmProvider(settings)
+} as const satisfies ProviderExtensionConfig<LocalLlmProviderSettings, ProviderV3, typeof LOCAL_LLM_PROVIDER_ID>)
+
 export const extensions = [
   GoogleVertexExtension,
   GoogleVertexAnthropicExtension,
@@ -450,5 +469,6 @@ export const extensions = [
   VoyageExtension,
   TogetherAIExtension,
   GroqExtension,
-  LocalEmbeddingExtension
+  LocalEmbeddingExtension,
+  LocalLlmExtension
 ] as const

@@ -16,11 +16,13 @@ Bash allows automatic submission only when Readline binds all 95 printable ASCII
 
 In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 
-Host-admitted Bash commands use one ASCII input line with Bash's ANSI-C quoting. The shell decodes the original UTF-8 bytes, quotes, backslashes and line breaks before evaluation. This keeps readline from interpreting command bytes as editor shortcuts, including under the C locale, without changing the user's locale or interactive input.
+The Host submits Bash and Zsh commands as a single ASCII line using ANSI-C quoting. The shell decodes the original UTF-8 bytes, quotes, backslashes and line breaks before evaluation. This keeps Readline and ZLE from interpreting command bytes as editor shortcuts, including under the C locale, without changing the user's locale or interactive input.
 
 Host-submitted PowerShell commands capture their final status inside `Invoke-Expression`, before that wrapper can reset `$?`. The next prompt consumes this result once; ordinary interactive commands use their own status, with a failed cmdlet remaining a failure even after a native exit code of zero.
 
 PowerShell reports the prompt boundary before PSReadLine starts reading. Whole-command admission waits for a separate, prompt-fenced readiness marker from the native `PowerShell.OnIdle` event after PSReadLine verifies an empty editor buffer. This event runs after the reader's idle timeout, not a Host sleep. A late readiness marker cannot clear a user edit or authorize a different prompt. The original prompt marker still anchors the terminal's visible prompt correctly.
+
+At each prompt, Bash, zsh and PowerShell report an empty job table when they can verify one. PowerShell ignores completed, failed and stopped jobs. The close action uses this snapshot until the next prompt. Jobs that finish in the meantime can still trigger confirmation. Detached processes outside the shell's job table are invisible to this check.
 
 Verified prompt, cwd and command markers carry a per-process nonce and sequence. The Host removes those markers before capture and VT parsing. ANSI colors are emitted by the shell and applications, parsed by Ghostty and drawn by Canvas.
 

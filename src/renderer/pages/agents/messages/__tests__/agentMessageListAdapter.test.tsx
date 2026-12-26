@@ -135,6 +135,7 @@ const renderConfiguration = vi.hoisted(() => ({
     codeFancyBlock: true,
     thoughtAutoCollapse: true,
     keepIntermediateAssistantText: false,
+    expandLiveToolSteps: false,
     mathEnableSingleDollar: false,
     showMessageOutline: false,
     multiModelMessageStyle: 'horizontal',
@@ -341,7 +342,7 @@ describe('useAgentMessageListProviderValue', () => {
     )
   })
 
-  it('keys Agent lists by session topic while keeping tool steps collapsed', () => {
+  it('keys Agent lists by session topic with live tool steps expanded and completed steps collapsed', () => {
     const topic = { id: 'agent-session:first', assistantId: 'agent-1', name: 'First', messages: [] } as unknown as Topic
     const { result, rerender } = renderHook(
       ({ activeTopic }) =>
@@ -356,11 +357,11 @@ describe('useAgentMessageListProviderValue', () => {
     )
     expect(result.current.state.listKey).toBe('agent-session:first')
     expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
-    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(false)
     rerender({ activeTopic: { ...topic, id: 'agent-session:second' } })
     expect(result.current.state.listKey).toBe('agent-session:second')
     expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
-    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(false)
   })
 
   it('keeps historical avatars current until their agent is deleted', () => {
@@ -807,6 +808,10 @@ describe('useAgentMessageListProviderValue', () => {
     })
 
     expect(value?.actions.resolvePath?.('dist/report.md')).toBe('/tmp/workspace/dist/report.md')
+    expect(value?.actions.resolvePath?.('./report:42')).toBe('/tmp/workspace/report:42')
+    expect(value?.actions.resolvePath?.('./report(final)[v2].ts')).toBe('/tmp/workspace/report(final)[v2].ts')
+    expect(value?.actions.resolvePath?.('./file#L42')).toBe('/tmp/workspace/file#L42')
+    expect(() => value?.actions.resolvePath?.('./notes\0.md')).toThrow()
 
     void value?.actions.openPath?.('dist/report.md')
     expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.open_path', {
@@ -819,6 +824,13 @@ describe('useAgentMessageListProviderValue', () => {
     expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
       kind: 'path',
       path: '/tmp/workspace/dist/report.md'
+    })
+
+    ipcApiRequest.mockResolvedValueOnce({ kind: 'file' })
+    await expect(value?.actions.isDirectory?.('./report:42')).resolves.toBe(false)
+    expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
+      kind: 'path',
+      path: '/tmp/workspace/report:42'
     })
 
     ipcApiRequest.mockResolvedValueOnce({ kind: 'directory' })
@@ -948,7 +960,7 @@ describe('useAgentMessageListProviderValue', () => {
     })
   })
 
-  it('keeps intermediate assistant text visible in Agent sessions', () => {
+  it('keeps intermediate text visible while running and folds completed Agent turns by preference', () => {
     const topic = {
       id: 'agent-session:session-1',
       assistantId: 'agent-1',
@@ -973,9 +985,10 @@ describe('useAgentMessageListProviderValue', () => {
 
     render(<Probe />)
 
-    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+    expect(value?.state.renderConfig.keepIntermediateAssistantText).toBe(false)
     expect(value?.state.renderConfig.expandToolSteps).toBe(false)
-    expect(value?.state.renderConfig.expandLiveToolSteps).toBe(true)
+    expect(value?.state.renderConfig.expandLiveToolSteps).toBe(false)
   })
 
   it('keeps the Agent render configuration stable across streamed deltas and refreshes changed preferences', () => {
@@ -1006,12 +1019,13 @@ describe('useAgentMessageListProviderValue', () => {
       expect(result.current.state.renderConfig).toBe(initial)
     }
     const previous = renderConfiguration.renderConfig
-    renderConfiguration.renderConfig = { ...previous, fontSize: 18 }
+    renderConfiguration.renderConfig = { ...previous, fontSize: 18, expandLiveToolSteps: true }
     try {
       rerender({ messages: [] })
       expect(result.current.state.renderConfig).not.toBe(initial)
       expect(result.current.state.renderConfig.fontSize).toBe(18)
-      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepLiveIntermediateAssistantText).toBe(true)
+      expect(result.current.state.renderConfig.keepIntermediateAssistantText).toBe(false)
       expect(result.current.state.renderConfig.expandToolSteps).toBe(false)
       expect(result.current.state.renderConfig.expandLiveToolSteps).toBe(true)
     } finally {
@@ -1093,24 +1107,94 @@ describe('useAgentMessageListProviderValue', () => {
       )
     }
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-empty-success')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-pending')).toEqual([])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(value?.state.streamingLayers?.liveMessageIds).toEqual([])
+  })
+
+  it('treats whitespace-only text and reasoning in legacy success rows as empty and attaches turn.no_content', () => {
+    const topic = {
+      id: 'agent-session:session-whitespace',
+      assistantId: 'agent-1',
+      name: 'Agent session',
+      lastActivityAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: []
+    } as Topic
+    const messages = [
+      {
+        id: 'assistant-blank-text',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: '   ', state: 'done' },
+          { type: 'text', text: '\n\t  ', state: 'done' }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      }
+    ] as CherryUIMessage[]
+    const partsByMessageId = { 'assistant-blank-text': messages[0].parts }
+    let value: MessageListProviderValue | undefined
+
+    const Probe = () => {
+      value = useAgentMessageListProviderValue({
+        topic,
+        messages,
+        partsByMessageId,
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+      return null
+    }
+
+    render(<Probe />)
+
+    expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-blank-text')).toEqual([
+      { type: 'reasoning', text: '   ', state: 'done' },
+      { type: 'text', text: '\n\t  ', state: 'done' },
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+      })
+    ])
   })
 
   describe('Agent delete presentation policy', () => {

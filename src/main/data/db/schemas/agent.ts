@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { asc, desc, sql } from 'drizzle-orm'
 import { index, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
@@ -26,7 +26,17 @@ export const agentTable = sqliteTable(
     ...orderKeyColumns,
     ...createUpdateDeleteTimestamps
   },
-  (t) => [index('agent_name_idx').on(t.name), index('agent_type_idx').on(t.type), orderKeyIndex('agent')(t)]
+  (t) => [
+    index('agent_name_idx').on(t.name),
+    index('agent_type_idx').on(t.type),
+    index('agent_model_idx').on(t.model),
+    index('agent_plan_model_idx').on(t.planModel),
+    index('agent_small_model_idx').on(t.smallModel),
+    index('agent_deleted_at_id_idx')
+      .on(desc(t.deletedAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NOT NULL`),
+    orderKeyIndex('agent')(t)
+  ]
 )
 
 export type AgentRow = typeof agentTable.$inferSelect

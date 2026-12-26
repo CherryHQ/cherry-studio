@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Side-effect imports register cross-service lookups in dataServiceRegistry.
 import '@data/services/AgentGlobalSkillService'
@@ -10,6 +10,7 @@ import '@data/services/AgentTaskService'
 import '@data/services/MessageService'
 import '@data/services/ProviderRegistryService'
 import { application } from '@application'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
@@ -198,6 +199,16 @@ const CASCADE_SPECS = {
 
 describe('PluginStorageService permanent-delete cascade across all EntityType owners', () => {
   setupTestDatabase()
+
+  beforeEach(() => {
+    application
+      .get('DbService')
+      .getDb()
+      .insert(pluginTable)
+      .values({ id: PLUGIN_ID, source: 'local', enabled: true })
+      .onConflictDoNothing()
+      .run()
+  })
 
   for (const [entityType, spec] of Object.entries(CASCADE_SPECS) as Array<[EntityType, CascadeTestSpec]>) {
     it(`purges plugin_entity_state on permanent ${entityType} deletion and preserves it on soft-delete`, () => {

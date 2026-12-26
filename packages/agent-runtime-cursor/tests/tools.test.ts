@@ -58,6 +58,19 @@ describe('@cherrystudio/agent-runtime-cursor/tools', () => {
     })
   })
 
+  it('skips malformed nullish todo entries instead of throwing', () => {
+    const dirtyTodos = [null, { content: 'Keep me', status: 'inProgress' }, { status: 'pending' }]
+    expect(
+      projectCursorToolCall({
+        type: 'updateTodos',
+        args: { todos: dirtyTodos as never }
+      })
+    ).toMatchObject({
+      kind: 'todo_write',
+      todos: [{ content: 'Keep me', status: 'in_progress' }]
+    })
+  })
+
   it('normalizes Cursor edit diffString into edit or multi_edit canonical calls', () => {
     const singleDiff = [
       '--- a/src/a.ts',

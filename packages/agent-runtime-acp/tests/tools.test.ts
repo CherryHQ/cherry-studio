@@ -4,6 +4,7 @@ import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 
 import {
   extractAcpAskUserQuestion,
+  isAskUserQuestionAcpToolName,
   normalizeAcpTodoItems,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
@@ -11,6 +12,31 @@ import {
 } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-acp/tools', () => {
+  it('only anchors a completed, unambiguous replacement in the matching file', () => {
+    const path = '/repo/a.ts'
+    const edit = { kind: 'edit' as const, filePath: path, oldString: 'old', newString: 'new' }
+    const diff = { type: 'diff' as const, path: 'a.ts', oldText: 'keep\nold', newText: 'keep\nnew' }
+    const tool = { title: 'Edit', status: 'completed' as const, rawInput: { path: 'a.ts' }, content: [diff] }
+    expect(projectAcpToolCall(tool, undefined, edit)).toMatchObject({ oldStartLine: 2, newStartLine: 2 })
+    expect(projectAcpToolCall({ ...tool, locations: [{ path, line: 12 }] }, undefined, edit)).toEqual(edit)
+    for (const content of [
+      [],
+      [diff, diff],
+      [{ ...diff, path: 'other.ts' }],
+      [{ ...diff, oldText: 'old\nold', newText: 'old\nnew' }],
+      [{ ...diff, newText: 'formatted\nnew' }]
+    ]) {
+      expect(projectAcpToolCall({ ...tool, content }, undefined, edit)).toEqual(edit)
+    }
+    for (const status of ['failed', 'in_progress'] as const) {
+      expect(projectAcpToolCall({ ...tool, status }, undefined, edit)).toEqual(edit)
+    }
+    for (const metadata of [{ partial: true }, { oldStartLine: 9 }, { newStartLine: 7 }, { replaceAll: true }]) {
+      const native = { ...edit, ...metadata }
+      expect(projectAcpToolCall(tool, undefined, native)).toEqual(native)
+    }
+  })
+
   it('projects strict ACP v1 spec execute, edit, and read calls into Tier 1 canonical tools', () => {
     expect(
       projectAcpToolCall({
@@ -99,6 +125,31 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
     ).toBeUndefined()
   })
 
+  it('recognizes MCP-prefixed AskUserQuestion tool names with underscored server names', () => {
+    for (const name of [
+      'mcp__gen_ui__ask_user_question',
+      'mcp__my_server__AskUserQuestion',
+      'mcp__web_search__askuser'
+    ]) {
+      expect(isAskUserQuestionAcpToolName(name)).toBe(true)
+    }
+    expect(isAskUserQuestionAcpToolName('mcp__my_server__read_file')).toBe(false)
+
+    const tool = {
+      name: 'mcp__my_server__ask_user_question',
+      title: 'Ask User',
+      status: 'completed' as const,
+      rawInput: { questions: [{ id: 'q1', question: 'Pick one' }] }
+    }
+    expect(extractAcpAskUserQuestion(tool)).toMatchObject({
+      questions: [{ id: 'q1', question: 'Pick one', header: 'Pick one', options: [], multiSelect: false }]
+    })
+    expect(projectAcpToolCall(tool)).toMatchObject({
+      kind: 'ask_user_question',
+      questions: [{ id: 'q1', question: 'Pick one' }]
+    })
+  })
+
   it('projects session-linked ACP tools directly into subagent and preserves linkedSessionIds & initialTitle', () => {
     const state = {
       title: 'Explore architecture',
@@ -169,6 +220,7 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       })
     ).toMatchObject({
       kind: 'write',
+      created: true,
       filePath: '/repo/a.ts',
       content: literalFileContentWithDiffText
     })
@@ -192,4 +244,118 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       ]
     })
   })
+
+  it('projects ACP read with text content/rawInput path, edit with text/multi-diff/rawInput, and fetch urls', () => {
+    expect(
+      projectAcpToolCall({
+        title: 'Read file',
+        kind: 'read',
+        rawInput: { file_path: '/repo/from-input.ts' },
+        content: [{ type: 'content', content: { type: 'text', text: 'file contents' } }]
+      })
+    ).toMatchObject({
+      kind: 'read',
+      filePath: '/repo/from-input.ts'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Edit file',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'old', newText: 'new' },
+          { type: 'content', content: { type: 'text', text: 'Updated 1 hunk' } }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/a.ts',
+      oldString: 'old',
+      newString: 'new'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Multi edit file',
+        kind: 'edit',
+        content: [
+          { type: 'diff', path: '/repo/a.ts', oldText: 'a', newText: 'b' },
+          { type: 'diff', path: '/repo/a.ts', oldText: 'c', newText: 'd' }
+        ]
+      })
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/a.ts',
+      edits: [
+        { oldString: 'a', newString: 'b' },
+        { oldString: 'c', newString: 'd' }
+      ]
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Raw edit',
+        kind: 'edit',
+        rawInput: { path: '/repo/raw.ts', old_string: 'x', new_string: 'y' }
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/raw.ts',
+      oldString: 'x',
+      newString: 'y'
+    })
+
+    expect(
+      projectAcpToolCall({
+        title: 'Fetch page',
+        kind: 'fetch',
+        rawInput: { url: 'https://example.test', prompt: 'Summarize' }
+      })
+    ).toMatchObject({
+      kind: 'web_fetch',
+      url: 'https://example.test',
+      prompt: 'Summarize'
+    })
+  })
+})
+
+it('only recovers matching snapshots after completion replaces the approval preview', () => {
+  const path = '/repo/a.ts'
+  const previousDiff = { type: 'diff' as const, path, oldText: 'before', newText: 'after' }
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'after' },
+    rawOutput: 'saved',
+    previousDiff
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({
+    kind: 'write',
+    hunks: [{ oldString: 'before', newString: 'after' }]
+  })
+  for (const diff of [
+    { ...previousDiff, path: '/other' },
+    { ...previousDiff, newText: 'changed' },
+    { ...previousDiff, oldText: null }
+  ]) {
+    const write = projectAcpToolCall({ ...tool, previousDiff: diff })
+    expect(write).not.toHaveProperty('created')
+    expect(write).not.toHaveProperty('hunks')
+  }
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('hunks')
+})
+
+it('requires a completed creation receipt for the exact target before counting a text-only write', () => {
+  const path = '/repo/a.ts'
+  const tool = {
+    title: 'Write',
+    kind: 'edit' as const,
+    status: 'completed' as const,
+    rawInput: { path, content: 'one\ntwo' },
+    rawOutput: 'File created successfully at: ' + path
+  }
+  expect(projectAcpToolCall(tool)).toMatchObject({ kind: 'write', created: true })
+  expect(projectAcpToolCall({ ...tool, status: 'failed' })).not.toHaveProperty('created')
+  expect(projectAcpToolCall({ ...tool, rawOutput: tool.rawOutput + '.bak' })).not.toHaveProperty('created')
 })

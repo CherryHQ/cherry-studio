@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { terminalInputTarget } from '@shared/types/terminal'
+import { isIdleUserTerminal, terminalInputTarget } from '@shared/types/terminal'
 import { GHOSTTY_KEY_CODES } from '@shared/types/terminal'
 import type {
   GhosttySnapshot,
@@ -87,7 +87,6 @@ interface Resource {
   writes: number
   writeBytes: number
   replies: string
-  sources: { start: number; end: number; source: 'stdout' | 'stderr' | 'terminal' }[]
 }
 interface Operation {
   signature: string
@@ -274,8 +273,6 @@ export class TerminalHost {
       if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
       if (this.resources.get(command.id)) return rejected('identity_conflict')
-      if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
-        return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
       return this.start(command)
     }
@@ -317,6 +314,9 @@ export class TerminalHost {
         const terminalClose = command.reason === 'terminal_close' && resource.state.kind === 'pty'
         if (!turnStop && !taskStop && !terminalClose) return rejected('stale_control')
       }
+      // The renderer may still show the previous prompt when input reaches the Host.
+      if (command.onlyIfIdle && (!isIdleUserTerminal(resource.state) || resource.writes || resource.replies))
+        return rejected('busy')
       await this.stop(resource, command.reason)
       return this.result(resource)
     }
@@ -366,20 +366,20 @@ export class TerminalHost {
       if (submitted === null || submitted === undefined) return rejected('outcome_unknown')
       if (Buffer.byteLength(submitted) > 32 * 1024 || !submitted || submitted.includes('\0'))
         return rejected('unsupported')
-      const quoted =
-        resource.state.shell === 'bash'
-          ? Array.from(Buffer.from(submitted), (byte) => {
-              if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
-              const character = String.fromCharCode(byte)
-              return character === "'" || character === '\\' ? `\\${character}` : character
-            }).join('')
-          : submitted.replaceAll("'", "'\\''")
+      const ansiC = resource.state.shell === 'bash' || resource.state.shell === 'zsh'
+      const quoted = ansiC
+        ? Array.from(Buffer.from(submitted), (byte) => {
+            if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
+            const character = String.fromCharCode(byte)
+            return character === "'" || character === '\\' ? `\\${character}` : character
+          }).join('')
+        : submitted.replaceAll("'", "'\\''")
       const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
           ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${ansiC ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
@@ -510,8 +510,9 @@ export class TerminalHost {
     )
   }
 
-  private async engine(): Promise<GhosttyRuntime> {
-    return (this.runtime ??= (async () => {
+  private engine(): Promise<GhosttyRuntime> {
+    if (this.runtime) return this.runtime
+    const pending = (async () => {
       const directory = this.init.ghosttyDirectory
       const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
         ghosttyRevision: string
@@ -532,7 +533,12 @@ export class TerminalHost {
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
-    })())
+    })()
+    this.runtime = pending
+    void pending.catch(() => {
+      if (this.runtime === pending) this.runtime = undefined
+    })
+    return pending
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
@@ -600,23 +606,14 @@ export class TerminalHost {
       writes: 0,
       writeBytes: 0,
       replies: '',
-      sources: [],
       backend: new ManagedProcess({
         id: command.id,
         helperFile: this.init.helperFile,
         launch,
         onOutput: (data, source) => {
           const output = (chunk: Uint8Array) => {
-            const start = capture.cursor
-            capture.append(chunk)
-            const last = resource.sources.at(-1)
-            if (last?.source === source) last.end = capture.cursor
-            else resource.sources.push({ start, end: capture.cursor, source })
-            while (
-              resource.sources.length > 4096 ||
-              (resource.sources.length > 1 && resource.sources[1].start <= capture.cursor - 2 * 1024 * 1024)
-            )
-              resource.sources.shift()
+            if (!chunk.byteLength) return
+            capture.append(chunk, source)
             this.writeScreen(resource, chunk)
           }
           if (resource.integration) resource.integration.push(data, output)
@@ -806,7 +803,7 @@ export class TerminalHost {
         }
       resource.guardedInput = false
       resource.boundary = 'prompt'
-      resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
+      resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd, noJobs: event.noJobs }
     }
     this.changed(resource)
   }
@@ -1106,11 +1103,12 @@ export class TerminalHost {
     const resource = this.queryResource(input)
     const query = resource.searches.get(input.viewId)
     const revision = resource.searchRevisions.get(input.viewId) ?? -1
-    if (query?.queryRevision === input.queryRevision) {
-      query.close()
-      if (input.queryRevision < revision) resource.searches.delete(input.viewId)
-    }
+    const nextRevision = Math.max(revision, input.queryRevision)
     if (input.queryRevision > revision) resource.searchRevisions.set(input.viewId, input.queryRevision)
+    if (query && query.queryRevision <= input.queryRevision) {
+      query.close()
+      if (query.queryRevision < nextRevision) resource.searches.delete(input.viewId)
+    }
   }
 
   detachView(host: TerminalHostIdentity, id: TerminalResourceId, viewId: string): void {
@@ -1230,7 +1228,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }
@@ -1277,13 +1276,7 @@ export class TerminalHost {
       for (const resource of this.resources.values()) {
         const previous = observed.get(resource.state.id) ?? { cursor: 0, revision: -1 }
         if (previous.cursor < resource.capture.cursor) {
-          let output = resource.capture.read(previous.cursor, 60 * 1024)
-          const source = resource.sources.find((item) => item.end > output.start)
-          if (source) {
-            const start = Math.max(output.start, source.start)
-            output = resource.capture.read(start, Math.min(60 * 1024, source.end - start))
-            output.truncated ||= start > previous.cursor
-          }
+          const output = resource.capture.readSourceRun(previous.cursor, 60 * 1024)
           await context.write({
             metadata: {
               kind: 'output',
@@ -1292,7 +1285,7 @@ export class TerminalHost {
               next: output.next,
               end: output.end,
               truncated: output.truncated,
-              source: source?.source ?? 'terminal'
+              source: output.source
             },
             payload: output.data
           })

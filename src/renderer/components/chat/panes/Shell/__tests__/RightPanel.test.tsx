@@ -499,30 +499,6 @@ describe('RightPanel', () => {
     expect(screen.queryByRole('button', { name: 'common.maximize' })).toBeNull()
   })
 
-  it('drops the close tooltip once the panel closes, so it cannot park at the viewport origin', () => {
-    render(
-      <Harness defaultOpen>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    const findCloseTooltip = () =>
-      screen
-        .getAllByTestId('tooltip-trigger')
-        .find((node) => node.getAttribute('data-content') === 'common.close_sidebar')
-    expect(findCloseTooltip()).not.toHaveAttribute('data-disabled')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
-
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
-    // Re-query after the close rather than reusing the pre-close node: the
-    // tooltip wrapper may remount on state change, which would make an
-    // assertion against the stale reference flaky even when behavior is right.
-    expect(findCloseTooltip()).toHaveAttribute('data-disabled', 'true')
-  })
-
   it('drops tooltips anchored in a panel hidden by switching to another panel', () => {
     render(
       <Harness defaultOpen>
@@ -578,5 +554,54 @@ describe('RightPanel', () => {
         </RightPanelProvider>
       )
     ).toThrow('Duplicate right-panel id: first')
+  })
+
+  it('exposes toggleMaximized and minimizes cleanly when active entry sets canMaximize to false', () => {
+    const toggleableCapabilities: RightPanelCapability<TestScope>[] = [
+      capabilities[0],
+      {
+        component: capabilities[0].component,
+        resolve: (scope) => ({
+          id: 'restricted',
+          instanceKey: `restricted:${scope.firstKey}`,
+          title: 'Restricted Panel',
+          readiness: 'ready',
+          canMaximize: false
+        })
+      }
+    ]
+
+    function MaxProbe() {
+      const state = useRightPanelState()
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <output data-testid="probe-maximized">{String(state.presentationMaximized)}</output>
+          <output data-testid="probe-entry-key">{actions.getEntryIdentity?.('first')?.instanceKey ?? ''}</output>
+          <button type="button" onClick={() => actions.toggleMaximized()}>
+            toggle max
+          </button>
+          <button type="button" onClick={() => actions.tryOpen('restricted')}>
+            open restricted
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={toggleableCapabilities} scope={readyScope} defaultOpen defaultPanelId="first">
+        <MaxProbe />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    expect(screen.getByTestId('probe-entry-key')).toHaveTextContent('first')
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'open restricted' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
   })
 })

@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Flex, Form, ScrollArea, SegmentedControl, Switch, Tabs, TabsContent } from '@cherrystudio/ui'
+import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -98,9 +99,13 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const registryState = useMcpRegistryState(form, () => setIsFormChanged(true), server)
 
   const [serverVersion, setServerVersion] = useState<string | null>(null)
+  const [skillsRevision, setSkillsRevision] = useState(0)
   const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
+  const versionRequestSeqRef = useRef(0)
+  const promptsRequestSeqRef = useRef(0)
+  const resourcesRequestSeqRef = useRef(0)
 
   const { theme } = useTheme()
 
@@ -151,49 +156,68 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const fetchPrompts = async () => {
     if (server?.isActive) {
+      const seq = ++promptsRequestSeqRef.current
       try {
         setLoadingServer(server.id)
         const localPrompts = await ipcApi.request('mcp.server.list_prompts', { serverId: server.id })
-        setPrompts(localPrompts)
+        if (promptsRequestSeqRef.current === seq) {
+          setPrompts(localPrompts)
+        }
       } catch (error) {
         logger.error('Failed to list MCP prompts', error as Error)
-        setPrompts([])
-        unmarkCapabilityLoaded('prompts')
+        if (promptsRequestSeqRef.current === seq) {
+          setPrompts([])
+          unmarkCapabilityLoaded('prompts')
+        }
       } finally {
-        setLoadingServer(null)
+        if (promptsRequestSeqRef.current === seq) {
+          setLoadingServer(null)
+        }
       }
     }
   }
 
   const fetchResources = async () => {
     if (server?.isActive) {
+      const seq = ++resourcesRequestSeqRef.current
       try {
         setLoadingServer(server.id)
         const [localResources, localTemplates] = await Promise.all([
           ipcApi.request('mcp.server.list_resources', { serverId: server.id }),
           ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id })
         ])
-        setResources(localResources)
-        setTemplates(localTemplates)
+        if (resourcesRequestSeqRef.current === seq) {
+          setResources(localResources)
+          setTemplates(localTemplates)
+        }
       } catch (error) {
         logger.error('Failed to list MCP resources', error as Error)
-        setResources([])
-        setTemplates([])
-        unmarkCapabilityLoaded('resources')
+        if (resourcesRequestSeqRef.current === seq) {
+          setResources([])
+          setTemplates([])
+          unmarkCapabilityLoaded('resources')
+        }
       } finally {
-        setLoadingServer(null)
+        if (resourcesRequestSeqRef.current === seq) {
+          setLoadingServer(null)
+        }
       }
     }
   }
 
   const fetchServerVersion = async (connect = false) => {
     if (server?.isActive) {
+      const seq = ++versionRequestSeqRef.current
       try {
         const version = await ipcApi.request('mcp.server.get_version', { serverId: server.id, connect })
-        setServerVersion(version)
+        if (versionRequestSeqRef.current === seq) {
+          setServerVersion(version)
+        }
       } catch (error) {
         logger.error('Failed to get MCP server version', error as Error)
-        setServerVersion(null)
+        if (versionRequestSeqRef.current === seq) {
+          setServerVersion(null)
+        }
       }
     }
   }
@@ -224,9 +248,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
 
-  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources') => {
-    if (kind === 'prompts') void fetchPrompts()
-    else void fetchResources()
+  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources' | 'events') => {
+    if (kind === 'prompts') {
+      if (activeTab === 'prompts' || wasCapabilityLoaded('prompts')) void fetchPrompts()
+      return
+    }
+    if (kind === 'resources') {
+      if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
+      if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
+    }
   })
   useEffect(() => {
     if (!server.isActive) return
@@ -244,18 +274,31 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [serverId, server.isActive])
 
   useEffect(() => {
+    return () => {
+      versionRequestSeqRef.current += 1
+      promptsRequestSeqRef.current += 1
+      resourcesRequestSeqRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
     if (!server?.isActive) {
+      versionRequestSeqRef.current += 1
+      promptsRequestSeqRef.current += 1
+      resourcesRequestSeqRef.current += 1
       setPrompts([])
       setResources([])
       setTemplates([])
       setServerVersion(null)
       loadedCapabilityTabsRef.current = null
-      return
     }
+  }, [server?.id, server?.isActive])
 
+  useEffect(() => {
+    if (!server?.isActive) return
     void fetchServerVersion()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server?.id, server?.isActive])
+  }, [server?.id, server?.isActive, runtimeStatus.state, runtimeStatus.lastCheckedAt])
 
   useEffect(() => {
     if (!server?.isActive) return
@@ -284,14 +327,13 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       const mcpServerDto: UpdateMcpServerDto = isPluginManaged
         ? {
             timeout: values.timeout || server.timeout,
-            longRunning: values.longRunning ?? server.longRunning,
-            isActive: values.isActive ?? server.isActive
+            longRunning: values.longRunning ?? server.longRunning
           }
         : toUpdateMcpServerDto({
             ...server,
             ...toMcpServerFields(values),
             installSource: resolveMcpConfigInstallSource(server),
-            isActive: values.isActive ?? server.isActive,
+            isActive: server.isActive,
             timeout: values.timeout || server.timeout,
             // Use nullish coalescing to allow empty strings (for deletion)
             provider: values.provider ?? server.provider,
@@ -302,15 +344,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
       if (server.isActive) {
         try {
-          await updateMcpServer({ body: { ...mcpServerDto, isActive: true } })
-          await ipcApi.request('mcp.server.restart', { serverId: server.id })
+          const saved = await updateMcpServer({ body: mcpServerDto })
+          if (saved.isActive) await ipcApi.request('mcp.server.restart', { serverId: server.id })
           toast.success(t('settings.mcp.updateSuccess'))
           setIsFormChanged(false)
         } catch (error: any) {
           toast.errorFromException(error, { category: 'mcp', mcpServer: server })
         }
       } else {
-        await updateMcpServer({ body: { ...mcpServerDto, isActive: false } })
+        await updateMcpServer({ body: mcpServerDto })
         toast.success(t('settings.mcp.updateSuccess'))
         setIsFormChanged(false)
       }
@@ -346,7 +388,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [removeMcpServer, t, navigate])
 
   const onToggleActive = async (active: boolean) => {
-    if (!server) return
+    if (!server || server.sourcePluginEnabled === false) return
     if (isFormChanged && active) {
       await onSave()
       return
@@ -370,21 +412,27 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
     try {
       if (active) {
-        await updateMcpServer({ body: { isActive: true } })
+        const saved = await updateMcpServer({ body: { isActive: true } })
+        if (!saved.isActive) return
         try {
           await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
 
           const serverId = serverForUpdate.id
+          const promptsSeq = ++promptsRequestSeqRef.current
+          const resourcesSeq = ++resourcesRequestSeqRef.current
+          const versionSeq = ++versionRequestSeqRef.current
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
             ipcApi.request('mcp.server.list_resource_templates', { serverId }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
-          setPrompts(localPrompts)
-          setResources(localResources)
-          setTemplates(localTemplates)
-          setServerVersion(version)
+          if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
+          if (resourcesRequestSeqRef.current === resourcesSeq) {
+            setResources(localResources)
+            setTemplates(localTemplates)
+          }
+          if (versionRequestSeqRef.current === versionSeq) setServerVersion(version)
 
           markCapabilityLoaded('tools')
           markCapabilityLoaded('prompts')
@@ -401,8 +449,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       } else {
         await updateMcpServer({ body: { isActive: false } })
         await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
+        versionRequestSeqRef.current += 1
+        promptsRequestSeqRef.current += 1
+        resourcesRequestSeqRef.current += 1
         setPrompts([])
         setResources([])
+        setTemplates([])
         setServerVersion(null)
         loadedCapabilityTabsRef.current = null
       }
@@ -439,50 +491,17 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     autoEnableProtocolServer()
   }, [navigate, search.autoEnable, server])
 
-  // Handle toggling a tool on/off
-  const handleToggleTool = useCallback(
-    async (tool: McpTool, enabled: boolean) => {
-      if (!server) return
-      // Create a new disabledTools array or use the existing one
-      let disabledTools = [...(server.disabledTools || [])]
-
-      if (enabled) {
-        // Remove tool from disabledTools if it's being enabled
-        disabledTools = disabledTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledTools.includes(tool.name)) {
-          disabledTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledTools } })
-    },
-    [server, updateMcpServer]
-  )
-
-  // Handle toggling auto-approve for a tool
-  const handleToggleAutoApprove = useCallback(
-    async (tool: McpTool, autoApprove: boolean) => {
-      if (!server) return
-      let disabledAutoApproveTools = [...(server.disabledAutoApproveTools || [])]
-
-      if (autoApprove) {
-        disabledAutoApproveTools = disabledAutoApproveTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledAutoApproveTools.includes(tool.name)) {
-          disabledAutoApproveTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledAutoApproveTools } })
-    },
-    [server, updateMcpServer]
-  )
-
+  const { trigger: patchAccess } = useMutation('PATCH', '/mcp-servers/:id/tool-access', { refresh: ['/mcp-servers'] })
+  const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => {
+    try {
+      await patchAccess({
+        params: { id: server.id },
+        body: { kind: 'tool', server: server.name, name: tool.name, field, value }
+      })
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    }
+  }
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
@@ -573,13 +592,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
               description={runtimeError}
             />
           ) : (
-            <McpToolsSection
-              tools={tools}
-              server={server}
-              searchText={toolSearchText}
-              onToggleTool={handleToggleTool}
-              onToggleAutoApprove={handleToggleAutoApprove}
-            />
+            <McpToolsSection tools={tools} server={server} searchText={toolSearchText} onChange={changeAccess} />
           )}
         </>
       )
@@ -588,7 +601,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     tabs.push({
       key: 'skills',
       label: t('plugins.skills'),
-      children: activeTab === 'skills' ? <McpSkillsSection server={server} updateMcpServer={updateMcpServer} /> : null
+      children:
+        activeTab === 'skills' ? (
+          <McpSkillsSection key={`${server.id}:${skillsRevision}`} server={server} updateMcpServer={updateMcpServer} />
+        ) : null
     })
 
     tabs.push(
@@ -619,7 +635,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       label: t('settings.mcp.instructions.title'),
       children:
         activeTab === 'instructions' ? (
-          <McpInstructions key={server.id} serverId={server.id} connectionState={runtimeStatus.state} />
+          <McpInstructions
+            key={server.id}
+            serverId={server.id}
+            connectionState={runtimeStatus.state}
+            connectionRevision={runtimeStatus.lastCheckedAt}
+          />
         ) : null
     })
   }
@@ -700,6 +721,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                 </Flex>
                 <Flex className="shrink-0 items-center">
                   <Switch
+                    disabled={server.sourcePluginEnabled === false}
                     checked={server.isActive}
                     key={server.id}
                     loading={loadingServer === server.id}
@@ -722,7 +744,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     <CollapsibleSearchBar
                       onSearch={setToolSearchText}
                       placeholder={t('common.search')}
-                      tooltip={t('common.search')}
+                      label={t('common.search')}
                       maxWidth={220}
                       collapsedSize={28}
                       style={{ borderRadius: 14 }}

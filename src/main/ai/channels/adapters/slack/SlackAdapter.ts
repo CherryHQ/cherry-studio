@@ -10,12 +10,7 @@ import {
 } from '@main/utils/downloadAsBase64'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import {
-  ChannelAdapter,
-  type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
-  type SendMessageOptions
-} from '../../ChannelAdapter'
+import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMarkdownMessage } from '../../utils'
@@ -634,19 +629,12 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    _opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
+  override async onStreamError(chatId: string, error: string, _opts?: SendMessageOptions): Promise<boolean> {
     const controller = this.streamingControllers.get(chatId)
     if (!controller) return false
     try {
       await this.removeReaction(chatId)
-      if (!options?.suppressDelivery) return await controller.error(error)
-      controller.dispose()
-      return true
+      return await controller.error(error)
     } finally {
       if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
     }

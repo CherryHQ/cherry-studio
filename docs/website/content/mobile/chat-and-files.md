@@ -8,7 +8,7 @@ icon: message-circle
 
 ## 开始对话与切换模型
 
-从侧边栏选择 **新对话**，在对话页选择智能体和模型后发送消息。新对话先作为草稿打开，发送第一条消息后才会形成对话记录。
+点底部的 **对话**，从左上角打开侧边栏，选择 **新对话**，在对话页选择智能体和模型后发送消息。新对话先作为草稿打开，发送第一条消息后才会形成对话记录。
 
 在对话中单选模型会更新当前智能体，下一次发送使用新选择，已生成的回答不重写。模型选择器也支持多选文字模型并行回答；多选不覆盖智能体的默认模型，详见[多模型与分支](conversation-branches.md)。
 
@@ -23,11 +23,6 @@ icon: message-circle
 
 搜索定位的是整条消息，不会把正文里的每个关键词都高亮；当前搜索范围是对话，不是手机里的所有文件。平板、折叠屏或宽窗口可并排显示侧边栏、文件与聊天，顶部按钮可收起侧栏；旋转与窗口变化不等于切换到另一段会话。树形/平铺展示见[分支教程](conversation-branches.md)。
 
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/search.webp"><img src="../assets/mobile/zh/search.webp" alt="搜索“杭州”，同时命中对话标题和消息内容，点击结果跳到原消息"></a><figcaption><p><strong>iPhone 操作演示</strong> · 搜索“杭州”，同时命中对话标题和消息内容，点击结果跳到原消息</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/batch-delete.webp"><img src="../assets/mobile/zh/batch-delete.webp" alt="长按进入多选，批量删除前会再次确认"></a><figcaption><p><strong>iPhone 操作演示</strong> · 长按进入多选，批量删除前会再次确认</p></figcaption></figure>
-</div>
-
 ## 添加图片
 
 点击输入框旁的 **＋**，选择照片、拍照，或通过文件入口添加图片。需要理解画面时选择支持视觉的模型，可使用“视觉”筛选。文字模型也可在支持的设备上先进行本机 OCR（识别图片中的文字），但识别文字不等于理解整个画面。
@@ -39,10 +34,6 @@ icon: message-circle
 部分较大的 JPEG、PNG、WebP 会在导入时缩小；GIF、生成图片或无法重新编码的图片可能保持原样。发送超限后不要假设应用一定会再次压缩重试。
 
 发送前可打开附件图片进入编辑，裁剪、旋转、翻转、拉直或调整透视，并使用撤销、重做和原图对比。保存后使用编辑结果，原图保留；取消不会替换当前附件。
-
-<div data-mobile-gallery="single">
-<figure data-mobile-shot="phone"><a href="../assets/mobile/zh/attach-photo.webp"><img src="../assets/mobile/zh/attach-photo.webp" alt="添加照片 → 写清要求 → 当前模型不支持图片时切换到视觉模型 → 发送"></a><figcaption><p><strong>iPhone 操作演示</strong> · 添加照片 → 写清要求 → 当前模型不支持图片时切换到视觉模型 → 发送</p></figcaption></figure>
-</div>
 
 ## 添加文档与已有文件
 

@@ -20,13 +20,6 @@ export const RIPGREP_TIMEOUT_MS = 30_000
 const RIPGREP_STDERR_LIMIT = 8 * 1024
 
 // Common types
-export interface FileInfo {
-  path: string
-  type: 'file' | 'directory'
-  size?: number
-  modified?: Date
-}
-
 export interface GrepMatch {
   file: string
   line: number

@@ -86,6 +86,7 @@ import {
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
+import { resolveLmStudioServerRoot } from './lmstudio'
 import { isVertexMaasModelId } from './vertex'
 
 const logger = loggerService.withContext('ModelListService')
@@ -108,14 +109,22 @@ const modelListFetch: FetchFunction = (input, init) => customFetch(input, { ...i
 
 // ── Types ──
 
-type ModelFetcher = {
-  match: (provider: Provider) => boolean
-  fetch: (provider: Provider, signal?: AbortSignal, options?: { throwOnError?: boolean }) => Promise<ListedModels>
+export interface ProviderModelListing extends ListedModels {
+  /** Live IDs intentionally excluded from listing must stay out of registry supplementation. */
+  excludedModelIds?: string[]
 }
 
-/** A listing in which the provider held nothing back — what most fetchers return. */
-function listing(models: Partial<Model>[]): ListedModels {
-  return { models }
+type ModelFetcher = {
+  match: (provider: Provider) => boolean
+  fetch: (
+    provider: Provider,
+    signal?: AbortSignal,
+    options?: { throwOnError?: boolean }
+  ) => Promise<ProviderModelListing>
+}
+
+function listing(models: Partial<Model>[], excluded?: ReadonlySet<string>): ProviderModelListing {
+  return excluded?.size ? { models, excludedModelIds: [...excluded] } : { models }
 }
 
 function getErrorType(error: unknown) {
@@ -655,10 +664,8 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
     values
       .map((value) => {
         const normalized = value.trim().toLowerCase()
-        return (
-          ENDPOINT_TYPE_ALIASES[normalized] ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
-        )
+        const alias = Object.hasOwn(ENDPOINT_TYPE_ALIASES, normalized) ? ENDPOINT_TYPE_ALIASES[normalized] : undefined
+        return alias ?? (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
       })
       .filter((value): value is EndpointType => Boolean(value)),
     (value) => value
@@ -792,14 +799,16 @@ const openRouterFetcher: ModelFetcher = {
     )
     const imageModelsById = new Map(imageModelsResponse.data.map((model) => [model.id, model]))
     const rerankModelIds = new Set(rerankModelsResponse.data.map((model) => model.id.trim()))
-    const all = [
+    const { supported, excluded } = partitionOpenAIModels(provider, [
       ...modelsResponse.data,
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ].filter((m) => isSupportedOpenRouterChatModel(provider, m.id))
+    ])
     return listing(
-      dedup(all, (m) => m.id).map((m) => {
+      dedup(supported, (m) => m.id).map((m) => {
+        // A different OpenRouter endpoint may still list this ID as usable.
+        excluded.delete(m.id.trim())
         const imageModel = imageModelsById.get(m.id)
         const model = toModel(m.id, provider, {
           name: imageModel?.name ?? m.name,
@@ -815,7 +824,8 @@ const openRouterFetcher: ModelFetcher = {
           model.capabilities = Array.from(new Set([...(model.capabilities ?? []), MODEL_CAPABILITY.RERANK]))
         }
         return model
-      })
+      }),
+      excluded
     )
   }
 }
@@ -1025,17 +1035,53 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }
+}
+
+function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  function normalize(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const modalities = value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+    return modalities.length ? modalities : undefined
+  }
+
+  const { architecture } = model
+  if (architecture && typeof architecture === 'object' && 'output_modalities' in architecture) {
+    return normalize(architecture.output_modalities) ?? normalize(model.output)
+  }
+  return normalize(model.output)
+}
+
+function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  const modalities = readDeclaredOutputModalities(model)
+  return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
+}
+
+function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseItem[]) {
+  const supported: OpenAIModelResponseItem[] = []
+  const excluded = new Set<string>()
+  for (const entry of entries) {
+    if (isSupportedOpenRouterChatModel(provider, entry.id) && !isDecisionOnlyOpenAIModel(entry)) {
+      supported.push(entry)
+    } else {
+      excluded.add(entry.id.trim())
+    }
+  }
+  return { supported, excluded }
 }
 
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
   signal?: AbortSignal
-): Promise<ListedModels> {
+): Promise<ProviderModelListing> {
   const response = await getFromApi({
     url: `${baseUrl}/models`,
     headers: defaultHeaders(provider),
@@ -1043,19 +1089,22 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const models = dedup(response.data, (m) => m.id)
-  const chatModels = models.filter((m) => isSupportedOpenRouterChatModel(provider, m.id))
+  const { supported, excluded } = partitionOpenAIModels(
+    provider,
+    dedup(response.data, (m) => m.id)
+  )
   return listing(
-    chatModels.map((m) =>
+    supported.map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by
       })
-    )
+    ),
+    excluded
   )
 }
 
-function resolvePoeChatEndpointTypes(
+function resolvePoeEndpointTypes(
   supportedEndpoints: readonly string[] | undefined,
   registryEndpointTypes?: readonly EndpointType[]
 ): EndpointType[] | undefined {
@@ -1069,7 +1118,9 @@ function resolvePoeChatEndpointTypes(
     ['/v1/chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
   ] as const
   const declared = chatPaths.filter(([path]) => supportedEndpoints.includes(path)).map(([, endpoint]) => endpoint)
-  if (!declared.length) return undefined
+  if (!declared.length) {
+    return supportedEndpoints.includes('/v1/videos') ? [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION] : undefined
+  }
 
   const preferred = registryEndpointTypes?.filter((endpoint) => declared.some((type) => type === endpoint))
   return preferred?.length ? [...new Set(preferred)] : declared
@@ -1158,7 +1209,7 @@ const poeFetcher: ModelFetcher = {
         return toModel(m.id, provider, {
           name: m.name || m.id,
           ownedBy: m.owned_by,
-          endpointTypes: resolvePoeChatEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
+          endpointTypes: resolvePoeEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
       })
     )
@@ -1260,7 +1311,7 @@ const lmStudioFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.lmstudio),
   fetch: async (provider, signal) => {
     // Both native and OpenAI-compatible endpoints must resolve from the server root.
-    const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false).replace(/\/api\/v[01]$/, ''))
+    const root = resolveLmStudioServerRoot(getBaseUrl(provider))
     let response: z.infer<typeof LMStudioModelsResponseSchema>
     try {
       response = await getFromApi({
@@ -1366,7 +1417,7 @@ export async function listModels(
   provider: Provider,
   abortSignal?: AbortSignal,
   options?: { throwOnError?: boolean }
-): Promise<ListedModels> {
+): Promise<ProviderModelListing> {
   try {
     const fetcher = fetchers.find((f) => f.match(provider))!
     return await fetcher.fetch(provider, abortSignal, options)

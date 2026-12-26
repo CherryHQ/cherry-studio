@@ -65,12 +65,13 @@ export function useComposerFileCapabilities(
   const { models, fallbackModel } = isChatSurface ? input : { models: EMPTY_MODELS, fallbackModel: input }
 
   const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
-  const restrictedAudio = selectedModels.some((model) =>
-    usesOpenAIResponsesAudio(
-      model,
-      providers.find((provider) => provider.id === model.providerId)
-    )
-  )
+  const astraProviders = selectedModels.flatMap((model) => {
+    const provider = providers.find((candidate) => candidate.id === model.providerId)
+    return usesOpenAIResponsesAudio(model, provider) ? [provider?.presetProviderId ?? model.providerId] : []
+  })
+  const restrictedAudio = astraProviders.length > 0
+  // AiHubMix accepts Astra audio, but its Files API cannot host Responses video.
+  const restrictedVideo = astraProviders.includes('aihubmix')
 
   return useMemo(() => {
     // Agent reads attachments from disk by path → all file types, any active model.
@@ -89,12 +90,13 @@ export function useComposerFileCapabilities(
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
-    const video = supports(MEDIA_INPUT_PREDICATES.video)
+    const video = !restrictedVideo && supports(MEDIA_INPUT_PREDICATES.video)
     return {
       acceptsFile: (file) =>
-        !restrictedAudio ||
-        !audioExts.includes(file.ext.toLowerCase()) ||
-        acceptsOpenAIResponsesAudioFile(file.ext, file.size),
+        !(restrictedVideo && videoExts.includes(file.ext.toLowerCase())) &&
+        (!restrictedAudio ||
+          !audioExts.includes(file.ext.toLowerCase()) ||
+          acceptsOpenAIResponsesAudioFile(file.ext, file.size)),
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [
@@ -105,5 +107,5 @@ export function useComposerFileCapabilities(
         ...textExts
       ]
     }
-  }, [isChatSurface, models, fallbackModel, restrictedAudio])
+  }, [isChatSurface, models, fallbackModel, restrictedAudio, restrictedVideo])
 }

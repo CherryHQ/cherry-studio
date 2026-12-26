@@ -105,7 +105,8 @@ const SIDEBAR_APP_DEFINITIONS = [
     routePrefix: '/app/notes'
   },
   { id: 'api_gateway', routePrefix: '/app/api-gateway' },
-  { id: 'usage', routePrefix: '/app/usage' }
+  { id: 'phone_remote', routePrefix: '/app/phone-remote' },
+  { id: 'archive', routePrefix: '/app/archive' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
 export type SidebarAppId = (typeof SIDEBAR_APP_DEFINITIONS)[number]['id']
@@ -168,7 +169,8 @@ export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   AGENT_SESSION: 'core.agent-session',
   FILE_ENTRY: 'core.file-entry',
   CODE_CLI: 'core.code-cli',
-  LOCAL_AGENT: 'core.local-agent'
+  LOCAL_AGENT: 'core.local-agent',
+  PLUGIN_PAGE: 'core.plugin-page'
 } as const
 
 const NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set([
@@ -442,8 +444,7 @@ export function getOrderedLaunchpadApps(stored: readonly string[] | undefined): 
 
 /**
  * Reorder the launchpad app list to `orderedIds` (typically the rendered tile
- * order after a drag). Unknown ids are dropped and any app missing from the
- * requested order is kept at the end so a partial order never loses apps.
+ * order after a drag). Leave hidden apps in their existing slots.
  */
 export function reorderLaunchpadApps(
   stored: readonly string[] | undefined,
@@ -460,9 +461,6 @@ export function reorderLaunchpadApps(
       next.push(id)
     }
   }
-  for (const id of current) {
-    if (!seen.has(id)) next.push(id)
-  }
-
-  return next
+  let index = 0
+  return current.map((id) => (seen.has(id) ? next[index++] : id))
 }
