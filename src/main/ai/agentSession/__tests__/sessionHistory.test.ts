@@ -20,7 +20,7 @@ import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/me
 import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { readSessionHistory } from '../sessionHistory'
+import { isDeltaSessionHistoryParts, readSessionHistory } from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -461,8 +461,58 @@ it('strips data-handoff in full mode and trims oversized history within maxToken
     maxTokens: 250
   })
   const deltaText = deltaHistory?.[0].type === 'text' ? deltaHistory[0].text : ''
+  expect(isDeltaSessionHistoryParts(fullHistory)).toBe(false)
+  expect(isDeltaSessionHistoryParts(deltaHistory)).toBe(true)
   expect(deltaText.length).toBeLessThanOrEqual(250 * 4)
   expect(deltaText).toContain('[Earlier turns omitted due to handoff context budget]')
   expect(deltaText).toContain('TURN_5_ASSISTANT_')
   expect(deltaText).not.toContain('FIRST_USER_ANCHOR')
+})
+
+it('does not mark a fresh Pi Durable branch with referenceHistory or replay native goal turns (#30257)', async () => {
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'fresh-goal-session', agentId: 'agent', workspaceId: 'work', name: 'Fresh Goal', orderKey: 'a1' })
+    .run()
+
+  // Brand-new session with no prior history: prepareDurableBranch must not set referenceHistory=true.
+  const ctx = prepareDurableBranch('fresh-goal-session')
+  expect(ctx.handoffStatus).toBe('none')
+  expect(ctx.handoffCutoffMessageId).toBeNull()
+  expect(ctx.projectionState?.referenceHistory).toBeUndefined()
+
+  // Simulate autonomous Goal Mode rounds: no non-local user input row (hasContextModelInput stays false),
+  // only a locally-handled /goal command followed by native assistant turns owned by ctx.id.
+  const goalCmd = messages.saveMessage({
+    sessionId: 'fresh-goal-session',
+    message: {
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] }
+    }
+  })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ data: { locallyHandled: true } })
+    .where(eq(agentSessionMessageTable.id, goalCmd.id))
+    .run()
+  const goalReply = messages.saveMessage({
+    sessionId: 'fresh-goal-session',
+    nativeContextId: ctx.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Completed goal round 1.' }] }
+    }
+  })
+  expect(goalCmd).toBeDefined()
+  expect(messages.hasContextModelInput('fresh-goal-session', ctx.id)).toBe(false)
+
+  // Both slash commands (includeBoundary=true) and subsequent user prompts must NOT serialize native turns as reference history.
+  expect(await readSessionHistory('fresh-goal-session', goalReply.id, ctx.id, true)).toBeUndefined()
+  const followup = messages.saveMessage({
+    sessionId: 'fresh-goal-session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
+  })
+  expect(await readSessionHistory('fresh-goal-session', followup.id, ctx.id)).toBeUndefined()
 })

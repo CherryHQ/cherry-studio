@@ -1450,3 +1450,47 @@ it('keeps native compaction summaries out of live observations and committed arc
   await runtime.settled()
   expect(texts(confirmed(await root.archive()).messages)).toContain('Post-compaction answer')
 })
+
+it('skips initial cherry.reference-context writes after native turns or compaction while still allowing delta sync (#30257)', async () => {
+  const { runtime, faux } = await setup()
+  let observedPostCompactionPrompt = ''
+  faux.setResponses([
+    fauxAssistantMessage('First answer.'),
+    fauxAssistantMessage('Second answer.'),
+    fauxAssistantMessage('Compacted summary'),
+    (context) => {
+      observedPostCompactionPrompt = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Follow-up answer')
+    }
+  ])
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 1 } }
+    })
+  )
+
+  expect((await root.input.submit!(draft('First turn'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect((await root.input.submit!(draft('Second turn'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(confirmed(await root.durable.compact())).toEqual({ compacted: true, summary: 'Compacted summary' })
+
+  // Initial reference-context seeding must be a no-op once native history/compaction exists,
+  // regardless of requestId (covers both runSlashCommand and post-goal submit paths).
+  await root.durable.initializeContext('Stale full history from slash command')
+  await root.durable.initializeContext('Stale full history from submit', 'cherry.context-sync:msg-2', {
+    mode: 'initial'
+  })
+
+  // Explicit cross-agent delta sync must still be accepted.
+  await root.durable.initializeContext('Delta update from another agent', 'cherry.context-sync:delta-1', {
+    mode: 'delta'
+  })
+
+  expect((await root.input.submit!(draft('Continue after compaction'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedPostCompactionPrompt).not.toContain('Stale full history from slash command')
+  expect(observedPostCompactionPrompt).not.toContain('Stale full history from submit')
+  expect(observedPostCompactionPrompt).toContain('Delta update from another agent')
+}, 20_000)

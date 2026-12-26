@@ -33,7 +33,7 @@ import {
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
-import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { isDeltaSessionHistoryParts, readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -300,7 +300,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       if (context?.length) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
         await handle.durable.initializeContext(
-          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
+          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } }),
+          'cherry.reference-context',
+          { mode: 'initial' }
         )
       }
       const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
@@ -808,11 +810,14 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       const handle = this.handle
       const send = handle?.durable.submitTurn
       if (!handle || !send) throw new Error('Pi Durable input operation is unavailable')
-      if (input.context?.length)
+      if (input.context?.length) {
+        const mode = input.contextMode === 'delta' || isDeltaSessionHistoryParts(input.context) ? 'delta' : 'initial'
         await handle.durable.initializeContext(
           buildAgentUserContent({ ...input.message, data: { parts: input.context } }),
-          `cherry.context-sync:${input.message.id}`
+          `cherry.context-sync:${input.message.id}`,
+          { mode }
         )
+      }
       const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {
         text,
         parts: input.message.data.parts

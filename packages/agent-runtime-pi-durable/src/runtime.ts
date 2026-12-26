@@ -197,8 +197,16 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
-    /** Admit reference text once per requestId without starting a run or displaying a product message. */
-    initializeContext(text: string, requestId?: string): Promise<void>
+    /**
+     * Admit reference text once per requestId without starting a run or displaying a product message.
+     * In `initial` mode (default when `requestId` is `'cherry.reference-context'`), skips writing once
+     * the native conversation already contains assistant replies, compaction, or prior reference context.
+     */
+    initializeContext(
+      text: string,
+      requestId?: string,
+      options?: { readonly mode?: 'initial' | 'delta' }
+    ): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -247,6 +255,24 @@ interface Entry {
     | { state: 'closed'; value: PiDurableArchive }
 }
 const context = BACKGROUND_CONTEXT
+async function hasNativeModelHistory(conversation: Conversation): Promise<boolean> {
+  let cursor: Cursor | undefined
+  do {
+    const page = await conversation.entries({ order: 'descending' }, 256, cursor, context)
+    for (const record of page.items) {
+      if (
+        record.kind === 'cherry.reference-context' ||
+        CompactionEntry.is(record) ||
+        record.model?.some((message) => message.role === 'assistant')
+      ) {
+        return true
+      }
+    }
+    cursor = page.next
+  } while (cursor)
+  return false
+}
+
 async function readArchive(entry: Entry, entries: Conversation['entries']): Promise<PiDurableArchive> {
   const head = (await entries({ order: 'descending' }, 1, undefined, context)).items[0]
   if (!head) return { messages: [], aliases: {} }
@@ -1270,8 +1296,12 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async initializeContext(text, requestId = 'cherry.reference-context') {
+        async initializeContext(text, requestId = 'cherry.reference-context', options) {
           if (unavailable()) throw new Error('Durable access is closed')
+          const mode = options?.mode ?? (requestId === 'cherry.reference-context' ? 'initial' : 'delta')
+          if (mode === 'initial' && (await hasNativeModelHistory(entry.conversation))) {
+            return
+          }
           await entry.conversation.submit(
             {
               type: 'write',

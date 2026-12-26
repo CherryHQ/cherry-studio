@@ -16,6 +16,15 @@ import type { HistoryDirective } from './sessionTransition'
 export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
 const CHARS_PER_TOKEN = 4
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
+export const DELTA_HISTORY_HEADER =
+  'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
+const FULL_HISTORY_HEADER =
+  'Previous conversation history (reference only; historical tool calls are already completed):'
+
+export function isDeltaSessionHistoryParts(parts: readonly CherryMessagePart[] | undefined): boolean {
+  const first = parts?.[0]
+  return first?.type === 'text' && first.text.startsWith(DELTA_HISTORY_HEADER)
+}
 
 export interface ReadSessionHistoryOptions {
   readonly afterMessageId?: string
@@ -182,9 +191,7 @@ export async function readSessionHistory(
   }
   if (!entries.length) return
 
-  const header = isDelta
-    ? 'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
-    : 'Previous conversation history (reference only; historical tool calls are already completed):'
+  const header = isDelta ? DELTA_HISTORY_HEADER : FULL_HISTORY_HEADER
   const footer = isDelta
     ? 'End of conversation updates. Continue with the new user message below.'
     : 'End of previous conversation. Continue with the new user message below.'

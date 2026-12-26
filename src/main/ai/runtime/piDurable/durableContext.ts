@@ -105,7 +105,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       status: 'pending',
       handoffCutoffMessageId: cutoff,
       handoffStatus: cutoff ? 'pending' : 'none',
-      projectionState: { referenceHistory: true }
+      ...(cutoff ? { projectionState: { referenceHistory: true } } : {})
     })
   })
   if (detached) contexts.notifyReclaimable([detached])

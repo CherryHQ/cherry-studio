@@ -5360,7 +5360,10 @@ export class AgentSessionRuntimeService extends BaseService {
     await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
-      ...(context && { context })
+      ...(context && {
+        context,
+        ...(resolvedHandover?.history.kind === 'delta' ? { contextMode: 'delta' as const } : {})
+      })
     })
     if (
       resolvedHandover?.handoff &&

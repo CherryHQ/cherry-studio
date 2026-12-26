@@ -168,6 +168,8 @@ export interface AgentRuntimeUserInput {
   message: AgentSessionMessageEntity
   /** Model-only context; the original product message remains unchanged. */
   context?: CherryUIMessage['parts']
+  /** Distinguishes cross-agent delta syncs from initial full-history handoff seeding. */
+  contextMode?: 'full' | 'delta'
   /** True when this message arrived mid-turn (a steer) — the driver wraps it in a system-reminder
    *  so the model treats it as a redirect rather than a fresh prompt (invariant 7). */
   systemReminder?: boolean
@@ -176,7 +178,7 @@ export interface AgentRuntimeUserInput {
   messageSnapshot?: MessageSnapshot
 }
 
-export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context'>
+export type AgentRuntimeCommand = Pick<AgentRuntimeUserInput, 'message' | 'systemReminder' | 'context' | 'contextMode'>
 
 export type AgentRuntimeInput = ThreadInput<AgentRuntimeCommand & { readonly inputId: InputId }>
 
