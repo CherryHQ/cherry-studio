@@ -27,6 +27,8 @@ export const aiErrorCodes = {
   AI_AGENT_NOT_FOUND: 'AI_AGENT_NOT_FOUND',
   /** A session was requested in a user workspace that no longer exists. */
   AI_AGENT_WORKSPACE_NOT_FOUND: 'AI_AGENT_WORKSPACE_NOT_FOUND',
+  /** Workspace registration rejected an installation directory path; the renderer localizes the recovery guidance. */
+  AI_AGENT_WORKSPACE_INSTALL_DIRECTORY: 'AI_AGENT_WORKSPACE_INSTALL_DIRECTORY',
   /** Creating an empty project targeted a folder path that already exists on disk. */
   AI_AGENT_WORKSPACE_ALREADY_EXISTS: 'AI_AGENT_WORKSPACE_ALREADY_EXISTS',
   /** Git initialization was requested when no usable Git executable was detected. */

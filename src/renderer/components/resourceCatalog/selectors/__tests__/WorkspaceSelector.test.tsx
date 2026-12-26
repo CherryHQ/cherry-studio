@@ -1,6 +1,7 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -257,7 +258,8 @@ let referencesQueryResult: {
   mutate: ReturnType<typeof vi.fn>
 }
 
-beforeAll(() => {
+beforeAll(async () => {
+  await i18next.changeLanguage('en-us')
   globalThis.ResizeObserver = class {
     observe() {}
     unobserve() {}
@@ -490,6 +492,34 @@ describe('WorkspaceSelector', () => {
     expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-sessions')
     expect(onChange).toHaveBeenCalledWith('workspace-created')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('explains an installation-directory rejection without changing the selected workspace', async () => {
+    const user = userEvent.setup()
+    selectFolderMock.mockResolvedValue('/opt/cherry/work')
+    createWorkspaceMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_INSTALL_DIRECTORY, 'internal', {
+        workspacePath: '/opt/cherry/work',
+        installDirectory: '/opt/cherry'
+      })
+    )
+    const { onChange } = renderSelector()
+    openPopover()
+
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
+    await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('work'))
+
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'This folder is inside the Cherry Studio installation directory (/opt/cherry), which in-app upgrades replace. Choose a folder outside it.'
+      )
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(invalidateCacheMock).not.toHaveBeenCalled()
   })
 
   it('preserves the selection and allows retry after registration is rejected', async () => {

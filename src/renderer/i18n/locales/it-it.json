@@ -524,6 +524,7 @@
   "agent.session.workspace_selector.create_failed": "Impossibile aggiungere il progetto.",
   "agent.session.workspace_selector.create_new": "Aggiungi nuovo progetto",
   "agent.session.workspace_selector.empty_text": "Nessun progetto",
+  "agent.session.workspace_selector.install_directory_refused": "Questa cartella si trova nella directory di installazione di Cherry Studio{{directory}}, che viene sostituita dagli aggiornamenti eseguiti dall’app. Scegli una cartella al di fuori di questa directory.",
   "agent.session.workspace_selector.no_project": "Nessun progetto",
   "agent.session.workspace_selector.placeholder": "Seleziona progetto",
   "agent.session.workspace_selector.search_placeholder": "Cerca progetti",

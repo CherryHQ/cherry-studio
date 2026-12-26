@@ -5,6 +5,8 @@ import { readdir, readlink, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { app } from 'electron'
+
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import {
@@ -12,11 +14,12 @@ import {
   containsResolvedPath,
   resolvePathVariantsSafe
 } from '@data/services/AgentWorkspaceEnvironmentService'
-import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { agentWorkspaceService, normalizeWorkspacePathInput } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { isPortable } from '@main/core/platform'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -36,6 +39,10 @@ import {
   type WorkspaceUsageRecord as UsageRecord
 } from '@shared/types/workspaceUsage'
 
+import {
+  evaluateWorkspaceInstallDirectoryPolicy,
+  WorkspaceInstallDirectoryError
+} from './agentWorkspaceInstallDirectory'
 import * as storage from './agentWorkspaceStorage'
 import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
 
@@ -100,6 +107,17 @@ async function processDirectories(): Promise<string[]> {
   }
   if (!sawSelf) throw new Error('Process working directories unavailable')
   return [...new Set(paths)]
+}
+
+function normalizeStableWorkspacePath(workspacePath: string): string {
+  let normalizedWorkspacePath = workspacePath
+  let previousWorkspacePath: string
+  // Removing trailing separators can expose another path segment to normalization.
+  do {
+    previousWorkspacePath = normalizedWorkspacePath
+    normalizedWorkspacePath = normalizeWorkspacePathInput(previousWorkspacePath)
+  } while (normalizedWorkspacePath !== previousWorkspacePath)
+  return normalizedWorkspacePath
 }
 
 @Injectable('AgentWorkspaceStorageService')
@@ -191,16 +209,30 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   assertWorkspacePathRegistrable(workspacePath: string): void {
     const trimmed = workspacePath.trim()
-    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
+    const candidatePath = trimmed && path.isAbsolute(trimmed) ? normalizeStableWorkspacePath(trimmed) : trimmed
+    if (candidatePath && path.isAbsolute(candidatePath)) {
+      // Reject before reservations or writes: in-app upgrades replace the installation directory (NSIS $INSTDIR).
+      // Portable builds keep data beside the app without in-app upgrades; unpackaged development is also exempt.
+      const policy = evaluateWorkspaceInstallDirectoryPolicy({
+        workspacePath: candidatePath,
+        installDirectory: application.getPath('app.install'),
+        packaged: app.isPackaged,
+        portableBuild: isPortable
+      })
+      if (!policy.allowed) {
+        throw new WorkspaceInstallDirectoryError(candidatePath, policy.installDirectory)
+      }
+    }
+    if ([...this.reservations].some((reservation) => reservation.contains(candidatePath))) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
-    if (trimmed && path.isAbsolute(trimmed)) {
+    if (candidatePath && path.isAbsolute(candidatePath)) {
       const activeEnvPaths = agentWorkspaceEnvironmentService.listActivePaths()
       if (activeEnvPaths.length > 0) {
-        const candidate = resolvePathVariantsSafe(trimmed)
+        const candidate = resolvePathVariantsSafe(candidatePath)
         if (activeEnvPaths.some((envPath) => containsResolvedPath(resolvePathVariantsSafe(envPath), candidate))) {
           throw DataApiErrorFactory.conflict(
-            `Workspace path '${trimmed}' is in use by an active workspace environment`,
+            `Workspace path '${candidatePath}' is in use by an active workspace environment`,
             'Workspace'
           )
         }
@@ -209,8 +241,9 @@ export class AgentWorkspaceStorageService extends BaseService {
   }
 
   registerWorkspace(workspacePath: string, options: { name?: string; icon?: string | null } = {}) {
-    this.assertWorkspacePathRegistrable(workspacePath)
-    return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
+    const normalizedWorkspacePath = normalizeStableWorkspacePath(workspacePath)
+    this.assertWorkspacePathRegistrable(normalizedWorkspacePath)
+    return agentWorkspaceService.findOrCreateByPathResult(normalizedWorkspacePath, options).workspace
   }
 
   async getWorkspaceCreateDefaults(): Promise<AgentWorkspaceCreateDefaults> {

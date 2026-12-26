@@ -241,6 +241,8 @@ in the AI domain. Both trusted plugin runtimes use `ctx.api.workspace.register`.
 The main process registers the workspace through one handler for local and IPC plugin calls.
 Native renderer commands still use `ai.agent.workspace.register`. Selecting a directory with
 `ctx.api.files.pickDirectory` only returns a path or `null` and requires a window.
+Before reservations or database writes, packaged non-portable builds reject workspace
+registration paths equal to or inside `app.install` because in-app upgrades replace that directory.
 DataApi retains workspace queries, metadata updates, and ordering. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
 persisted claims with those reservations before its synchronous database write;

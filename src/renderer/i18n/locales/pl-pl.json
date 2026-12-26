@@ -544,6 +544,7 @@
   "agent.session.workspace_selector.create_failed": "Nie udało się dodać projektu.",
   "agent.session.workspace_selector.create_new": "Dodaj nowy projekt",
   "agent.session.workspace_selector.empty_text": "Brak projektów",
+  "agent.session.workspace_selector.install_directory_refused": "Ten folder znajduje się w katalogu instalacyjnym Cherry Studio{{directory}}, który jest zastępowany podczas aktualizacji w aplikacji. Wybierz folder poza tym katalogiem.",
   "agent.session.workspace_selector.no_project": "Brak projektu",
   "agent.session.workspace_selector.placeholder": "Wybierz projekt",
   "agent.session.workspace_selector.search_placeholder": "Szukaj projektów",

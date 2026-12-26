@@ -524,6 +524,7 @@
   "agent.session.workspace_selector.create_failed": "Không thể thêm dự án.",
   "agent.session.workspace_selector.create_new": "Thêm dự án mới",
   "agent.session.workspace_selector.empty_text": "Không có dự án",
+  "agent.session.workspace_selector.install_directory_refused": "Thư mục này nằm trong thư mục cài đặt Cherry Studio{{directory}}, vốn sẽ bị thay thế khi nâng cấp trong ứng dụng. Hãy chọn một thư mục bên ngoài thư mục cài đặt.",
   "agent.session.workspace_selector.no_project": "Không dùng dự án",
   "agent.session.workspace_selector.placeholder": "Chọn dự án",
   "agent.session.workspace_selector.search_placeholder": "Tìm kiếm dự án",

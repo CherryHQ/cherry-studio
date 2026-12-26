@@ -524,6 +524,7 @@
   "agent.session.workspace_selector.create_failed": "프로젝트를 추가하지 못했습니다.",
   "agent.session.workspace_selector.create_new": "새 프로젝트 추가",
   "agent.session.workspace_selector.empty_text": "프로젝트 없음",
+  "agent.session.workspace_selector.install_directory_refused": "이 폴더는 앱 내 업그레이드 시 교체되는 Cherry Studio 설치 디렉터리{{directory}} 안에 있습니다. 설치 디렉터리 바깥의 폴더를 선택하세요.",
   "agent.session.workspace_selector.no_project": "프로젝트 사용 안 함",
   "agent.session.workspace_selector.placeholder": "프로젝트 선택",
   "agent.session.workspace_selector.search_placeholder": "프로젝트 검색",

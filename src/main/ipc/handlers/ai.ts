@@ -12,6 +12,7 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import { WorkspaceInstallDirectoryError } from '@main/ai/agents/agentWorkspaceInstallDirectory'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
@@ -60,6 +61,20 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
     return draft
 
   return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+}
+
+async function exposeWorkspaceInstallDirectoryError<T>(op: () => T | Promise<T>): Promise<T> {
+  try {
+    return await op()
+  } catch (error) {
+    if (error instanceof WorkspaceInstallDirectoryError) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_INSTALL_DIRECTORY, error.message, {
+        workspacePath: error.workspacePath,
+        installDirectory: error.installDirectory
+      })
+    }
+    throw error
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -514,11 +529,15 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }
   },
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
-    application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
+    exposeWorkspaceInstallDirectoryError(() =>
+      application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon })
+    ),
   'ai.agent.workspace.get_create_defaults': () =>
     application.get('AgentWorkspaceStorageService').getWorkspaceCreateDefaults(),
   'ai.agent.workspace.create_empty': (input) =>
-    application.get('AgentWorkspaceStorageService').createEmptyWorkspace(input),
+    exposeWorkspaceInstallDirectoryError(() =>
+      application.get('AgentWorkspaceStorageService').createEmptyWorkspace(input)
+    ),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 

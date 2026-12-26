@@ -524,6 +524,7 @@
   "agent.session.workspace_selector.create_failed": "Nepodařilo se přidat projekt.",
   "agent.session.workspace_selector.create_new": "Přidat nový projekt",
   "agent.session.workspace_selector.empty_text": "Žádné projekty",
+  "agent.session.workspace_selector.install_directory_refused": "Tato složka se nachází v instalačním adresáři Cherry Studio{{directory}}, který se při aktualizacích v aplikaci nahrazuje. Vyberte složku mimo tento adresář.",
   "agent.session.workspace_selector.no_project": "Bez projektu",
   "agent.session.workspace_selector.placeholder": "Vyberte projekt",
   "agent.session.workspace_selector.search_placeholder": "Hledat projekty",
