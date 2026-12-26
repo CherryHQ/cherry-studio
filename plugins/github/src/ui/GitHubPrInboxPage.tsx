@@ -680,6 +680,8 @@ export function GitHubPrInboxPage() {
   const loadDetailRef = useRef<(tab: PrTabRef, force?: boolean) => Promise<void>>(async () => {})
   const detailLoadSeqByKeyRef = useRef<Map<string, number>>(new Map())
   const semanticRefreshPendingRef = useRef(false)
+  const authRef = useRef(auth)
+  authRef.current = auth
   const displayedInboxRef = useRef(displayedInbox)
   displayedInboxRef.current = displayedInbox
   const loadInboxRef = useRef(loadInbox)
@@ -700,11 +702,39 @@ export function GitHubPrInboxPage() {
     })
   }, [])
 
-  // Handle auth changes separately: drop cached auth and let loadInbox verify the new account before clearing/reloading tabs.
-  const handleAuthChangedEvent = useCallback(() => {
-    authStatusCache.delete('default')
-    void loadInboxRef.current(true, true, displayedInboxRef.current)
-  }, [])
+  // Handle auth changes separately: fence a confirmed identity change immediately before verifying via loadInbox.
+  const handleAuthChangedEvent = useCallback(
+    (payload?: { readonly host?: string; readonly authenticated?: boolean; readonly username?: string | null }) => {
+      const currentHost = (authRef.current?.host ?? 'github.com').toLowerCase()
+      if (payload?.host && payload.host.toLowerCase() !== currentHost) {
+        return
+      }
+      const incomingIdentity =
+        payload && payload.authenticated && payload.username
+          ? getGitHubIdentityKey({
+              installed: true,
+              authenticated: true,
+              host: payload.host ?? currentHost,
+              username: payload.username
+            })
+          : null
+      const identityChanged =
+        payload !== undefined &&
+        activeIdentityRef.current !== null &&
+        (!payload.authenticated || incomingIdentity !== activeIdentityRef.current)
+      if (identityChanged) {
+        // Fence superseded account immediately so concurrent github.pr.updated cannot fetch under the old tab.
+        activeIdentityRef.current = null
+        activeTabRef.current = null
+        displayedInboxRef.current = null
+        setDisplayedInbox(null)
+        resetPerAccountState()
+      }
+      authStatusCache.delete('default')
+      void loadInboxRef.current(true, !identityChanged, identityChanged ? null : displayedInboxRef.current)
+    },
+    [resetPerAccountState]
+  )
 
   usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
   usePluginEvent(githubEvents.tokens['github.pr.merged'], handleSemanticPrEvent)

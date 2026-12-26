@@ -19,6 +19,7 @@ interface MockQueryEntry {
 
 interface EventRuleRef {
   readonly queryKey: string
+  readonly force?: boolean
   readonly match?: (payload: unknown) => boolean
 }
 
@@ -26,6 +27,7 @@ const entries = new Map<string, MockQueryEntry>()
 const listeners = new Set<() => void>()
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 const eventToQueryRules = new Map<string, Set<EventRuleRef>>()
+const pendingForceKeys = new Set<string>()
 const scheduledRevalidates = new Map<string, { trigger: (force: boolean) => void; force: boolean }>()
 let storeGeneration = 0
 
@@ -60,13 +62,14 @@ export function clearMockPluginQueries(): void {
   }
   entries.clear()
   eventToQueryRules.clear()
+  pendingForceKeys.clear()
   scheduledRevalidates.clear()
   notify()
 }
 
 export function emitMockPluginEvent(tokenOrName: PluginEventToken | string, payload: unknown): void {
   const key = typeof tokenOrName === 'string' ? tokenOrName : `${tokenOrName.pluginId}:${tokenOrName.event}`
-  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries matching this event.
+  // Mirror host PluginQueryHostManager.handleEvent: evict inactive cached queries matching this event and preserve force.
   const trackedRules = eventToQueryRules.get(key)
   if (trackedRules) {
     let evicted = false
@@ -76,6 +79,7 @@ export function emitMockPluginEvent(tokenOrName: PluginEventToken | string, payl
       if (rule.match && !rule.match(payload)) continue
       entries.delete(rule.queryKey)
       trackedRules.delete(rule)
+      if (rule.force) pendingForceKeys.add(rule.queryKey)
       evicted = true
     }
     if (trackedRules.size === 0) eventToQueryRules.delete(key)
@@ -195,9 +199,10 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
     if (!enabled) return
     const entry = getOrCreateEntry(key)
     entry.activeCount += 1
+    const pendingForce = pendingForceKeys.delete(key)
     const isFresh = entry.updatedAt !== undefined && Date.now() - entry.updatedAt < staleTimeMs
-    if (!isFresh && !entry.inFlight) {
-      void runFetch(false)
+    if (pendingForce || (!isFresh && !entry.inFlight)) {
+      void runFetch(pendingForce)
     }
     return () => {
       entry.activeCount = Math.max(0, entry.activeCount - 1)
@@ -209,11 +214,12 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
     }
   }, [currentGen, enabled, key, runFetch, staleTimeMs])
 
-  const eventsKey = (options.events ?? [])
-    .map((sub) => {
-      const normalized = normalizeSub(sub)
-      return `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`
-    })
+  const normalizedRulesSnapshot = (options.events ?? []).map(normalizeSub)
+  const latestMatchesRef = useRef<readonly (((payload: any) => boolean) | undefined)[]>([])
+  latestMatchesRef.current = normalizedRulesSnapshot.map((rule) => rule.match)
+
+  const eventsKey = normalizedRulesSnapshot
+    .map((normalized) => `${normalized.token.pluginId}:${normalized.token.event}:${normalized.force ? '1' : '0'}`)
     .join('\u0001')
 
   useEffect(() => {
@@ -221,7 +227,8 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
     const rules = (optionsRef.current.events ?? []).map(normalizeSub)
     if (rules.length === 0) return
     const unsubs: Array<() => void> = []
-    for (const rule of rules) {
+    for (let index = 0; index < rules.length; index += 1) {
+      const rule = rules[index]
       const k = `${rule.token.pluginId}:${rule.token.event}`
       let set = eventListeners.get(k)
       if (!set) {
@@ -231,7 +238,8 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
       // Match production PluginQueryHostManager.scheduleEventRevalidate + SWR mutate(key) (`dedupe: false`):
       // coalesce same-tick events, upgrade force, and initiate a fresh flight instead of joining a pending read.
       const handler = (payload: unknown) => {
-        if (rule.match && !rule.match(payload)) return
+        const latestMatch = latestMatchesRef.current[index]
+        if (latestMatch && !latestMatch(payload)) return
         const trigger = (force: boolean) => {
           void runFetch(force, true)
         }
@@ -257,7 +265,14 @@ export function useMockPluginQuery<T>(options: PluginQueryOptions<T>): PluginQue
         tracked = new Set()
         eventToQueryRules.set(k, tracked)
       }
-      const ruleRef: EventRuleRef = { queryKey: key, match: rule.match }
+      const ruleRef: EventRuleRef = {
+        queryKey: key,
+        force: rule.force,
+        match: (payload) => {
+          const latestMatch = latestMatchesRef.current[index]
+          return latestMatch ? latestMatch(payload) : true
+        }
+      }
       tracked.add(ruleRef)
       unsubs.push(() => {
         set?.delete(handler)

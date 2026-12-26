@@ -345,7 +345,17 @@ export function GitHubPrRightPanel({
     }
   }, [resetWritableUiState])
 
-  usePluginEvent(githubEvents.tokens['github.auth.changed'], resetWritableUiState)
+  const activeHostRef = useRef('github.com')
+
+  const handleAuthChanged = useCallback(
+    (payload?: { readonly host?: string }) => {
+      if (payload?.host && payload.host.toLowerCase() !== activeHostRef.current) return
+      resetWritableUiState()
+    },
+    [resetWritableUiState]
+  )
+
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleAuthChanged)
 
   const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
   const uniqueBoundPr = useMemo(() => (boundPrRefs.length === 1 ? boundPrRefs[0] : null), [boundPrRefs])
@@ -365,6 +375,7 @@ export function GitHubPrRightPanel({
     refreshOn: active ? ['focus', 'visible'] : undefined
   })
   const status = workspaceQuery.error ? null : (workspaceQuery.data ?? null)
+  activeHostRef.current = (repoScope?.host ?? status?.host ?? 'github.com').toLowerCase()
 
   const resolvedDetailTarget = useMemo<PullRequestDetailQueryTarget | null>(() => {
     const scoped =

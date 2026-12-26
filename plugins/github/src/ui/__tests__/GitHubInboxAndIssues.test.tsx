@@ -1639,9 +1639,9 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await waitFor(() => expect(screen.getByText('Alice body')).toBeTruthy())
     mockInboxDetail.mockClear()
 
-    // Account switches to Bob: hold auth.status pending so we can verify NO forced detail read fires under Alice's tab.
+    // Account switches to Bob: hold auth.status pending for ALL calls so concurrent github.pr.updated cannot slip past.
     const pendingBobAuth = Promise.withResolvers<GhAuthStatus>()
-    mockAuthStatus.mockReturnValueOnce(pendingBobAuth.promise)
+    mockAuthStatus.mockReturnValue(pendingBobAuth.promise)
     mockInboxList.mockResolvedValueOnce({
       viewerLogin: 'bob',
       viewerAvatarUrl: null,
@@ -1660,11 +1660,17 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
         authenticated: true,
         username: 'bob'
       })
+      // Even if a concurrent github.pr.updated arrives from another window while Bob's auth.status is pending,
+      // Alice's superseded tab (401) MUST already be fenced and MUST NOT be force-fetched!
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 401
+      })
     })
     await act(async () => {
       await Promise.resolve()
     })
-    // Crucially, Alice's tab (401) MUST NOT be force-fetched while Bob's auth is still verifying.
     expect(mockInboxDetail).not.toHaveBeenCalled()
 
     await act(async () => {

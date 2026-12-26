@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import {
   usePluginQuery,
@@ -81,6 +81,7 @@ function matchesWorkspacePrEvent(
 function matchesRepoPrTarget(
   payload:
     | {
+        readonly host?: string
         readonly workspacePath?: string
         readonly owner?: string
         readonly repo?: string
@@ -88,6 +89,7 @@ function matchesRepoPrTarget(
       }
     | undefined,
   target: {
+    readonly host?: string
     readonly workspacePath?: string
     readonly owner?: string
     readonly repo?: string
@@ -95,6 +97,24 @@ function matchesRepoPrTarget(
   }
 ): boolean {
   if (!payload) return true
+  const payloadHasRepo = Boolean(payload.owner && payload.repo)
+  const targetHasRepo = Boolean(target.owner && target.repo)
+  if (payloadHasRepo && targetHasRepo) {
+    if (payload.host && target.host && payload.host.toLowerCase() !== target.host.toLowerCase()) {
+      return false
+    }
+    if (payload.owner!.toLowerCase() !== target.owner!.toLowerCase()) {
+      return false
+    }
+    if (payload.repo!.toLowerCase() !== target.repo!.toLowerCase()) {
+      return false
+    }
+    if (payload.number !== undefined && target.number !== undefined && payload.number !== target.number) {
+      return false
+    }
+    // Same remote PR matches across distinct worktrees/clones regardless of workspacePath.
+    return true
+  }
   if (payload.workspacePath && target.workspacePath && payload.workspacePath !== target.workspacePath) {
     return false
   }
@@ -152,15 +172,32 @@ export function useWorkspaceGitHubStatusQuery(
   const resetVersion = useGitHubPrResetVersion()
   const enabled = Boolean(workspacePath) && options?.enabled !== false
   const runFetch = options?.runFetch
+  const resolvedRepoRef = useRef<{
+    readonly host?: string
+    readonly owner?: string
+    readonly repo?: string
+  } | null>(null)
   const workspaceEvents = useMemo<readonly PluginQueryEventSubscription[]>(
     () => [
       {
         token: githubEvents.tokens['github.pr.updated'],
-        match: (payload) => matchesWorkspacePrEvent(payload, workspacePath)
+        match: (payload) =>
+          matchesRepoPrTarget(payload, {
+            workspacePath: workspacePath ?? undefined,
+            host: resolvedRepoRef.current?.host,
+            owner: resolvedRepoRef.current?.owner,
+            repo: resolvedRepoRef.current?.repo
+          })
       },
       {
         token: githubEvents.tokens['github.pr.merged'],
-        match: (payload) => matchesWorkspacePrEvent(payload, workspacePath)
+        match: (payload) =>
+          matchesRepoPrTarget(payload, {
+            workspacePath: workspacePath ?? undefined,
+            host: resolvedRepoRef.current?.host,
+            owner: resolvedRepoRef.current?.owner,
+            repo: resolvedRepoRef.current?.repo
+          })
       },
       githubEvents.tokens['github.auth.changed'],
       {
@@ -191,6 +228,11 @@ export function useWorkspaceGitHubStatusQuery(
       return runFetch ? runFetch(exec, signal) : exec()
     }
   })
+
+  resolvedRepoRef.current =
+    query.data?.owner && query.data?.repo
+      ? { host: query.data.host ?? undefined, owner: query.data.owner, repo: query.data.repo }
+      : null
 
   const { refresh } = query
   useEffect(() => {
@@ -328,6 +370,7 @@ export function usePullRequestDetailQuery(
   const enabled = Boolean(target) && options?.enabled !== false
   const detailEvents = useMemo<readonly PluginQueryEventSubscription[]>(() => {
     const matchTarget = (payload: {
+      readonly host?: string
       readonly workspacePath?: string
       readonly owner?: string
       readonly repo?: string
@@ -335,9 +378,15 @@ export function usePullRequestDetailQuery(
     }) => {
       if (!target) return false
       if (target.mode === 'repo') {
-        return matchesRepoPrTarget(payload, { owner: target.owner, repo: target.repo, number: target.number })
+        return matchesRepoPrTarget(payload, {
+          host: target.host,
+          owner: target.owner,
+          repo: target.repo,
+          number: target.number
+        })
       }
       return matchesRepoPrTarget(payload, {
+        host: target.expectedRepo?.host,
         workspacePath: target.workspacePath,
         owner: target.expectedRepo?.owner,
         repo: target.expectedRepo?.repo,

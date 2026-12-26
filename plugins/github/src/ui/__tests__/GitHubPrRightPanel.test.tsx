@@ -978,14 +978,21 @@ describe('GitHubPrRightPanel', () => {
     expect(screen.queryByTestId('mock-dialog')).toBeNull()
   })
 
-  it('evicts inactive workspace queries on vcsTargetBranchChangedEvent and retires writable state on github.auth.changed', async () => {
+  it('preserves force on inactive vcsTargetBranchChangedEvent and scopes github.auth.changed draft clears by host', async () => {
     let targetBranch = 'main'
-    mockWorkspaceStatus.mockImplementation(async () => makeStatus({ targetBranch }))
+    // Return stale 'main' when force is false and fresh targetBranch ONLY when force is true.
+    mockWorkspaceStatus.mockImplementation(async (input: { readonly force?: boolean }) =>
+      makeStatus({ targetBranch: input.force ? targetBranch : 'main' })
+    )
     mockPrDetail.mockResolvedValue(makeDetail({ viewerLogin: 'alice', title: 'Alice PR' }))
 
     function PanelWithProbe({ show }: { readonly show: boolean }) {
+      const statusQuery = useWorkspaceGitHubStatusQuery('/ws', 's1', { enabled: show })
       return show ? (
-        <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+        <>
+          <output data-testid="reopened-target-branch">{statusQuery.data?.targetBranch ?? 'loading'}</output>
+          <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+        </>
       ) : (
         <div />
       )
@@ -994,9 +1001,26 @@ describe('GitHubPrRightPanel', () => {
     const view = render(<PanelWithProbe show />)
     await waitFor(() => expect(screen.getByText('Alice PR')).toBeTruthy())
 
-    // Open merge confirmation under Alice, then fire github.auth.changed (Bob) -> dialog MUST close immediately.
+    // Type a comment draft and open merge confirmation on github.com.
+    const commentBox = screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder')
+    fireEvent.change(commentBox, { target: { value: 'Draft on github.com' } })
     fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
     expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Another GitHub Enterprise host changing auth MUST NOT wipe github.com drafts or confirmations.
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'ghe.corp.com',
+        authenticated: true,
+        username: 'enterprise-user'
+      })
+    })
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe(
+      'Draft on github.com'
+    )
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Same host (github.com) changing auth MUST clear drafts and close merge confirmation.
     act(() => {
       emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
         host: 'github.com',
@@ -1005,8 +1029,9 @@ describe('GitHubPrRightPanel', () => {
       })
     })
     await waitFor(() => expect(screen.queryByTestId('mock-dialog')).toBeNull())
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('pr.overview.add_comment_placeholder').value).toBe('')
 
-    // Unmount panel, fire vcsTargetBranchChangedEvent while inactive -> reopening within 30s MUST refetch.
+    // Unmount panel, fire vcsTargetBranchChangedEvent while inactive -> reopening within 30s MUST force-fetch 'release'.
     view.rerender(<PanelWithProbe show={false} />)
     mockWorkspaceStatus.mockClear()
     targetBranch = 'release'
@@ -1019,7 +1044,82 @@ describe('GitHubPrRightPanel', () => {
     })
 
     view.rerender(<PanelWithProbe show />)
-    await waitFor(() => expect(mockWorkspaceStatus).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('reopened-target-branch').textContent).toBe('release'))
+    expect(mockWorkspaceStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/ws', sessionId: 's1', force: true }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+  })
+
+  it('refreshes the same remote PR across separate worktrees while ignoring unrelated repo inbox events', async () => {
+    let prBodyVersion = 1
+    mockWorkspaceStatus.mockImplementation(async (input: { readonly workspacePath: string }) =>
+      makeStatus({
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        pr: {
+          number: 50,
+          title: `Shared PR (${input.workspacePath})`,
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
+          headRefName: 'feat/shared',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 1,
+          checksPassed: 1,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockImplementation(async () =>
+      makeDetail({
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 50,
+        title: 'Shared PR',
+        body: `Body v${prBodyVersion}`
+      })
+    )
+
+    render(
+      <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's-b', workspacePath: '/ws-b' } as never} />
+    )
+    await waitFor(() => expect(screen.getByText('Body v1')).toBeTruthy())
+    mockWorkspaceStatus.mockClear()
+    mockPrDetail.mockClear()
+
+    // Unrelated repo inbox event (no workspacePath) MUST NOT refresh /ws-b (CherryHQ/cherry-studio).
+    prBodyVersion = 2
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        number: 99
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockWorkspaceStatus).not.toHaveBeenCalled()
+    expect(mockPrDetail).not.toHaveBeenCalled()
+
+    // Comment from ANOTHER worktree (/ws-a) on the SAME remote PR (CherryHQ/cherry-studio#50) MUST refresh /ws-b.
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        workspacePath: '/ws-a',
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 50
+      })
+    })
+    await waitFor(() => expect(screen.getByText('Body v2')).toBeTruthy())
+    expect(mockWorkspaceStatus).toHaveBeenCalledTimes(1)
+    expect(mockPrDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/ws-b', number: 50 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
   })
 
   it('preserves configured prDefaultDraft=true on warm mounts when header pre-populated shared workspace query', async () => {
