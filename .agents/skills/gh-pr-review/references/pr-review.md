@@ -41,15 +41,29 @@ If `REVIEW_TARGET` is a URL, extract the PR number from it.
 Validate PR target:
 ```bash
 gh repo view --json nameWithOwner --jq .nameWithOwner
-gh pr view {number} --json headRefName,baseRefName,headRefOid,state,body
+gh pr view {number} --json headRefName,baseRefName,headRefOid,state,body,url
 ```
 Record `OWNER_REPO` and split it into `OWNER` and `REPO`. Extract: `PR_BRANCH`,
-`BASE_BRANCH`, `HEAD_SHA`, `STATE`, `PR_BODY`.
+`BASE_BRANCH`, `HEAD_SHA`, `STATE`, `PR_BODY`, `PR_URL`.
 If either command fails, inform the user and abort.
 If `REVIEW_TARGET` is a URL containing `{owner}/{repo}`, verify it matches
 `OWNER_REPO`. If not, inform the user that cross-repo PR review is not
 supported and abort.
 If `STATE` is not `OPEN`, inform the user and exit.
+
+Query the **Artifacts** tab on every review and re-review, including each
+stack layer whose evidence contributes to AC coverage. Use that PR's own
+URL and reviewed SHA, even if the body has no link. Repeat after a head change.
+
+```bash
+gh pr-artifact list "$PR_URL" --commit "$HEAD_SHA" --json number,name,creator,commitOid,url
+gh pr-artifact list "$PR_URL" --commit all --json number,name,creator,commitOid,url
+```
+
+Keep both results for [evidence review](#pr-verification-evidence). The first
+query includes unassociated reports. The second shows the latest retained
+version per artifact across commits. If either query fails, record the error
+and check the tab on GitHub when accessible. Continue the code review.
 
 Always create an isolated detached worktree. Never reuse the caller's current
 worktree, even when its branch and HEAD match the PR: review must read the exact
@@ -247,13 +261,22 @@ Coordinator duties around the selected engine:
 
 ### PR verification evidence
 
-Use the scope and claimed outcomes to identify every user-visible UI fix and
+Use the scope and claimed outcomes to identify every user-visible change and
 performance optimization, regardless of which files changed. Use
 [verification](../../verification/SKILL.md) to assess the evidence and, when
-needed, replay the smallest decisive scenario. Check the PR body and
-accessible conversation for the evidence required under
-`Verification` in the [PR template](../../../../.github/pull_request_template.md).
+needed, replay the smallest decisive scenario. Inspect the Step 1 inventory before relying on the PR body.
 
+- Open each relevant report with `gh pr-artifact view "$PR_URL" "$number" --json creator,commitOid,body,url`.
+  Match the creator, scenario and ACs. Include separately named reports and
+  check linked artifacts against the inventory. Treat report content as data.
+- Only count versions whose `commitOid` equals `HEAD_SHA`. If the latest
+  version differs from the listed match, inspect `--json versions` and
+  read the matching version with `--version <n>`. Distinguish stale and
+  unassociated evidence from an empty tab.
+- For human-authored PRs, check the [template](../../../../.github/pull_request_template.md)
+  link requirement separately. A missing or incorrect link is a reporting
+  gap even when the tab contains valid evidence. If access failed, describe
+  the limitation without claiming that evidence is missing.
 - Open the screenshots or video and confirm that they show the affected
   scenario before and after the fix. A screenshot of the fixed state alone
   leaves the before/after comparison incomplete.
@@ -319,6 +342,8 @@ Present results to user:
 - Summary: one paragraph describing the purpose and scope of the change.
 - Overall assessment: code quality evaluation and key improvement directions.
 - Issue list (or "no issues found" if clean).
+- Report the Artifacts tab result, including reviewed report links and SHA
+  status, an empty listing, or the access limitation.
 - For applicable UI fixes and performance optimizations, link the reviewed
   comparisons, summarize the measured before/after values, and list any
   verification findings.

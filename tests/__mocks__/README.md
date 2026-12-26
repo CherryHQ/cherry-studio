@@ -189,6 +189,7 @@ React hooks for data operations.
 | `useInfiniteQuery` | `(path, options?)` | `{ pages, isLoading, error, loadNext, mutate }` |
 | `useWriteInfiniteCache` | `(path, options?)` | cache-only updater scoped to one infinite-query key |
 | `usePaginatedQuery` | `(path, options?)` | `{ items, total, page, loading, error, hasMore, hasPrev, prevPage, nextPage, refresh, reset }` |
+| `invalidateDataApiCache` | `(keys?)` | `Promise<void>` |
 | `useInvalidateCache` | `()` | `(keys?) => Promise<any>` |
 | `useReadCache` | `()` | `(path, query?) => TResponse \| undefined` |
 | `useWriteCache` | `()` | `async (path, value, query?) => void` |

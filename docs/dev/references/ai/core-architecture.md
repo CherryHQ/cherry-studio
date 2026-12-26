@@ -135,7 +135,7 @@ src/main/ai/
 ├── AiService.ts                  ← provider operations, built-in tool init, approval decisions
 ├── runtime/                      ← aiSdk plus claudeCode / piDurable agent-session drivers
 ├── agentSession/                 ← agent-session topic host
-├── agents/                       ← AgentJobsService, AgentTaskJobHandler, runAgentTask, prompt, heartbeat
+├── agents/                       ← AgentJobsService, AgentTaskJobHandler, runAgentTask, prompt
 ├── channels/                     ← ChannelManager + IM adapters (discord/feishu/qq/slack/telegram/wechat) + security/
 ├── streamManager/                ← AiStreamManager, listeners, persistence, dispatch
 ├── provider/                     ← provider config, endpoint resolution, custom providers

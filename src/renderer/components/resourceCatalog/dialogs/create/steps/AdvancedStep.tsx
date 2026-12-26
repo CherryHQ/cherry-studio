@@ -6,10 +6,8 @@ import { FormControl, FormField, FormItem, FormLabel, Textarea } from '@cherryst
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { AgentPromptField } from '@renderer/components/resourceCatalog/dialogs/components/AgentPromptField'
 import { settingsPillClassName } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogPages'
-import { HeartbeatCard } from '@renderer/components/resourceCatalog/dialogs/components/HeartbeatCard'
 import { ReplyLanguageSelect } from '@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSelect'
 import { type AgentCreateSettings, normalizeAgentLanguageInput } from '@shared/ai/agentForm'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 
@@ -18,7 +16,7 @@ type AdvancedStepProps = {
   portalContainer: HTMLElement | null
 }
 
-/** Agent's last step: System Prompt, reply language, heartbeat (when the runtime has one), and env vars. */
+/** Agent's last step: System Prompt, reply language, and env vars. */
 export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
   const { t } = useTranslation()
   const [replyLanguageDraft, setReplyLanguageDraft] = useState<string>()
@@ -33,10 +31,7 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
     knowledgeBaseIds,
     claudeCodeNativePromptEnabled,
     languageMode,
-    languageCustom,
-    heartbeatEnabled,
-    heartbeatInterval,
-    heartbeatTimeoutMinutes
+    languageCustom
   ] = useWatch({
     control: form.control,
     name: [
@@ -49,10 +44,7 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
       'knowledgeBaseIds',
       'claudeCodeNativePromptEnabled',
       'languageMode',
-      'languageCustom',
-      'heartbeatEnabled',
-      'heartbeatInterval',
-      'heartbeatTimeoutMinutes'
+      'languageCustom'
     ]
   })
   const patch = (values: Partial<AgentCreateSettings>) => {
@@ -92,13 +84,6 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
           triggerClassName={cn(settingsPillClassName, 'w-auto')}
         />
       </div>
-      {AGENT_RUNTIME_CAPABILITIES[agentType].heartbeat ? (
-        <HeartbeatCard
-          value={{ heartbeatEnabled, heartbeatInterval, heartbeatTimeoutMinutes }}
-          onChange={patch}
-          description={t('library.config.dialogs.create.heartbeat_description')}
-        />
-      ) : null}
       <FormField
         control={form.control}
         name="envVarsText"

@@ -55,6 +55,10 @@ interface Props {
     messageId: string
     content: ReactNode
   }
+  messageFooter?: {
+    messageId: string
+    content: ReactNode
+  }
 }
 
 function pickPreferredSelectedMessage(
@@ -82,12 +86,13 @@ const MessageGroup = ({
   aiDisclaimer,
   directAssistantModelsByUserId,
   onMultiModelMessageStyleChange,
-  messageTail
+  messageTail,
+  messageFooter
 }: Props) => {
   const messageLength = messages.length
 
   // Hooks
-  const actions = useMessageListActions()
+  const actions = useMessageListActions('group')
   const renderConfig = useMessageRenderConfig() ?? defaultMessageRenderConfig
   const selection = useMessageListSelection()
   const messageUi = useMessageListUiSelectors()
@@ -388,6 +393,7 @@ const MessageGroup = ({
         showModelIdentity: !isMultiModelGroup || multiModelMessageStyle !== 'fold',
         lockedMentionedModels: directAssistantModelsByUserId?.get(message.id),
         messageTail: messageTail?.messageId === message.id ? messageTail.content : undefined,
+        messageFooter: messageFooter?.messageId === message.id ? messageFooter.content : undefined,
         message,
         messageParts: partsByMessageId
           ? (messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
@@ -410,7 +416,7 @@ const MessageGroup = ({
           ])}>
           <MessageItem
             onSelectContext={onSelectContext}
-            isGroupContextMessage={isGrouped && message.id === groupContextMessageId}
+            isGroupContextMessage={isMultiModelGroup && message.id === groupContextMessageId}
             aiDisclaimer={message.id === selectedMessageId ? aiDisclaimer : undefined}
             {...messageProps}
           />
@@ -466,6 +472,7 @@ const MessageGroup = ({
       gridPopoverTrigger,
       partsByMessageId,
       messageTail,
+      messageFooter,
       captureMode,
       currentTabId,
       registerRenderedMessageElement
@@ -481,7 +488,12 @@ const MessageGroup = ({
           data-message-id={anchor.id}
           messageId={anchor.id}
           onElementChange={registerHistoricalElement}>
-          <MessageItem message={anchor} messageParts={historicalParts} aiDisclaimer={aiDisclaimer} hideMenuBar />
+          <MessageItem
+            message={anchor}
+            messageParts={historicalParts}
+            isLatestAssistantMessage={isLatestAssistantGroup}
+            aiDisclaimer={aiDisclaimer}
+          />
         </MessageWrapper>
       </GroupContainer>
     )
@@ -583,7 +595,6 @@ const MessageWrapper = ({
   onElementChange,
   ...props
 }: Omit<ComponentProps<'div'>, 'ref'> & MessageWrapperProps) => {
-  void $isInPopover
   const isHorizontal = className?.includes('horizontal')
   const isGridCard = className?.includes('grid') && !className?.includes('in-popover')
   const setElementRef = useCallback(

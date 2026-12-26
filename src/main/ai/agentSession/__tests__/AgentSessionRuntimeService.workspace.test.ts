@@ -21,11 +21,14 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
@@ -258,11 +261,12 @@ it('saves permission for a scheduled ACP conversation before starting its runtim
       catchUpPolicy: { kind: 'skip-missed' }
     })
     .run()
-  const session = agentSessionService.create(
-    { agentId: 'agent', name: 'Scheduled conversation', workspace: { type: 'user', workspaceId: 'A' } },
-    'conversation',
-    'schedule'
-  )
+  const session = agentSessionService.create({
+    agentId: 'agent',
+    name: 'Scheduled conversation',
+    workspace: { type: 'user', workspaceId: 'A' }
+  })
+  dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, 'schedule', session.id))
   agentService.updateAgent('agent', { configuration: { permission_mode: 'acceptEdits' } })
   expect(agentService.getAgent(session.agentId!)?.configuration?.permission_mode).toBe('acceptEdits')
   await expect(stat(path.join(directory, 'wire.jsonl'))).rejects.toHaveProperty('code', 'ENOENT')
@@ -754,6 +758,33 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
   expect(requests.some(({ method }) => method === 'turn/start')).toBe(false)
 })
 
+it('requires an idle Codex session for /clear and /new', async () => {
+  setup('codex')
+  const commands = await service.refreshSessionCommands('session')
+  toolApprovalRegistry.register({
+    approvalId: 'clear-approval',
+    sessionId: 'session',
+    toolCallId: 'clear-tool-call',
+    toolName: 'Bash',
+    originalInput: {},
+    resolve: vi.fn()
+  })
+  try {
+    for (const command of ['/new', '/clear']) {
+      await expect(service.runSlashCommand('session', command)).resolves.toMatchObject({
+        accepted: false,
+        notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+      })
+      expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(1)
+    }
+  } finally {
+    toolApprovalRegistry.clear('test-cleanup')
+  }
+  expect(commands.find(({ name }) => name === 'clear')).toMatchObject({ aliases: ['new'], requiresIdle: true })
+  await expect(service.runSlashCommand('session', '/new')).resolves.toMatchObject({ accepted: true })
+  expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(2)
+})
+
 it('rechecks the directory if it changes while reconciliation is awaiting', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')
@@ -823,6 +854,18 @@ it.each(['acp', 'codex'] as const)(
     await assertFirstInputUsesB(protocol)
   }
 )
+
+it('allows changeWorkspace while an automatic ACP connection is still connecting and discards the stale connection', async () => {
+  setup('acp', true)
+  const primed = service.refreshSessionCommands('session')
+  await vi.waitFor(() => expect(connections).toHaveLength(1))
+  await service.changeWorkspace('session', async () => {
+    agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })
+  })
+  release!()
+  await primed
+  await assertFirstInputUsesB('acp')
+})
 
 it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')

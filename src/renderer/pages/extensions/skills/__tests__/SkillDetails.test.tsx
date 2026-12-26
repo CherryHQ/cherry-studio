@@ -29,11 +29,24 @@ const mocks = vi.hoisted(() => ({
   updateGlobalEnabled: vi.fn(),
   extensionsContext: {
     standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
-  } as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+  } as {
+    pluginsCatalogStatus?: 'loading' | 'ready' | 'error'
+    pluginsCatalog?: {
+      id: string
+      installState: 'installed-enabled' | 'installed-disabled'
+      display: { displayName: string }
+    }[]
+    truePluginIds?: ReadonlySet<string>
+    standaloneSkillWrapperIds: ReadonlySet<string>
+    localStandaloneSkillWrapperIds?: ReadonlySet<string>
+  } | null
 }))
 
 vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
-  useOptionalExtensionsContext: () => mocks.extensionsContext
+  useOptionalExtensionsContext: () =>
+    mocks.extensionsContext
+      ? { ...mocks.extensionsContext, pluginsCatalog: mocks.extensionsContext.pluginsCatalog ?? [] }
+      : null
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -111,8 +124,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Button: ({ children, ...props }: ComponentProps<'button'> & { size?: string; variant?: string }) => {
     const { size, variant, ...buttonProps } = props
-    void size
-    void variant
     return (
       <button type={buttonProps.type ?? 'button'} {...buttonProps}>
         {children}
@@ -198,6 +209,7 @@ describe('SkillDetails', () => {
     vi.clearAllMocks()
     MockUsePreferenceUtils.resetMocks()
     mocks.query = { data: createSkill(), error: undefined, isLoading: false }
+    mocks.extensionsContext = { standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d']) }
     mocks.search = {}
     mocks.folder = {
       data: { rootPath: '/managed/skills/writer', access: 'read_only', readOnlyReason: 'builtin' },
@@ -221,6 +233,52 @@ describe('SkillDetails', () => {
     expect(screen.getByText('settings.skills.externalExportOverridden')).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(mocks.setMirrorEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['loading', 'common.loading'],
+    ['error', 'marketplace.catalog_load_failed']
+  ] as const)('prevents changes while the parent plugin catalog state is %s', async (pluginsCatalogStatus, reason) => {
+    mocks.query.data = createSkill({ source: 'builtin', sourcePluginId: 'files', isGlobalEnabled: false })
+    mocks.extensionsContext = { pluginsCatalogStatus, standaloneSkillWrapperIds: new Set() }
+    render(<SkillDetails skillId="skill-1" />)
+    const toggle = screen.getByRole('switch', { name: 'settings.skills.globalToggle' })
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAccessibleDescription(reason)
+    await userEvent.setup().click(toggle)
+    expect(mocks.updateGlobalEnabled).not.toHaveBeenCalled()
+  })
+
+  it('locks the global toggle while its parent plugin is disabled without changing the saved skill preference', async () => {
+    const user = userEvent.setup()
+    mocks.query.data = createSkill({ source: 'builtin', sourcePluginId: 'files', isGlobalEnabled: false })
+    const plugin = {
+      id: 'files',
+      installState: 'installed-disabled' as const,
+      display: { displayName: 'Files & Documents' }
+    }
+    mocks.extensionsContext = {
+      pluginsCatalog: [plugin],
+      truePluginIds: new Set(['files']),
+      standaloneSkillWrapperIds: new Set()
+    }
+    const view = render(<SkillDetails skillId="skill-1" />)
+    const toggle = screen.getByRole('switch', { name: 'settings.skills.globalToggle' })
+
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAccessibleDescription(/Files & Documents.*common.disabled.*settings.skills.manageInPlugins/)
+    await user.click(toggle)
+    expect(mocks.updateGlobalEnabled).not.toHaveBeenCalled()
+
+    mocks.extensionsContext = {
+      ...mocks.extensionsContext,
+      pluginsCatalog: [{ ...plugin, installState: 'installed-enabled' }]
+    }
+    view.rerender(<SkillDetails skillId="skill-1" />)
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await user.click(toggle)
+    expect(mocks.updateGlobalEnabled).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('renders loading and not-found states without constructing a file browser', () => {
@@ -373,6 +431,69 @@ describe('SkillDetails', () => {
     expect(mocks.flushBrowser).toHaveBeenCalledTimes(2)
   })
 
+  it.each([
+    ['skill-mcv-origin-deadbeef', 'skill-mcv-origin-deadbeef', 'local'],
+    ['skill-system-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef', 'local'],
+    ['skill-system-large-skill-1a2b3c4d', 'codex', 'system']
+  ])('shows the installed origin in details for standalone skill %s', (id, namespace, source) => {
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(source)
+  })
+
+  it.each([
+    ['mcv-meeting-notes', '/tmp/mcv-meeting-notes.zip'],
+    ['mcv-release-notes', 'MCV Release Notes 2026.zip']
+  ])('shows a Local badge for the standalone ZIP skill %s', (id, sourceUrl) => {
+    mocks.query.data = createSkill({ name: id, source: 'plugin', sourcePluginId: id, sourceUrl, namespace: id })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set()
+    }
+
+    render(<SkillDetails skillId="skill-1" />)
+
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(/^local$/)
+  })
+
+  it('shows plugin ownership for a manifest ZIP skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    mocks.query.data = createSkill({
+      source: 'plugin',
+      sourcePluginId: id,
+      sourceUrl: '/tmp/plugin.zip',
+      namespace: id
+    })
+    mocks.extensionsContext = {
+      truePluginIds: new Set([id]),
+      standaloneSkillWrapperIds: new Set(),
+      localStandaloneSkillWrapperIds: new Set()
+    }
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(/^plugin$/)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.more' }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
+  })
+
+  it('distinguishes a local standalone skill from a local plugin with the same ID', () => {
+    const id = 'qa-skill-1215'
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace: id })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    const { rerender } = render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('local')
+
+    mocks.extensionsContext = { standaloneSkillWrapperIds: new Set(), localStandaloneSkillWrapperIds: new Set() }
+    rerender(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('plugin')
+  })
+
   it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
     const user = userEvent.setup()
     mocks.query = {
@@ -435,6 +556,7 @@ describe('SkillDetails', () => {
       standaloneSkillWrapperIds: new Set()
     }
     rerender(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('plugin')
     await user.click(screen.getByRole('button', { name: 'common.more' }))
     expect(screen.queryByRole('menuitem', { name: 'library.action.uninstall' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()

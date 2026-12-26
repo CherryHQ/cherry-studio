@@ -23,10 +23,15 @@ vi.mock('@application', async () => {
 
 vi.mock('../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
-    resolveInstalledDir: () => '/models/local',
-    isArtifactReady: () => true,
-    isArtifactSupported: () => false,
-    artifactPath: () => '/missing'
+    isCommitted: () => true,
+    resolveInstalledDir: () => '/models/chat'
+  }
+}))
+vi.mock('../../installation/RuntimeArtifactManager', () => ({
+  runtimeArtifactManager: {
+    isReady: () => true,
+    isSupported: () => false,
+    entryPath: () => '/missing'
   }
 }))
 

@@ -19,16 +19,11 @@ import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
-import {
-  DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-  DEFAULT_HEARTBEAT_ENABLED,
-  DEFAULT_HEARTBEAT_TIMEOUT_MINUTES
-} from '@shared/ai/agentHeartbeat'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
+import { pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import {
   resourceDialogCloseButtonClassName,
@@ -71,6 +66,7 @@ type ResourceCreateWizardProps = {
   isSubmitting?: boolean
   /** Seeds the name field when the caller already knows it (e.g. the picker's search query). */
   initialName?: string
+  initialModelId?: UniqueModelId
   initialValues?: Partial<Pick<ResourceCreateWizardFormValues, 'name' | 'description' | 'avatar' | 'prompt'>>
 }
 
@@ -88,19 +84,20 @@ type WizardView = 'entry' | 'steps' | 'working' | 'result'
 
 const AUTO_CREATE_TIMEOUT_MS = 60_000
 
-/** The avatar a brand-new resource starts with — exported so callers can preview what they'd create. */
+/** The avatar a brand-new resource starts with; each call gives an Agent a new random Cherry IP avatar. */
 export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
-  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
+  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : pickRandomCherryIpAvatar()
 }
 
 function getDefaultValues(
   kind: ResourceCreateWizardKind,
+  defaultAvatar: string,
   initialName = '',
   initialValues: ResourceCreateWizardProps['initialValues'] = {}
 ): ResourceCreateWizardFormValues {
   const agentType = kind === 'agent' ? 'pi-durable' : 'claude-code'
   return {
-    avatar: getResourceCreateDefaultAvatar(kind),
+    avatar: defaultAvatar,
     avatarImage: null,
     name: initialName,
     description: '',
@@ -117,9 +114,6 @@ function getDefaultValues(
     languageMode: 'inherit',
     languageCustom: '',
     claudeCodeNativePromptEnabled: true,
-    heartbeatEnabled: DEFAULT_HEARTBEAT_ENABLED,
-    heartbeatInterval: DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-    heartbeatTimeoutMinutes: DEFAULT_HEARTBEAT_TIMEOUT_MINUTES,
     envVarsText: '',
     ...initialValues
   }
@@ -144,8 +138,7 @@ function applyAutoConfigDraft(
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
     skillIds: draft.skillIds,
-    enableWebSearch: draft.enableWebSearch,
-    ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {})
+    enableWebSearch: draft.enableWebSearch
   }
 }
 
@@ -287,7 +280,7 @@ function WizardFooter({
  * caller's `onStartConversation`.
  *
  * In the steps, Assistants go basic → System Prompt → knowledge; Agents go basic → tools → skills →
- * knowledge → MCP → channels → advanced (System Prompt, language, heartbeat, env vars), each shown only when
+ * knowledge → MCP → channels → advanced (System Prompt, language, env vars), each shown only when
  * the runtime supports it. A left rail tracks step progress
  * (completed and current steps keep their numbers); the right pane swaps the active
  * step's form as the footer drives navigation. One form collects every field
@@ -307,12 +300,15 @@ export function ResourceCreateWizard({
   modelFilter,
   isSubmitting = false,
   initialName,
+  initialModelId,
   initialValues
 }: ResourceCreateWizardProps) {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
+  // Picked once per open so the preview and the created resource agree across re-renders.
+  const [defaultAvatar, setDefaultAvatar] = useState(() => getResourceCreateDefaultAvatar(kind))
   const form = useForm<ResourceCreateWizardFormValues>({
-    defaultValues: getDefaultValues(kind, initialName, initialValues)
+    defaultValues: getDefaultValues(kind, defaultAvatar, initialName, initialValues)
   })
   const agentType = form.watch('agentType')
   const agentModelFilter = useAgentModelFilter(kind === 'agent' ? agentType : undefined)
@@ -320,15 +316,16 @@ export function ResourceCreateWizard({
   const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
-  const { provider: defaultModelProvider } = useProviderById(open ? defaultModel?.providerId : undefined)
+  const preferredModel = initialModelId ? availableModels.find((model) => model.id === initialModelId) : defaultModel
+  const { provider: preferredProvider } = useProviderById(open ? preferredModel?.providerId : undefined)
   const selectableDefaultModelId =
     open &&
-    defaultModel?.isEnabled &&
-    availableModels.some((model) => model.id === defaultModel.id) &&
-    defaultModelProvider?.isEnabled &&
-    (!activeModelFilter || activeModelFilter(defaultModel, defaultModelProvider)) &&
-    isModelSelectable(defaultModel)
-      ? defaultModel.id
+    preferredModel?.isEnabled &&
+    availableModels.some((model) => model.id === preferredModel.id) &&
+    preferredProvider?.isEnabled &&
+    (!activeModelFilter || activeModelFilter(preferredModel, preferredProvider)) &&
+    isModelSelectable(preferredModel)
+      ? preferredModel.id
       : null
   const autoSelectedDefaultModelIdRef = useRef<UniqueModelId | null>(null)
   const [stepIndex, setStepIndex] = useState(0)
@@ -393,7 +390,9 @@ export function ResourceCreateWizard({
   // user is already filling in — the shared wizard has five callers and a comment would not hold them.
   const resetForOpen = useEffectEvent(() => {
     autoSelectedDefaultModelIdRef.current = null
-    form.reset(getDefaultValues(kind, initialName, initialValues))
+    const avatar = getResourceCreateDefaultAvatar(kind)
+    setDefaultAvatar(avatar)
+    form.reset(getDefaultValues(kind, avatar, initialName, initialValues))
     form.clearErrors()
     setMcpInstallPending(false)
     setStepIndex(0)
@@ -556,9 +555,6 @@ export function ResourceCreateWizard({
         ...(values.agentType === 'claude-code' && !values.claudeCodeNativePromptEnabled
           ? { claudeCodeNativePromptEnabled: false }
           : {}),
-        heartbeatEnabled: values.heartbeatEnabled,
-        heartbeatInterval: values.heartbeatInterval,
-        heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
         envVarsText: values.envVarsText
       }
     }
@@ -735,7 +731,7 @@ export function ResourceCreateWizard({
                       kind={kind}
                       form={form}
                       portalContainer={dialogContentElement}
-                      fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                      fallbackAvatar={defaultAvatar}
                       modelFilter={activeModelFilter}
                       includeAgentOnlyModels={kind === 'agent'}
                       disabled={submitting}
@@ -815,7 +811,7 @@ export function ResourceCreateWizard({
                           onImagePendingChange={setImagePending}
                           form={form}
                           portalContainer={dialogContentElement}
-                          fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                          fallbackAvatar={defaultAvatar}
                           modelFilter={activeModelFilter}
                           showAgentFields={kind === 'agent'}
                           onSettingsNavigate={closeBeforeAction}

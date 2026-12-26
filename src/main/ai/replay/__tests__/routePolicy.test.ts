@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { decideContinuationRoute, ToolContinuationRouteError } from '../routePolicy'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
+
+import { decideContinuationRoute, needsPlainToolReasoning, ToolContinuationRouteError } from '../routePolicy'
 import { type ActiveToolStep, maxReplayBinding, readReplayBinding } from '../types'
 
 describe('replay types', () => {
@@ -70,5 +72,25 @@ describe('decideContinuationRoute', () => {
         targetRequiresPlainReasoning: false
       })
     ).toThrow(ToolContinuationRouteError)
+  })
+})
+
+describe('needsPlainToolReasoning', () => {
+  const customAlias: Model = {
+    id: 'cloned-ds::custom-model',
+    providerId: 'cloned-ds',
+    apiModelId: 'custom-model',
+    name: 'Custom Model',
+    capabilities: [],
+    supportsStreaming: true,
+    isEnabled: true,
+    isHidden: false
+  }
+
+  it('recognizes cloned DeepSeek providers on Chat Completions and Responses but not Anthropic Messages', () => {
+    const clonedDeepSeek = { id: 'cloned-ds', presetProviderId: 'deepseek' }
+    expect(needsPlainToolReasoning(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, customAlias, clonedDeepSeek)).toBe(true)
+    expect(needsPlainToolReasoning(ENDPOINT_TYPE.OPENAI_RESPONSES, customAlias, clonedDeepSeek)).toBe(true)
+    expect(needsPlainToolReasoning(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, customAlias, clonedDeepSeek)).toBe(false)
   })
 })

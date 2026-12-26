@@ -95,9 +95,20 @@ describe('mcp-servers-connected', () => {
 
   it('restarts only the targeted active server', async () => {
     mcpServers.getById.mockReturnValue(server('broken'))
+    cache.getShared.mockReturnValue({ state: 'connected', lastCheckedAt: 1 })
 
     await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({ status: 'fixed' })
     expect(runtime.restartServer).toHaveBeenCalledWith('broken')
+  })
+
+  it('reports restart fix as failed when restart resolves without leaving the server connected', async () => {
+    mcpServers.getById.mockReturnValue(server('broken'))
+    cache.getShared.mockReturnValue({ state: 'connecting', lastCheckedAt: 1 })
+
+    await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({
+      status: 'failed',
+      message: 'MCP server restart did not complete'
+    })
   })
 })
 

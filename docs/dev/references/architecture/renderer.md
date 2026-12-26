@@ -189,13 +189,14 @@ This is why a command/keybinding/menu system is not a feature and not a top-leve
 
 | Part | Nature | Home |
 |---|---|---|
-| keybinding definitions + resolution, context-expr eval, menu resolution, `ContextKeyService`/`MenuRegistry` blueprints | cross-process pure logic + class blueprints | `@shared/utils/command` |
+| keybinding definitions + resolution, context-expr eval, `ContextKeyService` blueprint | cross-process pure logic + class blueprints | `@shared/utils/command` |
 | command / keybinding / menu types | cross-process types | `@shared/types/command` |
 | shortcut-label, `KeyboardEvent` → binding, display-state helpers | renderer-only pure logic | `utils/command` |
-| context objects + their accessor hooks, `useResolvedCommand`/`useResolvedCommandMenu`, `useCommandShortcuts` | React contexts + hooks | `hooks/command` |
+| context objects + their accessor hooks, `useResolvedCommand`, `useCommandShortcuts` | React contexts + hooks | `hooks/command` |
+| Per-window command registrations, keybinding candidates, menu projection and context subscriptions | Renderer services | `services/command` |
 | `CommandProvider`/`CommandContextKeyProvider`, `CommandMenus`, `CommandControls` | React components | `components/command` |
 
-A `Provider` returns JSX so it is a **component**; the contexts it fills and the hooks that read them are non-JSX and sink one tier below to `hooks/command`; pure logic sinks to `utils/command` (renderer-only) or `@shared/utils/command` (cross-process), and types to `@shared/types/command`. Nothing goes to `services/`, and `@shared` keeps only what **both** processes use — a resolver consumed only by the renderer (e.g. `getCommandShortcutLabel`) belongs in `utils/command`.
+A `Provider` returns JSX so it is a **component**; the contexts it fills and the hooks that read them are non-JSX and sink one tier below to `hooks/command`; pure logic sinks to `utils/command` (renderer-only) or `@shared/utils/command` (cross-process), and types to `@shared/types/command`. Window-owned registries live in `services/command`. Keep only cross-process contracts and logic in `@shared`.
 After decomposition every edge is downward (`component → component`/`hook`, `hook → hook`); the former `component → feature` and `hook → feature` inversions are gone (the importing `component`/`hook` are the **shared** buckets — a feature-internal `component` importing its own siblings is not such an inversion), and nothing is a "feature".
 
 ## 7. Anti-Patterns

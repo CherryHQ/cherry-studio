@@ -12,6 +12,7 @@ import type { AgentSessionBackgroundTasks, AgentSessionTaskEvents } from '../../
 import type { AgentSessionCompactionState } from '../../ai/agentSessionCompaction'
 import type { AgentSessionContextUsage } from '../../ai/agentSessionContextUsage'
 import type { AgentSessionCostSnapshot } from '../../ai/agentSessionCost'
+import type { AgentSessionReadinessSnapshot } from '../../ai/agentSessionReadiness'
 import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
@@ -226,6 +227,7 @@ export type CacheAgentSessionCompactionState = AgentSessionCompactionState | nul
 export type CacheAgentSessionApiRetryState = AgentSessionApiRetryState | null
 export type CacheAgentSessionSlashCommands = AgentSessionSlashCommand[] | null
 export type CacheAgentSessionBackgroundTasks = AgentSessionBackgroundTasks
+export type CacheAgentSessionReadiness = AgentSessionReadinessSnapshot
 export type CacheAgentSessionTaskEvents = AgentSessionTaskEvents
 export type CacheAgentSessionTurnOrigin = AutonomousTurnOrigin | null
 
@@ -274,3 +276,13 @@ export interface LocalAgentModelCacheEntry {
 }
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
+
+/** Restorable layout and active keys per Agent session workbench. */
+export interface AgentWorkbenchSessionTabGroups {
+  rightKeys?: string[]
+  bottomKeys?: string[]
+  rightActiveKey?: string | null
+  bottomActiveKey?: string | null
+  rightOpen?: boolean
+  bottomOpen?: boolean
+}

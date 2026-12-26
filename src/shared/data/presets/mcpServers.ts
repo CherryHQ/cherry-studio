@@ -24,11 +24,16 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
-      if (preset.disabledAutoApproveTools) Object.freeze(preset.disabledAutoApproveTools)
+      if (preset.toolSettings) {
+        Object.values(preset.toolSettings).forEach(Object.freeze)
+        Object.freeze(preset.toolSettings)
+      }
       return Object.freeze(preset)
     })
   )
 
+const requireApproval = (names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, { autoApprove: false }]))
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
 
 // Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
@@ -129,7 +134,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     name: BuiltinMcpServerNames.filesystem,
     type: 'inMemory',
     // An unconfigured server uses <userData>/Workspace; a platform-shaped path would bypass that fallback.
-    disabledAutoApproveTools: [...filesystemManualApprovalTools],
+    toolSettings: requireApproval(filesystemManualApprovalTools),
     shouldConfig: true,
     isActive: false,
     provider: 'CherryAI',
@@ -185,7 +190,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     reference: 'https://kling.ai/',
     type: 'streamableHttp',
     baseUrl: 'https://kling.ai/mcp/plugin',
-    disabledAutoApproveTools: [...klingManualApprovalTools],
+    toolSettings: requireApproval(klingManualApprovalTools),
     isActive: false,
     provider: 'Kling AI',
     installSource: 'builtin',
@@ -196,7 +201,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     reference: 'https://klingai.com/app/mcp/guide',
     type: 'streamableHttp',
     baseUrl: 'https://klingai.com/mcp/plugin',
-    disabledAutoApproveTools: [...klingManualApprovalTools],
+    toolSettings: requireApproval(klingManualApprovalTools),
     isActive: false,
     provider: 'Kling AI',
     installSource: 'builtin',

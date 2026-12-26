@@ -1,36 +1,24 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo } from 'react'
 
-import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
+import { DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import type { UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
+import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
 import {
-  bootstrapBuiltinUiPlugins,
+  attachPluginI18nBridge,
   clearPluginUiPersistCache,
+  type UiPluginRegistry,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
-import { toast } from '@renderer/services/toast'
-import { openExternalWebsite } from '@renderer/services/website'
 
-function usePluginHostActionsBridge(): PluginHostActions {
-  return useMemo<PluginHostActions>(
-    () => ({
-      notify: ({ level, title, description }) => {
-        if (level === 'error') toast.error({ title, description })
-        else if (level === 'warn') toast.warning({ title, description })
-        else if (level === 'success') toast.success({ title, description })
-        else toast.info({ title, description })
-      },
-      openExternalUrl: async (url) => {
-        await openExternalWebsite(url)
-      }
-    }),
-    []
-  )
-}
+import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
 function readPluginUiCacheBucket(
   cacheMap: Record<string, Record<string, unknown>>,
@@ -116,56 +104,80 @@ async function invokePluginRpc(
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+  options?: { readonly requirePublic?: boolean }
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
+    if (options?.requirePublic && envelope.visibility !== 'public') return
     listener(envelope.payload as TPayload, envelope.scope)
   })
 }
 
-const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
-  useHostActions: usePluginHostActionsBridge,
-  invokeRpc: invokePluginRpc,
-  subscribeEvent: subscribePluginEvent,
-  usePersistCache: usePluginPersistCacheBridge,
-  useContextKey: usePluginContextKeyBridge,
-  useTranslation: usePluginTranslationBridge
-}
+export function CherryPluginUiHostProvider({
+  children,
+  registry = uiPluginRegistry,
+  getBuiltins = getBuiltinUiPlugins,
+  windowOverrides
+}: {
+  readonly children: ReactNode
+  readonly registry?: UiPluginRegistry
+  readonly getBuiltins?: () => readonly UiPluginModule[]
+  readonly windowOverrides?: RendererWindowCommandOverrides
+}) {
+  const resolvedWindowOverrides = useMemo(
+    () => windowOverrides ?? createCherryPluginWindowCommands(registry),
+    [registry, windowOverrides]
+  )
+  const bridge = useMemo<PluginUiHostBridge>(
+    () => ({
+      getApi: (id) => registry.getApi(id),
+      subscribeApi: registry.subscribe,
+      invokeRpc: invokePluginRpc,
+      subscribeEvent: subscribePluginEvent,
+      usePersistCache: usePluginPersistCacheBridge,
+      useContextKey: usePluginContextKeyBridge,
+      useTranslation: usePluginTranslationBridge,
+      DiffViewComponent: LazyPluginDiffView
+    }),
+    [registry]
+  )
 
-export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
-    bootstrapBuiltinUiPlugins()
+    const store = new DisposableStore()
+    try {
+      registry.setWindowOverrides(resolvedWindowOverrides)
+      store.add(attachPluginI18nBridge(registry))
+      for (const mod of getBuiltins()) {
+        store.add(registry.registerPlugin(mod, { enabled: false }))
+      }
+    } catch (error) {
+      store.dispose()
+      throw error
+    }
+
     let active = true
     void ipcApi
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) {
-          if (item.installState === 'installed-enabled') {
-            uiPluginRegistry.enablePlugin(item.id)
-          } else if (item.installState === 'installed-disabled') {
-            uiPluginRegistry.disablePlugin(item.id)
-          }
-        }
+        for (const item of list) void registry.sync(item, true)
       })
       .catch(() => {})
     return () => {
       active = false
+      registry.releaseInstallations()
+      store.dispose()
     }
-  }, [])
+  }, [registry, getBuiltins, resolvedWindowOverrides])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    if (summary.installState === 'installed-enabled') {
-      uiPluginRegistry.enablePlugin(summary.id)
-    } else if (summary.installState === 'installed-disabled') {
-      uiPluginRegistry.disablePlugin(summary.id)
-    }
+    void registry.sync(summary)
   })
 
-  useIpcOn('plugin.storage_cleared', ({ pluginId }) => {
-    clearPluginUiPersistCache(pluginId)
+  useIpcOn('plugin.storage_cleared', ({ pluginId, scope }) => {
+    clearPluginUiPersistCache(pluginId, scope, registry)
   })
 
-  return <PluginUiHostProvider bridge={CHERRY_PLUGIN_UI_HOST_BRIDGE}>{children}</PluginUiHostProvider>
+  return <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
 }

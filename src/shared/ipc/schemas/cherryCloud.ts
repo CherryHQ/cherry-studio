@@ -29,6 +29,63 @@ const cherryCloudPlanModelSchema = z.looseObject({
 /** An AMD model the account must authorize; `activation_endpoint` is the same-origin path that issues its entry link. */
 const cherryCloudAmdModelSchema = cherryCloudPlanModelSchema.extend({ activation_endpoint: z.string().optional() })
 
+export const cherryCloudAutoProfileSchema = z.enum(['chat', 'agent', 'translate', 'quick'])
+
+export type CherryCloudAutoProfile = z.infer<typeof cherryCloudAutoProfileSchema>
+
+const cherryCloudAutoCandidateSchema = z.strictObject({
+  /** The Cloud model ID, without the provider prefix. */
+  modelId: z.string().min(1),
+  displayName: z.string().min(1),
+  endpointType: z.string(),
+  health: z.enum(['healthy', 'degraded']),
+  isFree: z.boolean(),
+  capabilities: z.array(z.string()),
+  contextWindow: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(),
+  minContextTokens: z.number().int().nonnegative().nullable(),
+  maxContextTokens: z.number().int().nonnegative().nullable(),
+  requiredCapabilities: z.array(z.string()),
+  whenReasoning: z.enum(['required', 'preferred', 'avoid']).nullable()
+})
+
+export type CherryCloudAutoCandidate = z.infer<typeof cherryCloudAutoCandidateSchema>
+
+/** The enabled Auto model policy the Cloud API publishes for the current identity. */
+export const cherryCloudAutoPolicySchema = z.strictObject({
+  /** `scope/plan_id/revision`; stickiness compares it, while `policyHash` also changes with health. */
+  version: z.string(),
+  policyHash: z.string(),
+  autoModel: z.strictObject({
+    displayName: z.string().min(1),
+    description: z.string().nullable(),
+    isDefault: z.boolean(),
+    isFree: z.boolean(),
+    capabilities: z.array(z.string()),
+    contextWindow: z.number().int().positive(),
+    maxOutputTokens: z.number().int().positive(),
+    availableFeatures: z.array(cherryCloudModelFeatureSchema)
+  }),
+  defaultProfile: cherryCloudAutoProfileSchema,
+  stickiness: z.strictObject({
+    mode: z.enum(['upgrade_only', 'conversation', 'none']),
+    resetOnRevisionChange: z.boolean()
+  }),
+  fallback: z.strictObject({
+    maxAttempts: z.number().int().positive(),
+    retryOnErrors: z.array(z.string())
+  }),
+  profiles: z.partialRecord(
+    cherryCloudAutoProfileSchema,
+    z.strictObject({
+      candidates: z.array(cherryCloudAutoCandidateSchema),
+      fallbackModelIds: z.array(z.string().min(1))
+    })
+  )
+})
+
+export type CherryCloudAutoPolicy = z.infer<typeof cherryCloudAutoPolicySchema>
+
 const cherryCloudModelSyncResultSchema = z.strictObject({
   entitledModelIds: z.array(UniqueModelIdSchema),
   freeModelIds: z.array(UniqueModelIdSchema),
@@ -48,7 +105,11 @@ const cherryCloudModelSyncResultSchema = z.strictObject({
   /** Standalone models that need only a Cherry AI sign-in; empty once signed in. */
   signInRequiredModels: z.array(cherryCloudPlanModelSchema),
   /** Every model the server lists, usable or not; null when the catalog could not be read. */
-  catalogModelIds: z.array(UniqueModelIdSchema).nullable()
+  catalogModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** Entitled models the server opens to the API gateway; null when that catalog could not be read, which opens none. */
+  gatewayAvailableModelIds: z.array(UniqueModelIdSchema).nullable(),
+  /** The enabled Auto policy; null when Auto is off, unsupported or not published for this identity. */
+  autoPolicy: cherryCloudAutoPolicySchema.nullable()
 })
 
 export type CherryCloudModelSyncResult = z.infer<typeof cherryCloudModelSyncResultSchema>
@@ -180,7 +241,12 @@ export const cherryCloudAccountReceiptSchema = z.strictObject({
     z.strictObject({ freshness: z.enum(['unknown', 'stale']), error: z.string().nullable() })
   ]),
   models: endpointFactSchema(cherryCloudModelSyncResultSchema),
-  plans: endpointFactSchema(cherryCloudAccountPlansSchema)
+  plans: endpointFactSchema(cherryCloudAccountPlansSchema),
+  /**
+   * Whether `models.value.autoPolicy` comes from a policy read that started after the latest plans read
+   * answered, so a plan change shown in `plans` is reflected in it. False while that read is pending or failed.
+   */
+  autoPolicyFollowsPlans: z.boolean()
 })
 export type CherryCloudAccountReceipt = z.infer<typeof cherryCloudAccountReceiptSchema>
 

@@ -638,13 +638,16 @@ export function projectMessagePart(
 export function toMessageModel(
   message: Partial<Pick<AgentSessionMessageEntity, 'modelId' | 'messageSnapshot'>>
 ): AgentMessage['model'] {
-  const snapshot = message.messageSnapshot?.model
+  const answered = message.messageSnapshot?.answeredModel
+  const snapshot = answered ?? message.messageSnapshot?.model
   const parsedId = UniqueModelIdSchema.safeParse(message.modelId)
-  const identity = parsedId.success
-    ? parseUniqueModelId(parsedId.data)
-    : snapshot
-      ? { modelId: snapshot.id, providerId: snapshot.provider }
-      : undefined
+  const identity = answered
+    ? { modelId: answered.id, providerId: answered.provider }
+    : parsedId.success
+      ? parseUniqueModelId(parsedId.data)
+      : snapshot
+        ? { modelId: snapshot.id, providerId: snapshot.provider }
+        : undefined
   if (!identity) return undefined
   const name =
     snapshot?.id === identity.modelId && snapshot.provider === identity.providerId
@@ -1015,9 +1018,7 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
     limit: query.limit ?? DEFAULT_PAGE
   }
   const page = notFound(() =>
-    query.taskId
-      ? agentTaskService.listTaskSessions(query.taskId, options)
-      : agentSessionService.listByCursor({ ...options, scope: 'all-conversations' })
+    query.taskId ? agentTaskService.listTaskSessions(query.taskId, options) : agentSessionService.listByCursor(options)
   )
   return {
     items: page.items,

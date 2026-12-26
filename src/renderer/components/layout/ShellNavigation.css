@@ -17,8 +17,11 @@
   }
 
   [data-ui~='app.shell'] {
+    --shell-background-solid: oklch(from var(--background) l c h / 1);
     --shell-content-surface: var(--background);
     --shell-content-inset: 0.375rem;
+    --shell-minimal-conversation-surface: color-mix(in oklab, var(--shell-background-solid) 60%, var(--sidebar));
+    --shell-minimal-conversation-translucent: color-mix(in oklab, var(--shell-background-solid) 30%, transparent);
 
     &:not(.shell-navigation-surface) {
       --shell-conversation-surface: transparent;
@@ -30,11 +33,14 @@
     }
 
     .dark &.shell-navigation-surface {
-      --shell-content-surface: oklch(from var(--background) l c h / 1);
+      --shell-content-surface: var(--shell-background-solid);
       --shell-conversation-surface: var(--chat-message-well-solid);
     }
 
-    .dark &.shell-navigation-surface:has(.shell-tab[data-active='true']) {
+    .dark
+      &.shell-navigation-surface[data-connected-tabs]
+      [data-ui~='app.tab-bar']:has(.shell-tab[data-active='true'])
+      + .shell-content-area {
       --shell-conversation-top-background: linear-gradient(var(--shell-content-surface) 1px, transparent 24px);
     }
   }
@@ -74,6 +80,12 @@
   }
 
   .shell-navigation[data-ui~='app.tab-bar'] {
+    --shell-tab-gap: 4px;
+    --shell-tab-radius: 10px;
+    --shell-pinned-tab-height: 1.75rem;
+  }
+
+  [data-connected-tabs] .shell-navigation[data-ui~='app.tab-bar'] {
     --shell-tab-gap: calc((var(--app-top-chrome-height) - var(--shell-tab-default-height)) / 2);
     --shell-tab-radius: 12px;
     --shell-tab-join: 10px;
@@ -82,10 +94,9 @@
       calc(var(--shell-tab-leading-corner, var(--shell-tab-radius)) - 0.5px),
       var(--shell-tab-join)
     );
-    --shell-pinned-tab-height: 1.75rem;
   }
 
-  .shell-navigation[data-ui~='app.tab-bar']:not([data-macos]) {
+  [data-connected-tabs] .shell-navigation[data-ui~='app.tab-bar']:not([data-macos]) {
     --shell-tab-top-inset: var(--shell-content-inset);
     --shell-tab-height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset) - var(--shell-tab-gap));
     --shell-pinned-tab-height: var(--shell-tab-height);
@@ -102,20 +113,20 @@
     }
   }
 
-  /* A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
-  [data-ui~='app.shell']:has(.shell-tab[data-active='true']) {
-    main[data-ui~='app.content'] {
-      /* Keep docked panes below the frame segments drawn by the tab bar. */
-      isolation: isolate;
+  /* Scope :has() to the tab bar so unrelated insertions don't restyle the whole conversation.
+     A translucent tab can't hide a border underneath it. Draw the two exposed segments instead. */
+  [data-connected-tabs] [data-ui~='app.tab-bar']:has(.shell-tab[data-active='true']) {
+    & + .shell-content-area > main[data-ui~='app.content'] {
       border-top: 0;
     }
 
-    [data-ui~='app.tab-bar']::before,
-    [data-ui~='app.tab-bar']::after {
+    &::before,
+    &::after {
       content: '';
       position: absolute;
       position-anchor: --active-shell-tab;
-      z-index: 1;
+      /* Keep the frame above docked panels and below window-wide dialogs. */
+      z-index: 75;
       top: 100%;
       height: 12px;
       border: 0.5px solid transparent;
@@ -123,14 +134,14 @@
       pointer-events: none;
     }
 
-    [data-ui~='app.tab-bar']::before {
+    &::before {
       left: 0;
       right: calc(anchor(left, 100%) + var(--shell-tab-left-join));
       border-right: 0;
       border-top-left-radius: var(--shell-tab-leading-corner, 12px);
     }
 
-    [data-ui~='app.tab-bar']::after {
+    &::after {
       left: calc(anchor(right, 0px) + var(--shell-tab-join));
       right: var(--shell-content-inset);
       border-left: 0;
@@ -139,12 +150,12 @@
   }
 
   /* Reserve the edge on every tab so changing selection never reallocates the strip width. */
-  .shell-tab {
+  [data-connected-tabs] .shell-tab {
     border-width: 0.5px 0.5px 0;
   }
 
   /* Extend the surface to the pane without moving the icon or title. */
-  .shell-tab[data-active='true'] {
+  [data-connected-tabs] .shell-tab[data-active='true'] {
     anchor-name: --active-shell-tab;
     top: calc(var(--shell-tab-top) / 2);
     height: calc(var(--shell-tab-height) + var(--shell-tab-top));
@@ -158,8 +169,8 @@
       var(--shell-content-surface);
   }
 
-  .shell-tab[data-active='true']::before,
-  .shell-tab[data-active='true']::after {
+  [data-connected-tabs] .shell-tab[data-active='true']::before,
+  [data-connected-tabs] .shell-tab[data-active='true']::after {
     content: '';
     position: absolute;
     bottom: 0;
@@ -175,19 +186,21 @@
     corner-shape: scoop;
   }
 
-  .shell-tab[data-active='true']::after {
+  [data-connected-tabs] .shell-tab[data-active='true']::after {
     right: auto;
     left: calc(100% + 0.5px);
     transform: scaleX(-1);
   }
 
   /* The tab scoop and the frame corner share the space to the left of the first tab. */
-  [data-ui~='app.shell']:has(
-    [data-ui~='app.tab-bar']
-      > :nth-child(1 of :not(.shell-tab-bar-drag-region))
-      .shell-tab:first-child[data-active='true']
-  ) {
-    --shell-tab-leading-corner: min(12px, calc(var(--shell-tab-leading-inset, 0px) / 2));
+  [data-connected-tabs]
+    [data-ui~='app.tab-bar']:has(
+      > :nth-child(1 of :not(.shell-tab-bar-drag-region)) .shell-tab:first-child[data-active='true']
+    ) {
+    &,
+    & + .shell-content-area {
+      --shell-tab-leading-corner: min(12px, calc(var(--shell-tab-leading-inset, 0px) / 2));
+    }
 
     .shell-tab:first-child::before {
       width: var(--shell-tab-leading-corner);
@@ -196,7 +209,7 @@
       border-left-width: min(0.5px, var(--shell-tab-leading-corner));
     }
 
-    main[data-ui~='app.content'] {
+    & + .shell-content-area > main[data-ui~='app.content'] {
       border-top-left-radius: var(--shell-tab-leading-corner);
     }
   }

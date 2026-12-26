@@ -21,9 +21,9 @@ await i18n.init({
   interpolation: { escapeValue: false }
 })
 
-const panel = (serverId = 'docs') => (
+const panel = (serverId = 'docs', connectionRevision?: number) => (
   <I18nextProvider i18n={i18n}>
-    <McpInstructions serverId={serverId} connectionState="connected" />
+    <McpInstructions serverId={serverId} connectionState="connected" connectionRevision={connectionRevision} />
   </I18nextProvider>
 )
 
@@ -72,5 +72,28 @@ describe('MCP instructions panel', () => {
     await Promise.resolve()
     expect(screen.queryByText('Stale guidance')).not.toBeInTheDocument()
     expect(screen.getByText('Current guidance')).toBeVisible()
+  })
+
+  it('re-fetches instructions when connectionRevision advances after a restart', async () => {
+    request
+      .mockResolvedValueOnce({
+        serverId: 'docs',
+        serverName: 'Documents',
+        text: 'Guidance v1',
+        truncated: false
+      })
+      .mockResolvedValueOnce({
+        serverId: 'docs',
+        serverName: 'Documents',
+        text: 'Guidance v2',
+        truncated: false
+      })
+
+    const view = render(panel('docs', 100))
+    expect(await screen.findByText('Guidance v1')).toBeVisible()
+
+    view.rerender(panel('docs', 200))
+    expect(await screen.findByText('Guidance v2')).toBeVisible()
+    expect(screen.queryByText('Guidance v1')).not.toBeInTheDocument()
   })
 })

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { getAgentNavigateResult, isAgentNavigateResultPart } from '../../model/navigateResult'
 import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallIdentity, ToolCallView, ToolExecutionState } from '../../model/toolCallView'
-import { getAgentNavigateResult, isAgentNavigateResultPart } from '../navigateResult'
 
 const input = { path: '/settings/provider', query: { id: 'provider-1' } }
 const output = 'Navigate link created: /settings/provider?id=provider-1'

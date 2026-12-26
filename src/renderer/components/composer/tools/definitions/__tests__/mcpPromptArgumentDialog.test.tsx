@@ -37,8 +37,7 @@ vi.mock('@cherrystudio/ui', () => ({
         {children}
       </div>
     ) : null,
-  DialogContent: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => {
-    void props
+  DialogContent: ({ children }: { children: ReactNode; [key: string]: unknown }) => {
     return <div role="dialog">{children}</div>
   },
   DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,

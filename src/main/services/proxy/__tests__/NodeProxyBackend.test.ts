@@ -41,6 +41,18 @@ function readResponse(request: http.ClientRequest): Promise<string> {
 }
 
 describe('NodeProxyBackend request binding', () => {
+  it('forwards a resolved HTTPS route without exposing the internal marker', () => {
+    const { bound, originalMethod } = bindWithSharedAgent()
+    const agent = new https.Agent()
+    const marker = Symbol.for('cherry.skipGlobalNodeProxy')
+    const options = { agent, [marker]: true }
+    bound('https://example.test', options)
+    const forwarded = originalMethod.mock.calls[0][1]
+    expect(forwarded.agent).toBe(agent)
+    expect(Reflect.has(forwarded, marker)).toBe(false)
+    expect(options[marker]).toBe(true)
+  })
+
   it('propagates the caller agent TLS stance per-request without mutating the shared proxy agent', () => {
     const { bound, originalMethod, sharedProxyAgent } = bindWithSharedAgent()
 

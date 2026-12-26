@@ -156,6 +156,20 @@ describe('useProviderDeepLinkImport', () => {
     })
   })
 
+  it.each([true, false])('rejects a space in the confirmed deep-link hostname (isNew=%s)', async (isNew) => {
+    const apiHost = 'https://example .com/v1'
+    const provider = { id: 'openai', name: 'OpenAI', type: 'openai', apiKey: 'test-key' }
+    popupShowMock.mockResolvedValue({ updatedProvider: { ...provider, apiHost }, isNew, displayName: provider.name })
+
+    renderHook(() => useProviderDeepLinkImport(JSON.stringify({ ...provider, baseUrl: apiHost }), vi.fn()))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(popupShowMock).toHaveBeenCalled()
+    expect(createProviderMock).not.toHaveBeenCalled()
+    expect(updateProviderByIdMock).not.toHaveBeenCalled()
+    expect(addApiKeyTriggerMock).not.toHaveBeenCalled()
+  })
+
   it('shows an error toast and clears the search state for invalid input', async () => {
     const onSelectProvider = vi.fn()
 

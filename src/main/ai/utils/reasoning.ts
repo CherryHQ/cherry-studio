@@ -1,7 +1,7 @@
 import type { Model } from '@shared/data/types/model'
 
 /** Extract user-defined request parameters for the selected model. */
-export function getCustomParameters(model: Model): Record<string, unknown> {
+export function getCustomParameters(model: Pick<Model, 'customParameters'>): Record<string, unknown> {
   return (
     model.customParameters?.reduce<Record<string, unknown>>((acc, param) => {
       if (!param.name?.trim()) return acc

@@ -8,6 +8,12 @@ import type { BackgroundBashExec, createBashTool } from '@earendil-works/pi-dura
 import * as z from 'zod'
 
 import { application } from '@application'
+import type {
+  ActiveShellCompletionClaim,
+  IdleShellWakeupClaim,
+  ShellClaimToken,
+  ShellWakeupLaunchBinding
+} from '@main/ai/agentSession/shellCompletion'
 import {
   terminalConversationId,
   terminalResourceId,
@@ -38,6 +44,7 @@ export const terminalToolSchemas = {
     prompt_revision: revision.optional(),
     command_id: id.optional(),
     program_revision: revision.optional(),
+    draft_revision: revision.optional(),
     yield_ms: z.number().int().min(0).max(30_000).default(1000)
   }),
   terminal_list: z.object({ cursor: revision.default(0) }),
@@ -58,7 +65,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
   terminal_open:
     'Create a persistent interactive terminal in this conversation. Separate from fresh bash/powershell calls. Returns its identity, control revision and verified shell facts.',
   terminal_send:
-    'Use kind=command with prompt_revision at a verified prompt. Yielding leaves the command running. Use kind=input with command_id and program_revision from current shellFacts to write raw stdin without a newline. Input targets the running command block, which can contain successive programs. Read output with terminal_read.',
+    'Use kind=command with prompt_revision and draft_revision at a verified empty prompt. Yielding leaves the command running. Use kind=input with command_id and program_revision from current shellFacts to write raw stdin without a newline. Input targets the running command block, which can contain successive programs. Read output with terminal_read.',
   terminal_list:
     'List persistent terminals in this conversation, with their shell, control and command facts. Paged reads never acquire control.',
   terminal_signal:
@@ -75,6 +82,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
 }
 interface Call {
   thread: string
+  diagnostic?: (message: string) => void
   toolCallId?: string
   toolTaskId?: string
   id: string
@@ -87,7 +95,9 @@ interface PipeOptions {
   env: Record<string, string>
   timeout?: number
   signal?: AbortSignal
+  waitSeconds?: number
   background?: boolean
+  wakeup?: ShellWakeupLaunchBinding
   onData?: (data: Uint8Array, truncated: boolean, source: 'stdout' | 'stderr' | 'terminal') => void
 }
 
@@ -96,6 +106,7 @@ export class TerminalTools {
   private readonly scope = new AsyncLocalStorage<Call>()
   private readonly leases = new Map<string, Promise<TerminalLease>>()
   private readonly bindingId = randomUUID()
+  private readonly activeClaims = new Set<ShellClaimToken>()
   private readonly invocations = new Map<
     string,
     { signature: string; result: Promise<Awaited<ReturnType<TerminalTools['runPipe']>>> }
@@ -109,6 +120,10 @@ export class TerminalTools {
     readonly env: Record<string, string>
   ) {
     this.conversationId = terminalConversationId.parse(conversationId)
+  }
+
+  private get notifications() {
+    return application.get('AgentTaskNotificationService')
   }
 
   private get service() {
@@ -181,6 +196,14 @@ export class TerminalTools {
       ? program
       : await findExecutableInEnv(program, { env: options.env, signal: options.signal })
     if (!file) throw new ShellExecutableError(`Shell executable unavailable: ${program}`)
+    const start = Date.now()
+    const deadlineAt = options.timeout === undefined ? undefined : start + options.timeout * 1000
+    const promoteAt =
+      options.waitSeconds !== undefined &&
+      !options.background &&
+      (options.timeout === undefined || options.timeout > options.waitSeconds)
+        ? start + options.waitSeconds * 1000
+        : undefined
     const receipt = await this.service.start({
       lease,
       signal: options.signal,
@@ -189,6 +212,13 @@ export class TerminalTools {
       toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
+      onReserved: (id) =>
+        this.notifications.trackShellTask(
+          this.conversationId,
+          id,
+          call.toolCallId ?? call.id,
+          shell === 'bash' ? options.wakeup : undefined
+        ),
       onOutput: options.onData,
       launch: {
         kind: 'pipe',
@@ -198,7 +228,7 @@ export class TerminalTools {
         cwd: options.cwd,
         env: options.env,
         stdin,
-        ...(options.timeout !== undefined && { deadlineAt: Date.now() + options.timeout * 1000 })
+        ...(deadlineAt !== undefined && { deadlineAt })
       }
     })
     if (receipt.kind !== 'resource')
@@ -206,15 +236,29 @@ export class TerminalTools {
     const ref = { host: receipt.resource.host, id: receipt.resource.id }
     let result: Awaited<ReturnType<typeof this.service.wait>>
     try {
-      result = await this.service.wait(ref, { signal: options.signal, foreground: true })
+      result = await this.service.wait(ref, { signal: options.signal, foreground: true, promoteAt, deadlineAt })
     } catch (error) {
       await this.service.stopTurn(lease, call.id)
+      const state = this.service.list(lease.conversationId).find((item) => item.id === ref.id)
+      if (state?.retention.kind === 'turn' && state.cleanup !== 'confirmed')
+        throw new Error(`${error instanceof Error ? error.message : String(error)}. Shell cleanup unconfirmed`, {
+          cause: error
+        })
       throw error
     } finally {
       this.service.detachOutput(ref)
     }
-    if (result.status === 'running')
+    if (result.status === 'running') {
+      this.notifications.publishShellReceipt(ref)
+      call.diagnostic?.(
+        options.background
+          ? 'Started in background'
+          : result.promoted
+            ? 'Foreground wait elapsed. Continuing in background'
+            : 'Moved to background'
+      )
       return { status: 'running' as const, executionId: ref.id, outputCursor: result.cursor }
+    }
     if (result.status === 'cancelled') throw new Error('aborted')
     if (result.status === 'control_transferred')
       throw new Error('Shell control transferred; execution remains available in Terminal')
@@ -368,7 +412,13 @@ export class TerminalTools {
     }
     const receipt = await this.service.mutate(
       ref,
-      { kind: 'shell-command', ...common, commandId, promptRevision: revision.parse(args.prompt_revision) },
+      {
+        kind: 'shell-command',
+        ...common,
+        commandId,
+        promptRevision: revision.parse(args.prompt_revision),
+        draftRevision: revision.parse(args.draft_revision)
+      },
       commandId
     )
     if (receipt.kind !== 'resource') return receipt
@@ -426,6 +476,7 @@ export class TerminalTools {
       ...tool,
       execute: (args, api, context) => {
         const call = {
+          diagnostic: (message: string) => api.diagnostic({ severity: 'info', code: 'background_reason', message }),
           thread: String(api.conversationId),
           toolCallId: api.callId,
           toolTaskId: String(api.taskId),
@@ -455,11 +506,43 @@ export class TerminalTools {
     }
   }
 
-  durableBackground(): BackgroundBashExec {
+  pendingCompletions(thread: string) {
+    return this.notifications.pendingShellCompletions(this.conversationId, thread)
+  }
+
+  acknowledgeCompletions(thread: string, tasks: ReturnType<TerminalTools['pendingCompletions']>) {
+    this.notifications.acknowledgeShellCompletions(this.conversationId, thread, tasks)
+  }
+
+  claimActiveCompletions(thread: string): ActiveShellCompletionClaim | undefined {
+    const claim = this.notifications.claimActiveShellCompletions(this.conversationId, thread)
+    if (claim) this.activeClaims.add(claim.token)
+    return claim
+  }
+
+  acknowledgeClaim(token: ShellClaimToken): boolean {
+    this.activeClaims.delete(token)
+    return this.notifications.acknowledgeShellClaim(token)
+  }
+
+  releaseActiveClaim(token: ShellClaimToken, options?: { consumeBudget?: boolean }): boolean {
+    this.activeClaims.delete(token)
+    return this.notifications.releaseActiveShellClaim(token, options)
+  }
+
+  findIdleClaimBySubmission(submissionId: string): IdleShellWakeupClaim | undefined {
+    return this.notifications.findIdleShellClaimBySubmission(this.conversationId, submissionId)
+  }
+
+  durableBackground(
+    waitSeconds?: () => number | undefined,
+    resolveWakeup?: (call: { thread: string; toolCallId?: string }) => ShellWakeupLaunchBinding | undefined
+  ): BackgroundBashExec {
     return (command, options, context) => {
       const call = this.scope.getStore()
       if (!call) throw new Error('Shell call has no native identity')
-      return this.durableExec(command, options, context, call, options.runInBackground)
+      const wakeup = resolveWakeup?.({ thread: call.thread, toolCallId: call.toolCallId })
+      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.(), wakeup)
     }
   }
 
@@ -468,7 +551,9 @@ export class TerminalTools {
     options: ShellExecOptions | undefined,
     context: Context,
     call: Call,
-    background = false
+    background = false,
+    waitSeconds?: number,
+    wakeup?: ShellWakeupLaunchBinding
   ): Promise<
     Result<ShellExecResult | { status: 'running'; executionId: string; outputCursor: number }, ExecutionError>
   > {
@@ -501,6 +586,8 @@ export class TerminalTools {
           timeout: options?.timeout,
           signal: context.abortSignal,
           background,
+          waitSeconds,
+          wakeup: typeof command === 'string' ? wakeup : undefined,
           onData: (data, truncated, source) => {
             if (truncated) throw new Error('Shell output observation was truncated')
             output.push(data, source === 'stderr' ? 'stderr' : 'stdout')
@@ -532,6 +619,10 @@ export class TerminalTools {
 
   async close(): Promise<void> {
     this.closed = true
+    for (const token of [...this.activeClaims]) {
+      this.activeClaims.delete(token)
+      this.notifications.releaseActiveShellClaim(token, { consumeBudget: true })
+    }
     await Promise.all([...this.leases.values()].map(async (lease) => this.service.releaseRuntime(await lease)))
   }
 }

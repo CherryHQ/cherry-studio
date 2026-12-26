@@ -45,14 +45,12 @@ Defaults to `patch` if no version is specified. Always echo the resolved target 
 
 ### Step 2: Collect Commits
 
-1. Determine the release-note collection base from the published baseline selected in Step 1, not from the package version:
-   - If the baseline tag is an ancestor of `HEAD`, use the tag.
-   - Otherwise, use the latest commit whose full message contains the exact marker `release-metadata-boundary: <baseline-tag>`. This machine marker is added to the Post Release pull request body and survives the required squash merge.
+1. If the published baseline tag is not an ancestor of `HEAD`, verify that its metadata reached main. Look for the exact line `release-metadata-boundary: <baseline-tag>` in a commit message on main.
    - For metadata pull requests created before the machine marker existed, accept a subject exactly equal to `chore(release): sync <baseline-tag> metadata` or that subject followed only by GitHub's squash suffix ` (#<PR-number>)`.
-   - Stop with an error if the tag is not an ancestor and its metadata sync commit is missing; otherwise already-released hotfixes could be included again.
-2. List all commits since that base:
+   - Stop with an error if the tag is not an ancestor and its metadata sync commit is missing; main may still lack the published metadata.
+2. Always collect candidates from the published tag. A metadata sync can land after unpublished features on main, so never truncate the range at that commit:
    ```bash
-   git log <collection-base>..HEAD --format="%H %s" --no-merges
+   git log <baseline-tag>..HEAD --format="%H %s" --no-merges
    ```
 3. For each commit, get the full body:
    ```bash
@@ -74,7 +72,7 @@ Generate release notes in **both English and Chinese** from the final user-visib
 
 **Reconcile net changes before drafting:**
 
-1. Inspect `git diff --name-status <baseline-tag> <release-head>`, then read the relevant patches and code at both endpoints. `<release-head>` is the source `HEAD` before release preparation (the frozen dispatch SHA in CI). Compare the two endpoint trees, not a three-dot merge-base diff. The collection base is only for discovering commits; when it differs from the published tag, also inspect user-visible differences missing from that commit range.
+1. Inspect `git diff --name-status <baseline-tag> <release-head>`, then read the relevant patches and code at both endpoints. `<release-head>` is the source `HEAD` before release preparation (the frozen dispatch SHA in CI). Compare the two endpoint trees, not a three-dot merge-base diff. A hotfix may have a different SHA on main. Exclude fixes already shipped by cherry-pick and check for release-only changes missing from main.
 2. Group candidates by user-visible behavior and trace related patches in chronological order, including commits excluded in Step 2. Detect explicit reverts, manual undoing, replacements, partial reversals, and reintroductions from the code; do not rely on commit wording or matching hashes alone.
 3. Omit a change introduced and fully undone during this cycle, including fixes that only addressed that temporary change. For partial reversals, replacements, or reintroductions, describe only the final outcome that differs from the published baseline, once per distinct user-visible change.
 4. If a reversal removes or changes behavior that already existed in the published baseline, describe the resulting user-visible removal or restoration. Do not discard all revert commits indiscriminately. An implementation rewrite that preserves the same user-visible behavior does not by itself justify a release-note entry.
@@ -206,7 +204,7 @@ Otherwise, ask the user to confirm before proceeding to Step 6.
 - Review the backport PR, wait for its CI, and merge it. After the resulting release-branch push passes CI, the exact-head all-platform draft rebuild starts automatically.
 - A successful exact-head all-platform build starts **`publish-release.yml`**. Approve the `release` Environment deployment after inspecting the draft. Publication then acquires the release-state lock, revalidates the approved run, release branch, tag, draft, artifacts, open PRs, and pending hotfixes, and publishes only if they still agree. The draft body contains the bilingual `electron-builder.yml` notes followed by GitHub's generated changes. The final fetched `main` SHA is the hotfix cutoff; a hotfix merged after that snapshot belongs to the next release. Publication triggers **`post-release.yml`**, which uses the published tag as its source, applies only the release metadata delta to the latest `main`, and creates a `release-sync/v{version}` metadata-only PR.
 - The metadata PR synchronizes only `package.json`, `electron-builder.yml`, release history, and the generated product manifest. It triggers **`ci.yml`**; merge it only after CI passes.
-- When squash-merging the metadata PR, set the commit title to exactly `chore(release): sync v{version} metadata` with only GitHub's optional PR-number suffix, and keep `release-metadata-boundary: v{version}` on its own line in the squash commit body so the next release can find the boundary reliably.
+- When squash-merging the metadata PR, set the commit title to exactly `chore(release): sync v{version} metadata` with only GitHub's optional PR-number suffix, and keep `release-metadata-boundary: v{version}` on its own line in the squash commit body so the next release can verify synchronization reliably.
 
 ## Constraints
 

@@ -11,42 +11,56 @@ export type McpSourceToolAccess = {
   approval: 'auto' | 'prompt'
 }
 
+export const remoteSkillTools = {
+  list: 'list_mcp_skills',
+  load: 'load_mcp_skill',
+  read: 'read_mcp_skill_file'
+} as const
+
 export function resolveMcpSourceSkillAccess(server: McpServer, skillUri: string): McpSourceToolAccess {
   const permission = server.skillPermissions?.[skillUri] ?? 'prompt'
   return { enabled: permission !== 'disabled', approval: permission === 'auto' ? 'auto' : 'prompt' }
-}
-
-export function buildMcpWireToolId(serverName: string, toolName: string): string {
-  return buildFunctionCallToolName(serverName, toolName)
 }
 
 export function buildMcpWireWildcard(serverName: string): string {
   return `mcp__${toCamelCase(serverName)}__*`
 }
 
-export function matchesMcpSourceToolRule(value: string, server: McpServer, tool: McpPolicyTool): boolean {
-  return (
-    value === tool.name ||
-    value === tool.id ||
-    value === buildMcpWireToolId(server.name, tool.name) ||
-    value === buildMcpWireWildcard(server.name)
-  )
+function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled' | 'autoApprove') {
+  const settings = server.toolSettings
+  if (!settings) return false
+  if (settings[buildMcpWireWildcard(server.name)]?.[field] === false) return true
+  const legacy = buildFunctionCallToolName(server.name, tool.name)
+  if (tool.id && tool.id !== legacy && settings[tool.id]?.[field] === false) return true
+  // Several raw names can share the same legacy spelling. An exact choice only overrides that fallback.
+  return (settings[tool.name]?.[field] ?? settings[legacy]?.[field]) === false
 }
 
 export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return server.disabledTools?.some((value) => matchesMcpSourceToolRule(value, server, tool)) ?? false
+  return hasRestriction(server, tool, 'enabled')
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return server.disabledAutoApproveTools?.some((value) => matchesMcpSourceToolRule(value, server, tool)) ?? false
+  return hasRestriction(server, tool, 'autoApprove')
+}
+
+export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {
+  return {
+    enabled: !isMcpToolDisabledBySource(server, tool),
+    autoApprove: !isMcpToolForcePromptBySource(server, tool)
+  }
+}
+
+export function toMcpToolAccess({
+  enabled,
+  autoApprove
+}: {
+  enabled: boolean
+  autoApprove: boolean
+}): McpSourceToolAccess {
+  return { enabled, approval: enabled && autoApprove ? 'auto' : 'prompt' }
 }
 
 export function resolveMcpSourceToolAccess(server: McpServer, tool: McpPolicyTool): McpSourceToolAccess {
-  if (isMcpToolDisabledBySource(server, tool)) {
-    return { enabled: false, approval: 'prompt' }
-  }
-  if (isMcpToolForcePromptBySource(server, tool)) {
-    return { enabled: true, approval: 'prompt' }
-  }
-  return { enabled: true, approval: 'auto' }
+  return toMcpToolAccess(resolveMcpSourceToolSettings(server, tool))
 }

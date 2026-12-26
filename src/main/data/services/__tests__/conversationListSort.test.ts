@@ -71,9 +71,7 @@ describe('conversation list sorting', () => {
       for (let page = 0; page < 10; page++) {
         const query = { sortBy, sortOrder, limit: 2, cursor }
         const result =
-          entityType === 'topic'
-            ? topicService.listByCursor(query)
-            : agentSessionService.listByCursor({ ...query, scope: 'ordinary' })
+          entityType === 'topic' ? topicService.listByCursor(query) : agentSessionService.listByCursor(query)
         ids.push(...result.items.map((item) => item.id))
         cursor = result.nextCursor
         if (!cursor) break
@@ -103,9 +101,7 @@ describe('conversation list sorting', () => {
         for (let page = 0; page < 10; page++) {
           const query = { sortBy: 'name' as const, sortLocale, sortOrder, cursor, limit: 1 }
           const result =
-            entityType === 'topic'
-              ? topicService.listByCursor(query)
-              : agentSessionService.listByCursor({ ...query, scope: 'ordinary' })
+            entityType === 'topic' ? topicService.listByCursor(query) : agentSessionService.listByCursor(query)
           names.push(...result.items.map((item) => item.name))
           cursor = result.nextCursor
           if (!cursor) break
@@ -121,10 +117,7 @@ describe('conversation list sorting', () => {
         ['é', 'É', 'e\u0301', 'z'].map((name, index) => ({ ...rows[0], id: `id-${index}`, name }))
       )
       const query = { sortBy: 'name' as const, sortOrder: 'asc' as const, sortLocale: 'fr-FR', limit: 1 }
-      const first =
-        entityType === 'topic'
-          ? topicService.listByCursor(query)
-          : agentSessionService.listByCursor({ ...query, scope: 'ordinary' })
+      const first = entityType === 'topic' ? topicService.listByCursor(query) : agentSessionService.listByCursor(query)
       expect(first.items.map((item) => item.id)).toEqual(['id-0'])
       expect(first.nextCursor).toBeDefined()
       const table = entityType === 'topic' ? topicTable : agentSessionTable
@@ -133,7 +126,7 @@ describe('conversation list sorting', () => {
       const rest =
         entityType === 'topic'
           ? topicService.listByCursor(remainingQuery)
-          : agentSessionService.listByCursor({ ...remainingQuery, scope: 'ordinary' })
+          : agentSessionService.listByCursor(remainingQuery)
       expect(rest.items.map((item) => item.id)).toEqual(['id-1', 'id-2', 'id-3'])
       expect(rest.nextCursor).toBeUndefined()
     })
@@ -170,7 +163,6 @@ describe('conversation list sorting', () => {
       ])
       .run()
     const result = agentSessionService.listByCursor({
-      scope: 'ordinary',
       workspaceId: 'work',
       sortBy: 'name',
       sortOrder: 'asc',
@@ -259,7 +251,15 @@ describe('conversation list sorting', () => {
     dbh.db
       .insert(agentSessionTable)
       .values([
-        { id: 'task-session', name: 'Task', workspaceId: 'work', orderKey: 'a2', createdAt: 900, taskId: 'task' },
+        {
+          id: 'task-session',
+          name: 'Task',
+          workspaceId: 'work',
+          orderKey: 'a2',
+          createdAt: 900,
+          type: 'background',
+          taskId: 'task'
+        },
         {
           id: 'background',
           name: 'Background',

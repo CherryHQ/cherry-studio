@@ -1,3 +1,4 @@
+import { asc, desc } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { TranslateHistoryKind } from '@shared/data/types/translate'
@@ -40,7 +41,9 @@ export const translateHistoryTable = sqliteTable(
     ...createUpdateTimestamps
   },
   (t) => [
-    index('translate_history_created_at_idx').on(t.createdAt),
-    index('translate_history_star_created_at_idx').on(t.star, t.createdAt)
+    index('translate_history_created_at_id_idx').on(desc(t.createdAt), asc(t.id)),
+    index('translate_history_star_created_at_idx').on(t.star, t.createdAt),
+    index('translate_history_source_lang_idx').on(t.sourceLanguage),
+    index('translate_history_target_lang_idx').on(t.targetLanguage)
   ]
 )

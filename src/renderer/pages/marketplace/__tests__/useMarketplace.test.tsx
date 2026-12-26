@@ -73,7 +73,6 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   const first = renderHook(() => useMarketplace(), { wrapper })
   expect(first.result.current.catalog.data).toEqual([skill])
   expect(first.result.current.catalog.isLoading).toBe(false)
-  expect(first.result.current.curatedCount).toBe(1)
 
   const updated = { ...skill, downloads: 25 }
   await act(async () => {
@@ -90,6 +89,23 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   const reopened = renderHook(() => useMarketplace(), { wrapper })
   expect(reopened.result.current.catalog.data).toEqual([updated])
   expect(reopened.result.current.catalog.isLoading).toBe(false)
+})
+
+it('shows a cold first page before completion without persisting partial results', async () => {
+  const last = Promise.withResolvers<MarketplaceSkillPage>()
+  vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+    if (route !== 'skill.marketplace.list') return undefined
+    if ((input as { offset: number }).offset) return last.promise
+    return { items: [skill], pagination: { offset: 0, limit: 100, total: 101, hasMore: true } }
+  })
+  const { result } = renderHook(() => useMarketplace(), { wrapper })
+  await waitFor(() => expect(result.current.catalog.data).toEqual([skill]))
+  expect(MockUseCacheUtils.getPersistCacheValue(cacheKey)).toBeFalsy()
+  const next = { ...skill, id: 'next' }
+  await act(async () =>
+    last.resolve({ items: [next], pagination: { offset: 100, limit: 100, total: 101, hasMore: false } })
+  )
+  await waitFor(() => expect(MockUseCacheUtils.getPersistCacheValue(cacheKey)).toEqual([skill, next]))
 })
 
 it('keeps the last complete catalog when refreshing fails after the first page', async () => {
@@ -528,4 +544,99 @@ it('blocks uninstall when plugin ownership is unresolved due to loading, errored
       .mocked(ipcApi.request)
       .mock.calls.filter(([route]) => route === 'plugin.uninstall' || route === 'skill.uninstall')
   ).toEqual([])
+})
+
+it('resolves installedMembers accurately via indexed lookups when membersKnown is false', () => {
+  const feedUrl = 'https://example.com/team-feed.json'
+  const unknownCurated: MarketplaceSkill = {
+    ...skill,
+    id: 'curated-pack',
+    membersKnown: false,
+    members: []
+  }
+  const unknownSub: MarketplaceSkill = {
+    ...skill,
+    id: 'sub-pack',
+    membersKnown: false,
+    members: [],
+    subscription: { sourceId: 'team', url: feedUrl, kind: 'zip' }
+  }
+  const unrelatedSub: MarketplaceSkill = {
+    ...skill,
+    id: 'other-sub-pack',
+    membersKnown: false,
+    members: [],
+    subscription: { sourceId: 'other', url: 'https://example.com/other.json', kind: 'zip' }
+  }
+
+  const installedRows: InstalledSkill[] = [
+    ...Array.from({ length: 20 }, (_, i) => ({
+      id: `noise-${i}`,
+      name: `Noise ${i}`,
+      description: null,
+      folderName: `noise-${i}`,
+      source: 'plugin' as const,
+      sourceUrl: `https://example.com/noise/${i}`,
+      sourcePluginId: `noise-plugin-${i}`,
+      namespace: `noise:ns-${i}`,
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: `hn-${i}`,
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    })),
+    {
+      id: 'curated-member-1',
+      name: 'Curated One',
+      description: null,
+      folderName: 'cherryin-curated-pack--one',
+      source: 'plugin',
+      sourceUrl: marketplaceSkillSource('curated-pack', 'one'),
+      sourcePluginId: 'cherryin-curated-pack',
+      namespace: 'cherryin:curated-pack',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'hc1',
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    },
+    {
+      id: 'sub-member-1',
+      name: 'Sub One',
+      description: null,
+      folderName: 'sub-one',
+      source: 'plugin',
+      sourceUrl: `${feedUrl}#skills%2Fsub-one`,
+      sourcePluginId: 'sub-plugin',
+      namespace: 'sub:team',
+      author: null,
+      version: '1.0.0',
+      sourceTags: [],
+      contentHash: 'hs1',
+      isGlobalEnabled: true,
+      mirrorEnabled: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isEnabled: false
+    }
+  ]
+
+  MockUseDataApiUtils.mockQueryData('/skills', installedRows)
+  const { result } = renderHook(() => useMarketplace(null, false), { wrapper })
+
+  expect(result.current.installedMembers(unknownCurated)).toEqual([
+    { path: 'one', name: 'Curated One', skillId: 'curated-member-1', sourcePluginId: 'cherryin-curated-pack' }
+  ])
+  expect(result.current.installedMembers(unknownSub)).toEqual([
+    { path: 'skills/sub-one', name: 'Sub One', skillId: 'sub-member-1', sourcePluginId: 'sub-plugin' }
+  ])
+  expect(result.current.installedMembers(unrelatedSub)).toEqual([])
 })
