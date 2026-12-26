@@ -30,11 +30,8 @@ export function isSensitiveKey(key: string): boolean {
 
 /** Shallow redaction of a flat string map (env vars, headers). */
 export function redactRecord(record: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(record)) {
-    out[key] = isSensitiveKey(key) ? REDACTED : value
-  }
-  return out
+  // Object.fromEntries defines own properties, so a parsed "__proto__" key is kept instead of hitting the setter.
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, isSensitiveKey(key) ? REDACTED : value]))
 }
 
 const MAX_STRING = 300
@@ -60,11 +57,10 @@ export function redactDeep(value: unknown): unknown {
     if (Array.isArray(val)) {
       result = val.map((v) => redact(v, seen))
     } else {
-      const out: Record<string, any> = {}
-      for (const [k, v] of Object.entries(val)) {
-        out[k] = isSensitiveKey(k) ? REDACTED : redact(v, seen)
-      }
-      result = out
+      // Object.fromEntries defines own properties, so a parsed "__proto__" key is kept instead of hitting the setter.
+      result = Object.fromEntries(
+        Object.entries(val).map(([k, v]) => [k, isSensitiveKey(k) ? REDACTED : redact(v, seen)])
+      )
     }
     // Only ancestors are circular. Removing the node on the way out keeps a
     // shared (DAG) reference redacted on every occurrence instead of misreported.
