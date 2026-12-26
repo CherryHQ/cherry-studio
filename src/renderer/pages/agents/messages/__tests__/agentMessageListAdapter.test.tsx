@@ -808,6 +808,10 @@ describe('useAgentMessageListProviderValue', () => {
     })
 
     expect(value?.actions.resolvePath?.('dist/report.md')).toBe('/tmp/workspace/dist/report.md')
+    expect(value?.actions.resolvePath?.('./report:42')).toBe('/tmp/workspace/report:42')
+    expect(value?.actions.resolvePath?.('./report(final)[v2].ts')).toBe('/tmp/workspace/report(final)[v2].ts')
+    expect(value?.actions.resolvePath?.('./file#L42')).toBe('/tmp/workspace/file#L42')
+    expect(() => value?.actions.resolvePath?.('./notes\0.md')).toThrow()
 
     void value?.actions.openPath?.('dist/report.md')
     expect(ipcApiRequest).toHaveBeenCalledWith('ai.agent.session.open_path', {
@@ -820,6 +824,13 @@ describe('useAgentMessageListProviderValue', () => {
     expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
       kind: 'path',
       path: '/tmp/workspace/dist/report.md'
+    })
+
+    ipcApiRequest.mockResolvedValueOnce({ kind: 'file' })
+    await expect(value?.actions.isDirectory?.('./report:42')).resolves.toBe(false)
+    expect(ipcApiRequest).toHaveBeenLastCalledWith('file.get_metadata', {
+      kind: 'path',
+      path: '/tmp/workspace/report:42'
     })
 
     ipcApiRequest.mockResolvedValueOnce({ kind: 'directory' })

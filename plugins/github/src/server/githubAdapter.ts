@@ -819,20 +819,35 @@ function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function hasDuplicateRateLimitBody(stderr: string, stdout: string): boolean {
+  const summary = /^gh: (.+) \(HTTP (?:403|429)\)$/.exec(stderr)?.[1]
+  if (!summary || !/\brate limit\b/i.test(summary) || !stdout.trimStart().startsWith('{')) return false
+
+  try {
+    const body = JSON.parse(stdout) as { readonly message?: unknown }
+    return body.message === summary
+  } catch {
+    return false
+  }
+}
+
 function mapAdapterError(error: unknown, fallbackMessage: string): never {
   if (error instanceof PluginError) throw error
   if (error instanceof CliBinaryUnavailableError) {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
-    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
-      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
+    const stderr = error.stderr.trim()
+    const message = sanitizeGitHubErrorMessage(
+      hasDuplicateRateLimitBody(stderr, error.stdout) ? stderr : `${error.stderr}\n${error.stdout}`
+    )
+    if (/not logged into any github|authentication failed|gh auth login/i.test(message)) {
+      throw new PluginError('GH_UNAUTHENTICATED', message || 'GitHub CLI is not authenticated.', {
         outcome: 'response-received',
         cause: error
       })
     }
-    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
+    throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
       outcome: 'response-received',
       cause: error
     })

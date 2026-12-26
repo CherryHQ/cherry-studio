@@ -328,6 +328,14 @@ type ConfigPreviewProps = { data?: ConfigPreview; failed: boolean }
 function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupId?: string }) {
   const { t } = useTranslation()
   const {
+    data: base,
+    isLoading: isBaseLoading,
+    error: baseError
+  } = useQuery('/knowledge-bases/:id', {
+    params: { id: baseId },
+    enabled: groupId === undefined
+  })
+  const {
     data: item,
     isLoading,
     error
@@ -337,7 +345,16 @@ function KnowledgeWriteDestination({ baseId, groupId }: { baseId: string; groupI
   })
 
   if (groupId === undefined) {
-    return <li className="break-all">{t('agent.toolPermission.knowledge.root')}</li>
+    const baseName = !baseError && base?.id === baseId ? base.name.trim() : undefined
+    return (
+      <li className="break-all">
+        {isBaseLoading
+          ? t('common.loading')
+          : baseName
+            ? t('agent.toolPermission.knowledge.baseRoot', { name: baseName })
+            : t('agent.toolPermission.knowledge.root')}
+      </li>
+    )
   }
 
   if (isLoading) {

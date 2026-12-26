@@ -945,16 +945,19 @@ describe('AgentRightPane', () => {
     }
   )
 
-  it('dismisses the overview popover when a plugin action opens a right panel or file', async () => {
+  it('dismisses the overview popover when a plugin action inside it opens a right panel, diff review, or file', async () => {
     const user = userEvent.setup()
     resolveArtifactPaneFileSelectionMock.mockReturnValue({ workspacePath: '/workspace', filePath: 'source.ts' })
 
-    function PluginPanelTriggers() {
-      const { openRightPanel, openFileInEditor } = useAgentSessionActions()
+    function PluginOverviewTriggers() {
+      const { openRightPanel, openDiffReview, openFileInEditor } = useAgentSessionActions()
       return (
         <>
           <button type="button" onClick={() => openRightPanel('files')}>
             plugin open panel
+          </button>
+          <button type="button" onClick={() => openDiffReview({ kind: 'scope', scopeId: 'working' })}>
+            plugin open diff
           </button>
           <button type="button" onClick={() => openFileInEditor('source.ts', 12)}>
             plugin open file
@@ -963,25 +966,48 @@ describe('AgentRightPane', () => {
       )
     }
 
-    render(
-      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
-        <AgentRightPane.Shortcuts />
-        <PluginPanelTriggers />
-        <AgentRightPane.Viewport />
-      </TestAgentRightPane>
+    const hostBridge: PluginUiHostBridge = {
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+    const pluginDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.overview-actions',
+        setup(ctx) {
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'fixture-overview-actions',
+            component: () => <PluginOverviewTriggers />
+          })
+        }
+      })
     )
 
-    const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+    try {
+      render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
 
-    await user.click(detailsToggle())
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getByRole('button', { name: 'plugin open panel' }))
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+      const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
 
-    await user.click(detailsToggle())
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getByRole('button', { name: 'plugin open file' }))
-    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+      for (const actionLabel of ['plugin open panel', 'plugin open diff', 'plugin open file']) {
+        await user.click(detailsToggle())
+        const dialog = screen.getByRole('dialog', { name: 'agent.right_pane.tabs.details' })
+        expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+        await user.click(within(dialog).getByRole('button', { name: actionLabel }))
+        expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).not.toBeInTheDocument()
+      }
+    } finally {
+      pluginDisposable.dispose()
+    }
   })
 
   it('navigates repeatedly within one file and clears locations for a plain open', async () => {
@@ -3244,7 +3270,7 @@ describe('AgentRightPane', () => {
       within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    const plan = screen.getByText('Collect diagnostics', { selector: 'ol li span' }).closest('ol')!
+    const plan = within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByRole('list')
     expect(within(plan).getByText('Patching scheduler')).toBeInTheDocument()
 
     const synthesizedPlan = planPart([

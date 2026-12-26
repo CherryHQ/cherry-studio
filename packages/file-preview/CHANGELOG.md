@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.6.0
+
+### Minor Changes
+
+- [#30238](https://github.com/CherryHQ/cherry-studio/pull/30238) [`9805941`](https://github.com/CherryHQ/cherry-studio/commit/9805941890601e82cf345669cadd18f7ae40aa5a) Thanks [@DeJeune](https://github.com/DeJeune)! - Add an "Open Dialog" fullscreen preview action (`ImagePreviewDialog`) to image file previews, with localized toolbar labels and host dialog-portal forwarding.
+
 ## 0.5.12
 
 ### Patch Changes
