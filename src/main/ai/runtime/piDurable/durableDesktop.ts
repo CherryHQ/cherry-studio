@@ -276,10 +276,14 @@ export async function prepareDurableDesktop(
                 cleanupAbort: () => context.abortSignal?.removeEventListener('abort', onAbort)
               })
               const items = [...(idle?.tasks ?? []), ...(active?.tasks ?? [])]
+              // Deliver the notice as a trailing user-role runtime message: pi-ai collapses non-leading
+              // system messages into the leading system prompt for providers without mid-conversation
+              // system support (openai-completions), so a tail `system` notice never reaches the model
+              // at the conversation end where it would be answered.
               return {
                 messages: [
                   ...request.messages,
-                  { role: 'system' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
+                  { role: 'user' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
                 ]
               }
             },

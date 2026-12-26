@@ -540,6 +540,7 @@
   "agent.session_delivery.status.failed": "Failed",
   "agent.session_delivery.waiting_for_model": "Waiting for the model…",
   "agent.session_turn_origin.goal_round": "Goal round {{round}}",
+  "agent.session_turn_origin.background_work": "Background task completed · auto-continued",
   "agent.settings.permissionMode.title": "Permission Mode",
   "agent.settings.tooling.mcp.toggle": "Toggle {{name}}",
   "agent.settings.tooling.permissionMode.acceptEdits.description": "Edits files freely. Asks before commands.",

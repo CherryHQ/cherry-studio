@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle, Target } from 'lucide-react'
+import { LoaderCircle, Target, Terminal } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -376,6 +376,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       tabIndex={showContextMenu ? 0 : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
+      {isAssistantMessage && message.turnOrigin?.kind === 'background-work' && <BackgroundWorkDivider />}
       {mcpWakeup ? (
         <div className="flex w-full flex-col items-center">
           <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
@@ -454,6 +455,26 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
     <div className="mb-1 flex min-h-5 items-center gap-1 text-xs text-foreground-tertiary">
       <Target aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
+    </div>
+  )
+}
+
+/**
+ * Timeline divider above a reply that answers a background task completion — the same dashed-anchor
+ * layout as the cross-session delivery line, so the wake-up reply reads as a new turn.
+ */
+const BackgroundWorkDivider: FC = () => {
+  const { t } = useTranslation()
+  return (
+    <div
+      data-ui="chat.background-work-divider"
+      className="my-3 flex w-full items-center gap-2 text-xs text-muted-foreground">
+      <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
+      <span className="flex min-w-0 max-w-[min(42rem,85%)] shrink-0 items-center gap-1.5">
+        <Terminal aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+        <span className="min-w-0 truncate font-normal">{t('agent.session_turn_origin.background_work')}</span>
+      </span>
+      <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
     </div>
   )
 }
