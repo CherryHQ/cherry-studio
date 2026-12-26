@@ -169,6 +169,8 @@ export type UseCacheSchema = {
     hiddenTerminalIds: string[]
     selectedTerminalId: string | null
   }
+  // Per-session workbench maximized presentation state. Renderer memory only; app restart discards it.
+  'agent.workbench.maximized.${sessionId}': CacheValueTypes.AgentWorkbenchSessionMaximizedState | null
   // Detached Chat/Agent windows keep pane state within their renderer process. These values are
   // seeded from the matching persisted preference but never sync back to the main window.
   'ui.window.chat.sidebar.width': number
@@ -288,6 +290,7 @@ export const DefaultUseCache: UseCacheSchema = {
     hiddenTerminalIds: [],
     selectedTerminalId: null
   },
+  'agent.workbench.maximized.${sessionId}': null,
   'ui.window.chat.sidebar.width': 275,
   'ui.window.chat.artifact_pane.width': 460,
   'ui.window.chat.resource_pane.width': 275,
