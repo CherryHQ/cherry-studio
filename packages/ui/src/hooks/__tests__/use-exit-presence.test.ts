@@ -50,9 +50,10 @@ describe('useExitPresence', () => {
   it('keeps function-valued payloads intact without invoking them', async () => {
     vi.useFakeTimers()
     const payload = vi.fn(() => 'value')
+    const initialProps: { value: (() => string) | null } = { value: payload }
     const { result, rerender } = renderHook(
       ({ value }: { value: (() => string) | null }) => useExitPresence(value, 120),
-      { initialProps: { value: payload } }
+      { initialProps }
     )
     rerender({ value: null })
     expect(result.current).toEqual({ value: payload, isPresent: true })
