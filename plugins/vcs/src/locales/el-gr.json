@@ -45,6 +45,7 @@
   "changes.scope.branch": "Αλλαγές",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commits",
+  "changes.scope.compare_branch": "Σύγκριση κλάδου",
   "changes.scope.latest_turn": "Τελευταίος γύρος",
   "changes.scope.no_commits": "Δεν βρέθηκαν commits",
   "changes.scope.no_turns": "Δεν υπάρχουν ακόμη γύροι",

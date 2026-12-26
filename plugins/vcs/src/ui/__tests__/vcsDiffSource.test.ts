@@ -24,6 +24,7 @@ function makeSourceContext(overrides?: {
   status?: ReturnType<typeof vi.fn>
   summary?: ReturnType<typeof vi.fn>
   fileDiff?: ReturnType<typeof vi.fn>
+  checkIgnored?: ReturnType<typeof vi.fn>
   commits?: ReturnType<typeof vi.fn>
   resolveTargetBranch?: ReturnType<typeof vi.fn>
   getCurrentBranch?: ReturnType<typeof vi.fn>
@@ -39,6 +40,7 @@ function makeSourceContext(overrides?: {
       status: overrides?.status ?? vi.fn(),
       summary: overrides?.summary ?? vi.fn(),
       fileDiff: overrides?.fileDiff ?? vi.fn(),
+      checkIgnored: overrides?.checkIgnored ?? vi.fn().mockResolvedValue([]),
       commits: overrides?.commits ?? vi.fn().mockResolvedValue([]),
       resolveTargetBranch: overrides?.resolveTargetBranch ?? vi.fn().mockResolvedValue({ branch: null })
     }
@@ -111,10 +113,12 @@ describe('vcsDiffSource', () => {
       ])
     const summary = vi.fn().mockResolvedValue([])
     const ctx = makeSourceContext({ status: vi.fn().mockResolvedValue(makeStatus()), turns, summary })
-    const scopes = await vcsDiffSource.listScopes(ctx)
-    expect(scopes).toMatchObject([{ group: 'history', kind: 'turn' }])
+    expect(await vcsDiffSource.listScopes(ctx)).toEqual([])
+    expect(turns).not.toHaveBeenCalled()
+    const historyScopes = await vcsDiffSource.listHistoryScopes!(ctx)
+    expect(historyScopes).toMatchObject([{ group: 'history', kind: 'turn' }])
     expect(turns).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1', limit: 30 }, expect.anything())
-    await vcsDiffSource.listFiles(ctx, scopes[0].id)
+    await vcsDiffSource.listFiles(ctx, historyScopes[0].id)
     expect(summary).toHaveBeenCalledWith(
       { workspacePath: '/repo', scope: { kind: 'turn', ...pair } },
       expect.anything()
@@ -225,6 +229,7 @@ describe('vcsDiffSource', () => {
         id: 'vcs:target:refs%2Fheads%2Fmain',
         kind: 'comparison',
         group: 'workspace',
+        triggerLabel: 'tr:changes.scope.compare_branch',
         label: 'tr:changes.compare_prefix main',
         emptyMessage: 'tr:changes.empty.branch'
       },
@@ -235,7 +240,14 @@ describe('vcsDiffSource', () => {
         label: 'tr:changes.scope.working',
         badge: '1',
         emptyMessage: 'tr:changes.empty'
-      },
+      }
+    ])
+    expect(resolveTargetBranch).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1' }, expect.anything())
+    expect(getCurrentBranch).toHaveBeenCalledWith({ workspacePath: '/repo' }, expect.anything())
+    expect(commits).not.toHaveBeenCalled()
+
+    const historyScopes = await vcsDiffSource.listHistoryScopes!(ctx)
+    expect(historyScopes).toEqual([
       {
         id: 'vcs:commit:abcdef1234567890',
         kind: 'snapshot',
@@ -244,8 +256,6 @@ describe('vcsDiffSource', () => {
         emptyMessage: 'tr:changes.empty.commit'
       }
     ])
-    expect(resolveTargetBranch).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1' }, expect.anything())
-    expect(getCurrentBranch).toHaveBeenCalledWith({ workspacePath: '/repo' }, expect.anything())
     expect(commits).toHaveBeenCalledWith(
       { workspacePath: '/repo', baseRef: 'refs/heads/main', limit: 50 },
       expect.anything()
@@ -275,7 +285,9 @@ describe('vcsDiffSource', () => {
       {
         workspacePath: '/repo',
         scope: { kind: 'target', targetBranch: 'refs/heads/main' },
-        filePath: 'src/a.ts'
+        filePath: 'src/a.ts',
+        kind: 'modified',
+        previousPath: null
       },
       expect.anything()
     )
@@ -295,7 +307,9 @@ describe('vcsDiffSource', () => {
     })
 
     const sameBranchScopes = await vcsDiffSource.listScopes(sameBranchCtx)
-    expect(sameBranchScopes).toEqual([
+    expect(sameBranchScopes).toEqual([])
+    const sameBranchHistory = await vcsDiffSource.listHistoryScopes!(sameBranchCtx)
+    expect(sameBranchHistory).toEqual([
       {
         id: 'vcs:commit:1111222233334444',
         kind: 'snapshot',
@@ -318,7 +332,7 @@ describe('vcsDiffSource', () => {
       getCurrentBranch: vi.fn().mockResolvedValue({ branch: 'feat/x' }),
       commits
     })
-    const fallbackScopes = await vcsDiffSource.listScopes(fallbackCtx)
+    const fallbackScopes = await vcsDiffSource.listHistoryScopes!(fallbackCtx)
     expect(fallbackScopes).toContainEqual({
       id: 'vcs:commit:4444333322221111',
       kind: 'snapshot',
@@ -377,7 +391,13 @@ describe('vcsDiffSource', () => {
 
     const diff = await vcsDiffSource.loadFileDiff(ctx, VCS_WORKING_SCOPE_ID, files[0])
     expect(fileDiffMock).toHaveBeenCalledWith(
-      { workspacePath: '/repo', scope: { kind: 'working' }, filePath: 'src/renamed.ts' },
+      {
+        workspacePath: '/repo',
+        scope: { kind: 'working' },
+        filePath: 'src/renamed.ts',
+        kind: 'renamed',
+        previousPath: 'src/old.ts'
+      },
       { signal: controller.signal }
     )
     expect(diff).toEqual({
@@ -392,7 +412,24 @@ describe('vcsDiffSource', () => {
 
     await vcsDiffSource.loadFileDiff(ctx, VCS_WORKING_SCOPE_ID, files[0], { full: true })
     expect(fileDiffMock).toHaveBeenLastCalledWith(
-      { workspacePath: '/repo', scope: { kind: 'working' }, filePath: 'src/renamed.ts', full: true },
+      {
+        workspacePath: '/repo',
+        scope: { kind: 'working' },
+        filePath: 'src/renamed.ts',
+        kind: 'renamed',
+        previousPath: 'src/old.ts',
+        full: true
+      },
+      { signal: controller.signal }
+    )
+
+    const checkIgnored = vi.fn().mockResolvedValue(['.context/cherry-electron-dev/step2.mjs'])
+    const ignoreCtx = makeSourceContext({ checkIgnored, signal: controller.signal })
+    await expect(
+      vcsDiffSource.classifyIgnoredPaths!(ignoreCtx, ['.context/cherry-electron-dev/step2.mjs', 'src/a.ts'])
+    ).resolves.toEqual(new Set(['.context/cherry-electron-dev/step2.mjs']))
+    expect(checkIgnored).toHaveBeenCalledWith(
+      { workspacePath: '/repo', paths: ['.context/cherry-electron-dev/step2.mjs', 'src/a.ts'] },
       { signal: controller.signal }
     )
   })

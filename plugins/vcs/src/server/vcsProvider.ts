@@ -18,7 +18,7 @@ import type {
   VcsStatus
 } from '../contract'
 import { gitProviderId, parseTargetBranchRef } from '../contract'
-import { readDiffSummary, readFileDiff } from './diff'
+import { checkIgnoredPaths, readDiffSummary, readFileDiff } from './diff'
 import type { Git } from './git'
 import { listGitRefs } from './refs'
 import { currentBranch, type GitRepo, readRepo } from './repo'
@@ -519,8 +519,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       return readFileDiff(git, root, scope, filePath, {
         signal: toSignal(callOpts),
         full: callOpts?.full,
-        tempDir: opts.tempDir
+        tempDir: opts.tempDir,
+        hint: callOpts?.hint
       })
+    },
+
+    async checkIgnored(cwd, paths, callOpts) {
+      const root = await requireRoot(cwd, callOpts)
+      return checkIgnoredPaths(git, root, paths, toSignal(callOpts))
     },
 
     async stage(cwd, paths, callOpts) {

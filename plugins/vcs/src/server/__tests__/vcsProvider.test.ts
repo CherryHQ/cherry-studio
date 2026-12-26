@@ -263,10 +263,10 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\nb2\n')
     await writeFile(path.join(repo, 'new.txt'), 'n1\nn2\n')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
-    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toEqual([
+    expect(byPath(await provider.getDiffSummary(repo, { kind: 'unstaged' }))).toMatchObject([
       { path: 'b.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false },
       { path: 'new.txt', previousPath: null, kind: 'untracked', additions: 2, deletions: 0, binary: false }
     ])
@@ -280,7 +280,7 @@ describe('createGitVcsProvider', () => {
   it('reports renames with their original path and diffs a single file', async () => {
     sh(repo, 'mv', 'b.txt', 'c.txt')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'staged' })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
 
@@ -295,7 +295,7 @@ describe('createGitVcsProvider', () => {
     expect(diff.patch).toContain('rename from b.txt')
 
     const { sha } = await provider.commit(repo, { message: 'refactor: rename b to c' })
-    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'commit', sha })).toMatchObject([
       { path: 'c.txt', previousPath: 'b.txt', kind: 'renamed', additions: 0, deletions: 0, binary: false }
     ])
   })
@@ -338,9 +338,31 @@ describe('createGitVcsProvider', () => {
     sh(repo, 'commit', '-am', 'main: extend b')
     sh(repo, 'checkout', 'feat/target')
 
-    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toEqual([
+    expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: 'main' })).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
     ])
+  })
+
+  it('produces content-sensitive contentDigest that changes even when line counts stay equal, supports hint-based getFileDiff, and classifies ignored paths', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '.context/\n*.tmp\n')
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nalpha\n')
+    const [first] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(first?.contentDigest).toBeTruthy()
+
+    await writeFile(path.join(repo, 'a.txt'), 'a1\nbeta1\n')
+    const [second] = (await provider.getDiffSummary(repo, { kind: 'working' })).filter((f) => f.path === 'a.txt')
+    expect(second?.additions).toBe(first?.additions)
+    expect(second?.deletions).toBe(first?.deletions)
+    expect(second?.contentDigest).toBeTruthy()
+    expect(second?.contentDigest).not.toBe(first?.contentDigest)
+
+    const hintDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt', {
+      hint: { kind: 'modified', previousPath: null }
+    })
+    expect(hintDiff.patch).toContain('+beta1')
+
+    const ignored = await provider.checkIgnored?.(repo, ['.context/cherry-electron-dev/step2.mjs', 'a.txt', 'foo.tmp'])
+    expect(ignored).toEqual(['.context/cherry-electron-dev/step2.mjs', 'foo.tmp'])
   })
 
   it('lists branches, resolves the target branch, and checks out a new branch', async () => {
@@ -526,7 +548,9 @@ describe('createGitVcsProvider', () => {
         beforeTreeOid: before.treeOid,
         afterTreeOid: after.treeOid
       })
-    ).toEqual([{ path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }])
+    ).toMatchObject([
+      { path: 'turn.txt', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
+    ])
 
     // The snapshot wrote to a throwaway index, so the real one must still be clean.
     expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 1, stagedCount: 0, untrackedCount: 1 })
@@ -666,7 +690,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(unborn, 'draft.ts'), 'newer-working-line\n')
 
     const workingSummary = await provider.getDiffSummary(unborn, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'draft.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false }
     ])
 
@@ -685,7 +709,7 @@ describe('createGitVcsProvider', () => {
     await writeFile(path.join(repo, 'b.txt'), 'b1\n')
 
     const workingSummary = await provider.getDiffSummary(repo, { kind: 'working' })
-    expect(workingSummary).toEqual([
+    expect(workingSummary).toMatchObject([
       { path: 'a.txt', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false }
     ])
 

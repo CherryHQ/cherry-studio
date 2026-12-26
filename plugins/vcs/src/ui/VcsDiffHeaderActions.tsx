@@ -116,8 +116,7 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
 
   const activeRef = confirmedTarget ?? targetFromScope
   return (
-    <div className="flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
-      <span className="shrink-0 text-[11px]">{t('changes.compare_prefix')}</span>
+    <div className="flex min-w-0 items-center text-xs text-muted-foreground">
       <GitRefPicker.Root parentPath={workspacePath} activeRef={activeRef} onSelect={handleSelectTargetRef}>
         <GitRefPicker.Trigger
           text={formatRefDisplayName(activeRef)}
@@ -143,3 +142,5 @@ export function VcsDiffHeaderActions({ scope, scopeDescriptor, refresh }: AgentD
     </div>
   )
 }
+
+export const VcsDiffScopeAdornment = VcsDiffHeaderActions

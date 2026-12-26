@@ -93,6 +93,7 @@ export interface GitExecOptions {
   readonly timeoutMs?: number
   readonly env?: Readonly<Record<string, string>>
   readonly skipHooks?: boolean
+  readonly input?: string
   readonly onOutputLine?: (line: string) => void
 }
 
@@ -180,6 +181,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         windowsHide: true,
         encoding: 'utf8'
       })
+      if (options.input !== undefined) {
+        execution.child.stdin?.end(options.input)
+      }
       if (options.onOutputLine) {
         const emit = options.onOutputLine
         for (const stream of [execution.child.stdout, execution.child.stderr]) {
