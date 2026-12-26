@@ -530,6 +530,7 @@
   "agent.session.workspace_selector.create_failed": "添加项目失败。",
   "agent.session.workspace_selector.create_new": "添加新项目",
   "agent.session.workspace_selector.empty_text": "暂无项目",
+  "agent.session.workspace_selector.install_directory_refused": "此文件夹位于 Cherry Studio 安装目录{{directory}}内，应用内升级会替换安装目录。请选择安装目录之外的文件夹。",
   "agent.session.workspace_selector.no_project": "不使用项目",
   "agent.session.workspace_selector.placeholder": "选择项目",
   "agent.session.workspace_selector.search_placeholder": "搜索项目",

@@ -554,6 +554,7 @@
   "agent.session.workspace_selector.create_failed": "Не удалось добавить проект.",
   "agent.session.workspace_selector.create_new": "Добавить новый проект",
   "agent.session.workspace_selector.empty_text": "Нет проектов",
+  "agent.session.workspace_selector.install_directory_refused": "Эта папка находится в каталоге установки Cherry Studio{{directory}}, который заменяется при обновлении из приложения. Выберите папку вне этого каталога.",
   "agent.session.workspace_selector.no_project": "Без проекта",
   "agent.session.workspace_selector.placeholder": "Выберите проект",
   "agent.session.workspace_selector.search_placeholder": "Поиск проектов",
