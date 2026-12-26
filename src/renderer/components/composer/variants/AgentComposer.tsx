@@ -1703,6 +1703,7 @@ const AgentComposerInner = ({
         })
         return
       }
+      cancelGeneratedText()
       releaseFollowupEditRef.current()
       actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
       handleDocumentChange({ text: nextText, tokens: [] })

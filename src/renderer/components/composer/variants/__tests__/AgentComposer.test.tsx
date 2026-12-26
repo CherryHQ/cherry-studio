@@ -7858,13 +7858,22 @@ describe('AgentComposer', () => {
       return { dock, originals, edit, view, component, send }
     }
 
-    it.each(['history preview', 'queued edit'])('cancels pending terminal output when leaving a %s', async (target) => {
+    async function prefillSuggestion() {
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+          topicId: 'agent-session:session-1',
+          text: 'suggestion'
+        })
+      })
+    }
+
+    it.each(['ArrowDown', 'queue removal', 'prefill'])('cancels pending terminal output on %s', async (exit) => {
       seedInputHistory(['previous'])
       const { originals, edit, dock } = await setup(['queued'])
       act(() => mocks.surfaceProps?.onTextChange('unsent'))
-      if (target === 'queued edit') await edit(originals[0].id)
+      if (exit === 'queue removal') await edit(originals[0].id)
       else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
-      expect(mocks.surfaceProps?.text).toBe(target === 'queued edit' ? 'queued' : 'previous')
+      expect(mocks.surfaceProps?.text).toBe(exit === 'queue removal' ? 'queued' : 'previous')
 
       const pending = Promise.withResolvers<string>()
       const started = Promise.withResolvers<void>()
@@ -7878,9 +7887,10 @@ describe('AgentComposer', () => {
         }
       })
       await started.promise
-      if (target === 'queued edit') await act(async () => dock().onRemove(originals[0].id))
+      if (exit === 'queue removal') await act(async () => dock().onRemove(originals[0].id))
+      else if (exit === 'prefill') await prefillSuggestion()
       else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true))
-      expect(mocks.surfaceProps?.text).toBe('unsent')
+      expect(mocks.surfaceProps?.text).toBe(exit === 'prefill' ? 'suggestion' : 'unsent')
       pending.resolve('late output')
       expect(await result).toEqual({ kind: 'cancelled' })
       expect(mocks.files).toEqual([])
@@ -7913,12 +7923,7 @@ describe('AgentComposer', () => {
       const { originals, edit, dock } = await setup(['queued'])
       await edit(originals[0].id)
       expect(mocks.surfaceProps?.text).toBe('queued')
-      await act(async () => {
-        await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
-          topicId: 'agent-session:session-1',
-          text: 'suggestion'
-        })
-      })
+      await prefillSuggestion()
       expect(mocks.surfaceProps?.text).toBe('suggestion')
       expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('suggestion')
       expect(dock().items).toEqual(originals)
