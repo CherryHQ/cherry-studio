@@ -987,18 +987,14 @@ export class TerminalHost {
         resource.core.scrollToBottom()
         resource.views.set(input.viewId, view)
       }
-      const rows: GhosttyRow[] = []
+      const { rowData } = view.snapshot
       const indices = [...view.snapshot.dirtyRows]
-      for (let row = input.rowStart; row < indices.length; row++) {
-        const value = view.snapshot.rowData[indices[row]]
-        const candidate = [...rows, value]
-        if (Buffer.byteLength(JSON.stringify(encodeTerminalRows(candidate))) > 24 * 1024) {
-          if (!rows.length) throw new Error('Terminal row exceeds frame capacity')
-          break
-        }
-        rows.push(value)
-      }
-      const encoded = encodeTerminalRows(rows)
+      const pending = indices.slice(input.rowStart)
+      const encoded = encodeTerminalRows(
+        pending.map((row) => rowData[row]),
+        24 * 1024
+      )
+      if (pending.length && !encoded.rowData.length) throw new Error('Terminal row exceeds frame capacity')
       return {
         sourceOrigin: view.sourceOrigin,
         sourceTotal: view.historyTotal,
@@ -1017,8 +1013,8 @@ export class TerminalHost {
         revision: view.revision,
         baseRevision: view.baseRevision,
         rowStart: input.rowStart,
-        rowIndices: indices.slice(input.rowStart, input.rowStart + rows.length),
-        complete: input.rowStart + rows.length === indices.length,
+        rowIndices: pending.slice(0, encoded.rowData.length),
+        complete: encoded.rowData.length === pending.length,
         styles: encoded.styles,
         snapshot: { ...view.snapshot, rowData: encoded.rowData, dirtyRows: indices }
       }
