@@ -2,21 +2,28 @@ import type { UpdateInfo } from 'builder-util-runtime'
 import { CancellationError, HttpError } from 'builder-util-runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { loggerErrorMock, netFetchMock, releaseNotesCheckMock, releaseNotesUpdaterInstances, trackAppUpdateMock } =
-  vi.hoisted(() => ({
-    loggerErrorMock: vi.fn(),
-    netFetchMock: vi.fn(),
-    releaseNotesCheckMock: vi.fn(),
-    releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
-    trackAppUpdateMock: vi.fn()
-  }))
+const {
+  loggerErrorMock,
+  loggerWarnMock,
+  netFetchMock,
+  releaseNotesCheckMock,
+  releaseNotesUpdaterInstances,
+  trackAppUpdateMock
+} = vi.hoisted(() => ({
+  loggerErrorMock: vi.fn(),
+  loggerWarnMock: vi.fn(),
+  netFetchMock: vi.fn(),
+  releaseNotesCheckMock: vi.fn(),
+  releaseNotesUpdaterInstances: [] as Array<Record<string, unknown>>,
+  trackAppUpdateMock: vi.fn()
+}))
 
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
       info: vi.fn(),
       error: loggerErrorMock,
-      warn: vi.fn()
+      warn: loggerWarnMock
     })
   }
 }))
@@ -40,7 +47,9 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/core/lifecycle', () => {
-  class MockBaseService {}
+  class MockBaseService {
+    registerDisposable = vi.fn()
+  }
   return {
     BaseService: MockBaseService,
     Injectable: () => (target: unknown) => target,
@@ -119,10 +128,12 @@ import { app, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
 import { application } from '@application'
+import { WindowType } from '@main/core/window/types'
 import { regionService } from '@main/services/RegionService'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { APP_NAME } from '@shared/utils/constants'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
+import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { AppUpdaterService, classifyUpdateFailure } from '../AppUpdaterService'
 
@@ -482,6 +493,16 @@ describe('AppUpdaterService', () => {
   })
 })
 
+function createChromiumNetError(message: string): Error {
+  const error = new Error(message)
+  error.stack = [
+    `Error: ${message}`,
+    '    at SimpleURLLoaderWrapper.<anonymous> (node:internal/electron/js2c/browser_init:4:32604)',
+    '    at SimpleURLLoaderWrapper.emit (node:events:514:28)'
+  ].join('\n')
+  return error
+}
+
 describe('update failure classification', () => {
   it.each([
     new CancellationError(),
@@ -500,5 +521,242 @@ describe('update failure classification', () => {
   it('retains broken feeds and implementation errors', () => {
     expect(shouldReportFailure(classifyUpdateFailure(new HttpError(404)))).toBe(true)
     expect(classifyUpdateFailure(new TypeError('network failed')).kind).toBe('defect')
+  })
+
+  it.each([
+    'net::ERR_NAME_NOT_RESOLVED',
+    'net::ERR_CONNECTION_REFUSED',
+    'net::ERR_CONNECTION_CLOSED',
+    'net::ERR_NETWORK_CHANGED',
+    'net::ERR_TIMED_OUT',
+    'net::ERR_INTERNET_DISCONNECTED',
+    'net::ERR_PROXY_CONNECTION_FAILED',
+    'net::ERR_CERT_AUTHORITY_INVALID',
+    'net::ERR_UNSAFE_PORT',
+    'net::ERR_PROXY_CONNECTION_FAILED at https://releases.cherry-ai.com/latest.yml'
+  ])('classifies codeless Chromium net error %s as expected environment unavailability', (message) => {
+    const error = createChromiumNetError(message)
+    expect('code' in error).toBe(false)
+    expect('errno' in error).toBe(false)
+    expect(Object.getOwnPropertyNames(error).sort()).toEqual(['message', 'stack'])
+
+    const failure = classifyUpdateFailure(error)
+    expect(failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'update_unavailable',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it.each([
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'ETIMEDOUT',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'EACCES',
+    'EPERM',
+    'ENOSPC'
+  ])('keeps Node error code %s as expected environment unavailability', (code) => {
+    const failure = classifyUpdateFailure(Object.assign(new Error('offline'), { code }))
+    expect(failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'update_unavailable',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it.each([401, 403, 408, 429, 503])('keeps HttpError %i as expected environment unavailability', (statusCode) => {
+    const failure = classifyUpdateFailure(new HttpError(statusCode))
+    expect(failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'update_unavailable',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it.each([404, 400])('keeps HttpError %i as reportable update_feed_invalid', (statusCode) => {
+    const failure = classifyUpdateFailure(new HttpError(statusCode))
+    expect(failure).toEqual({
+      source: 'application',
+      kind: 'reliability',
+      reason: 'update_feed_invalid',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(true)
+  })
+
+  it.each(['ERR_UPDATER_INVALID_SIGNATURE', 'ERR_UPDATER_INVALID_VERSION', 'ERR_CHECKSUM_MISMATCH'])(
+    'keeps updater package error %s as update_package_invalid even when message mentions net::ERR_*',
+    (code) => {
+      const failure = classifyUpdateFailure(Object.assign(new Error('net::ERR_CONNECTION_CLOSED'), { code }))
+      expect(failure).toEqual({
+        source: 'application',
+        kind: 'reliability',
+        reason: 'update_package_invalid',
+        outcome: 'failed'
+      })
+      expect(shouldReportFailure(failure)).toBe(true)
+    }
+  )
+
+  it.each([new CancellationError(), Object.assign(new Error('aborted'), { name: 'AbortError' })])(
+    'keeps cancellation error %# as expected cancelled',
+    (error) => {
+      const failure = classifyUpdateFailure(error)
+      expect(failure).toEqual({
+        source: 'environment',
+        kind: 'expected',
+        reason: 'cancelled',
+        outcome: 'cancelled'
+      })
+      expect(shouldReportFailure(failure)).toBe(false)
+    }
+  )
+
+  it.each([
+    new TypeError('net::ERR_CONNECTION_REFUSED'),
+    new ReferenceError('net::ERR_NAME_NOT_RESOLVED'),
+    new SyntaxError('net::ERR_TIMED_OUT')
+  ])('keeps JS defect %s reportable even when message matches Chromium net error', (error) => {
+    const failure = classifyUpdateFailure(error)
+    expect(failure).toEqual({
+      source: 'application',
+      kind: 'defect',
+      reason: 'update_failed',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(true)
+  })
+
+  it.each([
+    new Error('unexpected failure'),
+    new Error('net::ERR_INVALID_URL'),
+    new Error('net::ERR_INVALID_ARGUMENT'),
+    new Error('net::ERR_DISALLOWED_URL_SCHEME')
+  ])('keeps unknown or config error %s reportable as application/unknown/update_failed', (error) => {
+    const failure = classifyUpdateFailure(error)
+    expect(failure).toEqual({
+      source: 'application',
+      kind: 'unknown',
+      reason: 'update_failed',
+      outcome: 'failed'
+    })
+    expect(shouldReportFailure(failure)).toBe(true)
+  })
+})
+
+describe('AppUpdaterService update failure logging and reporting', () => {
+  let appUpdater: AppUpdaterService
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.LATEST)
+    vi.mocked(app.getVersion).mockReturnValue('1.0.0')
+    vi.mocked(regionService.getCountry).mockResolvedValue('US')
+    vi.mocked(autoUpdater.checkForUpdates).mockResolvedValue(null)
+    appUpdater = new AppUpdaterService()
+  })
+
+  function getOnErrorListener(): (error: Error) => void {
+    ;(appUpdater as any).registerAutoUpdaterListeners()
+    const call = vi.mocked(autoUpdater.on).mock.calls.find(([event]) => event === 'error')
+    if (!call) throw new Error('Expected autoUpdater error listener to be registered')
+    return call[1] as (error: Error) => void
+  }
+
+  it('logs Chromium net::ERR_NAME_NOT_RESOLVED at warn, suppresses Sentry, and still broadcasts updater error', () => {
+    const onError = getOnErrorListener()
+    const error = createChromiumNetError('net::ERR_NAME_NOT_RESOLVED')
+
+    onError(error)
+
+    expect(loggerErrorMock).not.toHaveBeenCalled()
+    expect(loggerWarnMock).toHaveBeenCalledOnce()
+    const [message, payload] = loggerWarnMock.mock.calls[0]
+    expect(message).toBe('update error')
+    expect(payload).toMatchObject({
+      operation: 'update.run',
+      failure: {
+        source: 'environment',
+        kind: 'expected',
+        reason: 'update_unavailable',
+        outcome: 'failed'
+      },
+      errorName: 'OperationError',
+      errorMessage: 'update_unavailable'
+    })
+    expect(getSentryLogContext({ module: 'AppUpdaterService', process: 'main', ...payload })).toBeUndefined()
+    expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledExactlyOnceWith(
+      WindowType.Main,
+      'app.updater.error',
+      error
+    )
+  })
+
+  it('logs Chromium net::ERR_CONNECTION_CLOSED from checkForUpdates at warn and suppresses Sentry', async () => {
+    vi.mocked(autoUpdater.checkForUpdates).mockRejectedValueOnce(createChromiumNetError('net::ERR_CONNECTION_CLOSED'))
+
+    const result = await appUpdater.checkForUpdates()
+
+    expect(result).toEqual({ currentVersion: '1.0.0', updateInfo: null })
+    expect(loggerErrorMock).not.toHaveBeenCalled()
+    expect(loggerWarnMock).toHaveBeenCalledOnce()
+    const [message, payload] = loggerWarnMock.mock.calls[0]
+    expect(message).toBe('Failed to check for update:')
+    expect(payload).toMatchObject({
+      operation: 'update.check',
+      failure: {
+        source: 'environment',
+        kind: 'expected',
+        reason: 'update_unavailable',
+        outcome: 'failed'
+      }
+    })
+    expect(getSentryLogContext({ module: 'AppUpdaterService', process: 'main', ...payload })).toBeUndefined()
+  })
+
+  it.each([
+    ['HttpError 404', () => new HttpError(404)],
+    [
+      'ERR_UPDATER_INVALID_SIGNATURE',
+      () => Object.assign(new Error('bad sig'), { code: 'ERR_UPDATER_INVALID_SIGNATURE' })
+    ],
+    ['TypeError', () => new TypeError('broken updater')]
+  ])('keeps real defect %s at error level and reportable in onError and checkForUpdates', async (_label, makeError) => {
+    const onError = getOnErrorListener()
+    onError(makeError())
+
+    expect(loggerWarnMock).not.toHaveBeenCalled()
+    expect(loggerErrorMock).toHaveBeenCalledOnce()
+    const onErrorPayload = loggerErrorMock.mock.calls[0][1]
+    expect(
+      getSentryLogContext({ module: 'AppUpdaterService', process: 'main', ...onErrorPayload })?.tags
+    ).toMatchObject({
+      'failure.source': 'application'
+    })
+
+    loggerErrorMock.mockClear()
+    loggerWarnMock.mockClear()
+    vi.mocked(autoUpdater.checkForUpdates).mockRejectedValueOnce(makeError())
+
+    await appUpdater.checkForUpdates()
+
+    expect(loggerWarnMock).not.toHaveBeenCalled()
+    expect(loggerErrorMock).toHaveBeenCalledOnce()
+    const checkPayload = loggerErrorMock.mock.calls[0][1]
+    expect(getSentryLogContext({ module: 'AppUpdaterService', process: 'main', ...checkPayload })?.tags).toMatchObject({
+      'failure.source': 'application'
+    })
   })
 })

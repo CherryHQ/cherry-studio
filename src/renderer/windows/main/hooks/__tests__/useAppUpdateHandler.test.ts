@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   popupConfirm: vi.fn(),
   popupInfo: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
   updateAppUpdateState: vi.fn(),
   updateDialogShow: vi.fn()
 }))
@@ -52,7 +53,7 @@ vi.mock('@renderer/services/popup', () => ({
 }))
 
 vi.mock('@renderer/services/toast', () => ({
-  toast: { success: mocks.toastSuccess }
+  toast: { success: mocks.toastSuccess, warning: mocks.toastWarning }
 }))
 
 vi.mock('@renderer/utils/uuid', () => ({
@@ -247,6 +248,69 @@ describe('useAppUpdateHandler', () => {
       icon: null
     })
   })
+
+  it.each([
+    'net::ERR_NAME_NOT_RESOLVED',
+    'net::ERR_CONNECTION_REFUSED',
+    'net::ERR_CERT_AUTHORITY_INVALID',
+    'net::ERR_PROXY_CONNECTION_FAILED',
+    'net::ERR_UNSAFE_PORT'
+  ])('shows a non-blocking network warning toast instead of the generic popup for manual %s', (message) => {
+    mocks.appUpdateState.manualCheck = true
+    renderHook(() => useAppUpdateHandler())
+
+    emit('app.updater.error', new Error(message))
+
+    expect(mocks.updateAppUpdateState).toHaveBeenLastCalledWith({
+      checking: false,
+      downloading: false,
+      downloadProgress: 0,
+      manualCheck: false,
+      lastErrorKey: null
+    })
+    expect(mocks.popupInfo).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledExactlyOnceWith('error.diagnosis.network')
+  })
+
+  it('stays silent and clears lastErrorKey for background Chromium net errors', () => {
+    renderHook(() => useAppUpdateHandler())
+
+    emit('app.updater.error', new Error('net::ERR_CONNECTION_CLOSED'))
+
+    expect(mocks.updateAppUpdateState).toHaveBeenLastCalledWith({
+      checking: false,
+      downloading: false,
+      downloadProgress: 0,
+      manualCheck: false,
+      lastErrorKey: null
+    })
+    expect(mocks.popupInfo).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it.each([new TypeError('net::ERR_CONNECTION_REFUSED'), new Error('net::ERR_INVALID_URL')])(
+    'keeps the generic error popup for non-network defect or config error %s',
+    (error) => {
+      mocks.appUpdateState.manualCheck = true
+      renderHook(() => useAppUpdateHandler())
+
+      emit('app.updater.error', error)
+
+      expect(mocks.updateAppUpdateState).toHaveBeenLastCalledWith({
+        checking: false,
+        downloading: false,
+        downloadProgress: 0,
+        manualCheck: false,
+        lastErrorKey: 'settings.about.updateError'
+      })
+      expect(mocks.popupInfo).toHaveBeenCalledExactlyOnceWith({
+        title: 'settings.about.updateError',
+        content: 'settings.about.updateError',
+        icon: null
+      })
+      expect(mocks.toastWarning).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe('getManualUpdateErrorMessageKey', () => {
