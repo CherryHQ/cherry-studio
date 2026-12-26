@@ -1,10 +1,10 @@
-import type { RunEditResolution, RunHistoryBoundary } from '@data/services/agentSessionRunHistory'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 
+import type { HistoryBoundary } from '../historyModel'
+
 type CheckpointReader = Pick<AgentSessionRuntimeDriver, 'type' | 'isForkCheckpoint'>
-type HistoryBoundary = Omit<RunHistoryBoundary, 'id'> & { id?: string; edit?: RunEditResolution }
 
 export function resolveForkBoundary(
   driver: AgentSessionRuntimeDriver | undefined,
@@ -37,27 +37,4 @@ export function inspectForkBoundary(
   )
     return { reason: 'unsupported_checkpoint' }
   return { reason: null, anchor: anchor.data }
-}
-
-/**
- * Whether the message menu may offer Fork at this boundary. Any settled assistant
- * message and any ready user input can fork: a valid native checkpoint uses the
- * runtime fork, otherwise the child session rebuilds its model context from product
- * history on first submission.
- */
-export function inspectForkAvailability(
-  boundary: HistoryBoundary
-): { reason: null } | { reason: NonNullable<AgentSessionHistoryActions['fork']> } {
-  if (boundary.role === 'user') {
-    return boundary.edit?.kind === 'ready' && boundary.edit.boundary !== null
-      ? { reason: null }
-      : { reason: 'not_turn_boundary' }
-  }
-  if (boundary.role !== 'assistant' || boundary.status === 'pending') return { reason: 'not_turn_boundary' }
-  return { reason: null }
-}
-
-/** Any ready user input is editable; native checkpoints are preferred, not required. */
-export function getEditFailure(edit: RunEditResolution): AgentSessionHistoryActions['edit'] {
-  return edit.kind === 'ready' && edit.boundary !== null ? null : 'invalid_target'
 }

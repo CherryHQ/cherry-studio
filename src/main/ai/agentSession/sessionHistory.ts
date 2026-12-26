@@ -5,11 +5,12 @@ import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { isReferenceHistoryRow } from '@data/services/agentSessionRunHistory'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { stripModelHistoryMetadata } from '@shared/data/types/uiParts'
 
 import type { HistoryDirective } from './sessionTransition'
 
@@ -140,14 +141,6 @@ export async function readSessionHistory(
 
   const entries: SerializedHistoryEntry[] = []
   for (const row of prefix) {
-    if (
-      row.status === 'pending' ||
-      row.status === 'streaming' ||
-      (row.role === 'user' && row.status === 'paused') ||
-      (row.deliveryStatus && row.deliveryStatus !== 'consumed')
-    ) {
-      continue
-    }
     if (row.role !== 'user' && row.role !== 'assistant') {
       if (row.role === 'system' && row.provenance) {
         const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
@@ -161,23 +154,21 @@ export async function readSessionHistory(
       }
       continue
     }
+    if (!isReferenceHistoryRow(row)) continue
     const rowFiles: CherryMessagePart[] = []
-    const parts = stripContextHandoffPart(row.data.parts ?? [])
-      // UI-only markers and rendered error metadata are not conversation content.
-      .filter((part) => part.type !== 'data-error' && part.type !== 'data-agent-session-fork')
-      .map((part) => {
-        if (part.type === 'file') rowFiles.push(part)
-        if (!isToolUIPart(part)) return part
-        return {
-          type: part.type,
-          toolCallId: part.toolCallId,
-          toolName: getToolName(part),
-          state: part.state,
-          input: part.input,
-          output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
-          errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
-        }
-      })
+    const parts = stripModelHistoryMetadata(row.data.parts ?? []).map((part) => {
+      if (part.type === 'file') rowFiles.push(part)
+      if (!isToolUIPart(part)) return part
+      return {
+        type: part.type,
+        toolCallId: part.toolCallId,
+        toolName: getToolName(part),
+        state: part.state,
+        input: part.input,
+        output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
+        errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
+      }
+    })
     entries.push({
       role: row.role,
       line: JSON.stringify({ role: row.role, status: row.status, parts }),

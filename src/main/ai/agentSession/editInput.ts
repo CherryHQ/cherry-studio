@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { application } from '@application'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isEditableMetadataPart, readCherryMeta } from '@shared/data/types/uiParts'
 
 export async function validateEditedInput(parts: CherryMessagePart[]): Promise<void> {
   if (!parts.some((part) => part.type === 'file' || (part.type === 'text' && part.text.trim())))
@@ -15,8 +15,7 @@ export async function validateEditedInput(parts: CherryMessagePart[]): Promise<v
         throw new AgentSessionEditError('input_unsupported')
       continue
     }
-    if (part.type === 'data-knowledge-scope' || part.type === 'data-handoff' || part.type === 'data-agent-session-fork')
-      continue
+    if (isEditableMetadataPart(part)) continue
     if (part.type !== 'file' || !part.url) throw new AgentSessionEditError('input_unsupported')
     try {
       const id = readCherryMeta(part)?.fileEntryId
@@ -34,9 +33,4 @@ export async function validateEditedInput(parts: CherryMessagePart[]): Promise<v
       throw new AgentSessionEditError('attachment_unavailable')
     }
   }
-}
-
-/** UI-only metadata that must not enter the editable draft or validation. */
-export function stripEditDraftMetadata(parts: CherryMessagePart[]): CherryMessagePart[] {
-  return parts.filter((part) => part.type !== 'data-agent-session-fork')
 }

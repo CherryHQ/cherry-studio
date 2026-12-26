@@ -31,10 +31,11 @@ import { Sequencer } from '@shared/utils/async'
 
 import { runtimeDriverRegistry } from '../../runtime/registry'
 import type { AgentSessionRuntimeDriver } from '../../runtime/types'
+import { isForkableMessageRow, resolveEditAvailability } from '../historyModel'
 import { isLiveRuntimeKind } from '../threadOwnership'
 import { provisionForkEnvironment, rollbackForkEnvironment } from './environment'
 import { copyForkWorkspace, forkFileIdentity, publishForkArtifact } from './files'
-import { getEditFailure, resolveForkBoundary } from './historyActions'
+import { resolveForkBoundary } from './historyActions'
 import { type AgentSessionForkResources, readForkResources, writeForkResources, removeForkResources } from './resources'
 import { workspaceHasReferences } from './workspaceCleanup'
 
@@ -158,7 +159,7 @@ export class AgentSessionForkOperations {
     if (source.version !== target.version) throw new AgentSessionEditError('history_changed')
     const agent = source.session.agentId ? agentService.getAgent(source.session.agentId) : undefined
     const driver = agent ? runtimeDriverRegistry.getAgentSessionDriver(agent.type) : undefined
-    const editFailure = getEditFailure(source.plan.resolution)
+    const editFailure = resolveEditAvailability(source.plan.resolution)
     if (editFailure) throw new AgentSessionEditError(editFailure)
     // oxlint-disable-next-line no-restricted-globals -- Fork once: detach the selected prefix before rewriting IDs and metadata.
     const prefix = structuredClone(source.prefix)
@@ -691,8 +692,8 @@ function canForkAtMessage(
   const index = rows.findIndex((row) => row.id === messageId)
   if (index < 0) return false
   const selected = rows[index]
-  if (selected.role === 'assistant') return selected.status !== 'pending'
-  if (selected.role !== 'user' || selected.delivery || selected.status === 'paused') return false
+  if (!isForkableMessageRow(selected)) return false
+  if (selected.role === 'assistant') return true
   return !(selected.replyId && rows.slice(0, index).some((row) => row.id === selected.replyId))
 }
 interface NativeHistoryGroup {

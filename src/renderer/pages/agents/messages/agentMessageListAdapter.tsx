@@ -94,9 +94,8 @@ class AgentMessagePermissions {
 
   getSnapshot = (message: MessageListItem) => {
     if (message.topicId !== this.topicId) return undefined
-    if (message.role === 'user') return !message.delivery && !this.busy && this.get(message.id)?.edit === null
-    if (message.role !== 'assistant' || message.isRunBoundary === false || message.status === 'pending')
-      return undefined
+    if (message.role === 'user') return !this.busy && this.get(message.id)?.edit === null
+    if (message.role !== 'assistant' || message.isRunBoundary === false) return undefined
     return this.get(message.sourceMessageId ?? message.id)?.fork
   }
 
