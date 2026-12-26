@@ -193,9 +193,13 @@ function PageSidePanel({
                 {!headerContent && <DialogPrimitive.Title className="sr-only">{closeLabel}</DialogPrimitive.Title>}
                 <ScrollArea
                   viewportProps={{ 'data-slot': 'page-side-panel-body' }}
-                  contentProps={{ className: cn('h-full min-h-0 space-y-4 px-5 py-3', bodyClassName) }}
+                  contentProps={{ className: 'h-full' }}
                   className="min-h-0 flex-1">
-                  {children}
+                  <div
+                    data-slot="page-side-panel-body-content"
+                    className={cn('flex min-h-full flex-col space-y-4 px-5 py-3', bodyClassName)}>
+                    {children}
+                  </div>
                 </ScrollArea>
 
                 {footer && (

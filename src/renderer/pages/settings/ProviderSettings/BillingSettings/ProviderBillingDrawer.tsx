@@ -215,6 +215,7 @@ export default function ProviderBillingDrawer({ provider, onClose }: { provider:
           ))}
           <Button
             variant="outline"
+            className="self-start"
             onClick={() =>
               setDraft({
                 ...draft,
