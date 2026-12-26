@@ -5,7 +5,13 @@ const OPTION_TEXT_LIMIT = 512
 const QUESTION_TEXT_LIMIT = 8_000
 
 function boundText(text: string, limit: number): string {
-  return text.length > limit ? `${text.slice(0, limit - 3)}...` : text
+  if (text.length <= limit) return text
+  let end = limit - 3
+  const high = text.charCodeAt(end - 1)
+  const low = text.charCodeAt(end)
+  // Keep an astral character whole instead of emitting half a surrogate pair.
+  if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff) end -= 1
+  return `${text.slice(0, end)}...`
 }
 
 function securityWarning(option: AcpPermissionOption): string | undefined {

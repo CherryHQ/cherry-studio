@@ -2888,7 +2888,7 @@
       "endpointConfigs": {
         "openai-chat-completions": {
           "adapterFamily": "gateway",
-          "baseUrl": "https://ai-gateway.vercel.sh/v1/ai"
+          "baseUrl": "https://ai-gateway.vercel.sh/v3/ai"
         }
       },
       "id": "gateway",
@@ -3159,5 +3159,5 @@
       "name": "深空渡"
     }
   ],
-  "version": "e0ac975015fab566"
+  "version": "44cc4009b6898364"
 }

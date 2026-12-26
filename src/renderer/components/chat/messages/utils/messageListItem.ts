@@ -9,7 +9,7 @@ import {
   parseUniqueModelId,
   type UniqueModelId
 } from '@shared/data/types/model'
-import { hasClearContextPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
+import { getContextHandoffPart, hasClearContextPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
 
 import type { MessageListItem } from '../types'
 import { scheduledRunFromParts } from './scheduledRunReport'
@@ -43,6 +43,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     metadata.modelId ??
     (message.role === 'assistant' && model ? createUniqueModelId(model.provider, model.id) : undefined)
 
+  const contextHandoff = getContextHandoffPart(message.parts)?.data
   const scheduledRunReport = scheduledRunFromParts(message.parts)
   const isTimelineMarker =
     (message.role !== 'assistant' && message.parts.length === 1 && isTimelineMarkerPart(message.parts[0])) ||
@@ -56,6 +57,7 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     topicId: ctx.topicId,
     parentId: metadata.parentId ?? null,
     isContextBoundary: hasClearContextPart(message.parts) || undefined,
+    ...(contextHandoff ? { contextHandoff } : {}),
     ...(isTimelineMarker ? { presentation: 'marker' as const } : {}),
     createdAt: metadata.createdAt ?? '',
     status:

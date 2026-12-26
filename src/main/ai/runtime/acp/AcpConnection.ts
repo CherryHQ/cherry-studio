@@ -330,6 +330,7 @@ export class AcpConnection extends LocalConnection {
   private session?: AcpThreadHandle
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
+  private readonly stoppedCommandTaskIds = new Set<string>()
   private harness?: ReturnType<typeof bindAcpHarness>
   private readonly decideRequest: RequestDecision = async (target, tool, toolInput, requestSignal, settle) => {
     const turn = this.turnAbort.signal
@@ -421,6 +422,8 @@ export class AcpConnection extends LocalConnection {
   private hasContextUsageReading = false
   private contextUsageModel?: string
   private usageRevision = 0
+  private lastPublishedUsage?: { model: string; used: number; contextWindow?: number }
+  private lastPublishedCost?: { nativeSessionId: string; amount: number; currency: string }
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
@@ -1339,7 +1342,10 @@ export class AcpConnection extends LocalConnection {
           this.terminals.set(terminalId, terminal)
           void terminal.exited.then((status) => {
             terminal.exitStatus = status
-            if ((status.exitCode !== undefined && status.exitCode !== 0) || Boolean(status.signal)) {
+            if (
+              !this.stoppedCommandTaskIds.has(terminalId) &&
+              ((status.exitCode !== undefined && status.exitCode !== 0) || Boolean(status.signal))
+            ) {
               this.failedCommandTaskIds.add(terminalId)
             }
             this.publishTerminal(terminalId)
@@ -1369,6 +1375,7 @@ export class AcpConnection extends LocalConnection {
         },
         kill: async (params) => {
           this.requireSession(params.sessionId)
+          this.stoppedCommandTaskIds.add(params.terminalId)
           await stopLocalAgentProcess(this.terminal(params.terminalId).child)
           return {}
         },
@@ -1751,6 +1758,7 @@ export class AcpConnection extends LocalConnection {
       model.activeModel.id !== this.contextUsageModel
     ) {
       this.contextUsageModel = undefined
+      this.lastPublishedUsage = undefined
       this.hasContextUsageReading = false
       this.events.push({
         type: 'context-usage',
@@ -1849,6 +1857,7 @@ export class AcpConnection extends LocalConnection {
     this.lateTools.clear()
     this.publishedCommandTasks.clear()
     this.failedCommandTaskIds.clear()
+    this.stoppedCommandTaskIds.clear()
     this.publishBackgroundTasks()
   }
   private publishBackgroundTasks() {
@@ -1931,7 +1940,7 @@ export class AcpConnection extends LocalConnection {
             ...(next.outputFile && { outputFile: next.outputFile }),
             status: 'in_progress',
             isBackgrounded: true,
-            canStop: false
+            canStop: this.canStopCommandTask(id)
           }
         })
       } else if (!isDeepStrictEqual(prev, next)) {
@@ -1947,18 +1956,25 @@ export class AcpConnection extends LocalConnection {
             ...(next.outputFile && { outputFile: next.outputFile }),
             status: 'in_progress',
             isBackgrounded: true,
-            canStop: false
+            canStop: this.canStopCommandTask(id)
           }
         })
       }
     }
     for (const [id, prev] of this.publishedCommandTasks) {
       if (nextCommandTasks.has(id)) continue
+      const stopped =
+        this.stoppedCommandTaskIds.has(id) ||
+        Boolean(prev.task.toolCallId && this.stoppedCommandTaskIds.has(prev.task.toolCallId))
       const failed =
         this.failedCommandTaskIds.has(id) ||
         Boolean(prev.task.toolCallId && this.failedCommandTaskIds.has(prev.task.toolCallId))
+      this.stoppedCommandTaskIds.delete(id)
       this.failedCommandTaskIds.delete(id)
-      if (prev.task.toolCallId) this.failedCommandTaskIds.delete(prev.task.toolCallId)
+      if (prev.task.toolCallId) {
+        this.stoppedCommandTaskIds.delete(prev.task.toolCallId)
+        this.failedCommandTaskIds.delete(prev.task.toolCallId)
+      }
       this.events.push({
         type: 'background-task-event',
         data: {
@@ -1968,7 +1984,7 @@ export class AcpConnection extends LocalConnection {
           taskType: prev.task.type,
           title: prev.task.description,
           ...(prev.outputFile && { outputFile: prev.outputFile }),
-          status: failed ? 'error' : 'completed',
+          status: stopped ? 'stopped' : failed ? 'error' : 'completed',
           isBackgrounded: true,
           canStop: false
         }
@@ -1982,6 +1998,11 @@ export class AcpConnection extends LocalConnection {
       this.events.push({ type: 'background-work-state', active, awaitingReply: false })
     }
   }
+  private canStopCommandTask(id: string): boolean {
+    const terminal = this.terminals.get(id)
+    return Boolean(terminal?.detached && !terminal.exitStatus)
+  }
+
   private publishSubagentEvent(sessionId: string, eventKind?: AgentTaskEventPartData['event']) {
     const entry = this.subagents.get(sessionId)
     if (!entry) return
@@ -2387,12 +2408,27 @@ export class AcpConnection extends LocalConnection {
     commands: (commands) => this.publishCommands(commands),
     usage: ({ used, size, cost }) => {
       if (cost && this.session) {
-        const snapshot = AgentSessionCostSnapshotSchema.safeParse({
+        const nextCost = {
           nativeSessionId: this.session.thread.id,
-          reportedAt: Date.now(),
-          cost: { amount: cost.amount, currency: cost.currency }
-        })
-        if (snapshot.success) this.events.push({ type: 'session-cost', snapshot: snapshot.data })
+          amount: cost.amount,
+          currency: cost.currency
+        }
+        if (
+          !this.lastPublishedCost ||
+          this.lastPublishedCost.nativeSessionId !== nextCost.nativeSessionId ||
+          this.lastPublishedCost.amount !== nextCost.amount ||
+          this.lastPublishedCost.currency !== nextCost.currency
+        ) {
+          const snapshot = AgentSessionCostSnapshotSchema.safeParse({
+            nativeSessionId: this.session.thread.id,
+            reportedAt: Date.now(),
+            cost: { amount: cost.amount, currency: cost.currency }
+          })
+          if (snapshot.success) {
+            this.lastPublishedCost = nextCost
+            this.events.push({ type: 'session-cost', snapshot: snapshot.data })
+          }
+        }
       }
       if (used < 0) return
       const model = this.localSessionInfo.activeModel?.id ?? ''
@@ -2404,6 +2440,15 @@ export class AcpConnection extends LocalConnection {
             : undefined
       this.hasContextUsageReading = true
       this.contextUsageModel = model
+      if (
+        this.lastPublishedUsage &&
+        this.lastPublishedUsage.model === model &&
+        this.lastPublishedUsage.used === used &&
+        this.lastPublishedUsage.contextWindow === contextWindow
+      ) {
+        return
+      }
+      this.lastPublishedUsage = { model, used, contextWindow }
       this.events.push({
         type: 'context-usage',
         result: {
@@ -2957,6 +3002,18 @@ export class AcpConnection extends LocalConnection {
   }
 
   async stopTask(taskId: string): Promise<boolean> {
+    const terminal = this.terminals.get(taskId)
+    if (terminal?.detached && !terminal.exitStatus) {
+      this.stoppedCommandTaskIds.add(taskId)
+      try {
+        await stopLocalAgentProcess(terminal.child)
+        return true
+      } catch (error) {
+        this.stoppedCommandTaskIds.delete(taskId)
+        logger.warn('Failed to stop ACP terminal task', { sessionId: this.sessionId, taskId, error })
+        return false
+      }
+    }
     const entry = this.subagents.get(taskId)
     if (
       !this.session ||

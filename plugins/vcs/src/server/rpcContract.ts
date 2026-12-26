@@ -168,6 +168,8 @@ const OkOutput = z.object({ ok: z.literal(true) })
 const WorktreeProjectModeSchema = z.enum(['current', 'worktree'])
 export const WorktreeStartDefaultsSchema = z.object({
   startFromRemote: z.boolean(),
+  preferRemote: z.boolean().optional(),
+  baseRef: z.string().optional(),
   remote: z.object({ remote: z.string(), ref: z.string() }).nullable()
 })
 export type WorktreeStartDefaults = z.infer<typeof WorktreeStartDefaultsSchema>
@@ -211,7 +213,20 @@ export const vcsRpcContract = {
     getCurrentBranch: oc
       .input(CurrentBranchInput)
       .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() })),
-    getBaseDefaults: oc.input(z.object({ parentPath: z.string().min(1) })).output(WorktreeStartDefaultsSchema)
+    getBaseDefaults: oc
+      .input(z.object({ parentPath: z.string().min(1), workspaceId: z.string().min(1).optional() }))
+      .output(WorktreeStartDefaultsSchema),
+    setBaseDefault: oc
+      .input(
+        z.object({
+          workspaceId: z.string().min(1),
+          baseRef: z.string().trim().max(1024).optional(),
+          fetchRemote: z.string().trim().max(100).optional(),
+          fetchRef: z.string().trim().max(200).optional(),
+          preferRemote: z.boolean().optional()
+        })
+      )
+      .output(OkOutput)
   },
   project: {
     getDefaultMode: oc
@@ -284,7 +299,8 @@ export const vcsRpcContract = {
           setUpstream: z.boolean().optional()
         })
       )
-      .output(OkOutput)
+      .output(OkOutput),
+    pull: oc.input(WorkspacePathInput).output(OkOutput)
   }
 }
 

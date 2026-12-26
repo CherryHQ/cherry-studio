@@ -19,6 +19,12 @@ describe('modelSource', () => {
     expect(modelSourceOrder('global-first')).toEqual(['huggingface', 'hf-mirror', 'modelscope'])
   })
 
+  it('honors an explicit download source override including hf-mirror acceleration', () => {
+    expect(modelSourceOrder('global-first', 'hf-mirror')).toEqual(['hf-mirror', 'modelscope', 'huggingface'])
+    expect(modelSourceOrder('china-first', 'huggingface')).toEqual(['huggingface', 'hf-mirror', 'modelscope'])
+    expect(modelSourceOrder('global-first', 'modelscope')).toEqual(['modelscope', 'hf-mirror', 'huggingface'])
+  })
+
   it('builds HuggingFace file URLs with the {model}/resolve/{revision} route', () => {
     expect(resolveModelFileUrl('huggingface', 'PaddlePaddle/PP-OCRv6_medium_det_onnx', 'inference.onnx')).toBe(
       'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/main/inference.onnx'

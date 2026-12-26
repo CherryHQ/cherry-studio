@@ -8,6 +8,7 @@ import { setupAiPipeline } from '@test-helpers/ai'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { convertToModelMessages, generateText } from 'ai'
+import { isEqual } from 'es-toolkit'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -420,6 +421,53 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
         '[media omitted because the provider rejected this image payload (rejected by provider media validation); "corrupt.png"'
       )
     })
+  })
+
+  it('retries only the green and blue PNGs when HTTP 400 names red (#29151)', async () => {
+    const files = await Promise.all(
+      ['red', 'green', 'blue'].map(async (background) => ({
+        type: 'file' as const,
+        filename: background + '.png',
+        mediaType: 'image/png',
+        data: await sharp({ create: { width: 2, height: 2, channels: 3, background } })
+          .png()
+          .toBuffer()
+      }))
+    )
+    const urls = files.map((file) => 'data:image/png;base64,' + file.data.toString('base64'))
+    const imageUrls = (messages: unknown) => extractOpenAiWireParts({ messages }).imageUrls.map((image) => image.url)
+    ai.on(
+      { predicate: ({ messages }) => imageUrls(messages).includes(urls[0]) },
+      {
+        status: 400,
+        error: {
+          message: 'Invalid image format',
+          code: 'invalid_image_format',
+          param: 'messages[0].content[0].image_url',
+          type: 'invalid_request_error'
+        }
+      }
+    )
+    ai.on({ predicate: ({ messages }) => isEqual(imageUrls(messages), urls.slice(1)) }, { content: 'Green and blue' })
+    const result = await generateText({
+      model: createRecoveryModel(),
+      maxRetries: 0,
+      messages: [{ role: 'user', content: files }]
+    }).finally(() => {
+      expect(
+        ai.wireRequests.map(({ status, body }) => [
+          status,
+          imageUrls(body.messages).map((url) => files[urls.indexOf(url)]?.filename)
+        ])
+      ).toEqual([
+        [400, ['red.png', 'green.png', 'blue.png']],
+        [200, ['green.png', 'blue.png']]
+      ])
+    })
+    expect(extractOpenAiWireParts(ai.wireRequests[1].body).texts).toEqual([
+      { messageIndex: 0, text: expect.stringContaining('rejected by provider media validation); "red.png"') }
+    ])
+    expect(result.text).toBe('Green and blue')
   })
 
   it('applies Chat-side outbound compression and dual-watermark pruning before hitting LLMock /v1/chat/completions', async () => {

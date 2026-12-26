@@ -97,6 +97,11 @@ type DialogContentProps = React.ComponentProps<typeof DialogPrimitive.Content> &
  */
 export { DIALOG_CLOSE_DURATION_MS }
 
+/**
+ * @quirk chromium-dialog-scale-raster: Omit zoom-in-99/zoom-out-99 scale animations from DialogContent while keeping fade-scale variant name
+ * @why Animating CSS scale changes Chromium compositor raster scale every frame, dropping ~60 frames (~240ms raster) on dialogs with color emoji lists
+ * @revisit Re-evaluate only if Chromium stops re-rasterizing color-emoji layers on fractional scale transitions
+ */
 function DialogContent({
   className,
   children,

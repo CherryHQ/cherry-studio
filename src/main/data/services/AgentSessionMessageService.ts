@@ -72,7 +72,11 @@ import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
-import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
+import {
+  projectMessagePartForRenderer,
+  projectMessagePartForStorageOffload,
+  projectMessagePartsForRenderer
+} from '@main/utils/messageOutputProjection'
 import {
   asMessagePartId,
   MessagePartBody,
@@ -145,6 +149,9 @@ import {
   withAnsweredModel
 } from '@shared/data/types/message'
 import {
+  type ContextHandoffPartData,
+  ContextHandoffPartDataSchema,
+  createContextHandoffPart,
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
@@ -349,6 +356,17 @@ export interface AgentSessionMessageRangeMetadata {
   readonly sessionId: string
 }
 
+export interface AgentSessionInlineToolMediaTarget {
+  readonly id: string
+  readonly sessionId: string
+}
+
+export interface AgentSessionInlineToolMediaBatch {
+  readonly targets: AgentSessionInlineToolMediaTarget[]
+  readonly nextCursor: string | null
+  readonly scanned: number
+}
+
 function canRepairAfterCrash(nativeKinds: readonly AgentSessionContextRuntimeKind[] = []): SQL {
   const retainedKinds = nativeKinds.length
     ? sql`AND c.runtime_kind NOT IN (${sql.join(
@@ -390,6 +408,19 @@ function storedToolOutput(partId?: string): SQL {
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
   ) then ${t.output} -> '$.output' else ${t.output} end`
+}
+
+/** SQL predicate: serialized tool content still carries an inline tool-media block. */
+function hasInlineToolMediaSql(column: SQL): SQL {
+  return sql`(
+    (
+      (instr(${column}, '"type":"image"') > 0
+        OR instr(${column}, '"type":"audio"') > 0
+        OR instr(${column}, '"type":"video"') > 0)
+      AND instr(${column}, '"data":"') > 0
+    )
+    OR (instr(${column}, '"type":"resource"') > 0 AND instr(${column}, '"blob":"') > 0)
+  )`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -780,7 +811,7 @@ function extractMessageToolOutputs(
     let serialized = cacheHit ? cached.serialized : (JSON.stringify(result) ?? 'null')
     const projected = cacheHit
       ? cached.projected
-      : projectMessagePartForRenderer(part, topicId, messageId, serialized, partId)
+      : projectMessagePartForStorageOffload(part, topicId, messageId, serialized, partId)
     if (
       projected === part ||
       !isToolUIPart(projected) ||
@@ -1731,6 +1762,52 @@ export class AgentSessionMessageService {
     return row
   }
 
+  /** Persist a `data-handoff` part onto an existing user message without duplicating it. */
+  attachContextHandoffPartTx(
+    tx: DbOrTx,
+    sessionId: string,
+    messageId: string,
+    handoff: ContextHandoffPartData
+  ): boolean {
+    const parsed = ContextHandoffPartDataSchema.parse(handoff)
+    this.assertActiveSession(tx, sessionId)
+    const row = this.findExistingMessageRow(tx, sessionId, messageId, true)
+    if (!row) throw DataApiErrorFactory.notFound('Message', messageId)
+    if (row.role !== 'user') throw new Error('Context handoff attachment requires a user message')
+    if (row.data.parts.some((part) => part.type === 'data-handoff')) return false
+
+    const updatedAt = Date.now()
+    const body = MessagePartBody.fromParallel(row.data.parts, row.partIds, undefined, {
+      sessionId,
+      messageId
+    }).appendIfAbsent([[newMessagePartId(), { payload: createContextHandoffPart(parsed), pos: null }]])
+    tx.update(sessionMessagesTable)
+      .set({ updatedAt })
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .run()
+    replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId, body, timestampMs: updatedAt })
+    agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+    return true
+  }
+
+  attachContextHandoffPart(sessionId: string, messageId: string, handoff: ContextHandoffPartData): boolean {
+    const attached = application
+      .get('DbService')
+      .withWriteTx((tx) => this.attachContextHandoffPartTx(tx, sessionId, messageId, handoff))
+    if (attached) {
+      agentSessionService.notifyReadModelChange([sessionId], 'projection')
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [messageId]
+        }
+      ])
+    }
+    return attached
+  }
+
   releaseInputBindingTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): boolean {
     const result = tx
       .update(sessionMessagesTable)
@@ -1909,7 +1986,20 @@ export class AgentSessionMessageService {
       eq(sessionMessagesTable.sessionId, sessionId),
       inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, plan.targetInputId))
     )
-    const rows = tx.select({ id: sessionMessagesTable.id }).from(sessionMessagesTable).where(replaced).all()
+    const rows = tx
+      .select({
+        id: sessionMessagesTable.id,
+        contextId: sessionMessagesTable.contextId,
+        inputContextId: sessionMessagesTable.inputContextId
+      })
+      .from(sessionMessagesTable)
+      .where(replaced)
+      .all()
+    const truncatedContextIds = new Set<string>()
+    for (const row of rows) {
+      if (row.contextId) truncatedContextIds.add(row.contextId)
+      if (row.inputContextId) truncatedContextIds.add(row.inputContextId)
+    }
     agentSessionContextService.removeRootMessagesTx(
       tx,
       sessionId,
@@ -1926,6 +2016,7 @@ export class AgentSessionMessageService {
       rows.map((row) => row.id)
     )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
 
@@ -3632,6 +3723,9 @@ export class AgentSessionMessageService {
         state: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.state') END`,
         approvalId: sql<string | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.id') END`,
         approved: sql<0 | 1 | null>`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.approved') END`,
+        approvalReason: sql<
+          string | null
+        >`CASE WHEN ${tool} THEN json_extract(${parts.payload}, '$.approval.reason') END`,
         taskToolUseId: sql<
           string | null
         >`CASE WHEN ${task} THEN json_extract(${parts.payload}, '$.data.toolUseId') END`,
@@ -4262,12 +4356,18 @@ export class AgentSessionMessageService {
     }
   }
 
-  getLastRuntimeResumeToken(sessionId: string, messageId?: string): string | null {
+  getLastRuntimeResumeToken(
+    sessionId: string,
+    messageId?: string,
+    runtimeKind?: AgentSessionContextRuntimeKind
+  ): string | null {
     const db = application.get('DbService').getDb()
     const head = messageId ?? getAgentSessionHead(db, sessionId)
     if (!head) return null
     const branchContext = agentSessionContextService.resolveBranchContextTx(db, sessionId, head).branchContext?.row
-    return branchContext && branchContext.status === 'active' ? branchContext.nativeThreadId : null
+    if (!branchContext || branchContext.status !== 'active') return null
+    if (runtimeKind && branchContext.runtimeKind !== runtimeKind) return null
+    return branchContext.nativeThreadId
   }
 
   /**
@@ -6122,6 +6222,48 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  countAllMessages(): number {
+    const db = application.get('DbService').getDb()
+    return db.select({ total: count() }).from(sessionMessagesTable).get()!.total
+  }
+
+  /**
+   * Scans one id-ordered page of persisted messages and returns those whose tool output
+   * still holds inline media. `nextCursor` advances over scanned messages even when they
+   * are not candidates, so callers can resume without a full-table scan in one query.
+   */
+  listInlineToolMediaMessageBatch(afterId: string | null, limit: number): AgentSessionInlineToolMediaBatch {
+    const db = application.get('DbService').getDb()
+    const rows = db.all<{ id: string; sessionId: string; hasInlineMedia: number }>(sql`
+      SELECT
+        m.id AS id,
+        m.session_id AS "sessionId",
+        (
+          EXISTS (
+            SELECT 1 FROM agent_session_tool_output t
+            WHERE t.message_id = m.id AND ${hasInlineToolMediaSql(sql`t.output`)}
+          )
+          OR EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
+              AND ${hasInlineToolMediaSql(sql`p.payload`)}
+          )
+        ) AS "hasInlineMedia"
+      FROM agent_session_message m
+      WHERE m.id > ${afterId ?? ''}
+      ORDER BY m.id
+      LIMIT ${limit}
+    `)
+    const targets = rows.filter((row) => Boolean(row.hasInlineMedia)).map(({ id, sessionId }) => ({ id, sessionId }))
+    const last = rows[rows.length - 1]
+    return {
+      targets,
+      nextCursor: rows.length === limit && last ? last.id : null,
+      scanned: rows.length
+    }
   }
 
   /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */

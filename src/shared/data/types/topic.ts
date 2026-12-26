@@ -9,10 +9,12 @@ import * as z from 'zod'
 import { GroupIdSchema } from './group'
 import { TraceIdSchema } from './trace'
 
+export const TOPIC_NAME_MAX_LENGTH = 255
+
 export const TopicIdSchema = z.uuidv4()
-export const TopicNameSchema = z.string().min(1).max(255)
+export const TopicNameSchema = z.string().min(1).max(TOPIC_NAME_MAX_LENGTH)
 /** Entity-side name validator: DB DEFAULT '' means a stored row may have an empty name. */
-export const TopicNameEntitySchema = z.string().max(255)
+export const TopicNameEntitySchema = z.string().max(TOPIC_NAME_MAX_LENGTH)
 
 /**
  * Complete topic entity as stored in database.

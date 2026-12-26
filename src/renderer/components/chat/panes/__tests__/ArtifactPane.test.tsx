@@ -452,7 +452,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 // ArtifactPane renders markdown files through the shared StaticMarkdown renderer;
-// stub it so this unit test doesn't pull in the full Streamdown component graph.
+// stub it so this unit test doesn't pull in the full markdown component graph.
 vi.mock('@renderer/components/markdown', () => ({
   StaticMarkdown: ({ id, children }: { id: string; children: string }) => (
     <div data-testid="markdown" data-md-id={id}>

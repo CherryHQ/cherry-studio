@@ -37,6 +37,8 @@ import type {
   IssueAssignee,
   IssueComment,
   MergePullRequestOutput,
+  PrArtifact,
+  PrArtifactsInput,
   PrChangedFile,
   PrCommitSummary,
   PrDraftReviewComment,
@@ -121,6 +123,8 @@ export interface WorkspaceStatusQueryOptions {
 }
 
 export interface GitHubAdapter {
+  /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
+  getCacheIdentity(): string
   getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
@@ -335,6 +339,7 @@ export interface GitHubAdapter {
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifact[]>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -596,7 +601,7 @@ export function parseGitHubRemoteUrl(remoteUrl: string, configuredHost?: string)
 
   if (!isAcceptedGitHubHost(host, configuredHost)) return null
 
-  const cleanPath = pathPart.replace(/\.git$/i, '').replace(/\/+$/, '')
+  const cleanPath = pathPart.replace(/\/+$/, '').replace(/\.git$/i, '')
   const segments = cleanPath.split('/').filter(Boolean)
   if (segments.length < 2) return null
 
@@ -817,20 +822,35 @@ function waitWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function hasDuplicateRateLimitBody(stderr: string, stdout: string): boolean {
+  const summary = /^gh: (.+) \(HTTP (?:403|429)\)$/.exec(stderr)?.[1]
+  if (!summary || !/\brate limit\b/i.test(summary) || !stdout.trimStart().startsWith('{')) return false
+
+  try {
+    const body = JSON.parse(stdout) as { readonly message?: unknown }
+    return body.message === summary
+  } catch {
+    return false
+  }
+}
+
 function mapAdapterError(error: unknown, fallbackMessage: string): never {
   if (error instanceof PluginError) throw error
   if (error instanceof CliBinaryUnavailableError) {
     throw new PluginError(error.code, error.message, { outcome: 'response-received', cause: error })
   }
   if (error instanceof CliCommandError) {
-    const combined = sanitizeGitHubErrorMessage(`${error.stderr}\n${error.stdout}`.trim())
-    if (/not logged into any github|authentication failed|gh auth login/i.test(combined)) {
-      throw new PluginError('GH_UNAUTHENTICATED', combined || 'GitHub CLI is not authenticated.', {
+    const stderr = error.stderr.trim()
+    const message = sanitizeGitHubErrorMessage(
+      hasDuplicateRateLimitBody(stderr, error.stdout) ? stderr : `${error.stderr}\n${error.stdout}`
+    )
+    if (/not logged into any github|authentication failed|gh auth login/i.test(message)) {
+      throw new PluginError('GH_UNAUTHENTICATED', message || 'GitHub CLI is not authenticated.', {
         outcome: 'response-received',
         cause: error
       })
     }
-    throw new PluginError(PluginErrorCode.INTERNAL, combined || fallbackMessage, {
+    throw new PluginError(PluginErrorCode.INTERNAL, message || fallbackMessage, {
       outcome: 'response-received',
       cause: error
     })
@@ -2240,8 +2260,8 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
   return `${normalizeBranchPrefix(branchPrefix)}${slugifyBranchSegment(slugSource)}`
 }
 
-const AUTH_CACHE_TTL_MS = 15_000
-const WORKSPACE_STATUS_CACHE_TTL_MS = 5_000
+const AUTH_CACHE_TTL_MS = 30_000
+const WORKSPACE_STATUS_CACHE_TTL_MS = 30_000
 const CACHE_EPOCH_KEY = '__cache_epoch__'
 
 function createInMemoryCacheHandle(): PluginCacheHandle {
@@ -2581,6 +2601,7 @@ export function createGhCliGitHubAdapter(
 ): GitHubAdapter {
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
   let cacheEpochSeq = 0
+  let cacheInvalidationSeq = 0
   let activeEpoch: string | null = null
   let globalFlightSeq = 0
   interface WorkspaceFlightToken {
@@ -2640,6 +2661,7 @@ export function createGhCliGitHubAdapter(
   }
 
   const clearLocalMirrorState = (clearIdentities = true): void => {
+    cacheInvalidationSeq += 1
     cleanupWorkspaceFlights()
     if (clearIdentities) {
       lastAuthIdentityByHost.clear()
@@ -2672,6 +2694,7 @@ export function createGhCliGitHubAdapter(
 
   // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
   const invalidateCachesBefore = (beforeSeq: number): void => {
+    cacheInvalidationSeq += 1
     const currentEpoch = getCacheEpoch()
     memoryCache.clear()
     activeEpoch = currentEpoch
@@ -3267,11 +3290,16 @@ export function createGhCliGitHubAdapter(
     const source = repository.isLinkedWorktree ? status.fetchSource : null
     const reviewNumber = source && /^refs\/pull\/([1-9]\d*)\/head$/.exec(source.ref)?.[1]
     const provisionedPr = reviewNumber && Number.isSafeInteger(Number(reviewNumber)) ? Number(reviewNumber) : null
+    // Named fetch sources must survive identity dedup so existing review worktrees keep their remote.
+    const sourceRemote = source ? repository.remotes.find((remote) => remote.name === source.remote) : undefined
+    const sourceInfo = sourceRemote ? parseGitHubRemoteInfo(sourceRemote, configuredHost) : null
     // A missing source remote must not silently redirect the same PR number to a fork.
     const primaryMatch =
       preferredMatch ??
       (provisionedPr
-        ? githubRemotes.find((entry) => entry.remoteName === source?.remote)
+        ? sourceRemote && sourceInfo
+          ? { remoteName: sourceRemote.name, info: sourceInfo }
+          : undefined
         : (githubRemotes.find((entry) => entry.remoteName === 'origin') ?? githubRemotes[0]))
     const remote = primaryMatch?.info ?? null
     const remoteName = primaryMatch?.remoteName ?? null
@@ -3738,6 +3766,10 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
+    getCacheIdentity() {
+      return `${getCacheEpoch()}:${cacheInvalidationSeq}`
+    },
+
     async getAuthStatus(signal, force) {
       const settings = await getSettings()
       return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
@@ -3836,7 +3868,7 @@ export function createGhCliGitHubAdapter(
         '-R',
         formatRepoSpec(repo.remote),
         '--json',
-        'number,title,body,state,isDraft,url,headRefName,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
+        'number,title,body,state,isDraft,url,headRefName,headRefOid,baseRefName,author,additions,deletions,changedFiles,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,reviews,comments'
       ]
 
       let raw: {
@@ -3847,6 +3879,7 @@ export function createGhCliGitHubAdapter(
         isDraft?: boolean
         url: string
         headRefName: string
+        headRefOid?: string
         baseRefName: string
         author?: { login?: string } | null
         additions?: number
@@ -3958,6 +3991,7 @@ export function createGhCliGitHubAdapter(
         isDraft: Boolean(raw.isDraft),
         url: raw.url,
         headRefName: raw.headRefName,
+        headRefOid: raw.headRefOid,
         baseRefName: raw.baseRefName,
         author: raw.author?.login ?? 'ghost',
         additions: raw.additions ?? 0,
@@ -3974,6 +4008,40 @@ export function createGhCliGitHubAdapter(
         ...(allowedMergeMethods !== undefined ? { allowedMergeMethods } : {}),
         viewerIsAdmin,
         comments
+      }
+    },
+
+    async listPrArtifacts({ host, owner, repo, number, headRefOid }, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const hostname = resolveNormalizedGitHubHost(host)
+      // Keep reports aligned with cached PR details even if the remote head advances.
+      const revision = headRefOid ? `&commit_oid=${encodeURIComponent(headRefOid)}` : ''
+      const endpoint = `repos/${owner}/${repo}/pulls/${number}/artifacts?per_page=100${revision}`
+      try {
+        const { stdout } = await runGhWithRetry(['api', '--hostname', hostname, endpoint, '--paginate', '--slurp'], {
+          host: hostname,
+          signal
+        })
+        const pages: Array<
+          Array<{
+            number: number
+            name: string
+            type?: string | null
+            body: string
+            commit_oid?: string | null
+            creator?: { login: string } | null
+          }>
+        > = JSON.parse(stdout)
+        return pages.flat().map(({ number, name, type, body, commit_oid, creator }) => ({
+          number,
+          name,
+          type: type || 'generic',
+          body,
+          commitOid: commit_oid ?? null,
+          author: creator?.login ?? null
+        }))
+      } catch (err) {
+        mapAdapterError(err, 'Failed to fetch pull request artifacts')
       }
     },
 
@@ -5729,7 +5797,20 @@ export function createGhCliGitHubAdapter(
           })
           if (!detected || detected.remotes.length === 0) return null
           const matched = findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)
-          return matched ? { path: workspacePath, remoteName: matched.name } : null
+          let sourceRemote: VcsRemoteInfo | null = null
+          if (detected.isLinkedWorktree) {
+            const source = await vcs.getStatus(detected.root, { signal }).catch((err) => {
+              if (signal?.aborted) throw err
+              return null
+            })
+            sourceRemote = source?.fetchSource
+              ? (detected.remotes.find((remote) => remote.name === source.fetchSource?.remote) ?? null)
+              : null
+          }
+          const preferred = sourceRemote
+            ? (findMatchingGitHubRemote([sourceRemote], owner, repo, targetHost) ?? matched)
+            : matched
+          return preferred ? { path: workspacePath, remoteName: preferred.name } : null
         })
       )
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)

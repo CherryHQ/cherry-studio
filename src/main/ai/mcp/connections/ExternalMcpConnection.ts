@@ -83,8 +83,11 @@ function isTransportFallbackError(error: unknown, candidate?: McpServerType): bo
   return false
 }
 
-// A probe failure without HTTP status also suggests a server predating server/discover.
-// The retry is single-shot and rethrows the original probe error if it fails.
+/**
+ * @quirk mcp-closed-probe-legacy-fallback: Treat statusless SdkError(EraNegotiationFailed) as legacy fallback evidence
+ * @why Legacy Streamable HTTP gateways can close server/discover (net::ERR_EMPTY_RESPONSE) with no HTTP status; the SDK emits plain EraNegotiationFailed
+ * @revisit When @modelcontextprotocol/client natively retries initialize on closed server/discover probes
+ */
 function isLegacyProbeRejection(error: unknown): error is SdkError {
   if (!SdkError.isInstance(error) || error.code !== SdkErrorCode.EraNegotiationFailed) return false
   return SdkHttpError.isInstance(error) ? error.status >= 500 : true

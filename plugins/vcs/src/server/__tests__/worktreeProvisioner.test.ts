@@ -11,6 +11,7 @@ import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
 import { createGit, type Git, GitCommandError, normalizeGitStderr } from '../git'
+import { listGitRefs } from '../refs'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createGitVcsProvider } from '../vcsProvider'
 import {
@@ -192,12 +193,13 @@ describe('worktree provisioner', () => {
   )
 
   it('checks out a new cherry branch from the current branch under the plugin root', async () => {
-    const { path: worktree, state } = await provision()
+    const { path: worktree, state, name } = await provision()
 
     expect(path.relative(root, worktree).startsWith('..')).toBe(false)
     expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
     expect(state).toMatchObject({ repoRoot: repo, baseRef: 'refs/heads/main', branchCreatedByCherry: true })
     expect(state.branch).toMatch(/^cherry\/worktree-/)
+    expect(name).toBe(state.branch)
     expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD')).toBe(state.branch)
   })
 
@@ -348,23 +350,254 @@ describe('worktree provisioner', () => {
     expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
   })
 
-  it('uses the git plugin project mode for new-session defaults', async () => {
-    let mode: 'current' | 'worktree' = 'current'
+  it('prefers the repository default remote branch over an incidental feature branch upstream when starting from remote', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+
+    // Check out a feature branch that also tracks origin/feat/wip.
+    sh(repo, 'checkout', '-b', 'feat/wip')
+    await writeFile(path.join(repo, 'wip.txt'), 'wip')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'wip')
+    sh(repo, 'push', '-u', 'origin', 'feat/wip')
+
+    // Advance origin/main remotely so we verify the live fetch hits origin/main, not origin/feat/wip.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'main', remote, publisher)
+    await writeFile(path.join(publisher, 'main-update.txt'), 'latest-main')
+    sh(publisher, 'add', '.')
+    sh(publisher, 'commit', '-m', 'main remote update')
+    const latestMain = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'main')
+
     const configured = createWorktreeProvisioner({
       git,
       worktreesRoot: root,
       logger,
-      readProjectMode: async () => mode,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: true })
+    })
+    const created = await configured.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latestMain)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+  })
+
+  it('persists per-project mode and remembered worktree base, falling back cleanly when a remembered ref is deleted', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    sh(repo, 'checkout', '-b', 'feat/temp')
+    sh(repo, 'push', '-u', 'origin', 'feat/temp')
+
+    let saved: {
+      mode: 'current' | 'worktree'
+      defaultBase?: { baseRef?: string; fetchRemote?: string; fetchRef?: string; preferRemote?: boolean }
+    } = { mode: 'current' }
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectSettings: async () => saved,
       writeProjectMode: async (_workspaceId, next) => {
-        mode = next
-        return mode
+        saved = { ...saved, mode: next }
+        return next
+      },
+      writeProjectDefaultBase: async (_workspaceId, next) => {
+        saved = { ...saved, defaultBase: next }
+        return next
       }
     })
+
+    // Mode off -> null.
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+
+    // Enabling worktree mode without a saved base resolves to the repository default branch (main), not feat/temp.
     await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
-    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({})
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main'
+    })
+
+    // Remembering origin/main survives switching back to current checkout and re-enabling worktree mode.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/main',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/main',
+          preferRemote: true
+        }
+      },
+      call()
+    )
     await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: null }, call())
     expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toBeNull()
+    await configured.setSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo, options: {} }, call())
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+
+    // Deleting a remembered feature branch falls back to origin/main while preserving preferRemote=true.
+    await configured.setSessionDefault?.(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/feat/temp',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/feat/temp',
+          preferRemote: true
+        }
+      },
+      call()
+    )
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'feat/temp')
+    sh(repo, 'update-ref', '-d', 'refs/remotes/origin/feat/temp')
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+  })
+
+  it('does not silently restore a stale local branch when a remembered upstream is deleted (pruned or unpruned)', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'remote', 'set-head', 'origin', 'main')
+    const mainHead = sh(repo, 'rev-parse', 'refs/heads/main')
+
+    sh(repo, 'checkout', '-b', 'topic')
+    await writeFile(path.join(repo, 'topic.txt'), 'topic')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'topic')
+    sh(repo, 'push', '-u', 'origin', 'topic')
+
+    let saved: {
+      mode: 'current' | 'worktree'
+      defaultBase?: { baseRef?: string; fetchRemote?: string; fetchRef?: string; preferRemote?: boolean }
+    } = {
+      mode: 'worktree',
+      defaultBase: {
+        baseRef: 'refs/heads/topic',
+        fetchRemote: 'origin',
+        fetchRef: 'refs/heads/topic',
+        preferRemote: true
+      }
+    }
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      readProjectSettings: async () => saved,
+      writeProjectDefaultBase: async (_ws, next) => {
+        saved = { ...saved, defaultBase: next }
+        return next
+      }
+    })
+
+    // Delete origin/topic on the remote WITHOUT pruning the local tracking ref first.
+    sh(remote, 'branch', '-D', 'topic')
+    const created = await configured.provision(
+      {
+        workspaceId: 'ws-1',
+        parentPath: repo,
+        options: {
+          baseRef: 'refs/heads/topic',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/heads/topic',
+          preferRemote: true
+        },
+        onProgress: () => {}
+      },
+      call()
+    )
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(mainHead)
+    expect(created.state).toMatchObject({ fetchRemote: 'origin', fetchRef: 'refs/heads/main' })
+    expect(saved.defaultBase).toEqual({ preferRemote: true })
+
+    // Case 2: pruned tracking ref while local topic still exists must NOT fall back to local topic with remote=null.
+    saved = {
+      mode: 'worktree',
+      defaultBase: {
+        baseRef: 'refs/heads/topic',
+        fetchRemote: 'origin',
+        fetchRef: 'refs/heads/topic',
+        preferRemote: true
+      }
+    }
+    sh(repo, 'update-ref', '-d', 'refs/remotes/origin/topic')
+    expect(await configured.getSessionDefault?.({ workspaceId: 'ws-1', parentPath: repo }, call())).toEqual({
+      baseRef: 'refs/heads/main',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/main',
+      preferRemote: true
+    })
+  })
+
+  it('honors the project remembered local base when provisioning with empty options before UI defaults hydrate', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    await writeFile(path.join(repo, 'release.txt'), 'release')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release')
+    const releaseHead = sh(repo, 'rev-parse', 'HEAD')
+
+    sh(repo, 'checkout', '-b', 'feature')
+    await writeFile(path.join(repo, 'feature.txt'), 'feature')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'feature')
+
+    const configured = createWorktreeProvisioner({
+      git,
+      worktreesRoot: root,
+      logger,
+      getSettings: async () => ({ ...DEFAULT_VCS_SETTINGS, worktreeStartFromRemote: false }),
+      readProjectSettings: async () => ({
+        mode: 'worktree',
+        defaultBase: { baseRef: 'refs/heads/release', preferRemote: false }
+      })
+    })
+
+    const created = await configured.provision(
+      { workspaceId: 'ws-1', parentPath: repo, options: {}, onProgress: () => {} },
+      call()
+    )
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(releaseHead)
+  })
+
+  it('resolves remote fetch source from custom Git fetch refspecs instead of splitting tracking names', async () => {
+    const remote = path.join(tmp, 'custom-origin.git')
+    sh(repo, 'init', '--bare', '-b', 'main', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+    sh(repo, 'checkout', '-b', 'release/v1')
+    await writeFile(path.join(repo, 'rel.txt'), 'v1')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release v1')
+    sh(repo, 'push', 'origin', 'release/v1')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'release/v1')
+
+    // Custom refspec maps remote refs/heads/release/* -> local refs/remotes/origin/releases/*
+    sh(repo, 'config', '--replace-all', 'remote.origin.fetch', '+refs/heads/release/*:refs/remotes/origin/releases/*')
+    sh(repo, 'fetch', 'origin')
+
+    const listed = await listGitRefs(git, repo, { forPicker: true })
+    const mapped = listed.items.find((item) => item.ref === 'refs/remotes/origin/releases/v1')
+    expect(mapped?.upstream).toEqual({ remote: 'origin', ref: 'refs/heads/release/v1' })
   })
 
   it('reports uncommitted and unpushed work as release risks', async () => {
@@ -1205,6 +1438,39 @@ describe('createWorktreeProvisioner with settings', () => {
       p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
     ).rejects.toThrow(/failed to delete branch/i)
     expect(sh(repo, 'rev-parse', '--verify', `refs/heads/${created.state.branch}`)).toBe(detachedSha)
+  })
+
+  it('counts unpushed commits in one rev-list pass without per-ref ancestry scans', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/unpushed-scan' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(created.path, 'unpushed.txt'), 'unpushed')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unpushed commit')
+
+    const gitCommands: string[][] = []
+    const observedGit: Git = {
+      ...git,
+      run: async (args, options) => {
+        gitCommands.push([...args])
+        return git.run(args, options)
+      }
+    }
+    const inspected = await createWorktreeProvisioner({
+      git: observedGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    }).inspectRelease({ path: created.path, state: created.state }, call())
+
+    expect(inspected.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(gitCommands.some((args) => args.includes('--contains'))).toBe(false)
+    expect(gitCommands.filter((args) => args[0] === 'rev-list' && args[1] === '--count')).toHaveLength(1)
   })
 
   // oxlint-disable-next-line native-platform/explicit-tags -- The fixture creates POSIX directory symlinks without Developer Mode.

@@ -2051,28 +2051,36 @@ describe('ComposerSurface', () => {
   })
 
   it('completes only declared first arguments and keeps the draft on dismiss', async () => {
-    const commands = [{ command: '/goal', subcommands: ['pause', 'resume', 'clear'] }, { command: '/deploy' }]
+    const commands = [
+      { command: '/goal', subcommands: ['pause', 'resume', 'clear', 'edit', 'rounds', 'budget'] },
+      { command: '/deploy' }
+    ]
     const view = render(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={[]} />)
     const { createComposerEditorPreset } = await vi.importActual<typeof ComposerPreset>('../composerPreset')
     const editor = new Editor({ extensions: createComposerEditorPreset(mocks.editorPresetOptions) })
     try {
       await act(async () => {
-        editor.commands.insertContent('/goal ')
+        editor.commands.insertContent('/goal pa')
       })
       expect(mocks.quickPanelOpen).not.toHaveBeenCalled()
       view.rerender(<ComposerSurface {...baseProps} quickPanelEnabled agentSlashCommands={commands} />)
-      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
-        'pause',
-        'resume',
-        'clear'
-      ])
-      await act(async () => {
-        editor.commands.insertContent('pa')
-      })
       const panel = mocks.quickPanelOpen.mock.lastCall?.[0]
       expect(panel?.list.map((item: QuickPanelListItem) => item.label)).toEqual(['pause'])
       await act(async () => panel.list[0].action())
       expect(editor.getText()).toBe('/goal pause')
+
+      await act(async () => {
+        editor.commands.clearContent()
+        editor.commands.insertContent('/goal ')
+      })
+      expect(mocks.quickPanelOpen.mock.lastCall?.[0].list.map((item: QuickPanelListItem) => item.label)).toEqual([
+        'pause',
+        'resume',
+        'clear',
+        'edit',
+        'rounds',
+        'budget'
+      ])
 
       for (const text of ['/goal pause now', '/goal edit', '/deploy pa', '/unknown pa']) {
         mocks.quickPanelOpen.mockClear()
@@ -3164,6 +3172,38 @@ describe('ComposerSurface', () => {
 
     expect(outcomes).toEqual(['confirm:notes.md:/tmp/notes.md'])
     expect(selectFile).not.toHaveBeenCalled()
+  })
+
+  it('locates a line-comment reference token using the latest onLocateFileRange without recreating renderToken', async () => {
+    const lineCommentToken = {
+      id: 'line-comment:/tmp/demo.md:1',
+      kind: 'reference' as const,
+      icon: 'comment',
+      label: 'demo.md · L4–8',
+      description: 'Clarify range',
+      promptText: '`/tmp/demo.md:4-8`\n```\nline 4\n```\nClarify range'
+    }
+    const locateFileRange = vi.fn()
+    const nodeViewProps = { selected: false, nodeViewProps: { getPos: () => 3, node: { nodeSize: 1 } } }
+    const view = render(<ComposerSurface {...baseProps} tokens={[]} managedTokenKinds={[]} />)
+
+    await waitFor(() => expect(mocks.editorPresetOptions?.renderToken).toBeDefined())
+    const retainedRenderToken = mocks.editorPresetOptions.renderToken
+
+    view.rerender(
+      <ComposerSurface
+        {...baseProps}
+        onLocateFileRange={locateFileRange}
+        tokens={[lineCommentToken]}
+        managedTokenKinds={[]}
+      />
+    )
+    expect(mocks.editorPresetOptions.renderToken).toBe(retainedRenderToken)
+
+    render(<>{retainedRenderToken(lineCommentToken, nodeViewProps)}</>)
+    fireEvent.click(screen.getByRole('link', { name: 'demo.md · L4–8' }))
+
+    expect(locateFileRange).toHaveBeenCalledExactlyOnceWith('/tmp/demo.md', { line: 4, endLine: 8 })
   })
 
   it('renders pasted text file tokens with a show-in-input action that replaces the token', async () => {
