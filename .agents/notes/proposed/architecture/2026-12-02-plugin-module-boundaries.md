@@ -14,6 +14,8 @@ The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own na
 
 ## Proposal
 
+The [official plugin proposal](2026-12-18-official-plugin-platform.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
+
 ### 1. Core objects before APIs
 
 Foundational Thinking determines the sequence: define the data shapes, access paths and concurrent owners before selecting loaders or adding wrappers. A module is a coherent responsibility, not necessarily a separately published package. A plugin is a distribution and lifecycle unit containing one or more contributions; an API is a contract used by those contributions.
@@ -48,6 +50,51 @@ Cherry's plugin surface follows bidirectional **Ports & Adapters (Hexagonal Arch
 
 ### 2. Module ownership and dependencies
 
+#### Six kinds of capabilities and who calls whom
+
+Choose an entry point by identifying who defines the behavior and who initiates the call. A plugin is a unit of installation, activation and disposal. An API is the contract a caller relies on. One plugin can consume host APIs, implement extension points and expose a contract to peers.
+
+| Capability | Who defines behavior | How developers use it |
+|---|---|---|
+| Platform primitives | The platform manages registration, permissions, communication and disposal | SDK registration primitives, RPC, events, storage and caches |
+| Host business APIs | Domains own commands. The runtime determines availability | `api/agent`, `api/workspace` and `api/files` cover sessions, workspaces and file selection |
+| Host UI | The host controls rendering and interaction | A page mounts `AgentChatSlot`, `AgentConversation` or `PluginDiffView` |
+| Host extension points | The host decides when and where to call plugins | Plugins register slots, hooks, environment provisioners or diff sources |
+| Plugin domain APIs | The providing plugin maintains compatibility | Peers depend on public entries such as `@cherrystudio/plugin-vcs/contract` |
+| Private implementation | Each plugin evolves independently | Git CLI, GitHub sign-in, PR lists and review policies stay in their own packages |
+
+For example, a GitHub page asks Agent to create a session. During workspace preparation the host calls the provisioner registered by Git. The page can also mount a host conversation. These paths need a business API, an extension point and a component respectively. Tying all three to a mounted chat would force a custom page to render chat before sending a request.
+
+Use four changes to check ownership. Verify each extension against the [client contract and its consumers](2026-12-17-agent-plugin-client.md).
+
+| Change | Edit | Keep stable |
+|---|---|---|
+| Add a second plugin of the same kind | Plugin package, registration and implementations of existing extension points | SDK, host domain handlers and IPC routes |
+| Introduce a host domain | Domain contract, client, Main implementation and explicit composition in the SDK and Main | Generic dispatch and transports |
+| Add an operation to a domain | Domain contract, public method, validation and handler | Local and IPC transports, plugin registry |
+| Add a transport | Caller binding, cancellation and progress delivery | Domain handlers and method signatures used by plugins |
+
+Each domain supplies its own window interactions. Domain plugins own repository, ref and review identities exchanged between plugins. The host dispatches the environment request to the registered provisioner.
+
+#### Target directories and public entry points
+
+This layout assigns source ownership. Check the [SDK export map](../../../../packages/plugin-sdk/package.json) for import paths available today.
+
+```text
+packages/protocol/src/{domain,ui}/
+packages/plugin-sdk/src/
+  shared/
+  api/{agent,workspace,files}/
+  server/agent/
+  ui/{index.ts,agent/}
+plugins/vcs/src/{contract,server,ui}/
+plugins/github/src/{server,ui}/
+```
+
+The host and SDK share values through type imports from `protocol`. Agent owns session navigation and deletion requests. Files owns directory selection. Both runtimes run the same client in `plugin-sdk/src/api`. The host maps protocol values to local calls or IPC. React components, bindings and visual extension points belong in `ui/`. Client contracts must never import components, private host services or Electron IPC.
+
+Another implementation registers against an existing extension point. Another page composes existing capabilities. Grow the SDK when the host offers new reusable behavior. See [client and boundary acceptance](2026-12-17-agent-plugin-client.md) and [Git and GitHub collaboration](../feature/2026-12-03-git-github-plugins.md).
+
 | Module responsibility | Owns | Must not own |
 |---|---|---|
 | Business domains | Authoritative sessions, connections, resources and mutations | Plugin installation or React composition |
@@ -72,13 +119,13 @@ Use the existing repository categories. Cross-process application schemas belong
 
 Plugin persistence separates strictly into three tiers so third-party plugins never execute DDL against Cherry's core SQLite migration chain and core business tables never acquire plugin-specific columns:
 
-- **Tier 1 (Host-owned provider-agnostic satellite tables)**: first-class durable host records (such as VCS worktree/target-branch bindings and code-hosting accounts) own schemas in `src/main/data/db/schemas/` with **inward-only** foreign keys (`REFERENCES agent_session(id) ON DELETE CASCADE`) and a `providerId` discriminator. Core tables (`agent_session`, `agent_workspace`) never point outward to satellite tables.
+- **Tier 1 (Host-owned provider-agnostic satellite tables)**: first-class durable host records (such as workspace environment records) own schemas in `src/main/data/db/schemas/` with **inward-only** foreign keys (`REFERENCES agent_session(id) ON DELETE CASCADE`) and a `providerId` discriminator. Core tables (`agent_session`, `agent_workspace`) never point outward to satellite tables.
 - **Tier 2 (Host-managed generic plugin tables — see [plugin persistence Spec](2026-12-03-plugin-persistence.md))**: `plugin_kv(plugin_id, key, value_json, revision, updated_at)`, `plugin_entity_state(plugin_id, entity_type, entity_id, namespace, key, value_json, revision, updated_at)` (indexed by `(entity_type, entity_id)` and `(plugin_id, entity_type, namespace, entity_id)`), and `plugin_secret(plugin_id, key, secret_value, updated_at)` allow any first-party or third-party plugin to persist global state, attach metadata to core `EntityType` records (`session`, `workspace`, `agent`, `topic`, `assistant`, `knowledge`, `model`), run atomic `ctx.storage.batch` / declarative hook write-intents without exposing `tx` across `await`, and store isolated secrets without schema changes. Owning domain services invoke `pluginStorageService.purgeForEntity(ies)Tx` inside their permanent-delete transaction, and plugin uninstallation purges all rows by `plugin_id` atomically.
 - **Tier 3 (Non-SQLite / isolated storage)**: disposable or GC-bound auxiliary state (such as PR checks/timelines, per-turn Git tree OID snapshots, and UI file-reviewed checkboxes) lives in `Cache` (memory or persist tier, never SQLite tables); heavy plugins needing private relational indexes use isolated files under `{userData}/plugins/data/<pluginId>/`. Credentials follow Cherry's unified Main-process SQLite `authConfig` storage convention (redacted from renderer/logs) so future unified encryption upgrades apply in one place.
 
 On the renderer side, adopt a **hybrid package-kernel plus feature-slice split** aligned with [Renderer Architecture](../../../../docs/dev/references/architecture/renderer.md):
 
-- **Zero-runtime leaf protocol package `packages/protocol` + host platform SDK `packages/plugin-sdk` + isolated `plugins/*` workspace packages (zero `@main/*` or `@renderer/*` imports)**: alongside existing `packages/ui` and `packages/file-preview`, keep `packages/protocol` (`@cherrystudio/protocol`) as a zero-runtime-dependency leaf package for shared public value types and enums (such as right-panel layout presets/readiness and session scope projections) so both host modules (`src/renderer/`, `src/main/`) and `packages/plugin-sdk` depend on a single source of truth without inverting ownership (host core UI/domain never imports `plugin-sdk`) and without type drift. Keep `packages/plugin-sdk` strictly for host-owned plugin runtime contracts and anchored extension points (never domain SPIs such as VCS or code hosting, never speculative unanchored hooks, and never a kitchen-sink `packages/ui-slots`). First-party domain plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, e.g., `plugins/vcs`, `plugins/code-hosting`), importing only `@cherrystudio/plugin-sdk`, `@cherrystudio/ui`, and optional pure-contract `@cherrystudio/plugin-*/contract` subpaths (never bypassing `plugin-sdk` to import `@cherrystudio/protocol` directly).
+- **Zero-runtime leaf protocol package `packages/protocol` + host platform SDK `packages/plugin-sdk` + isolated `plugins/*` workspace packages (zero `@main/*` or `@renderer/*` imports)**: alongside existing `packages/ui` and `packages/file-preview`, keep `packages/protocol` (`@cherrystudio/protocol`) as a zero-runtime-dependency leaf package for shared public value types and enums (such as right-panel layout presets/readiness and session scope projections) so both host modules (`src/renderer/`, `src/main/`) and `packages/plugin-sdk` depend on a single source of truth without inverting ownership (host core UI/domain never imports `plugin-sdk`) and without type drift. Keep `packages/plugin-sdk` strictly for host-owned plugin runtime contracts and anchored extension points (never domain SPIs such as VCS or code hosting, never speculative unanchored hooks, and never a kitchen-sink `packages/ui-slots`). First-party domain plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, e.g., `plugins/vcs`, `plugins/github`), importing only `@cherrystudio/plugin-sdk`, `@cherrystudio/ui`, and optional pure-contract `@cherrystudio/plugin-*/contract` subpaths (never bypassing `plugin-sdk` to import `@cherrystudio/protocol` directly).
 - **Existing subsystems stay in place and internal domains slice under `src/renderer/features/<domain>/`**: Command/ContextKey/Menu stay in `src/renderer/components/command/` + `hooks/command/`, QuickPanel stays in `src/renderer/components/QuickPanel/`, and core non-plugin UI domains (`chat`, `agent`, `mini-app`) consolidate behind barrel `index.ts` entries rather than exploding into 25+ `packages/ui-*` micro-packages (preserving Vite HMR, Tailwind v4, TanStack Router, unified i18n and serial typecheck speed).
 
 Do not introduce new process-root directories or move every feature into a package upfront.
@@ -96,7 +143,7 @@ Module boundaries are enforced mechanically across three layers rather than by c
    - `plugins/*/**/*.{ts,tsx}`: ban cross-plugin implementation imports (`@cherrystudio/plugin-*` root/`./server`/`./ui`/`./shared` and relative `plugins/` escapes), allowing **only** pure-contract `@cherrystudio/plugin-*/contract` imports (type + Token only, zero runtime side effects) so plugins interact weakly via host `ctx.getProviders(token)`.
    - Per-runtime subtrees inside `plugins/*` and `packages/plugin-sdk`: `contract/` and `shared/` ban Node/React/UI; `server/` bans React/UI/diffs and `child_process` `exec`/`execSync` (enforcing `execFile` argument arrays); `ui/` bans Node/`server/`/`@cherrystudio/sandbox` and joins Cherry's renderer UI lint rules.
    - `src/main/**` and `src/renderer/**` (except the two explicit bootstrap registration files `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `(?:^|\.\./)plugins/`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so core host code can never couple to concrete plugins.
-3. **Boundary dependency & Second-Plugin leak tests**: mirroring [agent-behavior boundary tests](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts), verify closed `exports`, allowlisted runtime `dependencies` aligned with `pnpm-lock.yaml`, zero illegal runtime imports after type erasure, and zero concrete plugin or domain-specific token leaks inside core SDK and host plumbing.
+3. **Boundary dependency & Second-Plugin leak tests**: mirroring [Pi Durable boundary tests](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts), verify closed `exports`, allowlisted runtime `dependencies` aligned with `pnpm-lock.yaml`, zero illegal runtime imports after type erasure, and zero concrete plugin or domain-specific token leaks inside core SDK and host plumbing.
 
 ### 3. UI composition and slots
 
@@ -123,7 +170,7 @@ Three rendering forms share slot placement but not JavaScript object identity: h
 
 Hardening `@cherrystudio/ui` contracts is a prerequisite for both host-rendered plugin UI protocols and pure-data Theme plugins. Today `src/renderer/` frequently overrides dialog widths/scroll layouts, overlay `z-index`/max-height, and button sizing via `className` and bypasses existing composites (`menu-list`, `tree-view`, `entity-selector`, `form`, `confirm-dialog`, `data-table`, `page-side-panel`). Before opening host-rendered UI protocols or theme packs, `@cherrystudio/ui` must own semantic dialog sizes and scrollable layouts, unified overlay layer tokens and viewport bounds, semantic button/menu variants, and tested composite contracts (keyboard navigation, focus return, truncation, dark mode), while constraining renderer `className` overrides to external layout positioning (enforced via `uiContract`/lint rather than allowing `z-*`, `rounded-*`, or hardcoded height overrides).
 
-Before freezing public slot IDs, evolve the renderer incrementally in three slices: first keep Command/Menu/QuickPanel in their existing owners while exposing a four-part client plugin contract under `@cherrystudio/plugin-sdk/ui` (plus host-owned `@cherrystudio/plugin-sdk/ui/agent` slot tokens) alongside hardening the required `@cherrystudio/ui` composites; second pilot built-in `plugins/*` contributions (`plugins/vcs`, `plugins/code-hosting`) and Unit A tool/code-block preview with `(kind, version, schema)` selection and host fallback; third consolidate the three model selectors, `ModelSpeedControl` and Composer into shared React-free client models and promote core vertical domains into `src/renderer/features/<domain>/`.
+Before freezing public slot IDs, evolve the renderer incrementally in three slices: first keep Command/Menu/QuickPanel in their existing owners while exposing a four-part client plugin contract under `@cherrystudio/plugin-sdk/ui` (plus host-owned `@cherrystudio/plugin-sdk/ui/agent` slot tokens) alongside hardening the required `@cherrystudio/ui` composites; second pilot built-in `plugins/*` contributions (`plugins/vcs`, `plugins/github`) and Unit A tool/code-block preview with `(kind, version, schema)` selection and host fallback; third consolidate the three model selectors, `ModelSpeedControl` and Composer into shared React-free client models and promote core vertical domains into `src/renderer/features/<domain>/`.
 
 A bare `SlotRegistry` alone is insufficient for physically isolated UI plugins (`plugins/*` cannot import `@renderer/*`). The `@cherrystudio/plugin-sdk/ui` contract therefore separates **boot-time registration** (`defineUiPlugin({ id, setup(ctx) })`) from **render-time React hooks**, covering four concrete capabilities:
 
@@ -201,7 +248,7 @@ Manifest-declared network access separates target sources from transport modes:
 - **Default `brokered` mode**: the sandbox runs with `network: { mode: 'deny' }` across macOS, Windows and Linux; outbound HTTP and streaming requests traverse host RPC (`host.network.fetch` / `host.network.stream`, optionally wired to guest `globalThis.fetch`). Main enforces manifest/connection allowlists, Cherry's `ProxyService`, SSRF private-IP filtering (preserving `198.18.0.0/15` for fake-IP proxies), forbidden-header stripping, `credentials: 'omit'`, redirect blocking and host-side `Connection` credential injection so third-party code never touches raw API keys.
 - **Opt-in `proxy` mode**: reserved for native/Python SDKs that cannot replace `fetch`, using per-instance loopback proxy allowlists in Bucket 2..k via `packages/sandbox`. It cannot hide raw credentials and fails explicitly on platforms where proxy mode is unavailable.
 
-The SDK hides Electron transport, not capability differences. Dual-end plugins export separate `./contract` (optional pure SPI types and `ProviderToken`s for cross-plugin consumption), `./shared` (pure types and `@orpc/contract` route contracts), `./server` (`defineServerPlugin({ id, setup(ctx) })` running in Main or sandbox), and `./ui` (`defineUiPlugin({ id, setup(ctx) })` running in Renderer) entries with zero cross-runtime imports. Inter-process communication reuses Cherry's existing `IpcApi` (no new raw Electron IPC channels, no `src/preload/ipc.ts` edits, and no per-domain host IPC tables) through the generic plugin RPC funnel (`plugin.rpc.call`, `plugin.rpc.cancel`, `plugin.event`) backing an oRPC `IpcApiLink` / `RPCHandler` routed by `PluginRegistryService` / `PluginHostService` to plugin-registered oRPC contract handlers (with `import type` Proxy clients in Renderer so zero Zod runtime enters Renderer bundles). Public calls are asynchronous, pass validated values or scoped handles, share cancellation/structured errors/streaming (`eventIterator` / `AsyncIterable`) across local and sandboxed hosts, and never expose raw `ipcRenderer` or unrestricted `IpcApi`. Direct plugin-to-plugin implementation imports remain forbidden; cross-plugin collaboration flows solely through host-mediated `ProviderToken` lookup (`ctx.getProviders(token)`), degrading gracefully when an optional provider plugin is disabled.
+The SDK hides Electron transport, not capability differences. Dual-end plugins export separate `./contract` (optional pure SPI types and `ProviderToken`s for cross-plugin consumption), `./shared` (pure types and `@orpc/contract` route contracts), `./server` (`defineServerPlugin({ id, setup(ctx) })` running in Main or sandbox), and `./ui` (`defineUiPlugin({ id, setup(ctx) })` running in Renderer) entries with zero cross-runtime imports. Inter-process communication reuses Cherry's existing `IpcApi` (no new raw Electron IPC channels, no `src/preload/ipc.ts` edits, and no per-domain host IPC tables) through the generic plugin RPC funnel (`plugin.rpc.call`, `plugin.rpc.cancel`, `plugin.event`) backing an oRPC `IpcApiLink` / `RPCHandler` routed by `PluginRegistryService` / `PluginHostService` to plugin-registered oRPC contract handlers (with `import type` Proxy clients in Renderer so zero Zod runtime enters Renderer bundles), while renderer-to-host API calls use the separate domain-agnostic Host API funnel (`plugin.host.call`, `plugin.host.cancel`, `plugin.host.progress`) sharing the same Main domain routers and oRPC validation as local server plugins. Public calls are asynchronous, pass validated values or scoped handles, share cancellation/structured errors/streaming (`eventIterator` / `AsyncIterable`) across local and sandboxed hosts, and never expose raw `ipcRenderer` or unrestricted `IpcApi`. Direct plugin-to-plugin implementation imports remain forbidden; cross-plugin collaboration flows solely through host-mediated `ProviderToken` lookup (`ctx.getProviders(token)`), degrading gracefully when an optional provider plugin is disabled.
 
 Activation is lazy: static manifest `contributes` render UI entries without spawning processes or workers, and a plugin `Worker` (or dedicated Bucket 2..k sandbox) starts only on a matching `activationEvent` (inspired by VS Code). Activation publishes contributions only after required initialization succeeds; failure rolls back acquired resources. Updates and configuration changes drain active streams via a bounded retirement window (`retireWait`, inspired by Magpie) while routing new requests to the new generation; security revocation takes priority over draining and terminates the old `Worker` or sandbox immediately. Repeated crashes trigger per-plugin circuit-breaking with visible fault state instead of restart loops. Background work is explicit, not an accidental consequence of closing the last window.
 
@@ -263,13 +310,13 @@ Durable work records the definition revision and relevant plugin digests. Recove
 
 ### 8. Provider contracts
 
-Provider management shares installation, configuration, connection identity and diagnostics. Execution contracts remain specific: LLM generation/model discovery; Memory retrieval/write/delete with tenant/workspace/Agent scope and provenance; OCR files/progress/layout results; Web Search queries/results/sources; Local Agent lifecycle and observation; VCS (`VcsProvider`, e.g. Git) repository status, diffs, commits, branches, worktrees and turn tree snapshots; Code Hosting (`CodeHostingProvider`, e.g. GitHub) authentication, pull requests, CI checks/logs, review threads, merge and timeline (see [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md)). Do not expose a universal untyped `execute(kind, payload)`.
+The host defines distinct operations for models, memory, OCR, search and agents. Installation, configuration and diagnostics can be shared. Avoid an untyped `execute(kind, payload)`. [Domain plugins](../feature/2026-12-03-git-github-plugins.md) define VCS and code hosting collaboration without extending the host provider enum per plugin.
 
 Keep provider definitions separate from user connections and per-request choices. Declarative catalogs can reuse existing protocols without executable code. Authentication supports an explicit `auth` extension point (inspired by OpenCode and VS Code `AuthenticationProvider`) alongside host-owned credential references and brokered credential injection; plugins requiring raw credentials must request that capability explicitly. Plugin replacement must not overwrite user connection configuration.
 
 ### 9. Package, SDK API surface, versioning and publication
 
-The public SDK splits into compile-time-checked subpaths so cross-runtime imports fail at build time: `@cherrystudio/plugin-sdk` (runtime-neutral types, open `PluginErrorCode` aligned with [IpcError](../../../../src/shared/ipc/errors/IpcError.ts), `RpcOutcome`, `@standard-schema/spec` / `jsonSchema` helpers aligned with `@ai-sdk/provider-utils`, and `DisposableStore`), `/server` (`defineServerPlugin`, `ServerPluginContext`, minimal host-verified `CallContext`, typed Hook Token factories `defineObserverHook`/`defineTransformHook`/`defineCollectorHook`/`definePolicyHook`, and oRPC registration), `/server/session` and `/server/agent` (domain-owned Hook Tokens, tools, policy decisions), `/server/provider`, `/server/vcs`, `/server/code-hosting`, `/server/agent/acp`, `/server/usage`, `/view` (isolated `<webview>` compatible with `window.cherry`, adding `slot` context and `plugin.rpc`), and internal repo-only `/ui` (`defineUiPlugin`, thin `SlotRegistry`, multi-shape slot types, `SettingsContribution`, `PluginUiHostProvider`, host UI/oRPC/ContextKey hooks, and first-party Bucket 0 `@cherrystudio/ui` bindings for `plugins/*`, never published externally).
+Runtime restrictions and domain ownership are independent. The table describes the target design. Plugins can only depend on exported paths.
 
 Six API invariants hold identically across local and sandboxed hosts: all public calls are async and pass serializable DTOs or scoped handles; `AbortSignal` and `AsyncIterable` (`eventIterator`) are first-class; `CallContext` carries only host-verified per-call control metadata (`signal`, `pluginId`, `generation`, optional `requestId`/`idempotencyKey`) while business targets (`sessionId`, `workspacePath`, `repoKey`) stay explicit in typed inputs rather than ambient globals; errors follow Cherry's open `IpcErrorCode` pattern (known framework constants plus `| (string & {})` for domain errors, sanitized across process boundaries) with RPC `outcome`; hooks use domain-owned typed Hook Tokens whose execution mode (`observe`, `transform`, `collect`, `policy`) is encoded in the token type rather than a monolithic central event map; validation and schema exchange adopt Standard Schema (`StandardSchemaV1` / `StandardJSONSchemaV1`, matching oRPC and `@ai-sdk/provider-utils`) so plugins are not pinned to one Zod major version and zero Zod runtime enters Renderer bundles.
 
@@ -281,16 +328,15 @@ Track package version, API compatibility, runtime-specific compatibility and plu
 
 #### Proposed SDK API shapes (draft, non-frozen)
 
-The subpaths below separate runtime boundaries so build-time checks reject cross-environment imports:
+The host supplies clients. Every third-party call still requires authorization. An SDK import grants no permissions.
 
 | Subpath | Runtime target | Exports |
 |---|---|---|
 | `@cherrystudio/plugin-sdk` | All runtimes (`shared/`, no Node or React) | Public types, open `PluginErrorCode` + `PluginError`, `RpcOutcome`, `Disposable`/`DisposableStore`, `@standard-schema/spec` helpers |
 | `@cherrystudio/plugin-sdk/server` | Bucket 0, Bucket 1 `Worker`, Bucket 2..k sandbox | `defineServerPlugin`, `ServerPluginContext`, `CallContext`, typed Hook Token factories (`define*Hook`), oRPC router registration, host capability clients |
 | `@cherrystudio/plugin-sdk/server/session` | Same as `/server` | Session lifecycle Hook Tokens (`sessionBeforeCreateHook`, `sessionCreatedHook`) |
-| `@cherrystudio/plugin-sdk/server/provider` | Same as `/server` | `llm`, `memory`, `ocr`, `web-search`, `local-agent`, `vcs`, `code-hosting` SPIs, `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/server/vcs` | Same as `/server` | `VcsProvider` contract (repository status, diffs, stage/commit/sync, branches, worktrees, turn snapshots) |
-| `@cherrystudio/plugin-sdk/server/code-hosting` | Same as `/server` | `CodeHostingProvider` contract (remote matching, auth, PRs, CI checks/logs, review threads, timeline, merge) |
+| `@cherrystudio/plugin-sdk/server/provider` | Same as `/server` | `llm`, `memory`, `ocr`, `web-search`, `local-agent` SPIs, `ProviderAuthHook` |
+| `@cherrystudio/plugin-sdk/api` | Activation-scoped clients and types independent of React bindings | Agent, Workspace and Files commands in the [client design](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | Same as `/server` | `AgentToolDefinition`, domain Hook Tokens (`agentTurnBeforeHook`, `agentTurnAfterHook`, `agentContextProviderHook`, policy hooks), `PolicyHookDecision`, slash commands |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | Same as `/server` | Official ACP protocol adapter helper |
 | `@cherrystudio/plugin-sdk/server/usage` | Same as `/server` | `UsageSourceDefinition` for account quota and billing windows |
@@ -390,7 +436,7 @@ export declare function defineServerPlugin(spec: {
 Domain Hook Tokens, Provider/Agent contracts, and UI / isolated View contracts (`/server/session`, `/server/agent`, `/ui`, and `/view`):
 
 ```typescript
-export type ProviderKind = 'llm' | 'memory' | 'ocr' | 'web-search' | 'local-agent' | 'vcs' | 'code-hosting'
+export type ProviderKind = 'llm' | 'memory' | 'ocr' | 'web-search' | 'local-agent'
 
 export interface ProviderAuthHook {
   readonly methods: readonly ('api-key' | 'oauth' | 'custom')[]

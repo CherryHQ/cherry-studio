@@ -185,6 +185,7 @@ export const mainResolveAlias = {
   '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
   '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
   '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+  '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
   '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
   '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
   '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
@@ -198,6 +199,7 @@ export const mainResolveAlias = {
   '@cherrystudio/plugin-vcs/contract': resolve('plugins/vcs/src/contract/index.ts'),
   '@cherrystudio/plugin-vcs/server': resolve('plugins/vcs/src/server/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
+  '@cherrystudio/plugin-sdk/api': resolve('packages/plugin-sdk/src/api/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
@@ -377,6 +379,8 @@ const allConfigs: UserConfig = {
             if (id.includes('/node_modules/@ai-sdk/openai/')) return 'ai-sdk-openai'
             return undefined
           },
+          // Keep function/class names under oxc minification for bundled Node deps that inspect constructor.name.
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined
         },
         onwarn(warning, warn) {
@@ -402,6 +406,11 @@ const allConfigs: UserConfig = {
     },
     build: {
       ...(preloadOutDir ? { outDir: preloadOutDir, emptyOutDir: true } : {}),
+      /**
+       * @quirk electron-sandbox-preload-bundle: Enable isolatedEntries and disable externalization for preload bundles
+       * @why Sandboxed external-site webview preloads cannot require() externalized node_modules (such as zod) or shared chunks at runtime in Electron
+       * @revisit Permanent Electron sandboxed preload restriction; keep verified by preload-sandbox.test.ts
+       */
       externalizeDeps: false,
       isolatedEntries: true,
       minify: isProd ? 'oxc' : false,
@@ -422,6 +431,7 @@ const allConfigs: UserConfig = {
         },
         external: ['electron'],
         output: {
+          keepNames: true,
           entryFileNames: '[name].js',
           format: 'cjs'
         }
@@ -484,6 +494,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/web-search/providers/deepseek': resolve('packages/web-search/src/providers/deepseek.ts'),
         '@cherrystudio/web-search/providers/desearch': resolve('packages/web-search/src/providers/desearch.ts'),
         '@cherrystudio/web-search/providers/searchapi': resolve('packages/web-search/src/providers/searchapi.ts'),
+        '@cherrystudio/web-search/providers/serpapi': resolve('packages/web-search/src/providers/serpapi.ts'),
         '@cherrystudio/web-search/providers/serpkite': resolve('packages/web-search/src/providers/serpkite.ts'),
         '@cherrystudio/web-search/tools/config': resolve('packages/web-search/src/tools/config.ts'),
         '@cherrystudio/web-search/tools/url-filter': resolve('packages/web-search/src/tools/urlFilter.ts'),
@@ -499,14 +510,17 @@ const allConfigs: UserConfig = {
         '@cherrystudio/protocol/ui/menu': resolve('packages/protocol/src/ui/menu.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
+        '@cherrystudio/plugin-sdk/host': resolve('packages/plugin-sdk/src/host/index.ts'),
         '@cherrystudio/plugin-github/ui': resolve('plugins/github/src/ui/index.ts'),
         '@cherrystudio/plugin-vcs/ui': resolve('plugins/vcs/src/ui/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
+        '@cherrystudio/plugin-sdk/api': resolve('packages/plugin-sdk/src/api/index.ts'),
         '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),
         '@cherrystudio/ui': resolve('packages/ui/src'),
-        '@test-mocks': resolve('tests/__mocks__')
+        '@test-mocks': resolve('tests/__mocks__'),
+        '@test-helpers/renderer': resolve('tests/helpers/renderer')
       }
     },
     optimizeDeps: {
@@ -519,7 +533,11 @@ const allConfigs: UserConfig = {
       }
     },
     worker: {
-      format: 'es'
+      format: 'es',
+      // Vite bundles new Worker() entries separately. PDF.js checks Annotation by class name.
+      rolldownOptions: {
+        output: { keepNames: true }
+      }
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
@@ -537,6 +555,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         },
         output: {
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined,
           advancedChunks: {
             // Without this, groups recursively capture dependencies — React

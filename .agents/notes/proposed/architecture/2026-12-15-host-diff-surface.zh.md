@@ -6,7 +6,7 @@ Status: proposed
 
 ## Problem
 
-Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff（[AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)），而 [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) 另行维护独立的 Pierre Worker 池与主题同步。与此同时，[Git 与 GitHub 插件](../feature/2026-12-03-git-github-plugins.md)原计划让各个领域插件（`plugins/vcs`、`plugins/code-hosting`）各自注册一整块右侧边栏（`agentRightPanelSlot`）并自行打包 `@pierre/diffs`。
+Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff（[AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)），而 [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) 另行维护独立的 Pierre Worker 池与主题同步。与此同时，[Git 与 GitHub 插件](../feature/2026-12-03-git-github-plugins.md)原计划让各个领域插件（`plugins/vcs`、`plugins/github`）各自注册一整块右侧边栏（`agentRightPanelSlot`）并自行打包 `@pierre/diffs`。
 
 把 diff 渲染器与右侧审阅面板外壳留在领域插件里会造成四个具体问题：
 
@@ -46,9 +46,22 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 2. `AgentChat` 中每个已完成助手轮次边界渲染紧凑、非阻塞的消息末尾变更摘要条（`AgentTurnDiffBar`），展示改动文件数、`+added -deleted` 行数、可折叠文件列表以及一键直达 `openDiffReview({ kind: 'turn', turnId })` 的 **Review** 按钮；内联文件编辑工具提供定位到 `{ kind: 'tool-call', toolCallId, filePath }` 的“在 Diff 面板中打开”入口。
 3. `LazyDiffReviewPanel` 在 `AgentRightPane`（`'changes'`）中按需懒加载 `DiffReviewPanel`。当停用所有外部 diff 插件时，宿主内联工具 diff、消息末尾回合摘要与 `Changes` 面板均保持完整可用；当插件注册 `agentDiffSourcePoint` 时，其作用域与隔离容错的 `headerActions` / `fileActions` 自动融入同一审阅面板。评论经由 `AgentRightPane`（`selectionReferenceToken.ts`）回写输入框：`'file'` 坐标生成 `LineCommentReference`（`path:line`），而 `'excerpt'` 生成携带文件路径、围栏代码片段与评论正文的 `ExcerptCommentReference`，绝不附带伪造的 `:line` 或 `L1`。
 
+### 选择渲染和数据的所有者
+
+与[智能体客户端](2026-12-17-agent-plugin-client.md)一样，先决定谁控制页面，再决定谁提供数据。
+
+| 页面意图 | Agent | Diff |
+|---|---|---|
+| 使用完整宿主体验 | 挂载 `AgentChatSlot` | 打开宿主 `DiffReviewPanel` |
+| 保留自己的布局 | 为已有会话挂载 `AgentConversation` | 在插件工具栏下挂载 `PluginDiffView` |
+| 自行组织数据 | 用 `api.agent.turns` 提交或取消任务 | 依赖公开差异数据组织文件列表和统计 |
+| 向宿主贡献能力 | 注册会话 Slot 或回合 Hook | 向 `agentDiffSourcePoint` 注册数据源 |
+
+例如 Git 可以控制目标分支、暂存、提交和回合筛选。文件内容交给宿主渲染，复用主题、选区、标注和工作线程。停用插件时撤销它的贡献，宿主仍能显示工具调用产生的差异。
+
 ## Alternatives considered
 
-- **继续把 `@pierre/diffs` 与 `GitDiffPanel` 留在 `plugins/vcs` 和 `plugins/code-hosting`**：不采用，会导致跨包重复打入重型 diff Worker 与主题监听、工作区改动与 PR diff 体验不一致，且非 Git 工作区缺少右侧与回合级 diff 能力。
+- **继续把 `@pierre/diffs` 与 `GitDiffPanel` 留在 `plugins/vcs` 和 `plugins/github`**：不采用，会导致跨包重复打入重型 diff Worker 与主题监听、工作区改动与 PR diff 体验不一致，且非 Git 工作区缺少右侧与回合级 diff 能力。
 - **仅靠同步 Git 检查点驱动消息末尾 Turn Diff 卡片**：不采用，同步全仓索引会在大仓中拖慢回合结束结算，且普通非 Git 目录完全不可用；采用“宿主纯内存即时聚合 + 后续 VCS 后台异步增强”可彻底避免阻塞主交互链路。
 - **在 `@cherrystudio/protocol/ui/diff` 中直接放入 VCS/Forge 专用作用域名称**：不采用，协议包必须维持严格领域中立，避免具体插件领域词汇泄漏到宿主核心与 SDK 边界。
 
@@ -62,7 +75,7 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 - AC6 — Heavy @pierre/diffs rendering stays behind dynamic lazy() boundaries in both inline message tools and the right-panel diff view, preserving toolRenderBoundary.test.ts. (verification: unit)
 - AC7 — Disabling all diff source plugins leaves host inline tool diffs, turn summaries, and the right-panel diff review fully functional with zero errors; registering a mock DiffSourceProvider dynamically surfaces its scopes, diffs, and error-isolated header/file actions in the host panel. (verification: renderer)
 - AC8 — Scoped docs, lint, typecheck, i18n, and unit/renderer tests for the host diff foundation pass cleanly. (verification: docs gate, unit, renderer)
-- AC9 — Downstream built-in plugins (plugins/vcs and plugins/code-hosting) register their diff contributions through agentDiffSourcePoint with zero direct @pierre/diffs imports in follow-up layers, enabling lifecycle transition to implemented. (verification: unit, renderer)
+- AC9 — Git 和 GitHub 可以通过 `agentDiffSourcePoint` 贡献数据，或在自定义面板中组合 `PluginDiffView`，均无需直接导入 `@pierre/diffs` (verification: unit, renderer)
 
 ## Risks
 

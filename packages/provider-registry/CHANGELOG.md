@@ -1,5 +1,97 @@
 # @cherrystudio/provider-registry
 
+## 0.13.5
+
+### Patch Changes
+
+- [#30055](https://github.com/CherryHQ/cherry-studio/pull/30055) [`c30b0ea`](https://github.com/CherryHQ/cherry-studio/commit/c30b0ea429199921faa17a9873bd4108fec3b9a1) Thanks [@DeJeune](https://github.com/DeJeune)! - Add local model browser display metadata and mirror fields to the local model catalog schema and generated data.
+
+## 0.13.4
+
+### Patch Changes
+
+- [#30132](https://github.com/CherryHQ/cherry-studio/pull/30132) [`56f0d71`](https://github.com/CherryHQ/cherry-studio/commit/56f0d716e93761924297da9d8bb9d2e55964022b) Thanks [@DeJeune](https://github.com/DeJeune)! - Default standard GGUF releases to llama-server and remove the unused node-llama-cpp runtime archives and binding option.
+
+## 0.13.3
+
+### Patch Changes
+
+- [#30006](https://github.com/CherryHQ/cherry-studio/pull/30006) [`7e55255`](https://github.com/CherryHQ/cherry-studio/commit/7e55255d40a3b4f5391c410bcd8f567e3fb491da) Thanks [@1lck](https://github.com/1lck)! - Update desktop model recommendations for AMD and NVIDIA hardware, pin the CUDA packages for llama-server, and use llama-server for new text-only LFM, GPT-OSS and Qwen3 Instruct installations.
+
+## 0.13.2
+
+### Patch Changes
+
+- [#30106](https://github.com/CherryHQ/cherry-studio/pull/30106) [`d9480b3`](https://github.com/CherryHQ/cherry-studio/commit/d9480b3afc719eaf287f58681b84aa794802e337) Thanks [@ousugo](https://github.com/ousugo)! - Use the Vercel AI Gateway native endpoint for AI SDK 6 in the bundled provider preset.
+
+## 0.13.1
+
+### Patch Changes
+
+- [#30072](https://github.com/CherryHQ/cherry-studio/pull/30072) [`b69b06c`](https://github.com/CherryHQ/cherry-studio/commit/b69b06c7378cf2eef551e7d9e450b35be6fd231e) Thanks [@1lck](https://github.com/1lck)! - Add official Apple Silicon local model recommendation profiles across 8 GB–192 GB+ unified memory tiers and add the `qwen4-35b-a3b-ud-iq4_xs` variant for 48 GB Macs.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#30011](https://github.com/CherryHQ/cherry-studio/pull/30011) [`865eca5`](https://github.com/CherryHQ/cherry-studio/commit/865eca5e6e0e25ecf1ba04b4c40720d8234d7632) Thanks [@DeJeune](https://github.com/DeJeune)! - Support optional platform-specific Ryzen Hybrid Bridge releases in the local model catalog.
+
+## 0.12.1
+
+### Patch Changes
+
+- [#29904](https://github.com/CherryHQ/cherry-studio/pull/29904) [`13f23f6`](https://github.com/CherryHQ/cherry-studio/commit/13f23f6a35976030e5fc5fba43f1579e0ac1c8ea) Thanks [@1lck](https://github.com/1lck)! - Match Linux x64 Radeon 890M (48–95 GB RAM) hosts to the `amd-890m-64g` local model profile.
+
+- [#29906](https://github.com/CherryHQ/cherry-studio/pull/29906) [`7bf3ee7`](https://github.com/CherryHQ/cherry-studio/commit/7bf3ee713d844589258f98506cd1ea6c919949dd) Thanks [@ousugo](https://github.com/ousugo)! - Add Hunyuan 4.1 Flash to the OpenRouter model catalog with vision, tool calling, structured output, and high or disabled reasoning.
+
+- [#29891](https://github.com/CherryHQ/cherry-studio/pull/29891) [`80e91d5`](https://github.com/CherryHQ/cherry-studio/commit/80e91d519b0a5ce61add1721dffce2307974725f) Thanks [@1lck](https://github.com/1lck)! - Ignore inherited property names when resolving image parameter overrides.
+
+## 0.12.0
+
+### Minor Changes
+
+- [#29761](https://github.com/CherryHQ/cherry-studio/pull/29761) [`e9506bd`](https://github.com/CherryHQ/cherry-studio/commit/e9506bde77f6609bd3a3376feccf1043f6ec8a3e) Thanks [@1lck](https://github.com/1lck)! - Publish a separate local GGUF release catalog with offline lookup, validated download metadata and hardware recommendations. Export bundled embedding, OCR, ASR and TTS files through the data entry.
+
+## 0.11.5
+
+### Patch Changes
+
+- [#29555](https://github.com/CherryHQ/cherry-studio/pull/29555) [`475e94d`](https://github.com/CherryHQ/cherry-studio/commit/475e94d51cd014a758ef2b5f33a27c6bfaf43df4) Thanks [@1lck](https://github.com/1lck)! - Normalize listing suffixes such as `:free` when matching reasoning-family controls, wire dialects, and toggle policies.
+
+## 0.11.4
+
+### Patch Changes
+
+- [#28827](https://github.com/CherryHQ/cherry-studio/pull/28827) [`5e630b0`](https://github.com/CherryHQ/cherry-studio/commit/5e630b06a55f53dee829fc2315c20bf748cc3431) Thanks [@ousugo](https://github.com/ousugo)! - Add Gemini Helium for the native Gemini API and retain its OpenRouter catalog offer.
+
+## 0.11.3
+
+### Patch Changes
+
+- [#23261](https://github.com/CherryHQ/cherry-studio/pull/23261) [`de00286`](https://github.com/CherryHQ/cherry-studio/commit/de00286b96fa88895cc2f52e1afc4b22d3cb1b87) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Add the Qwen Token Plan built-in provider preset with OpenAI-, Responses- and Anthropic-compatible endpoints.
+
+## 0.11.2
+
+### Patch Changes
+
+- [#29636](https://github.com/CherryHQ/cherry-studio/pull/29636) [`03f3d58`](https://github.com/CherryHQ/cherry-studio/commit/03f3d58ca5983d40950665b51f0b2b96e30ec41e) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Claude Opus 5.6 and Sonnet 5.6 to the model catalog with pricing, native tools and always-on adaptive thinking.
+
+## 0.11.1
+
+### Patch Changes
+
+- [#29581](https://github.com/CherryHQ/cherry-studio/pull/29581) [`07db14c`](https://github.com/CherryHQ/cherry-studio/commit/07db14c389598bbfd2c41a50078a75ca721eda97) Thanks [@ousugo](https://github.com/ousugo)! - Add Kimi Code K3.2 Flash model capabilities and reasoning levels.
+
+## 0.11.0
+
+### Minor Changes
+
+- [#26493](https://github.com/CherryHQ/cherry-studio/pull/26493) [`27390b3`](https://github.com/CherryHQ/cherry-studio/commit/27390b36e6ffbd38091521d9af5f13d6d470cd25) Thanks [@matrived](https://github.com/matrived)! - Add AMD Token Lab as a built-in OpenAI-compatible model provider (`https://api.tokenlab.amd.com/v1`), with its provider icon.
+
+### Patch Changes
+
+- [#25817](https://github.com/CherryHQ/cherry-studio/pull/25817) [`c4cba2a`](https://github.com/CherryHQ/cherry-studio/commit/c4cba2a037316abf08016bdf09fc18eedc05fcad) Thanks [@LWWZH](https://github.com/LWWZH)! - Declare the BigModel native web-search server tool for the zai provider so GLM models (including GLM-5.3 Flash) resolve provider-native search eligibility just like on zhipu.
+
 ## 0.10.4
 
 ### Patch Changes

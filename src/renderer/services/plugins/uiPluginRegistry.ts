@@ -1,5 +1,5 @@
 import i18n, { type i18n as I18nInstance } from 'i18next'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -26,7 +26,7 @@ import { pluginCommandHost } from '@renderer/services/command'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
-import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
@@ -50,7 +50,14 @@ export class UiPluginRegistry {
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
   private readonly revisions = new Map<string, { revision: number }>()
 
-  constructor(private readonly commands?: typeof pluginCommandHost) {}
+  constructor(
+    private readonly commands?: typeof pluginCommandHost,
+    private windowOverrides?: RendererWindowCommandOverrides
+  ) {}
+
+  setWindowOverrides(windowOverrides?: RendererWindowCommandOverrides): void {
+    this.windowOverrides = windowOverrides
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -63,6 +70,9 @@ export class UiPluginRegistry {
   getExtensions<T>(point: ExtensionPoint<T>): readonly RegisteredExtension<T>[] {
     const slot = this.snapshot.slots.get(point.id)
     return slot?.point === point ? (slot.entries as RegisteredExtension<T>[]) : []
+  }
+  getApi(id: string) {
+    return this.modules.get(id)?.active?.api
   }
   getSettingsPage(id: string) {
     return this.snapshot.settings.get(id)
@@ -122,14 +132,16 @@ export class UiPluginRegistry {
     if (previous?.active !== next?.active) previous?.active?.store.dispose()
   }
 
-  private activate(module: UiModule) {
+  private activate(module: UiModule, generation = 0) {
     const record: UiRegistration = { module }
     record.active = activateUiPlugin(
       module,
       () => ++this.sequence,
       () => {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
-      }
+      },
+      generation,
+      this.windowOverrides
     )
     try {
       this.publish(module.id, record)
@@ -173,7 +185,16 @@ export class UiPluginRegistry {
   }
 
   /** Retain removals until window teardown so an old list cannot resurrect a package. */
-  async sync({ id, installState, revision }: { id: string; installState: string; revision?: number }, initial = false) {
+  async sync(
+    {
+      id,
+      installState,
+      revision,
+      generation,
+      runtimeState
+    }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
+    initial = false
+  ) {
     const previous = this.revisions.get(id)
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
     const current = { revision: revision ?? -1 }
@@ -183,8 +204,11 @@ export class UiPluginRegistry {
     const builtin = existing && 'setup' in existing.module
     try {
       if (builtin) {
-        if (enabled) this.enablePlugin(id)
-        else this.disablePlugin(id)
+        const active = enabled && runtimeState !== 'faulted' && runtimeState !== 'disposed'
+        if (!active) this.disablePlugin(id)
+        else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
+          this.activate(existing.module, generation)
+        }
         return
       }
       const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null
@@ -215,14 +239,18 @@ export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry) {
 export const uiPluginRegistry = new UiPluginRegistry(pluginCommandHost)
 
 /** Removes all renderer `plugin.ui_persist_cache` entries owned by `pluginId` and notifies UI listeners. */
-export function clearPluginUiPersistCache(pluginId: string, scope: 'cache' | 'data' = 'cache'): void {
+export function clearPluginUiPersistCache(
+  pluginId: string,
+  scope: 'cache' | 'data' = 'cache',
+  registry: UiPluginRegistry = uiPluginRegistry
+): void {
   cacheService.setPersist('plugin.ui_persist_cache', (prev) => {
     if (!Object.prototype.hasOwnProperty.call(prev, pluginId)) return prev
     const next = { ...prev }
     delete next[pluginId]
     return next
   })
-  uiPluginRegistry.notifyStorageCleared(pluginId, scope)
+  registry.notifyStorageCleared(pluginId, scope)
 }
 
 function unwrapBundle(loaded: PluginI18nBundle | { readonly default: PluginI18nBundle }): PluginI18nBundle {
@@ -339,59 +367,9 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
   }
 }
 
-let bootstrapped = false
-
-export function bootstrapBuiltinUiPlugins(): void {
-  if (bootstrapped) return
-  bootstrapped = true
-
-  attachPluginI18nBridge(uiPluginRegistry, i18n)
-
-  for (const mod of getBuiltinUiPlugins()) {
-    uiPluginRegistry.registerPlugin(mod, { enabled: false })
-  }
-}
-
-/** Re-renders consumers when a plugin's lazy `plugin:<id>` bundle is added or removed. */
+/** Re-renders consumers when a plugin's bundle or the active language changes. */
 export function usePluginI18nBundleVersion(pluginId: string, i18nInstance: I18nInstance = i18n): number {
-  const targetNs = getPluginI18nNamespace(pluginId)
-  const storeRef = i18nInstance.store as
-    | {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void
-        off?: (event: string, listener: (...args: unknown[]) => void) => void
-      }
-    | undefined
-
-  const versionRef = useMemo(() => ({ current: 0 }), [])
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!storeRef?.on || !storeRef?.off) return () => {}
-      const handleAdded = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
-        onStoreChange()
-      }
-      const handleRemoved = (_lng: unknown, ns: unknown) => {
-        if (ns !== targetNs) return
-        versionRef.current += 1
-        onStoreChange()
-      }
-      storeRef.on('added', handleAdded)
-      storeRef.on('removed', handleRemoved)
-      return () => {
-        storeRef.off?.('added', handleAdded)
-        storeRef.off?.('removed', handleRemoved)
-      }
-    },
-    [storeRef, targetNs, versionRef]
-  )
-
-  return useSyncExternalStore(
-    subscribe,
-    () => versionRef.current,
-    () => 0
-  )
+  return usePluginsI18nVersion([pluginId], i18nInstance)
 }
 
 /** Translates a key within `[plugin:<id>, 'translation']` outside of React hook contexts. */
@@ -416,43 +394,56 @@ export function usePluginsI18nVersion(
     () => [...new Set(pluginIds.filter((id): id is string => Boolean(id)))].sort().join('\0'),
     [pluginIds]
   )
-  const storeRef = i18nInstance.store as
-    | {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void
-        off?: (event: string, listener: (...args: unknown[]) => void) => void
+  const store = i18nInstance.store
+  const { subscribe, getSnapshot } = useMemo(() => {
+    const namespaces = namespaceKey ? namespaceKey.split('\0').map(getPluginI18nNamespace) : []
+    // Hidden Activities unsubscribe but keep their memos. Compare values, not references:
+    // i18next can deep-merge a lazy bundle into an existing namespace in place.
+    const readSnapshot = () => {
+      if (!namespaces.length) return undefined
+      const bundles = Object.entries(store?.data ?? {}).flatMap(([locale, resources]) =>
+        namespaces.filter((ns) => resources[ns] !== undefined).map((ns) => [locale, ns, resources[ns]])
+      )
+      return JSON.stringify([i18nInstance.language, bundles])
+    }
+    let detachedSnapshot = readSnapshot()
+    let version = 0
+    const getSnapshot = () => {
+      if (detachedSnapshot !== undefined) {
+        const next = readSnapshot()
+        if (next !== detachedSnapshot) {
+          detachedSnapshot = next
+          version++
+        }
       }
-    | undefined
-  const versionRef = useMemo(() => ({ current: 0 }), [])
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!namespaceKey) return () => {}
-      const targetNamespaces = new Set(namespaceKey.split('\0').map(getPluginI18nNamespace))
-      const bump = () => {
-        versionRef.current += 1
+      return version
+    }
+    const subscribe = (onStoreChange: () => void) => {
+      if (!namespaces.length) return () => {}
+      const handleChange = () => {
+        version++
         onStoreChange()
       }
-      const handleResourceChange = (_lng: unknown, ns: unknown) => {
-        if (typeof ns !== 'string' || !targetNamespaces.has(ns)) return
-        bump()
+      const handleResourceChange = (_lng: string, ns: string) => {
+        if (namespaces.includes(ns)) handleChange()
       }
-      storeRef?.on?.('added', handleResourceChange)
-      storeRef?.on?.('removed', handleResourceChange)
-      i18nInstance.on?.('languageChanged', bump)
+      store?.on?.('added', handleResourceChange)
+      store?.on?.('removed', handleResourceChange)
+      i18nInstance.on?.('languageChanged', handleChange)
+      // Close the render-to-subscribe gap, then rely on events while connected.
+      getSnapshot()
+      detachedSnapshot = undefined
       return () => {
-        storeRef?.off?.('added', handleResourceChange)
-        storeRef?.off?.('removed', handleResourceChange)
-        i18nInstance.off?.('languageChanged', bump)
+        detachedSnapshot = readSnapshot()
+        store?.off?.('added', handleResourceChange)
+        store?.off?.('removed', handleResourceChange)
+        i18nInstance.off?.('languageChanged', handleChange)
       }
-    },
-    [i18nInstance, namespaceKey, storeRef, versionRef]
-  )
+    }
+    return { subscribe, getSnapshot }
+  }, [i18nInstance, namespaceKey, store])
 
-  return useSyncExternalStore(
-    subscribe,
-    () => versionRef.current,
-    () => 0
-  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => 0)
 }
 
 /**
@@ -469,7 +460,7 @@ export function usePluginNamespaceTranslation(pluginId: string): {
   const { t } = useTranslation(namespaces, { useSuspense: false })
 
   return useMemo(() => {
-    void bundleVersion
+    bundleVersion
     return {
       t: (key: string, vars?: Record<string, unknown>) => String(t(key, { ...vars, ns: namespaces }))
     }

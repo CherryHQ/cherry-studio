@@ -6,7 +6,7 @@ English | [中文](2026-12-15-host-diff-surface.zh.md)
 
 ## Problem
 
-Cherry Studio currently renders diffs through `@pierre/diffs` in inline tool cards ([AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)) while [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) runs its own separate Pierre worker pool and theme sync. Meanwhile, [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) planned for each domain plugin (`plugins/vcs`, `plugins/code-hosting`) to register an entire standalone right panel (`agentRightPanelSlot`) and bundle `@pierre/diffs` directly.
+Cherry Studio currently renders diffs through `@pierre/diffs` in inline tool cards ([AgentFileDiffRenderer.tsx](../../../../src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx)) while [FileEditor.tsx](../../../../src/renderer/components/FileEditor.tsx) runs its own separate Pierre worker pool and theme sync. Meanwhile, [Git and GitHub plugins](../feature/2026-12-03-git-github-plugins.md) planned for each domain plugin (`plugins/vcs`, `plugins/github`) to register an entire standalone right panel (`agentRightPanelSlot`) and bundle `@pierre/diffs` directly.
 
 Leaving diff rendering and the right-panel review shell inside domain plugins causes four concrete problems:
 
@@ -46,9 +46,22 @@ This note partially supersedes [Git and GitHub plugins](../feature/2026-12-03-gi
 2. Completed assistant run boundaries in `AgentChat` render a compact, non-blocking message-end summary strip (`AgentTurnDiffBar`) listing changed file count, `+additions -deletions`, collapsible file list, and direct **Review** jump to `openDiffReview({ kind: 'turn', turnId })`. Inline edit tools provide an `"Open in diff panel"` trigger scoped to `{ kind: 'tool-call', toolCallId, filePath }`.
 3. `LazyDiffReviewPanel` loads `DiffReviewPanel` on demand inside `AgentRightPane` (`'changes'`). When all diff plugins are disabled, host tool diffs, turn summaries, and the `Changes` panel continue functioning cleanly; when plugins register `agentDiffSourcePoint`, their scopes and error-isolated `headerActions` / `fileActions` compose seamlessly inside the same panel. Composer comments route through `AgentRightPane` (`selectionReferenceToken.ts`): `'file'` comments emit `LineCommentReference` (`path:line`), while `'excerpt'` comments emit `ExcerptCommentReference` carrying the file path, fenced code excerpt, and comment without fabricated `:line` or `L1` coordinates.
 
+### Choose who owns rendering and data
+
+As with the [Agent client](2026-12-17-agent-plugin-client.md), decide who controls the page and then who supplies the data.
+
+| Page intent | Agent | Diff |
+|---|---|---|
+| Use the full host experience | Mount `AgentChatSlot` | Open the host `DiffReviewPanel` |
+| Keep a custom layout | Mount `AgentConversation` for an existing session | Mount `PluginDiffView` below a plugin toolbar |
+| Organize data independently | Submit or cancel work with `api.agent.turns` | Build file lists and statistics from public diff data |
+| Contribute to the host | Register a session slot or turn hook | Register a source with `agentDiffSourcePoint` |
+
+For example, Git can control target branch, staging, commits and turn selection. The host renders file content and shares themes, selection, annotations and workers. Disabling the plugin removes its contributions while the host can still display tool-call diffs.
+
 ## Alternatives considered
 
-- **Keep `@pierre/diffs` and `GitDiffPanel` inside `plugins/vcs` and `plugins/code-hosting`**: rejected because it duplicates heavy diff workers and theme listeners across packages, yields inconsistent diff UX between workspace changes and PRs, and provides no right-panel or turn-scoped diff experience in non-Git workspaces.
+- **Keep `@pierre/diffs` and `GitDiffPanel` inside `plugins/vcs` and `plugins/github`**: rejected because it duplicates heavy diff workers and theme listeners across packages, yields inconsistent diff UX between workspace changes and PRs, and provides no right-panel or turn-scoped diff experience in non-Git workspaces.
 - **Capture message-end turn diffs only from synchronous Git checkpoints**: rejected because synchronous repository indexing delays turn completion on large workspaces and leaves non-Git folders empty; combining immediate in-memory host aggregation with optional background VCS augmentation in later layers avoids blocking turns.
 - **Put VCS/forge-specific scope names inside `@cherrystudio/protocol/ui/diff`**: rejected because protocol must remain domain-neutral so host code and SDK contracts never leak concrete plugin vocabulary.
 
@@ -62,7 +75,7 @@ This note partially supersedes [Git and GitHub plugins](../feature/2026-12-03-gi
 - AC6 — Heavy @pierre/diffs rendering stays behind dynamic lazy() boundaries in both inline message tools and the right-panel diff view, preserving toolRenderBoundary.test.ts. (verification: unit)
 - AC7 — Disabling all diff source plugins leaves host inline tool diffs, turn summaries, and the right-panel diff review fully functional with zero errors; registering a mock DiffSourceProvider dynamically surfaces its scopes, diffs, and error-isolated header/file actions in the host panel. (verification: renderer)
 - AC8 — Scoped docs, lint, typecheck, i18n, and unit/renderer tests for the host diff foundation pass cleanly. (verification: docs gate, unit, renderer)
-- AC9 — Downstream built-in plugins (plugins/vcs and plugins/code-hosting) register their diff contributions through agentDiffSourcePoint with zero direct @pierre/diffs imports in follow-up layers, enabling lifecycle transition to implemented. (verification: unit, renderer)
+- AC9 — Git and GitHub can contribute data through `agentDiffSourcePoint` or compose `PluginDiffView` in custom panels without importing `@pierre/diffs` directly (verification: unit, renderer)
 
 ## Risks
 

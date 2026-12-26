@@ -1,29 +1,34 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
-import type { ReactNode } from 'react'
-import { useCallback, useState } from 'react'
+import { Activity, Component, memo, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { defineEvent, PluginError, type PluginDescriptorSummary, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { AgentSessionPluginProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import {
   appLaunchpadPageSlot,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
   PluginDiffView,
-  PluginScopeProvider,
   usePluginContextKey,
-  useHostActions,
+  useAgent,
+  useWorkspace,
+  usePluginApi,
+  usePluginEvent,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import {
+  agentDiffSourcePoint,
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
-  AgentSessionPluginProvider,
+  agentSessionSidebarBadgeSlot,
   type AgentSessionScope,
+  agentWorkspaceSourceSlot,
   useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
@@ -32,15 +37,24 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
-import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-import { popup } from '@renderer/services/popup'
+import type * as registerBuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import {
+  attachPluginI18nBridge,
+  UiPluginRegistry,
+  uiPluginRegistry,
+  usePluginI18nBundleVersion
+} from '@renderer/services/plugins/uiPluginRegistry'
+import { toast } from '@renderer/services/toast'
+import * as websiteService from '@renderer/services/website'
 
-import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
-import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import { useAgentOverviewSlots } from '../AgentOverviewSlots'
+import {
+  AgentSessionSidebarBadgeSlots,
+  useAgentSessionSidebarBadgeContributions
+} from '../AgentSessionSidebarBadgeSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
-import { PluginPanelSessionContext, PluginSessionHost, useRegisterPluginSender } from '../PluginSessionHost'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -51,17 +65,142 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    bootstrapBuiltinUiPlugins: vi.fn()
-  }
-})
+vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
+  getBuiltinUiPlugins: vi.fn(() => [])
+}))
+
+function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
+  const slots = useAgentOverviewSlots((_title, body) => body, registry)
+  return slots.map((slot) => slot.content)
+}
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('shares the activation API with scoped React consumers without a chat provider', () => {
+    let fromSetup!: NonNullable<ReturnType<typeof usePluginApi>>
+    const id = 'fixture.api'
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id,
+        setup(ctx) {
+          fromSetup = ctx.api
+        }
+      })
+    )
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue('/repo')
+    function Panel() {
+      const api = usePluginApi()
+      const workspace = useWorkspace()
+      const agent = useAgent()
+      if (!api || agent !== fromSetup.agent || workspace !== fromSetup.workspace) return null
+      return (
+        <button type="button" onClick={() => void api.files.pickDirectory()}>
+          Pick
+        </button>
+      )
+    }
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId={id}>
+          <Panel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Pick' }))
+      expect(request).toHaveBeenCalledWith('file.select_folder', {})
+    } finally {
+      view.unmount()
+      registration.dispose()
+    }
+  })
+
+  it('updates memoized usePluginApi and useWindow consumers when activation renews or disables', async () => {
+    vi.spyOn(ipcApi, 'request').mockResolvedValue([])
+    const id = 'fixture.reactive-api'
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id,
+        setup() {}
+      }),
+      { enabled: false }
+    )
+    let latestApi: ReturnType<typeof usePluginApi> = null
+    let latestWindow: ReturnType<typeof useWindow> = null
+    const MemoProbe = memo(function MemoProbe() {
+      latestApi = usePluginApi()
+      latestWindow = useWindow()
+      return null
+    })
+
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId={id}>
+          <MemoProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    try {
+      expect(latestApi).toBeNull()
+      expect(latestWindow).toBeNull()
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-enabled', generation: 1, revision: 1 })
+      })
+      const firstApi = uiPluginRegistry.getApi(id)!
+      expect(latestApi).toBe(firstApi)
+      expect(latestWindow).toBe(firstApi.window)
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-enabled', generation: 2, revision: 2 })
+      })
+      const secondApi = uiPluginRegistry.getApi(id)!
+      expect(secondApi).not.toBe(firstApi)
+      expect(latestApi).toBe(secondApi)
+      expect(latestWindow).toBe(secondApi.window)
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-disabled', generation: 2, revision: 3 })
+      })
+      expect(latestApi).toBeNull()
+      expect(latestWindow).toBeNull()
+    } finally {
+      view.unmount()
+      registration.dispose()
+    }
+  })
+
+  it('keeps AgentSessionPluginProvider context value referentially stable across inline action wrapper objects', () => {
+    const seenActions: ReturnType<typeof useAgentSessionActions>[] = []
+    const Consumer = memo(function Consumer() {
+      seenActions.push(useAgentSessionActions())
+      return null
+    })
+    const openRightPanel = vi.fn()
+    const scope: AgentSessionScope = {
+      sessionId: 'session-1',
+      workspaceId: 'w',
+      workspacePath: '/repo',
+      isStreaming: false
+    }
+    const view = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+        <Consumer />
+      </AgentSessionPluginProvider>
+    )
+    try {
+      view.rerender(
+        <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+          <Consumer />
+        </AgentSessionPluginProvider>
+      )
+      expect(seenActions).toHaveLength(1)
+    } finally {
+      view.unmount()
+    }
   })
 
   it('replaces a package once and ignores earlier removals after a same-ID reinstall', async () => {
@@ -151,69 +290,174 @@ describe('Renderer plugin host bridges', () => {
     expect(registry.isRegistered(id)).toBe(false)
   })
 
-  it.each(['send', 'rename', 'foreign', 'cancel', 'stale', 'editor'])(
-    'authorizes only confirmed actions for the current session (%s)',
-    async (kind) => {
-      const id = 'fixture.actions-' + kind
-      const registration = uiPluginRegistry.registerPlugin(defineUiPlugin({ id, setup() {} }))
-      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(kind !== 'cancel')
-      const rename = vi.fn(async () => {})
-      const send = vi.fn(async () => true)
-      let actions!: ReturnType<typeof useHostActions>
-      function Panel() {
-        useRegisterPluginSender('one', kind === 'send' ? send : undefined)
-        actions = useHostActions()
-        return null
+  it('isolates scoped useWindow/useAgent capabilities per plugin, revokes on disable, and enforces defineEvent tokens', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
+    vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+    const eventHandlers = new Set<
+      (payload: { pluginId: string; event: string; visibility?: 'private' | 'public'; payload: unknown }) => void
+    >()
+    vi.spyOn(ipcApi, 'on').mockImplementation((channel, handler) => {
+      if (channel === 'plugin.event') {
+        const typed = handler as (payload: {
+          pluginId: string
+          event: string
+          visibility?: 'private' | 'public'
+          payload: unknown
+        }) => void
+        eventHandlers.add(typed)
+        return () => eventHandlers.delete(typed)
       }
-      const { unmount } = render(
-        <CherryPluginUiHostProvider>
-          <PluginSessionHost session={{ id: 'one', name: 'One' }} rename={rename}>
-            <PluginScopeProvider pluginId={id}>
-              <PluginPanelSessionContext value={kind === 'editor' ? undefined : 'one'}>
-                <Panel />
-              </PluginPanelSessionContext>
-            </PluginScopeProvider>
-          </PluginSessionHost>
-        </CherryPluginUiHostProvider>
-      )
-      const original = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
-      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
-      try {
-        expect(actions.has('sendMessage')).toBe(kind === 'send')
-        expect(actions.has('updateResource')).toBe(kind !== 'editor')
-        if (kind === 'editor') {
-          await expect(actions.sendMessage({ sessionId: 'one', text: 'hi' })).rejects.toMatchObject({
-            code: 'PERMISSION_DENIED'
-          })
-          expect(confirm).not.toHaveBeenCalled()
-          return
-        }
-        if (kind === 'send') {
-          await actions.sendMessage({ sessionId: 'one', text: 'hi' })
-          expect(send).toHaveBeenCalledExactlyOnceWith({ text: 'hi' })
-        } else {
-          const request = actions.updateResource({
-            resourceId: kind === 'foreign' ? 'two' : 'one',
-            value: { name: 'New' }
-          })
-          if (kind === 'rename') {
-            await request
-            expect(rename).toHaveBeenCalledExactlyOnceWith('one', 'New')
-          } else {
-            if (kind === 'stale') unmount()
-            await expect(request).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
-            expect(rename).not.toHaveBeenCalled()
-          }
-        }
-        expect(confirm).toHaveBeenCalledTimes(kind === 'foreign' || kind === 'stale' ? 0 : 1)
-      } finally {
-        if (original) Object.defineProperty(navigator, 'userActivation', original)
-        else Reflect.deleteProperty(navigator, 'userActivation')
-        unmount()
-        registration.dispose()
+      return () => {}
+    })
+    const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'plugin.host.call') {
+        const payload = input as { path: string[] }
+        if (payload.path.join('.') === 'agent.turns.submit') return { ok: true, data: true }
+      }
+      if (route === 'plugin.list') return []
+      return { ok: false, error: { code: PluginErrorCode.NOT_FOUND, message: 'unknown' } }
+    })
+
+    const regAlpha = uiPluginRegistry.registerPlugin(defineUiPlugin({ id: 'fixture.alpha', setup() {} }))
+    const betaEvent = defineEvent<{ count: number }>('fixture.beta', 'ping', { visibility: 'public' })
+    const privateBetaEvent = defineEvent<{ count: number }>('fixture.beta', 'secret')
+    const fabricatedBetaPublicToken = defineEvent<{ count: number }>('fixture.beta', 'secret', { visibility: 'public' })
+    let alphaWindow: ReturnType<typeof useWindow> = null
+    let alphaAgent: ReturnType<typeof useAgent> = null
+    let betaWindow: ReturnType<typeof useWindow> = null
+    let betaAgent: ReturnType<typeof useAgent> = null
+    const receivedBetaEvents: number[] = []
+    const receivedFabricatedSecretEvents: number[] = []
+    let capturedBoundaryError: unknown = null
+    let capturedPrivateBoundaryError: unknown = null
+
+    class EventErrorBoundary extends Component<{ readonly children: ReactNode }, { readonly hasError: boolean }> {
+      override state = { hasError: false }
+      static getDerivedStateFromError(err: unknown) {
+        capturedBoundaryError = err
+        return { hasError: true }
+      }
+      override render() {
+        return this.state.hasError ? <span data-testid="forged-event-rejected" /> : this.props.children
       }
     }
-  )
+
+    class PrivateEventErrorBoundary extends Component<
+      { readonly children: ReactNode },
+      { readonly hasError: boolean }
+    > {
+      override state = { hasError: false }
+      static getDerivedStateFromError(err: unknown) {
+        capturedPrivateBoundaryError = err
+        return { hasError: true }
+      }
+      override render() {
+        return this.state.hasError ? <span data-testid="private-cross-event-rejected" /> : this.props.children
+      }
+    }
+
+    function AlphaPanel() {
+      alphaWindow = useWindow()
+      alphaAgent = useAgent()
+      const handleBetaPing = useCallback((payload: { count: number }) => {
+        receivedBetaEvents.push(payload.count)
+      }, [])
+      const handleFabricatedSecret = useCallback((payload: { count: number }) => {
+        receivedFabricatedSecretEvents.push(payload.count)
+      }, [])
+      usePluginEvent(betaEvent, handleBetaPing)
+      usePluginEvent(fabricatedBetaPublicToken, handleFabricatedSecret)
+      return null
+    }
+
+    function BetaDisabledPanel() {
+      betaWindow = useWindow()
+      betaAgent = useAgent()
+      return null
+    }
+
+    function ForgedEventSubscriber() {
+      const noop = useCallback(() => {}, [])
+      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public' }, noop)
+      return null
+    }
+
+    function PrivateCrossEventSubscriber() {
+      const noop = useCallback(() => {}, [])
+      usePluginEvent(privateBetaEvent, noop)
+      return null
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId="fixture.alpha">
+          <AlphaPanel />
+          <EventErrorBoundary>
+            <ForgedEventSubscriber />
+          </EventErrorBoundary>
+          <PrivateEventErrorBoundary>
+            <PrivateCrossEventSubscriber />
+          </PrivateEventErrorBoundary>
+        </PluginScopeProvider>
+        <PluginScopeProvider pluginId="fixture.beta">
+          <BetaDisabledPanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      expect(alphaWindow).not.toBeNull()
+      expect(alphaAgent).not.toBeNull()
+      expect(betaWindow).toBeNull()
+      expect(betaAgent).toBeNull()
+
+      expect(screen.getByTestId('forged-event-rejected')).toBeInTheDocument()
+      expect(capturedBoundaryError).toBeInstanceOf(PluginError)
+      expect((capturedBoundaryError as PluginError).code).toBe(PluginErrorCode.PERMISSION_DENIED)
+      expect(screen.getByTestId('private-cross-event-rejected')).toBeInTheDocument()
+      expect(capturedPrivateBoundaryError).toBeInstanceOf(PluginError)
+      expect((capturedPrivateBoundaryError as PluginError).code).toBe(PluginErrorCode.PERMISSION_DENIED)
+
+      alphaWindow!.notify({ level: 'info', title: 'Scoped toast' })
+      expect(infoSpy).toHaveBeenCalledWith({ title: 'Scoped toast', description: undefined })
+
+      const accepted = await alphaAgent!.turns.submit('sess-a', 'Run check')
+      expect(accepted).toBe(true)
+      expect(requestSpy).toHaveBeenCalledWith(
+        'plugin.host.call',
+        expect.objectContaining({
+          caller: { kind: 'plugin', pluginId: 'fixture.alpha', generation: expect.any(Number) },
+          path: ['agent', 'turns', 'submit'],
+          input: { sessionId: 'sess-a', text: 'Run check' }
+        })
+      )
+
+      act(() => {
+        for (const handler of eventHandlers) {
+          handler({ pluginId: 'fixture.beta', event: 'secret', visibility: 'private', payload: { count: 99 } })
+          handler({ pluginId: 'fixture.beta', event: 'secret', payload: { count: 100 } })
+          handler({ pluginId: 'fixture.beta', event: 'ping', visibility: 'private', payload: { count: 101 } })
+          handler({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public', payload: { count: 7 } })
+        }
+      })
+      expect(receivedFabricatedSecretEvents).toEqual([])
+      expect(receivedBetaEvents).toEqual([7])
+
+      const capturedWindow = alphaWindow!
+      regAlpha.dispose()
+      expect(() => capturedWindow.notify({ level: 'info', title: 'Stale' })).toThrowError(
+        expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+      )
+      await expect(capturedWindow.openExternalUrl('https://example.org/')).rejects.toMatchObject({
+        code: PluginErrorCode.UNAVAILABLE
+      })
+    } finally {
+      view.unmount()
+      regAlpha.dispose()
+      errorSpy.mockRestore()
+    }
+  })
 
   it('bridges plugin right-panel slots into RightPanelProvider and isolates render crashes in ErrorBoundary', () => {
     const registry = new UiPluginRegistry()
@@ -331,7 +575,7 @@ describe('Renderer plugin host bridges', () => {
     let capturedErrorCode = ''
 
     function RpcConsumer() {
-      const client = usePluginRpcClient('fixture.alpha') as unknown as {
+      const client = usePluginRpcClient() as unknown as {
         status: {
           get(input: { root: string }): Promise<{ label: string }>
           fail(input: { root: string }): Promise<void>
@@ -357,7 +601,9 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <RpcConsumer />
+          <PluginScopeProvider pluginId="fixture.alpha">
+            <RpcConsumer />
+          </PluginScopeProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
@@ -552,6 +798,47 @@ describe('Renderer plugin host bridges', () => {
     expect(await screen.findByText('Translated Changes')).toBeInTheDocument()
     registry.disablePlugin(pluginId)
     bridgeDisposable.dispose()
+  })
+
+  it('refreshes a memoized plugin title after hidden language changes, bundle edits and removal', async () => {
+    const testI18n = createInstance()
+    const pluginId = 'fixture.title'
+    const ns = getPluginI18nNamespace(pluginId)
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      resources: { 'en-US': { [ns]: { title: 'Changes' } }, 'zh-CN': { [ns]: { title: '更改' } } }
+    })
+    function Title() {
+      const version = usePluginI18nBundleVersion(pluginId, testI18n)
+      const title = useMemo(() => {
+        version
+        return testI18n.t('title', { ns })
+      }, [version])
+      return <h2>{title}</h2>
+    }
+    const panel = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Title />
+      </Activity>
+    )
+    const view = render(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
+
+    view.rerender(panel('hidden'))
+    await act(() => testI18n.changeLanguage('zh-CN'))
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('更改')
+
+    view.rerender(panel('hidden'))
+    testI18n.addResourceBundle('zh-CN', ns, { title: '变更' }, true, true)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('变更')
+
+    view.rerender(panel('hidden'))
+    testI18n.removeResourceBundle('zh-CN', ns)
+    view.rerender(panel('visible'))
+    expect(screen.getByRole('heading')).toHaveTextContent('Changes')
   })
 
   it('refreshes mounted plugin translations on lazy bundle arrival and falls back to host keys', async () => {
@@ -857,12 +1144,11 @@ describe('Renderer plugin host bridges', () => {
     warnSpy.mockRestore()
   })
 
-  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+  it('renders OverviewSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
     const openFileInEditor = vi.fn()
-    const sendAgentPrompt = vi.fn(async () => {})
     const scope: AgentSessionScope = {
       sessionId: 'sess-2',
       workspaceId: 'ws-2',
@@ -884,9 +1170,6 @@ describe('Renderer plugin host bridges', () => {
           </button>
           <button type="button" onClick={() => actions.openFileInEditor('src/app.ts', 42)}>
             Open File
-          </button>
-          <button type="button" onClick={() => void actions.sendAgentPrompt('Fix CI', { sessionId: s.sessionId })}>
-            Send Prompt
           </button>
         </div>
       )
@@ -919,8 +1202,8 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor, sendAgentPrompt }}>
-            <AgentSessionHeaderSlots registry={registry} />
+          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -929,15 +1212,13 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('header-scope-session')).toHaveTextContent('sess-2')
     fireEvent.click(screen.getByText('Open Panel'))
     fireEvent.click(screen.getByText('Open File'))
-    fireEvent.click(screen.getByText('Send Prompt'))
 
     expect(openRightPanel).toHaveBeenCalledWith('panel-a')
     expect(openFileInEditor).toHaveBeenCalledWith('src/app.ts', 42)
-    expect(sendAgentPrompt).toHaveBeenCalledWith('Fix CI', { sessionId: 'sess-2' })
     spy.mockRestore()
   })
 
-  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+  it('renders OverviewSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const scope: AgentSessionScope = {
@@ -983,7 +1264,7 @@ describe('Renderer plugin host bridges', () => {
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope}>
             <div data-testid="host-details-sibling">Host section</div>
-            <AgentSessionDetailsSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -997,12 +1278,88 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionDetailsSlots registry={registry} />
+          <OverviewSlots registry={registry} />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionSidebarBadgeSlots with error isolation and projects metadata from the registry', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-badge',
+      workspaceId: 'ws-badge',
+      workspacePath: '/workspace',
+      environment: {
+        id: 'env-1',
+        name: 'feat/demo',
+        path: '/worktrees/demo',
+        pluginId: 'fixture.env',
+        provisionerId: 'isolated'
+      },
+      isStreaming: false
+    }
+
+    function ThrowingBadge(): ReactNode {
+      throw new Error('badge crash')
+    }
+
+    function WorkingBadge({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="sidebar-badge-env">{s.environment?.name}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'crash-badge',
+            order: 1,
+            labelKey: 'badge.crash',
+            component: ThrowingBadge
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'good-badge',
+            order: 2,
+            labelKey: 'badge.good',
+            defaultVisible: true,
+            component: WorkingBadge
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const entries = useAgentSessionSidebarBadgeContributions(registry)
+      return (
+        <div data-testid="badge-count" data-count={entries.length}>
+          <AgentSessionSidebarBadgeSlots entries={entries} scope={scope} />
+        </div>
+      )
+    }
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <Harness />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('badge-count')).toHaveAttribute('data-count', '2')
+    expect(screen.getByTestId('sidebar-badge-env')).toHaveTextContent('feat/demo')
+    expect(screen.queryByText('badge crash')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 
@@ -1318,5 +1675,226 @@ describe('Renderer plugin host bridges', () => {
     regDisabledSettings.dispose()
     expect(registry.getPluginIcon('fixture.icon-top')).toBeUndefined()
     expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
+  })
+
+  it('bootstraps real built-in UI plugins inside CherryPluginUiHostProvider, activates on plugin.list, and disposes on unmount', async () => {
+    const actualBootstrap = await vi.importActual<typeof registerBuiltinUiPlugins>(
+      '@renderer/services/plugins/registerBuiltinUiPlugins'
+    )
+    const registry = new UiPluginRegistry()
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') {
+        return actualBootstrap.getBuiltinUiPlugins().map((mod, index) => ({
+          id: mod.id,
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-enabled' as const,
+          runtimeState: 'active' as const,
+          generation: index + 1
+        })) satisfies PluginDescriptorSummary[]
+      }
+      return undefined
+    })
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry} getBuiltins={actualBootstrap.getBuiltinUiPlugins}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => {
+        expect(registry.isEnabled('builtin.vcs')).toBe(true)
+        expect(registry.isEnabled('builtin.github')).toBe(true)
+      })
+      expect(registry.getSettingsPage('builtin.vcs')?.contribution.titleKey).toBe('plugin.title')
+      expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
+      expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
+      expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      // Git contributes diff scopes into the host Changes panel instead of registering a duplicate right panel.
+      expect(registry.getExtensions(agentRightPanelSlot).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(false)
+      expect(registry.getExtensions(agentDiffSourcePoint).some((entry) => entry.pluginId === 'builtin.vcs')).toBe(true)
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId: 'builtin.vcs',
+          contribution: expect.objectContaining({ id: 'git-clone', order: 10 })
+        }),
+        expect.objectContaining({
+          pluginId: 'builtin.github',
+          contribution: expect.objectContaining({ id: 'github-repo', order: 20 })
+        })
+      ])
+
+      view.unmount()
+      expect(registry.isRegistered('builtin.vcs')).toBe(false)
+      expect(registry.isRegistered('builtin.github')).toBe(false)
+      expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
+      expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('re-bootstraps and re-syncs without duplicate-registration errors when HMR swaps getBuiltins or registry', async () => {
+    const pluginId = 'fixture.hmr'
+    const makeList = (generation: number): PluginDescriptorSummary[] => [
+      {
+        id: pluginId,
+        version: '1.0.0',
+        builtin: true,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation
+      }
+    ]
+    let generation = 1
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') return makeList(generation)
+      return undefined
+    })
+
+    const setupV1 = vi.fn()
+    const setupV2 = vi.fn()
+    const getBuiltinsV1 = () => [
+      defineUiPlugin({
+        id: pluginId,
+        settings: { titleKey: 'v1.title' },
+        setup: setupV1
+      })
+    ]
+    const getBuiltinsV2 = () => [
+      defineUiPlugin({
+        id: pluginId,
+        settings: { titleKey: 'v2.title' },
+        setup: setupV2
+      })
+    ]
+
+    const registryA = new UiPluginRegistry()
+    const registryB = new UiPluginRegistry()
+    const view = render(
+      <CherryPluginUiHostProvider registry={registryA} getBuiltins={getBuiltinsV1}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => {
+        expect(registryA.isEnabled(pluginId)).toBe(true)
+      })
+      expect(registryA.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v1.title')
+      expect(setupV1).toHaveBeenCalledTimes(1)
+
+      generation = 2
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registryA} getBuiltins={getBuiltinsV2}>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+
+      await waitFor(() => {
+        expect(registryA.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
+      })
+      expect(registryA.isEnabled(pluginId)).toBe(true)
+      expect(setupV2).toHaveBeenCalledTimes(1)
+
+      generation = 3
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registryB} getBuiltins={getBuiltinsV2}>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+
+      await waitFor(() => {
+        expect(registryB.isEnabled(pluginId)).toBe(true)
+      })
+      expect(registryA.isRegistered(pluginId)).toBe(false)
+      expect(registryB.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
+      expect(setupV2).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('withholds builtin UI contributions while backend runtimeState is faulted until state_changed recovers', async () => {
+    const handlers = new Map<string, (payload: any) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
+      handlers.set(event, listener)
+      return () => {
+        if (handlers.get(event) === listener) handlers.delete(event)
+      }
+    }) as typeof ipcApi.on)
+
+    const pluginId = 'fixture.faulted-source'
+    const StubSource = () => <div>stub</div>
+    const getFaultedBuiltins = () => [
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.contribute(agentWorkspaceSourceSlot, {
+            id: 'stub-source',
+            labelKey: 'stub.label',
+            component: StubSource
+          })
+        }
+      })
+    ]
+
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: pluginId,
+            version: '0.0.1',
+            builtin: true,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'faulted' as const,
+            lastError: 'Setup fault',
+            revision: 1,
+            generation: 1
+          }
+        ] satisfies PluginDescriptorSummary[]
+      }
+      return undefined
+    })
+
+    const registry = new UiPluginRegistry()
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry} getBuiltins={getFaultedBuiltins}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('plugin.list'))
+      await Promise.resolve()
+
+      expect(registry.isRegistered(pluginId)).toBe(true)
+      expect(registry.isEnabled(pluginId)).toBe(false)
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
+
+      act(() => {
+        handlers.get('plugin.state_changed')?.({
+          id: pluginId,
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          revision: 2,
+          generation: 2
+        } satisfies PluginDescriptorSummary)
+      })
+
+      await waitFor(() => expect(registry.isEnabled(pluginId)).toBe(true))
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId,
+          contribution: expect.objectContaining({ id: 'stub-source' })
+        })
+      ])
+    } finally {
+      view.unmount()
+    }
   })
 })

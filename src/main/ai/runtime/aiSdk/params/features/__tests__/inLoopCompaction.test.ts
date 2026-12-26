@@ -389,13 +389,23 @@ describe('inLoopCompactionFeature', () => {
       expect(events.every((e) => e.phase === 'in-loop')).toBe(true)
     })
 
-    it('settles even when the compressor fails (no stuck spinner, no false marker)', async () => {
-      compactModelMessages.mockClear()
-      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+    it.each([
+      [429, 'Too Many Requests', 'rate-limited'],
+      [429, 'Request refused', 'rate-limited'],
+      [404, 'Not Found', 'model-unavailable'],
+      [undefined, 'Too many requests', 'rate-limited'],
+      [undefined, '429 rate limited', 'rate-limited']
+    ] as const)('settles a failed fold with a safe reason for %s %s', async (statusCode, message, reason) => {
+      const error = statusCode
+        ? new APICallError({ statusCode, message, url: 'test', requestBodyValues: {} })
+        : new Error(message)
+      compactModelMessages.mockRejectedValueOnce(error)
       const { events, prepareStep } = withSink()
-      await prepareStep({ messages: [userMessage(90_000)] } as any)
-      // Nothing was folded, so the spinner clears as `skipped` rather than claiming a compaction.
-      expect(events.map((e) => e.status)).toEqual(['compacting', 'skipped'])
+      const messages = [userMessage(45000), assistantMessage(45000), userMessage(20)]
+      await prepareStep({ messages } as any)
+      expect(events.map((e) => e.status)).toEqual(['compacting', 'failed'])
+      expect(events[1]).toMatchObject({ reason })
+      expect(JSON.stringify(events)).not.toContain(message)
     })
 
     // #17837's second half: the `done` anchor was emitted BEFORE the `compacted === candidate`
@@ -657,6 +667,63 @@ describe('computeKeepRecentTurns', () => {
         msg('assistant', 'ok')
       ]
       expect(computeKeepRecentTurns(messages, 1, 'anthropic')).toBe(1)
+    })
+  })
+
+  describe('Anthropic thinking compaction policy', () => {
+    it('preserves DeepSeek Anthropic thinking blocks after in-loop compaction while stripping Claude ones', async () => {
+      const compactedWithThinking: ModelMessage[] = [
+        { role: 'user', content: 'Summary of earlier context' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'kept thought', providerOptions: { anthropic: { signature: '' } } },
+            { type: 'text', text: 'kept reply' }
+          ]
+        }
+      ]
+      compactModelMessages.mockResolvedValue(compactedWithThinking)
+
+      const dsScope = {
+        ...scope({ chatId: 'topic-ds', contextWindow: CONTEXT_WINDOW }),
+        aiSdkProviderId: 'anthropic',
+        endpointType: 'anthropic-messages',
+        sdkConfig: { modelId: 'deepseek-flash' },
+        provider: { id: 'deepseek', presetProviderId: 'deepseek', defaultChatEndpoint: 'anthropic-messages' },
+        model: {
+          id: 'deepseek::deepseek-flash',
+          providerId: 'deepseek',
+          apiModelId: 'deepseek-flash',
+          name: 'DeepSeek Flash',
+          contextWindow: CONTEXT_WINDOW
+        }
+      }
+      const claudeScope = {
+        ...scope({ chatId: 'topic-claude', contextWindow: CONTEXT_WINDOW }),
+        aiSdkProviderId: 'anthropic',
+        endpointType: 'anthropic-messages',
+        sdkConfig: { modelId: 'claude-sonnet-4-6' },
+        provider: { id: 'anthropic', presetProviderId: 'anthropic', defaultChatEndpoint: 'anthropic-messages' },
+        model: {
+          id: 'anthropic::claude-sonnet-4-6',
+          providerId: 'anthropic',
+          apiModelId: 'claude-sonnet-4-6',
+          name: 'Claude Sonnet',
+          contextWindow: CONTEXT_WINDOW
+        }
+      }
+
+      const bigMessages: ModelMessage[] = [userMessage(90_000), assistantMessage(500)]
+      const dsHooks = inLoopCompactionFeature.contributeHooks!(dsScope)
+      const dsResult = await dsHooks.prepareStep!({ messages: bigMessages, steps: [] } as any)
+      expect(dsResult?.messages).toEqual(compactedWithThinking)
+
+      const claudeHooks = inLoopCompactionFeature.contributeHooks!(claudeScope)
+      const claudeResult = await claudeHooks.prepareStep!({ messages: bigMessages, steps: [] } as any)
+      expect(claudeResult?.messages?.[1]).toEqual({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'kept reply' }]
+      })
     })
   })
 })

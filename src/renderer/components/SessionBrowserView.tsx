@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, AvatarImage, Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { BrowserChrome } from '@renderer/components/BrowserChrome'
 import { BrowserOverlays } from '@renderer/components/BrowserOverlays'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -29,6 +30,7 @@ export interface SessionBrowserViewProps {
   securityProfile: WebviewSecurityProfile
   target: WebviewAnnotationTarget
   isHostActive: boolean
+  agentAvatar?: string
   reloadKey?: number | string
   toolbarActions?: ReactNode
   header?: ReactNode
@@ -83,9 +85,15 @@ export function SessionBrowserView({
   ]
   const executing = pages.find((page) => page.executing)
   return (
-    <div className={cn('flex h-full min-h-0 flex-col overflow-hidden', props.header === undefined && 'bg-background')}>
+    <div
+      className={cn(
+        'flex h-full min-h-0 flex-col overflow-hidden',
+        props.header === undefined && 'bg-background group-data-[transparent=true]/right-pane:bg-transparent'
+      )}>
       {props.header === undefined ? (
-        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
+        <div
+          data-right-pane-header
+          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
           <RightPaneTabs
             tabs={pages.map((page) => ({
               key: page.pageId,
@@ -144,7 +152,10 @@ export function SessionBrowserView({
         <div
           role="status"
           className="flex shrink-0 items-center gap-2 border-border border-b-[0.5px] px-3 py-1 text-muted-foreground text-xs">
-          <span className="min-w-0 flex-1 truncate">{t('webview.tabs.agent_active', { title: title(executing) })}</span>
+          <AgentAvatarGlyph avatar={props.agentAvatar} size={14} />
+          <span className="min-w-0 flex-1 truncate">
+            {t('terminal.agent_active')} · {title(executing)}
+          </span>
           {executing.pageId !== active?.pageId && (
             <Button
               type="button"

@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type * as AgentProtocol from '@cherrystudio/protocol/domain/agent-session'
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
@@ -7,7 +8,7 @@ import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
-import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
+import { CherryIpColorSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 /**
  * Agent Filesystem IPC — read-only access to the identity/memory files that live
@@ -85,19 +86,21 @@ const IdSchema = z.string().min(1).max(200)
 const WorkspaceEnvironmentReleaseRiskSchema = z.object({
   messageKey: z.string(),
   params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseRisk>
 
 const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   id: z.string(),
   labelKey: z.string(),
   defaultChecked: z.boolean()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseOption>
 
 export const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
+  logLine: z.string().max(512).optional(),
+  warningKey: z.string().optional(),
   completed: z.number().optional(),
   total: z.number().optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentProgress>
 export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {
@@ -110,7 +113,7 @@ export const agentRequestSchemas = {
         z.strictObject({
           kind: z.literal('preset'),
           preset: CherryIpOutfitIdSchema,
-          color: CherryIpColorIdSchema.optional()
+          color: CherryIpColorSchema.optional()
         }),
         z.strictObject({ kind: z.literal('default') })
       ])
@@ -147,6 +150,34 @@ export const agentRequestSchemas = {
   'agent.workspace.environment.list_provisioners': defineRoute({
     input: z.strictObject({ workspaceId: IdSchema }),
     output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
+  }),
+  /** Project-level default isolated environment for new sessions in this workspace, if a plugin selects one. */
+  'agent.workspace.environment.get_project_default': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema }),
+    output: z
+      .object({
+        pluginId: z.string(),
+        provisionerId: z.string(),
+        labelKey: z.string(),
+        options: z.json()
+      })
+      .nullable()
+  }),
+  /** Persist the workspace-mode choice made above a new-session composer as the project default. */
+  'agent.workspace.environment.set_project_default': defineRoute({
+    input: z.strictObject({
+      workspaceId: IdSchema,
+      selection: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('current') }),
+        z.strictObject({
+          kind: z.literal('provision'),
+          pluginId: z.string().min(1),
+          provisionerId: z.string().min(1),
+          options: z.json()
+        })
+      ])
+    }),
+    output: z.void()
   }),
   /** Unreleased environments created under this user workspace. */
   'agent.workspace.environment.list_by_workspace': defineRoute({

@@ -56,6 +56,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -67,6 +68,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/AgentSessionMessageBackend'
+import { modelRouterRegistry } from '@main/ai/routing'
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { StreamErrorResult } from '@main/ai/streamManager'
@@ -83,7 +85,7 @@ import type { FileManagerDeps } from '@main/services/file/internal/deps'
 import { createInternal } from '@main/services/file/internal/entry/create'
 import { LOCAL_AGENT_PRESETS, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
-import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
@@ -152,6 +154,7 @@ const fake = vi.hoisted(() => {
       assertSessionWritable() {},
       async prepareBranch() {},
       isSlashCommandPending: () => false,
+      getSessionBusyState: () => ({ busy: false }),
       isSessionBusy: () => false,
       isSessionBusyForArchive: () => false,
       respondToolApproval: vi.fn((): AiToolApprovalRespondResponse => ({ ok: true })),
@@ -510,7 +513,7 @@ describe('remote agent access', () => {
       jobInputTemplate: { agentId: 'agent-1', prompt, timeoutMinutes, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     })
-    dbh.db.update(agentSessionTable).set({ taskId: task.id }).where(eq(agentSessionTable.id, sessionId)).run()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, sessionId))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -591,7 +594,12 @@ describe('remote agent access', () => {
       })
     ).toMatchObject({ items: [{ messageId }] })
     expect(await call('agent.sessions.list', { taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((item) => item.id)).toEqual([ordinary.id])
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((item) => item.id)
+        .sort()
+    ).toEqual([ordinary.id, sessionId].sort())
     await expect(call('agent.tasks.list', { statuses: [] })).rejects.toMatchObject({ code: -32602 })
     await expect(call('agent.tasks.get', { taskId: 'missing' })).rejects.toMatchObject({
       data: { reason: 'NOT_FOUND' }
@@ -1624,7 +1632,7 @@ describe('remote agent access', () => {
   })
 
   it('rolls back a created session when its receipt cannot commit', async () => {
-    const before = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    const before = agentSessionService.listByCursor({}).items.map((session) => session.id)
     const settle = vi.spyOn(remoteCommandService, 'settle').mockImplementationOnce(() => {
       throw new Error('Disk failure')
     })
@@ -1635,7 +1643,7 @@ describe('remote agent access', () => {
         workspace: { kind: 'system' }
       })
       expect(receipt.status).toBe('interrupted')
-      expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)).toEqual(before)
+      expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual(before)
     } finally {
       settle.mockRestore()
     }
@@ -3835,6 +3843,40 @@ describe('remote agent access', () => {
           res.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
         ).toEqual([[localNativeProviderId(binding.providerId), expectedModelId]])
       }
+    })
+
+    it('keeps Cherry Cloud Auto out of Local Agent gateway choices', async () => {
+      seedLocalAgent('local-claude-auto', 'Claude Code', { presetId: 'claude' })
+      seedGatewayProvider(CHERRY_CLOUD_PROVIDER_ID, 'Cherry Cloud')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro', 'Cloud Pro')
+      seedGatewayModel(CHERRY_CLOUD_PROVIDER_ID, 'auto', 'Default')
+      fake.cloud.receipt = {
+        models: {
+          freshness: 'fresh',
+          observedRevision: 1,
+          value: {
+            availableModelIds: {
+              agent: [`${CHERRY_CLOUD_PROVIDER_ID}::cloud-pro`, CHERRY_CLOUD_AUTO_MODEL_ID],
+              general: []
+            },
+            quotaExhaustedModelIds: []
+          }
+        }
+      }
+      fake.listLocalAgentModels.mockResolvedValue({ models: [] })
+      modelRouterRegistry.clearForTest()
+      modelRouterRegistry.register({
+        modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        agentConversationId: (sessionId: string) => sessionId,
+        route: async () => {
+          throw new Error('unused')
+        }
+      })
+
+      const list = await call('agent.models.list', { agentId: 'local-claude-auto' })
+      expect(
+        list.items.map((item: { providerId: string; modelId: string }) => [item.providerId, item.modelId])
+      ).toEqual([[CHERRY_CLOUD_PROVIDER_ID, 'cloud-pro']])
     })
 
     it('suppresses ACP current-only or empty native catalogs and isolates DSH synthetic gateway routes', async () => {

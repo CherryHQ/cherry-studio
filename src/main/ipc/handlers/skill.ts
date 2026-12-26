@@ -3,7 +3,7 @@ import { shell } from 'electron'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { skillService } from '@main/ai/skills/SkillService'
-import { getMarketplaceSkill, listMarketplaceSkills } from '@main/features/plugins'
+import { listMarketplaceSkills } from '@main/features/plugins'
 import { t } from '@main/i18n'
 import { PluginError } from '@main/utils/markdownParser'
 import { SkillImportError, SkillRemoteUpdateError } from '@main/utils/skillErrors'
@@ -87,8 +87,13 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
     application.get('SkillSubscriptionService').install(sourceId, itemId),
   'skill.export': ({ skillId }) => skillService.exportArchive(skillId),
   'skill.marketplace.list': (input) => listMarketplaceSkills(input),
-  'skill.marketplace.detail': ({ id }) => getMarketplaceSkill(id, true),
-  'skill.marketplace.install': ({ id }) => application.get('PluginManagerService').installMarketplaceSkill(id),
+  'skill.marketplace.detail': ({ id }) => application.get('PluginManagerService').getMarketplaceSkillDetail(id),
+  'skill.marketplace.scan_repo': ({ repository, registry }) =>
+    application.get('PluginManagerService').scanSkillRepository(repository, registry),
+  'skill.marketplace.install_repo': ({ installSources }) =>
+    application.get('PluginManagerService').installRepositorySkills(installSources),
+  'skill.marketplace.install': ({ id, memberPaths }) =>
+    application.get('PluginManagerService').installMarketplaceSkill(id, memberPaths),
   'skill.install': ({ installSource }) =>
     toSkillResult(
       () => application.get('PluginManagerService').installRemoteSkill({ installSource }),
@@ -113,6 +118,7 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
       'Failed to install skill from directory',
       (error) => describeLocalImportFailure(error, 'directory')
     ),
+  'skill.list_for_agent': (query) => skillService.list(query),
   'skill.list_catalog': (query) => skillService.listCatalog(query),
   'skill.list_local': ({ workdir }) =>
     toSkillResult(() => skillService.listLocal(workdir), 'Failed to list local plugins'),

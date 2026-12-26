@@ -70,7 +70,7 @@ When an embedded host owns in-app file navigation, wrap the preview in `FilePrev
 the workspace root and its absolute-path opener. The Markdown plugin then resolves schemeless links relative to that
 workspace root and returns the absolute target to the host. Absolute links and relative links that lexically escape
 with `..` can resolve outside that root; this provider does not enforce workspace containment, so the host owns any
-access policy. Without this capability, previews retain Streamdown's default safe link treatment.
+access policy. Without this capability, previews retain the default safe link treatment.
 
 Use `type="artifact"` for an explicit development-artifact surface whose host owns editing. Markdown and HTML then
 stay in rendered preview mode unless a source location is requested, and omit their preview/source switch. Without a location, HTML uses the interactive artifact sandbox

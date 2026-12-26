@@ -93,6 +93,7 @@ test(...caseDefinition('M-01'), async ({ app, mainWindow: page }, testInfo) => {
       await expect(modelRow).toHaveAttribute('data-added', 'true')
       await drawer.getByRole('button', { name: 'Close', exact: true }).click()
       await closeSettings(page)
+      await expect(page.locator('[data-ui~="chat.topic-list"]:visible')).toBeVisible()
 
       const name = app.resourceName('CherryIN conversation')
       const created = await page.evaluate(

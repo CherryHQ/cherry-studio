@@ -16,6 +16,7 @@ import type { StringKeys } from '@cherrystudio/ai-core/provider'
 import type { EndpointType } from '@shared/data/types/model'
 
 import type { MediaCapabilities } from '../../../messages/messageCapabilities'
+import type { OutboundMediaBudget } from '../../../messages/outboundMediaBudget'
 import type { AppProviderSettingsMap, CallOverrides, ContextOwner } from '../../../types'
 import type { WrapLanguageModel } from '../retry/createRetryableWrap'
 
@@ -105,6 +106,8 @@ export interface AgentOptions {
 
 // ── Params ──────────────────────────────────────────────────────────
 
+type ModelErrorContext = { providerId: string; modelId: string }
+
 export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   contextOwner?: ContextOwner
   endpointType?: EndpointType
@@ -112,7 +115,7 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   providerSettings: AppProviderSettingsMap[T]
   modelId: string
   /** App provider/model identifiers attached to normalized stream errors. */
-  errorContext?: { providerId: string; modelId: string }
+  errorContext?: ModelErrorContext | (() => ModelErrorContext)
   /** Stable id for the first assistant UIMessage emitted by this execution. */
   messageId?: string
   plugins?: AiPlugin[]
@@ -127,4 +130,6 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   mediaCapabilities?: MediaCapabilities
   /** Media a tool result may carry to this wire+model; defaults to `mediaCapabilities`. */
   toolResultMediaCapabilities?: MediaCapabilities
+  /** Optional outbound body limit + media budget applied when hydrating persisted tool media. */
+  mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
 }

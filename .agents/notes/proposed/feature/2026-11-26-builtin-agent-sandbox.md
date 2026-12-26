@@ -10,7 +10,7 @@ Cherry Support runs on the Claude Code runtime in `acceptEdits` mode. Its skills
 
 Other Agents will want a sandbox later: the Assistant, user Agents, and possibly Pi runtimes. If each one writes its own complete sandbox configuration, the security invariants get copied into every Agent, and one omission reopens a hole. For example, without strict mode, Full Access silently allows unlisted hosts.
 
-[Preserve root approvals and identify subagent requests](../../implemented/bug-fix/2026-11-12-agent-shell-approval-boundary.md) deferred an OS sandbox as a larger boundary change. This Spec takes up that deferral. It defines one base policy that every Agent extends, and enables it for Cherry Support only.
+[Preserve root approvals and identify subagent requests](../../archived/bug-fix/2026-11-12-agent-shell-approval-boundary.md) deferred an OS sandbox as a larger boundary change. This Spec takes up that deferral. It defines one base policy that every Agent extends, and enables it for Cherry Support only.
 
 ## Proposal
 

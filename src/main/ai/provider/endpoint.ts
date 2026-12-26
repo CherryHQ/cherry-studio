@@ -100,7 +100,7 @@ export function resolveProviderVariant(
 
 export function resolveAiSdkProviderId(provider: Provider, endpointType: EndpointType | undefined): AppProviderId {
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {

@@ -1,6 +1,6 @@
-import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
+import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -30,8 +30,19 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
+import {
+  type AgentChatSlotProps,
+  type AgentConversationProps,
+  type AgentSessionActions,
+  AgentSessionPluginContext,
+  AgentSurfaceContext
+} from './scope'
 
 export type {
+  AgentChatSlotProps,
+  AgentConversationProps,
+  AgentSessionActions,
+  AgentSessionEnvironmentScope,
   AgentSessionScope,
   DiffFileChangeKind,
   DiffFileContent,
@@ -47,11 +58,17 @@ export type {
   RightPanePublicWidthPreset
 }
 
-export interface AgentSessionActions {
-  openRightPanel(panelId: string): void
-  openDiffReview(target?: DiffReviewTarget): void
-  openFileInEditor(filePath: string, line?: number): void
-  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean | void>
+/**
+ * Formats a provisioned workspace environment name for display. Older VCS worktree
+ * environments stored "<project> (<branch>)"; show the branch detail alone because
+ * the project name is displayed separately.
+ */
+export function formatWorkspaceEnvironmentName(name: string): string {
+  if (!name.endsWith(')')) return name
+  const open = name.lastIndexOf(' (')
+  if (open <= 0) return name
+  const detail = name.slice(open + 2, -1).trim()
+  return detail || name
 }
 
 export interface AgentRightPanelResolvedInstance {
@@ -75,6 +92,8 @@ export interface AgentRightPanelProps {
 }
 
 export type AgentRightPanelSlotContribution = SlotContributionBase & {
+  /** Opt into overview shortcuts independently of workbench order. */
+  readonly overview?: { readonly order?: number; readonly defaultVisible?: boolean }
   readonly whenHidden?: 'close' | 'keep'
   readonly widthPreset?: RightPanePublicWidthPreset
   readonly icon?: PluginIconComponent
@@ -92,15 +111,31 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
 }
 
 /**
- * A section contributed to the Agent session details card, rendered after the
- * host's own groups. The component owns its accordion item so it can decide its
- * own summary and body, and must render nothing when it has no data to show.
+ * A badge contributed into Agent session sidebar rows and surfaced in the
+ * sidebar Show menu. Components must return `null` when they have nothing to display.
  */
+export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution {
+  /** Plugin i18n key for the toggle label in the sidebar Show menu. Falls back to `id`. */
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  /** Whether this badge is shown before the user explicitly toggles it. Defaults to `false`. */
+  readonly defaultVisible?: boolean
+}
+
+/** Return null for empty data. Use renderSection for host layout once data is available. */
 export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
-  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly defaultVisible?: boolean
+  readonly component: ComponentType<{
+    readonly scope: AgentSessionScope
+    readonly renderSection?: (body: ReactNode, count?: ReactNode) => ReactNode
+  }>
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
+  readonly workspaceId?: string
   readonly parentPath: string
   readonly intent?: 'create' | 'fork'
   readonly sourceWorkingDirectory?: string
@@ -136,15 +171,91 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
+export interface AgentWorkspaceSettingsProps {
+  /** Register while dirty and unregister on cleanup. Return false to keep the dialog open for retry. */
+  readonly registerSave: (save: () => Promise<boolean>) => () => void
+  readonly workspaceId: string
+  readonly workspacePath: string
+  readonly disabled?: boolean
+}
+
+/** A plugin can contribute project settings such as the default workspace mode for new sessions. */
+export interface AgentWorkspaceSettingsContribution extends SlotContributionBase {
+  readonly component: ComponentType<AgentWorkspaceSettingsProps>
+}
+
+export interface AgentWorkspaceSourcePrepared {
+  readonly path: string
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+}
+
+export interface AgentWorkspaceSourceProgress {
+  readonly statusLine?: string
+  readonly percent?: number
+  readonly logLines?: readonly string[]
+}
+
+export interface AgentWorkspaceSourcePrepareContext {
+  readonly signal: AbortSignal
+  readonly operationId: string
+  readonly reportProgress: (update: AgentWorkspaceSourceProgress) => void
+}
+
+export type AgentWorkspaceSourcePreflightResult =
+  | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
+  | { readonly status: 'background' }
+  | { readonly status: 'rejected'; readonly message: string }
+
+export interface AgentWorkspaceSourceDraft {
+  readonly canSubmit: boolean
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+  readonly targetPathPreview?: string
+  readonly executionMode?: 'sync' | 'background'
+  readonly formState?: unknown
+  readonly preflight?: (signal: AbortSignal) => Promise<AgentWorkspaceSourcePreflightResult>
+  /** Materializes the workspace directory on submit and returns its absolute path. */
+  readonly prepare: (
+    signal: AbortSignal,
+    context?: AgentWorkspaceSourcePrepareContext
+  ) => Promise<AgentWorkspaceSourcePrepared>
+}
+
+export interface AgentWorkspaceSourceProps {
+  readonly disabled: boolean
+  readonly initialState?: unknown
+  readonly onDraftChange: (draft: AgentWorkspaceSourceDraft) => void
+}
+
+/**
+ * Source tab contributed into the Host "Create Project / Add Workspace" dialog.
+ * Plugins render their own acquisition controls and materialize the target
+ * workspace directory in `prepare`, while Host owns naming, icon selection,
+ * and workspace registration.
+ */
+export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  readonly component: ComponentType<AgentWorkspaceSourceProps>
+}
+
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
-export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
-export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionHeaderSlot = defineSlot<AgentSessionDetailsSectionContribution & { readonly when?: string }>(
+  'agent.session.header'
+)
+export const agentSessionSidebarBadgeSlot =
+  defineSlot<AgentSessionSidebarBadgeSlotContribution>('agent.session.sidebarBadge')
 export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'
 )
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
+export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribution>('agent.workspace.source')
+export const agentWorkspaceSettingsSlot = defineSlot<AgentWorkspaceSettingsContribution>('agent.workspace.settings')
 
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
@@ -194,43 +305,28 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
 
 export const agentDiffSourcePoint = defineExtensionPoint<AgentDiffSourceContribution>('agent.diffSource')
 
-export interface AgentSessionPluginBridgeValue {
-  readonly scope: AgentSessionScope | null
-  readonly actions: AgentSessionActions
-}
-
-const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
-  openRightPanel: () => {},
-  openDiffReview: () => {},
-  openFileInEditor: () => {},
-  sendAgentPrompt: async () => false
-}
-
-const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({
-  scope: null,
-  actions: DEFAULT_AGENT_ACTIONS
-})
-
-export function AgentSessionPluginProvider({
-  scope,
-  actions,
-  children
-}: {
-  readonly scope: AgentSessionScope | null
-  readonly actions?: Partial<AgentSessionActions>
-  readonly children: ReactNode
-}): ReactNode {
-  const value: AgentSessionPluginBridgeValue = {
-    scope,
-    actions: { ...DEFAULT_AGENT_ACTIONS, ...actions }
-  }
-  return createElement(AgentSessionPluginContext, { value }, children)
-}
-
 export function useAgentSessionScope(): AgentSessionScope | null {
   return use(AgentSessionPluginContext).scope
 }
 
 export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
+}
+
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
 }

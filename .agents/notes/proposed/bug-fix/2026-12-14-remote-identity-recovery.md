@@ -14,7 +14,7 @@ In [#27460](https://github.com/CherryHQ/cherry-studio/issues/27460), Windows cou
 
 ### Retry first. Require confirmation to change identity.
 
-Keep the [existing storage policy](../../implemented/bug-fix/2026-11-07-remote-identity-keystore.md) during normal loads. A dedicated identity component under `RemoteAccessService` owns file access and serializes load, retry and reset for the active profile. The service owns connections and publishes identity status separately from discovery and Relay status. Device Connections reads that status even with both transports offline. Only local settings can invoke retry or confirmed reset through IpcApi. A network request can never initiate a reset.
+Keep the [existing storage policy](../../archived/bug-fix/2026-11-07-remote-identity-keystore.md) during normal loads. A dedicated identity component under `RemoteAccessService` owns file access and serializes load, retry and reset for the active profile. The service owns connections and publishes identity status separately from discovery and Relay status. Device Connections reads that status even with both transports offline. Only local settings can invoke retry or confirmed reset through IpcApi. A network request can never initiate a reset.
 
 | Observation | Action |
 | --- | --- |

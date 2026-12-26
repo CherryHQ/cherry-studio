@@ -289,6 +289,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'create_entities',
     {
+      title: 'Create entities',
       description: 'Create multiple new entities in the knowledge graph. Skips existing entities.',
       inputSchema: z.object({
         entities: z.array(
@@ -309,6 +310,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'create_relations',
     {
+      title: 'Create relationships',
       description: 'Create relations between existing entities. Skips duplicates and missing entities.',
       inputSchema: z.object({ relations: z.array(RelationSchema) })
     },
@@ -318,6 +320,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'add_observations',
     {
+      title: 'Add observations',
       description: 'Add new observations to existing entities. Skips duplicate observations.',
       inputSchema: z.object({
         observations: z.array(
@@ -334,6 +337,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'delete_entities',
     {
+      title: 'Delete entities',
       description: 'Delete multiple entities and their associated relations.',
       inputSchema: z.object({
         entityNames: z.array(z.string()).describe('An array of entity names to delete')
@@ -348,6 +352,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'delete_observations',
     {
+      title: 'Delete observations',
       description: 'Delete specific observations from entities.',
       inputSchema: z.object({
         deletions: z.array(
@@ -367,6 +372,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'delete_relations',
     {
+      title: 'Delete relationships',
       description: 'Delete multiple specific relations.',
       inputSchema: z.object({
         relations: z.array(RelationSchema).describe('An array of relations to delete')
@@ -378,13 +384,16 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
     }
   )
 
-  server.registerTool('read_graph', { description: 'Read the entire knowledge graph from memory.' }, async () =>
-    text(await (await getManager()).serializeGraph())
+  server.registerTool(
+    'read_graph',
+    { title: 'Read knowledge graph', description: 'Read the entire knowledge graph from memory.' },
+    async () => text(await (await getManager()).serializeGraph())
   )
 
   server.registerTool(
     'search_nodes',
     {
+      title: 'Search nodes',
       description: 'Search nodes (entities and relations) in memory based on a query.',
       inputSchema: z.object({
         query: z.string().describe('The search query to match against entity names, types, and observation content')
@@ -396,6 +405,7 @@ function registerMemoryTools(server: McpServer, getManager: () => Promise<Knowle
   server.registerTool(
     'open_nodes',
     {
+      title: 'Open nodes',
       description: 'Retrieve specific entities and their connecting relations from memory by name.',
       inputSchema: z.object({
         names: z.array(z.string()).describe('An array of entity names to retrieve')

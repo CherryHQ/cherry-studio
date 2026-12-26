@@ -25,8 +25,7 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger,
-  Tooltip
+  TabsTrigger
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -86,17 +85,22 @@ export function SkillsSettings() {
   const scope = search.scope ?? 'all'
   const setScope = (next: string) =>
     void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
-  const standaloneSkillWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+  const truePluginIds = extensionsCtx?.truePluginIds
+  const standaloneWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+  const localStandaloneWrapperIds = extensionsCtx?.localStandaloneSkillWrapperIds
   const ownershipContext = useMemo(
-    () => (standaloneSkillWrapperIds ? { standaloneWrapperIds: standaloneSkillWrapperIds } : undefined),
-    [standaloneSkillWrapperIds]
+    () =>
+      truePluginIds || standaloneWrapperIds || localStandaloneWrapperIds
+        ? { truePluginIds, standaloneWrapperIds, localStandaloneWrapperIds }
+        : undefined,
+    [truePluginIds, standaloneWrapperIds, localStandaloneWrapperIds]
   )
   const filterResource = useCallback(
     (resource: ResourceItem) => {
       if (resource.type !== 'skill') return false
       if (enabledOnly && !resource.raw.isGlobalEnabled) return false
       if (scope === 'all') return true
-      const effectiveSource = resolveEffectiveSkillSource(resource.raw)
+      const effectiveSource = resolveEffectiveSkillSource(resource.raw, ownershipContext)
       const isPluginManaged = isPluginManagedSkill(resource.raw, ownershipContext)
       if (scope === 'marketplace') return !isPluginManaged && effectiveSource === 'marketplace'
       if (scope === 'system') {
@@ -127,17 +131,15 @@ export function SkillsSettings() {
             headerActions={
               extensionsCtx ? undefined : (
                 <Dialog>
-                  <Tooltip title={t('settings.skills.settings.title')} asChild>
-                    <DialogTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-8 text-muted-foreground"
-                        aria-label={t('settings.skills.settings.title')}>
-                        <Settings className="size-3.5" aria-hidden />
-                      </Button>
-                    </DialogTrigger>
-                  </Tooltip>
+                  <DialogTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-8 text-muted-foreground"
+                      aria-label={t('settings.skills.settings.title')}>
+                      <Settings className="size-3.5" aria-hidden />
+                    </Button>
+                  </DialogTrigger>
                   <DialogContent
                     size="lg"
                     closeLabel={t('common.close')}
@@ -198,17 +200,15 @@ export function SkillsSettings() {
             addActions={extensionsCtx ? <ExtensionsAddMenu context="skills" /> : undefined}
             toolbarLeading={
               <DropdownMenu>
-                <Tooltip title={t('settings.skills.filterLabel')} asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t('settings.skills.filterLabel')}
-                      className={cn('size-8', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
-                      <Filter className="size-3.25" aria-hidden />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </Tooltip>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('settings.skills.filterLabel')}
+                    className={cn('size-8', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
+                    <Filter className="size-3.25" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
                   <DropdownMenuCheckboxItem checked={enabledOnly} onCheckedChange={setEnabledOnly}>
                     {enabledOnlyLabel}

@@ -54,10 +54,39 @@ const touchSpan = (points: Map<number, { x: number; y: number }>) => {
   }
 }
 
-const getPreviewSize = ({ naturalWidth: width, naturalHeight: height, src }: HTMLImageElement): Size => {
-  // Responsive SVGs can report the browser's small default size. Give them a bounded vector
-  // layout box before fitting so the rendered image and the pan limits share the same scale.
-  const isSvg = /^data:image\/svg\+xml[;,]/i.test(src) || /^[^?#]*\.svg(?:[?#]|$)/i.test(src)
+const SVG_MEDIA_TYPE_PATTERN = /^image\/svg\+xml(?:\s*;|$)/i
+
+function getExplicitMediaType(mediaType?: string) {
+  const type = mediaType?.trim()
+  return type && !/^application\/octet-stream(?:\s*;|$)/i.test(type) ? type : undefined
+}
+
+function isSvgPreviewSource(src: string, mediaType?: string) {
+  const explicit = getExplicitMediaType(mediaType)
+  if (explicit) return SVG_MEDIA_TYPE_PATTERN.test(explicit)
+  if (/^blob:/i.test(src)) return false
+  return /^data:image\/svg\+xml[;,]/i.test(src) || /^[^?#]*\.svg(?:[?#]|$)/i.test(src)
+}
+
+async function readBlobMediaType(src: string, signal: AbortSignal) {
+  if (typeof fetch !== 'function') return ''
+  try {
+    const response = await fetch(src, { signal })
+    if (response.ok === false) return ''
+    const type = response.headers?.get('content-type')?.trim()
+    if (type) {
+      void response.body?.cancel?.()?.catch(() => {})
+      return type
+    }
+    return response.blob ? (await response.blob()).type.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+const getPreviewSize = ({ width, height }: Size, src: string, mediaType?: string): Size => {
+  // Give small SVGs a bounded vector layout box so fitting and panning share the same scale.
+  const isSvg = isSvgPreviewSource(src, mediaType)
   const longEdge = Math.max(width, height)
   if (!isSvg || width <= 0 || height <= 0 || longEdge >= 4096) return { width, height }
 
@@ -119,9 +148,30 @@ export function ImagePreviewViewport({
   const pinchRef = React.useRef<PinchState | null>(null)
   const [isDragging, setIsDragging] = React.useState(false)
   const [viewportSize, setViewportSize] = React.useState<Size>(EMPTY_SIZE)
-  const [loadedImage, setLoadedImage] = React.useState<{ itemKey: string; size: Size } | null>(null)
+  const [loadedImage, setLoadedImage] = React.useState<{ itemKey: string; naturalSize: Size } | null>(null)
+  const [resolvedBlobMediaType, setResolvedBlobMediaType] = React.useState<{
+    itemKey: string
+    mediaType: string
+  } | null>(null)
   const itemKey = getItemKey(item)
-  const imageSize = loadedImage?.itemKey === itemKey ? loadedImage.size : EMPTY_SIZE
+  const explicitMediaType = getExplicitMediaType(item.mediaType)
+  const needsBlobMediaType = !explicitMediaType && /^blob:/i.test(item.src)
+
+  React.useEffect(() => {
+    if (!needsBlobMediaType) return
+    const controller = new AbortController()
+    void readBlobMediaType(item.src, controller.signal).then((mediaType) => {
+      if (!controller.signal.aborted) setResolvedBlobMediaType({ itemKey, mediaType })
+    })
+    return () => controller.abort()
+  }, [item.src, itemKey, needsBlobMediaType])
+
+  const isBlobMediaTypePending = needsBlobMediaType && resolvedBlobMediaType?.itemKey !== itemKey
+  const effectiveMediaType = needsBlobMediaType ? resolvedBlobMediaType?.mediaType : explicitMediaType
+  const imageSize = React.useMemo(() => {
+    if (isBlobMediaTypePending || loadedImage?.itemKey !== itemKey) return EMPTY_SIZE
+    return getPreviewSize(loadedImage.naturalSize, item.src, effectiveMediaType)
+  }, [effectiveMediaType, isBlobMediaTypePending, item.src, itemKey, loadedImage])
   const { transform, update } = transformControls
   const geometry = getGeometry(imageSize, viewportSize, transform)
   const canPan = geometry.maxOffsetX > 0 || geometry.maxOffsetY > 0
@@ -280,7 +330,8 @@ export function ImagePreviewViewport({
       }}
       onError={onError}
       onLoad={(event) => {
-        setLoadedImage({ itemKey, size: getPreviewSize(event.currentTarget) })
+        const { naturalWidth: width, naturalHeight: height } = event.currentTarget
+        setLoadedImage({ itemKey, naturalSize: { width, height } })
         onLoad?.(event)
       }}
       onPointerCancel={stopDragging}

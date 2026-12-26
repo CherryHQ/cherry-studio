@@ -96,6 +96,11 @@ interface RipgrepResult {
   stderr: string
 }
 
+/**
+ * @quirk ripgrep-cwd-root-boundary: Spawn ripgrep with cwd=rootPath and operand '.' instead of passing an absolute search root
+ * @why ripgrep applies negative globs (e.g. excluding .cache or build) against absolute root ancestors, silently excluding every file when the profile lives under them
+ * @revisit Permanent CLI behavior of ripgrep glob matching; keep cwd-relative invocation
+ */
 async function executeRipgrep(args: string[], rootPath: string): Promise<RipgrepResult> {
   const ripgrepBinaryPath = await resolveRipgrepBinary()
   if (!ripgrepBinaryPath) {

@@ -1,20 +1,10 @@
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  GitBranch,
-  GitCommitHorizontal,
-  GitPullRequest,
-  GitPullRequestCreate,
-  Loader2
-} from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { GitPullRequest, GitPullRequestCreate, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
-  Badge,
   Button,
   Checkbox,
   Dialog,
@@ -23,22 +13,19 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Input,
   Label,
   Textarea
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
-import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
-import { computeGitActionMenu, type GitActionKind, needsDefaultBranchConfirmation } from './gitActionsLogic'
-
-type StackedMode = 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
+import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh, useVcsTargetBranchChanged } from './events'
+import {
+  fetchWorkspaceStatusFresh,
+  markWorkspaceStatusStale,
+  workspaceStatusCache,
+  workspaceStatusCacheKey
+} from './githubDataCache'
 
 function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
   const pr = status.pr
@@ -49,21 +36,41 @@ function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
   return 'bg-sky-500'
 }
 
+/**
+ * Pull request actions for the session overview: either open the existing PR
+ * or start the commit/push/PR flow. Local branch sync and commit/push quick
+ * actions belong to the Git plugin.
+ */
 export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
-  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
+  const statusKey = workspacePath ? workspaceStatusCacheKey(workspacePath, scope.sessionId) : null
+  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(() =>
+    statusKey ? (workspaceStatusCache.get(statusKey)?.value ?? null) : null
+  )
+  const [statusRefreshing, setStatusRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
   const refreshSeqRef = useRef(0)
+  const statusRefreshingRef = useRef(false)
+  const baseBranchTouchedRef = useRef(false)
+  const prDraftTouchedRef = useRef(false)
 
-  // Modal state for Commit / Push / Create PR
   const [actionDialogOpen, setActionDialogOpen] = useState(false)
-  const [dialogMode, setDialogMode] = useState<StackedMode>('commit')
   const [dialogFeatureBranch, setDialogFeatureBranch] = useState(false)
   const [dialogExpectedBranch, setDialogExpectedBranch] = useState<string | null>(null)
   const [commitMessage, setCommitMessage] = useState('')
@@ -71,41 +78,78 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [prBody, setPrBody] = useState('')
   const [prDraft, setPrDraft] = useState(false)
   const [baseBranch, setBaseBranch] = useState('')
-
-  // 3-button Default Branch Guard dialog (T3 UX)
-  const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
+  const [baseBranchTouched, setBaseBranchTouched] = useState(false)
+  const [guardOpen, setGuardOpen] = useState(false)
   const [guardBranch, setGuardBranch] = useState<string | null>(null)
 
-  const refreshStatus = useCallback(async () => {
-    const targetWorkspace = workspacePath
-    const seq = ++refreshSeqRef.current
-    if (!targetWorkspace) {
-      setStatus(null)
-      return
-    }
-    try {
-      const next = await client.workspace.status({ workspacePath: targetWorkspace })
-      if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
-      setStatus(next)
-    } catch (err) {
-      if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
-      const code = (err as { code?: string })?.code
-      if (code === PluginErrorCode.UNAVAILABLE) {
+  const refreshStatus = useCallback(
+    async (force = false) => {
+      const targetWorkspace = workspacePath
+      const seq = ++refreshSeqRef.current
+      if (!targetWorkspace) {
+        statusRefreshingRef.current = false
+        setStatusRefreshing(false)
         setStatus(null)
+        return
       }
-    }
-  }, [client, workspacePath])
+      statusRefreshingRef.current = true
+      setStatusRefreshing(true)
+      try {
+        const key = workspaceStatusCacheKey(targetWorkspace, scope.sessionId)
+        const cached = workspaceStatusCache.get(key)
+        const shouldForce = force || Boolean(cached?.isStale)
+        const fetcher = () =>
+          client.workspace.status({ workspacePath: targetWorkspace, sessionId: scope.sessionId, force: shouldForce })
+        const next = shouldForce
+          ? await fetchWorkspaceStatusFresh(key, fetcher)
+          : await workspaceStatusCache.fetch(key, fetcher)
+        if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
+        setStatus(next)
+      } catch (err) {
+        if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
+        const code = (err as { code?: string })?.code
+        if (code === PluginErrorCode.UNAVAILABLE) {
+          setStatus(null)
+        }
+      } finally {
+        if (latestWorkspaceRef.current === targetWorkspace && refreshSeqRef.current === seq) {
+          statusRefreshingRef.current = false
+          setStatusRefreshing(false)
+        }
+      }
+    },
+    [client, scope.sessionId, workspacePath]
+  )
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
     refreshSeqRef.current += 1
-    setStatus(null)
+    statusRefreshingRef.current = false
+    baseBranchTouchedRef.current = false
+    prDraftTouchedRef.current = false
+    setStatus(
+      workspacePath
+        ? (workspaceStatusCache.get(workspaceStatusCacheKey(workspacePath, scope.sessionId))?.value ?? null)
+        : null
+    )
+    setStatusRefreshing(false)
     setBusy(false)
     setActionDialogOpen(false)
     setDialogExpectedBranch(null)
-    setDefaultBranchGuardAction(null)
+    setBaseBranchTouched(false)
+    setGuardOpen(false)
     setGuardBranch(null)
-  }, [workspacePath])
+  }, [workspacePath, scope.sessionId])
+
+  useEffect(() => {
+    if (!actionDialogOpen || !status) return
+    if (!baseBranchTouchedRef.current) {
+      setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
+    }
+    if (!prDraftTouchedRef.current) {
+      setPrDraft(Boolean(status.prDefaultDraft))
+    }
+  }, [actionDialogOpen, status])
 
   useEffect(() => {
     if (!status) return
@@ -115,15 +159,15 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       setDialogExpectedBranch(null)
       branchChanged = true
     }
-    if (defaultBranchGuardAction !== null && (status.branch ?? null) !== guardBranch) {
-      setDefaultBranchGuardAction(null)
+    if (guardOpen && (status.branch ?? null) !== guardBranch) {
+      setGuardOpen(false)
       setGuardBranch(null)
       branchChanged = true
     }
     if (branchChanged) {
       notify({ level: 'warn', title: t('toast.branch_changed_reconfirm') })
     }
-  }, [actionDialogOpen, defaultBranchGuardAction, dialogExpectedBranch, guardBranch, notify, status, t])
+  }, [actionDialogOpen, dialogExpectedBranch, guardBranch, guardOpen, notify, status, t])
 
   useEffect(() => {
     void refreshStatus()
@@ -138,9 +182,15 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
 
   useEffect(() => {
     return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
+      if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
       void refreshStatus()
     })
-  }, [refreshStatus, workspacePath])
+  }, [refreshStatus, scope.sessionId, workspacePath])
+
+  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
+    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
+    void refreshStatus(true)
+  })
 
   useEffect(() => {
     if (typeof window === 'undefined' || !workspacePath) return
@@ -149,11 +199,8 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     return () => window.removeEventListener('focus', onFocus)
   }, [refreshStatus, workspacePath])
 
-  const menuModel = useMemo(() => computeGitActionMenu(status), [status])
-
-  const executeStacked = useCallback(
+  const executeCreatePr = useCallback(
     async (input: {
-      readonly action: StackedMode
       readonly expectedBranch?: string
       readonly featureBranch: boolean
       readonly commitMessage?: string
@@ -164,11 +211,13 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     }) => {
       const targetWorkspace = workspacePath
       if (!targetWorkspace) return
+      if (statusRefreshingRef.current && !baseBranchTouchedRef.current) return
       setBusy(true)
       try {
         const res = await client.action.runStacked({
           workspacePath: targetWorkspace,
-          action: input.action,
+          sessionId: scope.sessionId,
+          action: 'commit_push_pr',
           expectedBranch: input.expectedBranch,
           featureBranch: input.featureBranch,
           commitMessage: input.commitMessage,
@@ -189,9 +238,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         setPrTitle('')
         setPrBody('')
         dispatchGitHubWorkspaceRefresh(targetWorkspace)
-        if (res.prUrl || input.action === 'commit_push_pr') {
-          sessionActions.openRightPanel('github-pr')
-        }
+        sessionActions.openRightPanel('github-pr')
       } catch (err) {
         if (latestWorkspaceRef.current !== targetWorkspace) return
         notify({
@@ -205,182 +252,98 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         }
       }
     },
-    [client, notify, sessionActions, t, workspacePath]
+    [client, notify, scope.sessionId, sessionActions, t, workspacePath]
   )
 
-  const executePull = useCallback(async () => {
-    const targetWorkspace = workspacePath
-    if (!targetWorkspace) return
-    setBusy(true)
-    try {
-      const res = await client.action.pull({ workspacePath: targetWorkspace })
-      if (latestWorkspaceRef.current !== targetWorkspace) return
-      notify({
-        level: 'success',
-        title: t('toast.pull_success'),
-        description: res.summary
-      })
-      dispatchGitHubWorkspaceRefresh(targetWorkspace)
-    } catch (err) {
-      if (latestWorkspaceRef.current !== targetWorkspace) return
-      notify({
-        level: 'error',
-        title: t('toast.action_failed'),
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      if (latestWorkspaceRef.current === targetWorkspace) {
-        setBusy(false)
-      }
-    }
-  }, [client, notify, t, workspacePath])
-
-  const openModalOrRunDirect = useCallback(
-    (kind: GitActionKind, featureBranch: boolean) => {
+  const openCreatePrDialog = useCallback(
+    (featureBranch: boolean) => {
       if (!status) return
-      if (kind === 'view_pr') {
-        sessionActions.openRightPanel('github-pr')
-        return
-      }
-      if (kind === 'pull') {
-        void executePull()
-        return
-      }
-      if (kind === 'create_pr' && (!status.ghInstalled || !status.ghAuthenticated)) {
-        sessionActions.openRightPanel('github-pr')
-        return
-      }
-      if (kind === 'push' || (kind === 'commit_push' && status.dirtyCount === 0)) {
-        void executeStacked({ action: 'push', expectedBranch: status.branch ?? undefined, featureBranch })
-        return
-      }
-      const mode: StackedMode = kind === 'create_pr' ? 'commit_push_pr' : kind === 'commit' ? 'commit' : 'commit_push'
-      setDialogMode(mode)
+      baseBranchTouchedRef.current = false
+      prDraftTouchedRef.current = false
+      setBaseBranchTouched(false)
       setDialogFeatureBranch(featureBranch)
       setDialogExpectedBranch(status.branch ?? null)
       setPrDraft(Boolean(status.prDefaultDraft))
-      setBaseBranch(status.defaultBranch ?? 'main')
+      setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
+      void refreshStatus(true)
     },
-    [executePull, executeStacked, sessionActions, status]
+    [refreshStatus, status]
   )
 
-  const handleTriggerAction = useCallback(
-    (kind: GitActionKind) => {
-      if (!status || busy) return
-      if (needsDefaultBranchConfirmation(status, kind)) {
-        setGuardBranch(status.branch ?? null)
-        setDefaultBranchGuardAction(kind)
-        return
-      }
-      openModalOrRunDirect(kind, false)
-    },
-    [busy, openModalOrRunDirect, status]
-  )
+  const handleCreatePr = useCallback(() => {
+    if (!status || busy) return
+    if (!status.ghInstalled || !status.ghAuthenticated) {
+      sessionActions.openRightPanel('github-pr')
+      return
+    }
+    if (status.isDefaultBranch) {
+      setGuardBranch(status.branch ?? null)
+      setGuardOpen(true)
+      return
+    }
+    openCreatePrDialog(false)
+  }, [busy, openCreatePrDialog, sessionActions, status])
 
-  if (!workspacePath || !status || !menuModel.visible || !menuModel.quickAction) {
+  if (!workspacePath || !status || !status.isGitHubRepo) {
     return null
   }
 
-  const quick = menuModel.quickAction
-  const prSummary = status.pr
-
-  const renderQuickIcon = () => {
-    if (busy) return <Loader2 className="size-3.5 animate-spin" />
-    if (quick.kind === 'view_pr' && prSummary) {
-      return <span className={`size-2 rounded-full ${getPrStatusDotClass(status)}`} />
-    }
-    if (quick.kind === 'push') return <ArrowUp className="size-3.5" />
-    if (quick.kind === 'pull') return <ArrowDown className="size-3.5" />
-    if (quick.kind === 'create_pr') return <GitPullRequestCreate className="size-3.5" />
-    if (quick.kind === 'view_pr') return <GitPullRequest className="size-3.5" />
-    return <GitCommitHorizontal className="size-3.5" />
-  }
-
-  const quickLabel = quick.kind === 'view_pr' && prSummary ? `PR #${prSummary.number}` : t(quick.labelKey)
+  const openPr = status.pr?.state === 'OPEN' ? status.pr : null
 
   return (
     <>
-      <div data-testid="github-header-split-button" className="agent-toolbar-group overflow-hidden">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="github-quick-action-btn"
-          disabled={busy || quick.disabled}
-          onClick={() => handleTriggerAction(quick.kind)}
-          className="h-full min-h-0 gap-1.5 rounded-none px-2 text-xs font-medium text-foreground">
-          {renderQuickIcon()}
-          <span className="max-w-28 truncate">{quickLabel}</span>
-          {status.dirtyCount > 0 && quick.kind === 'commit' && (
-            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-              {status.dirtyCount}
-            </Badge>
-          )}
-          {status.ahead > 0 && quick.kind === 'push' && (
-            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-              {status.ahead}
-            </Badge>
-          )}
-        </Button>
-
-        <span className="h-4 w-px bg-border/80" />
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+      <div data-testid="github-overview-actions" className="w-full">
+        {openPr ? (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className={`size-2 shrink-0 rounded-full ${getPrStatusDotClass(status)}`} />
+            <span title={`#${openPr.number} ${openPr.title}`} className="min-w-0 flex-1 truncate text-xs">
+              <span className="font-medium tabular-nums">PR #{openPr.number}</span>
+              <span className="ms-1 text-muted-foreground">{openPr.title}</span>
+            </span>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              data-testid="github-action-menu-trigger"
-              disabled={busy}
-              aria-label={t('header.menu.aria_label')}
-              className="h-full min-h-0 w-6 rounded-none px-0 text-muted-foreground hover:text-foreground">
-              <ChevronDown className="size-3.5" />
+              data-testid="github-quick-action-btn"
+              onClick={() => sessionActions.openRightPanel('github-pr')}
+              className="h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium">
+              <GitPullRequest className="size-3.5 shrink-0" />
+              <span>{t('header.quick.view_pr')}</span>
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs font-normal text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <GitBranch className="size-3 shrink-0" />
-                <span className="truncate font-mono text-foreground">{status.branch ?? 'HEAD'}</span>
-              </span>
-              {status.owner && status.repo && (
-                <span className="shrink-0 truncate text-[11px]">
-                  {status.owner}/{status.repo}
-                </span>
-              )}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {menuModel.menuItems.map((item) => (
-              <DropdownMenuItem key={item.id} disabled={item.disabled} onSelect={() => handleTriggerAction(item.id)}>
-                <span className="flex-1">
-                  {item.id === 'view_pr' && prSummary
-                    ? t('header.menu.view_pr_number', { number: prSummary.number })
-                    : t(item.labelKey)}
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            data-testid="github-quick-action-btn"
+            disabled={busy}
+            onClick={handleCreatePr}
+            className="h-7.5 w-full justify-center gap-1.5 px-2.5 text-xs font-medium">
+            {busy ? (
+              <Loader2 className="size-3.5 shrink-0 animate-spin" />
+            ) : (
+              <GitPullRequestCreate className="size-3.5 shrink-0" />
+            )}
+            <span>{t('header.quick.create_pr')}</span>
+          </Button>
+        )}
       </div>
 
-      {/* Commit / Push / Create PR Dialog */}
       <Dialog
         open={actionDialogOpen}
         onOpenChange={(open) => {
           setActionDialogOpen(open)
-          if (!open) setDialogExpectedBranch(null)
+          if (!open) {
+            setDialogExpectedBranch(null)
+            baseBranchTouchedRef.current = false
+            prDraftTouchedRef.current = false
+            setBaseBranchTouched(false)
+          }
         }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {dialogMode === 'commit'
-                ? t('dialog.commit.title')
-                : dialogMode === 'commit_push'
-                  ? t('dialog.commit_push.title')
-                  : t('dialog.create_pr.title')}
-            </DialogTitle>
+            <DialogTitle>{t('dialog.create_pr.title')}</DialogTitle>
             <DialogDescription>
               {dialogFeatureBranch
                 ? t('dialog.description_new_branch')
@@ -402,46 +365,52 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               </div>
             )}
 
-            {dialogMode === 'commit_push_pr' && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="github-pr-title">{t('dialog.pr_title_label')}</Label>
-                  <Input
-                    id="github-pr-title"
-                    value={prTitle}
-                    onChange={(e) => setPrTitle(e.target.value)}
-                    placeholder={t('dialog.pr_title_placeholder')}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="github-pr-body">{t('dialog.pr_body_label')}</Label>
-                  <Textarea.Input
-                    id="github-pr-body"
-                    rows={4}
-                    value={prBody}
-                    onChange={(e) => setPrBody(e.target.value)}
-                    placeholder={t('dialog.pr_body_placeholder')}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                    <Checkbox checked={prDraft} onCheckedChange={(checked) => setPrDraft(Boolean(checked))} />
-                    <span>{t('dialog.pr_draft_label')}</span>
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Label htmlFor="github-base-branch" className="text-xs text-muted-foreground">
-                      {t('dialog.pr_base_label')}
-                    </Label>
-                    <Input
-                      id="github-base-branch"
-                      className="h-7 w-32 font-mono text-xs"
-                      value={baseBranch}
-                      onChange={(e) => setBaseBranch(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </>
-            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="github-pr-title">{t('dialog.pr_title_label')}</Label>
+              <Input
+                id="github-pr-title"
+                value={prTitle}
+                onChange={(e) => setPrTitle(e.target.value)}
+                placeholder={t('dialog.pr_title_placeholder')}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="github-pr-body">{t('dialog.pr_body_label')}</Label>
+              <Textarea.Input
+                id="github-pr-body"
+                rows={4}
+                value={prBody}
+                onChange={(e) => setPrBody(e.target.value)}
+                placeholder={t('dialog.pr_body_placeholder')}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                <Checkbox
+                  checked={prDraft}
+                  onCheckedChange={(checked) => {
+                    prDraftTouchedRef.current = true
+                    setPrDraft(Boolean(checked))
+                  }}
+                />
+                <span>{t('dialog.pr_draft_label')}</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <Label htmlFor="github-base-branch" className="text-xs text-muted-foreground">
+                  {t('dialog.pr_base_label')}
+                </Label>
+                <Input
+                  id="github-base-branch"
+                  className="h-7 w-32 font-mono text-xs"
+                  value={baseBranch}
+                  onChange={(e) => {
+                    baseBranchTouchedRef.current = true
+                    setBaseBranchTouched(true)
+                    setBaseBranch(e.target.value)
+                  }}
+                />
+              </div>
+            </div>
           </div>
 
           <DialogFooter>
@@ -450,10 +419,9 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
             </Button>
             <Button
               type="button"
-              disabled={busy || (dialogMode === 'commit_push_pr' && !prTitle.trim() && !commitMessage.trim())}
+              disabled={busy || (!prTitle.trim() && !commitMessage.trim()) || (statusRefreshing && !baseBranchTouched)}
               onClick={() =>
-                void executeStacked({
-                  action: dialogMode,
+                void executeCreatePr({
                   expectedBranch: dialogExpectedBranch ?? undefined,
                   featureBranch: dialogFeatureBranch,
                   commitMessage,
@@ -464,24 +432,17 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
                 })
               }>
               {busy && <Loader2 className="size-3.5 animate-spin" />}
-              <span>
-                {dialogMode === 'commit'
-                  ? t('dialog.commit.submit')
-                  : dialogMode === 'commit_push'
-                    ? t('dialog.commit_push.submit')
-                    : t('dialog.create_pr.submit')}
-              </span>
+              <span>{t('dialog.create_pr.submit')}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Default Branch Confirmation Dialog (Abort / Continue on <branch> / Feature branch) */}
       <Dialog
-        open={defaultBranchGuardAction !== null}
+        open={guardOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setDefaultBranchGuardAction(null)
+            setGuardOpen(false)
             setGuardBranch(null)
           }
         }}>
@@ -496,10 +457,9 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
             <Button
               type="button"
               onClick={() => {
-                const pending = defaultBranchGuardAction
-                setDefaultBranchGuardAction(null)
+                setGuardOpen(false)
                 setGuardBranch(null)
-                if (pending) openModalOrRunDirect(pending, true)
+                openCreatePrDialog(true)
               }}>
               {t('guard.default_branch.checkout_feature')}
             </Button>
@@ -507,10 +467,9 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               type="button"
               variant="outline"
               onClick={() => {
-                const pending = defaultBranchGuardAction
-                setDefaultBranchGuardAction(null)
+                setGuardOpen(false)
                 setGuardBranch(null)
-                if (pending) openModalOrRunDirect(pending, false)
+                openCreatePrDialog(false)
               }}>
               {t('guard.default_branch.continue_current', { branch: status.branch ?? 'main' })}
             </Button>
@@ -518,7 +477,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               type="button"
               variant="ghost"
               onClick={() => {
-                setDefaultBranchGuardAction(null)
+                setGuardOpen(false)
                 setGuardBranch(null)
               }}>
               {t('guard.default_branch.abort')}

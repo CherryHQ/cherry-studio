@@ -45,7 +45,10 @@ describe('PlaceholderBlock', () => {
     })
     const statusText = screen.getByTestId('message-status-text')
     expect(statusText).toHaveTextContent('Thinking')
+    expect(statusText.className).toContain('animation-shimmer')
     expect(screen.getByRole('status')).toHaveTextContent('Thinking')
+    expect(screen.getByRole('status').querySelector('svg')).toHaveClass('size-3.5')
+    expect(screen.getByRole('status').querySelector('canvas')).toBeNull()
   })
 
   it('formats elapsed time across seconds, minutes, hours, and days', () => {

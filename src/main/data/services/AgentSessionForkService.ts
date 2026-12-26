@@ -76,17 +76,7 @@ export class AgentSessionForkService {
   readHistoryBoundaries(sessionId: string, messageIds: readonly string[]) {
     if (!messageIds.length) return []
     const db = application.get('DbService').getDb()
-    const histories = [agentSessionMessageService.readRunHistoryTx(db, sessionId)]
-    return messageIds.flatMap((id) => {
-      for (const history of histories) {
-        const resolved = history.inspect(id)
-        if (resolved) return [resolved]
-      }
-      const history = agentSessionMessageService.readRunHistoryTx(db, sessionId, id)
-      histories.push(history)
-      const resolved = history.inspect(id)
-      return resolved ? [resolved] : []
-    })
+    return agentSessionMessageService.readHistoryBoundariesTx(db, sessionId, messageIds)
   }
 
   /** The newest placed row on the session's active branch that `accept` takes. */
@@ -230,11 +220,19 @@ export class AgentSessionForkService {
       agentSessionContextService.activateContextTx(tx, context.id, binding.nativeThreadId, { supersedeSession: false })
     }
     const targetContextIds = new Set(input.contexts.map((binding) => binding.id))
+    const messageIdsByContext = new Map<string, string[]>()
     for (const row of input.messages) {
       if (row.contextId && targetContextIds.has(row.contextId)) {
+        const ids = messageIdsByContext.get(row.contextId)
+        if (ids) ids.push(row.id)
+        else messageIdsByContext.set(row.contextId, [row.id])
+      }
+    }
+    for (const [contextId, messageIds] of messageIdsByContext) {
+      for (let i = 0; i < messageIds.length; i += 500) {
         tx.update(agentSessionMessageTable)
-          .set({ contextId: row.contextId })
-          .where(eq(agentSessionMessageTable.id, row.id))
+          .set({ contextId })
+          .where(inArray(agentSessionMessageTable.id, messageIds.slice(i, i + 500)))
           .run()
       }
     }

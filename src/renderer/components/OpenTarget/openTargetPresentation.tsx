@@ -14,11 +14,15 @@ import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
 import { OpenTargetIcon } from './OpenTargetIcon'
 
+export function getFileManagerName(t: TFunction): string {
+  if (isMac) return t('agent.session.file_manager.finder')
+  if (isWin) return t('agent.session.file_manager.file_explorer')
+  return t('agent.session.file_manager.files')
+}
+
 export function getOpenTargetLabel(target: ExternalOpenTarget, t: TFunction): string {
   if (target.kind === 'file_manager') {
-    if (isMac) return t('agent.session.file_manager.finder')
-    if (isWin) return t('agent.session.file_manager.file_explorer')
-    return t('agent.session.file_manager.files')
+    return getFileManagerName(t)
   }
   return target.name ?? t('agent.preview_pane.default_app')
 }

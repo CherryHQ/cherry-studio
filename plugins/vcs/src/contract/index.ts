@@ -1,8 +1,18 @@
-import { type CallOptions, defineProvider } from '@cherrystudio/plugin-sdk'
+import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
+
+export {
+  type CloneProgressStream,
+  type CloneProgressUpdate,
+  createCloneProgressStream,
+  parseCloneProgressPercent,
+  sanitizeCloneLogLine
+} from './cloneProgress'
 
 export interface VcsRemoteInfo {
   readonly name: string
   readonly url: string
+  /** Unexpanded repository-local `remote.<name>.url` when it differs from `url` (e.g. under `insteadOf`). */
+  readonly configuredUrl?: string
 }
 
 export interface VcsRepository {
@@ -24,6 +34,11 @@ export interface VcsPushTarget {
   readonly branch: string
 }
 
+export interface VcsFetchSource {
+  readonly remote: string
+  readonly ref: string
+}
+
 export interface VcsStatus {
   readonly head: VcsHead
   /** Tracking ref of the current branch, e.g. `origin/main`; `null` when unset. */
@@ -40,6 +55,8 @@ export interface VcsStatus {
   readonly pushTarget?: VcsPushTarget | null
   /** Repository/global `remote.pushDefault` remote name if configured; `null` when unset. */
   readonly pushDefaultRemote?: string | null
+  /** Remote and ref from which this branch was provisioned (e.g. a fetched review ref), if recorded; `null` when unset. */
+  readonly fetchSource?: VcsFetchSource | null
 }
 
 export interface VcsBranch {
@@ -178,12 +195,72 @@ export interface VcsTreeSnapshot {
   readonly headOid: string | null
 }
 
+export interface VcsTargetBranchOptions extends CallOptions {
+  readonly sessionId?: string
+}
+
+export interface VcsTargetBranch {
+  /** Git ref suitable for local Git operations (diff, merge-base, rev-parse), e.g. `refs/remotes/origin/release`. */
+  readonly ref: string
+  /** Bare branch name without ref namespace or remote prefix, e.g. `release` or `feature/v2`. */
+  readonly branchName: string
+  /** Ref namespace kind (`local` under `refs/heads/`, `remote` under `refs/remotes/`, or `other`). */
+  readonly kind: 'local' | 'remote' | 'other'
+  /** Remote name when `kind === 'remote'` (e.g. `origin` or `upstream`); `null` otherwise. */
+  readonly remoteName: string | null
+}
+
+function splitRemoteRefName(
+  remoteShort: string,
+  remoteNames: readonly string[]
+): { readonly remoteName: string | null; readonly branchName: string } {
+  const byLongest = [...remoteNames].filter(Boolean).sort((a, b) => b.length - a.length)
+  for (const remoteName of byLongest) {
+    const prefix = `${remoteName}/`
+    if (remoteShort.startsWith(prefix)) {
+      const branchName = remoteShort.slice(prefix.length)
+      if (branchName) return { remoteName, branchName }
+    }
+  }
+  const slash = remoteShort.indexOf('/')
+  if (slash > 0 && slash < remoteShort.length - 1) {
+    return {
+      remoteName: remoteShort.slice(0, slash),
+      branchName: remoteShort.slice(slash + 1)
+    }
+  }
+  return { remoteName: null, branchName: remoteShort }
+}
+
+/** Git comparisons keep the exact ref. Consumers can use the branch name without guessing its namespace. */
+export function parseTargetBranchRef(
+  ref: string,
+  fullRefName: string | null = null,
+  remoteNames: readonly string[] = []
+): VcsTargetBranch {
+  const canonical = fullRefName?.trim() || ref
+  if (canonical.startsWith('refs/heads/')) {
+    return { ref, branchName: canonical.slice('refs/heads/'.length), kind: 'local', remoteName: null }
+  }
+  if (canonical.startsWith('refs/remotes/')) {
+    const remote = splitRemoteRefName(canonical.slice('refs/remotes/'.length), remoteNames)
+    return { ref, kind: 'remote', ...remote }
+  }
+  return { ref, branchName: ref, kind: 'other', remoteName: null }
+}
+
+export interface VcsTargetBranchChangedPayload {
+  readonly workspacePath: string
+  readonly sessionId: string
+  readonly target: VcsTargetBranch
+}
+
 export interface VcsProvider {
   readonly id: string
   detectRepository(cwd: string, opts?: CallOptions): Promise<VcsRepository | null>
   getStatus(cwd: string, opts?: CallOptions): Promise<VcsStatus>
   listBranches(cwd: string, opts?: CallOptions): Promise<readonly VcsBranch[]>
-  resolveTargetBranch(cwd: string, opts?: CallOptions): Promise<string | null>
+  resolveTargetBranch(cwd: string, opts?: VcsTargetBranchOptions): Promise<VcsTargetBranch | null>
   checkoutBranch(cwd: string, input: VcsCheckoutBranchInput, opts?: CallOptions): Promise<void>
   listCommits(cwd: string, input?: VcsListCommitsInput, opts?: CallOptions): Promise<readonly VcsCommit[]>
   getDiffSummary(cwd: string, scope: VcsDiffScope, opts?: CallOptions): Promise<readonly VcsChangedFile[]>
@@ -212,3 +289,28 @@ export interface VcsProvider {
 }
 
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
+
+// The Git implementation owns its provisioner identity and branch collision policy.
+export const gitProviderId = 'builtin.vcs'
+export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
+  gitProviderId,
+  'vcs.targetBranch.changed',
+  { visibility: 'public' }
+)
+export const VCS_TARGET_BRANCH_CHANGED_EVENT = vcsTargetBranchChangedEvent.event
+export const gitWorktreeId = 'worktree'
+export const gitWorktreeHeadMoved = 'GIT_WORKTREE_HEAD_MOVED'
+
+export function gitReviewWorktree(input: { branch: string; remote: string; ref: string; expectedCommitOid?: string }) {
+  return {
+    pluginId: gitProviderId,
+    provisionerId: gitWorktreeId,
+    options: {
+      branch: input.branch,
+      fetchRemote: input.remote,
+      fetchRef: input.ref,
+      ...(input.expectedCommitOid ? { expectedCommitOid: input.expectedCommitOid } : {}),
+      allowBranchFallback: true
+    }
+  }
+}

@@ -3,8 +3,11 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import { tool } from 'ai'
 
 import { loggerService } from '@logger'
+import { isAutomationObservationToolText, PRESERVE_IMAGE_GEOMETRY_OPTION } from '@main/ai/messages/outboundMediaBudget'
 import {
   automationReplDescription,
+  AUTOMATION_REPL_TITLE,
+  AUTOMATION_RESET_TITLE,
   automationReplInput,
   automationReplResetInput,
   buildAutomationReplDescription
@@ -42,6 +45,17 @@ function automationReplModelOutput(output: unknown): ToolResultOutput {
       value.push({ type: 'image-data', data: part.data, mediaType: part.mimeType })
     }
   }
+  const hasObservation = value.some((item) => item.type === 'text' && isAutomationObservationToolText(item.text))
+  if (hasObservation) {
+    return {
+      type: 'content',
+      value: value.map((item) =>
+        item.type === 'image-data'
+          ? { ...item, providerOptions: { cherry: { [PRESERVE_IMAGE_GEOMETRY_OPTION]: true } } }
+          : item
+      )
+    }
+  }
   return { type: 'content', value }
 }
 
@@ -49,6 +63,7 @@ export function createAutomationReplToolEntries(): ToolEntry[] {
   return [false, true].map((reset) => {
     const name = reset ? 'automation_repl_reset' : 'automation_repl'
     const fallbackTool = tool<Record<string, unknown>, CallToolResult>({
+      title: reset ? AUTOMATION_RESET_TITLE : AUTOMATION_REPL_TITLE,
       description: reset
         ? 'Reset automation JS state and release control leases; user-stopped control remains stopped.'
         : automationReplDescription,

@@ -297,12 +297,27 @@ describe('translateText (main-driven streaming)', () => {
   })
 
   describe('stream errors', () => {
+    it('localizes truncated translations and preserves the finish reason and key', async () => {
+      const promise = translateText('source', TARGET)
+      await waitForOpen(mockRequest)
+      const error = {
+        name: 'OutputTokenLimitTerminalError',
+        message: 'truncated',
+        finishReason: 'length',
+        i18nKey: 'output_token_limit_reached'
+      }
+      emitError(mockListeners, error, lastStreamId(mockRequest))
+      await expect(promise).rejects.toMatchObject({ ...error, message: 't(error.output_token_limit_reached)' })
+    })
+
     it('rejects with the upstream error message', async () => {
       const promise = translateText('source', TARGET)
       await waitForOpen(mockRequest)
       emitError(mockListeners, { name: 'Error', message: 'upstream boom' }, lastStreamId(mockRequest))
 
       await expect(promise).rejects.toThrow('upstream boom')
+      await expect(promise).rejects.not.toHaveProperty('i18nKey')
+      await expect(promise).rejects.not.toHaveProperty('finishReason')
       expect(mockListeners).toEqual({ chunk: [], done: [], error: [] })
     })
 

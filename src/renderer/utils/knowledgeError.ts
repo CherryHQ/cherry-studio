@@ -22,8 +22,39 @@ type KnowledgeErrorTranslator = (
 const LEGACY_EMPTY_INDEXABLE_TEXT_ERROR =
   'No indexable text was extracted. Check the source, OCR, or document processing settings, then reindex.'
 
-const LEGACY_LOCAL_OCR_ERROR_PREFIX =
-  /^(?:Failed to schedule (?:reindex after reset|knowledge child item job|knowledge item job)|File processing task [^\s:]+ failed): /
+// Preserve the localized reindex prefixes persisted by #28027, including their exact spacing.
+const LEGACY_LOCAL_OCR_STATIC_PREFIXES: readonly string[] = [
+  'Po resetování se nepodařilo naplánovat nové indexování: ',
+  'Die erneute Indexierung konnte nach dem Zurücksetzen nicht eingeplant werden: ',
+  'Δεν ήταν δυνατός ο προγραμματισμός της εκ νέου ευρετηρίασης μετά την επαναφορά: ',
+  'Failed to schedule reindex after reset: ',
+  'No se pudo programar la reindexación tras el restablecimiento: ',
+  'Impossible de planifier la réindexation après la réinitialisation\u00A0: ',
+  'Impossibile pianificare la reindicizzazione dopo il ripristino: ',
+  'リセット後に再インデックス作成をスケジュールできませんでした：',
+  '초기화 후 재색인 일정을 예약하지 못했습니다: ',
+  'Nie udało się zaplanować ponownego indeksowania po zresetowaniu: ',
+  'Não foi possível agendar a reindexação após a reposição: ',
+  'Nu s-a putut programa reindexarea după resetare: ',
+  'Не удалось запланировать повторную индексацию после сброса: ',
+  'ไม่สามารถกำหนดเวลาสร้างดัชนีใหม่หลังจากรีเซ็ตได้: ',
+  'Sıfırlamadan sonra yeniden dizine ekleme planlanamadı: ',
+  'Không thể lên lịch lập chỉ mục lại sau khi đặt lại: ',
+  '重置后调度重新索引失败：',
+  '重設後無法排程重新索引：',
+  'Failed to schedule knowledge child item job: ',
+  'Failed to schedule knowledge item job: '
+]
+const LEGACY_FILE_PROCESSING_TASK_FAILED_PREFIX = /^File processing task [^\s:]+ failed: /
+
+const stripLegacyLocalOcrErrorPrefix = (error: string): string => {
+  for (const prefix of LEGACY_LOCAL_OCR_STATIC_PREFIXES) {
+    if (error.startsWith(prefix)) {
+      return error.slice(prefix.length)
+    }
+  }
+  return error.replace(LEGACY_FILE_PROCESSING_TASK_FAILED_PREFIX, '')
+}
 
 // Keep the exact messages persisted by #27788, #27891 and #28004 even when the live translations change.
 const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Set([
@@ -32,6 +63,7 @@ const LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS: ReadonlySet<string> = new Se
   'Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανεισαγωγή ευρετηρίου». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.',
   'Δεν έχει γίνει λήψη του τοπικού μοντέλου OCR. Μεταβείτε στις Ρυθμίσεις → Τοπικά Μοντέλα → Τοπικό OCR για να το κατεβάσετε και έπειτα επιλέξτε «Επανευρετηρίαση». Οι ρυθμίσεις γλώσσας του OCR του συστήματος δεν επηρεάζουν την τοπική ανάλυση εγγράφων, η οποία χρησιμοποιεί το μοντέλο PaddleOCR.',
   'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.',
+  'Local OCR model is not downloaded. Open Settings → Local Models → Local OCR to download it, then reindex. System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.',
   'Aún no se ha descargado el modelo de OCR local. Descárgalo en Configuración → Modelos Locales → OCR local y, a continuación, selecciona «Reindexar». La configuración de idioma del OCR del sistema no afecta al análisis local de documentos, que utiliza el modelo PaddleOCR.',
   'Le modèle OCR local n’a pas encore été téléchargé. Téléchargez-le dans Paramètres → Modèles locaux → OCR local, puis sélectionnez « Réindexer ». Les paramètres de langue de l’OCR du système n’ont aucun effet sur l’analyse locale des documents, qui utilise le modèle PaddleOCR.',
   'Il modello OCR locale non è ancora stato scaricato. Scaricalo da Impostazioni → Modelli locali → OCR locale, quindi seleziona «Reindicizza». Le impostazioni della lingua dell’OCR di sistema non influiscono sull’analisi locale dei documenti, che utilizza il modello PaddleOCR.',
@@ -103,10 +135,7 @@ export const getKnowledgeItemFailureReason = (item: Pick<KnowledgeItem, 'error'>
     return t('knowledge.error.empty_indexable_text')
   }
 
-  if (
-    item.error &&
-    LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(item.error.replace(LEGACY_LOCAL_OCR_ERROR_PREFIX, ''))
-  ) {
+  if (item.error && LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(stripLegacyLocalOcrErrorPrefix(item.error))) {
     return t('knowledge.error.local_ocr_model_not_downloaded')
   }
 

@@ -9,10 +9,6 @@
 @source '../../../../packages/file-preview/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../packages/ui/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../plugins/*/src/**/*.{js,ts,jsx,tsx}';
-@source '../../../../node_modules/streamdown/dist/*.js';
-@source '../../../../node_modules/@streamdown/code/dist/*.js';
-@source '../../../../node_modules/@streamdown/cjk/dist/*.js';
-@source '../../../../node_modules/@streamdown/math/dist/*.js';
 /* Test fixtures are not UI: strings like `[cite:[cite:1]]` become invalid arbitrary-property rules. */
 @source not '../../**/__tests__/**';
 @source not '../../../../packages/ui/src/**/__tests__/**';
@@ -43,24 +39,35 @@
   }
 }
 
-@layer components {
-  .agent-toolbar-group {
-    @apply inline-flex h-7 shrink-0 items-center rounded-xl border border-border/60 bg-card/80 backdrop-blur-md transition-colors;
-    corner-shape: superellipse(1.35);
-
-    &:has(button:enabled:hover, :focus-visible) {
-      @apply border-border-strong/60 bg-card/95;
-    }
-  }
-}
-
 /* Let the Electron window surface control the document background. */
 @layer app {
+  .window-dialog-backdrop {
+    @apply bg-card/45;
+  }
+
+  /* Blur the window content directly so transparent windows don't show unfiltered text through the overlay. */
+  body:has(> .window-dialog-backdrop[data-state='open']) > #root {
+    @apply blur-lg;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    body:has(> .window-dialog-backdrop) > #root {
+      transition: filter 200ms ease-out;
+    }
+  }
+
   [data-ui~='file-preview.view'] {
     --file-preview-bottom-inset: var(--chat-composer-inset, 0px);
   }
 
   :root {
     background-color: unset;
+  }
+}
+
+@layer utilities {
+  /* Diff chrome shares the code stack so counts and hunk labels match the code they annotate. */
+  .font-code {
+    font-family: var(--code-font-family);
   }
 }
