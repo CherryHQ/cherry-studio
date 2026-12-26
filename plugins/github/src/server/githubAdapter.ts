@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -3124,8 +3124,8 @@ export function createGhCliGitHubAdapter(
     return (await opts.getSettings?.()) ?? DEFAULT_GITHUB_SETTINGS
   }
 
-  // The renderer can compare credential IDs without receiving the token itself.
-  const artifactCredentialSecret = randomUUID()
+  // Keep the last observed credential per host. The renderer receives only its opaque ID.
+  const artifactCredentials = new Map<string, { token: string; id: string }>()
   async function readArtifactCredential(host: string, signal?: AbortSignal) {
     let token: string
     try {
@@ -3133,15 +3133,20 @@ export function createGhCliGitHubAdapter(
       token = stdout.trim()
     } catch {
       // Never forward stdout or an error containing credential lookup output.
+      signal?.throwIfAborted()
+      artifactCredentials.delete(host)
       throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'Cannot read the active GitHub CLI credential.')
     }
+    signal?.throwIfAborted()
     if (!token) {
+      artifactCredentials.delete(host)
       throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'No active GitHub CLI credential.')
     }
-    return {
-      token,
-      id: createHmac('sha256', artifactCredentialSecret).update(host).update('\0').update(token).digest('hex')
-    }
+    const current = artifactCredentials.get(host)
+    if (current?.token === token) return current
+    const credential = { token, id: randomUUID() }
+    artifactCredentials.set(host, credential)
+    return credential
   }
 
   const requireVcs = (): VcsProvider => {

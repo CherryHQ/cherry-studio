@@ -3681,6 +3681,15 @@ describe('review workflow mutations', () => {
     ]
     const checks = { ...expected[0], number: 5, name: 'checks' }
     const recent = { ...expected[2], number: 6, name: 'recent unbound report' }
+    expect(target.credential).not.toContain(token)
+    const cancelled = new AbortController()
+    vi.mocked(runner.runGh).mockImplementationOnce(async () => {
+      cancelled.abort()
+      throw new Error('Cancelled credential lookup')
+    })
+    await expect(adapter.getPrArtifactCredential(target.host, cancelled.signal)).rejects.toThrow('aborted')
+    expect(await adapter.getPrArtifactCredential(target.host)).toBe(target.credential)
+    expect(await adapter.getPrArtifactCredential('example.ghe.com')).not.toBe(target.credential)
     expect(await adapter.listPrArtifacts(target)).toEqual({
       reports: [expected[0], checks, ...expected.slice(1), recent]
     })
@@ -3706,6 +3715,11 @@ describe('review workflow mutations', () => {
     token = 'fake-token-bob'
     await expect(adapter.listPrArtifacts(target)).rejects.toThrow('The active GitHub CLI credential changed.')
     expect(calls.filter(([command]) => command === 'api')).toHaveLength(4)
+    const bobCredential = await adapter.getPrArtifactCredential(target.host)
+    expect(bobCredential).not.toBe(target.credential)
+    token = 'fake-token-alice'
+    const resumedCredential = await adapter.getPrArtifactCredential(target.host)
+    expect(resumedCredential).not.toBe(target.credential)
   })
 
   it.each(['revision', 'all'])('preserves usable reports when the %s query fails', async (failedQuery) => {
