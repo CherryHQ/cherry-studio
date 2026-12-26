@@ -165,7 +165,6 @@
   "agent.diff.hunk_section_label": "Modificarea {{index}} din {{total}}",
   "agent.diff.load_full_diff": "Încarcă diff complet",
   "agent.diff.loading": "Se încarcă modificările...",
-  "agent.diff.no_file_selected": "Selectați un fișier modificat pentru a inspecta diff-ul.",
   "agent.diff.no_matching_files": "Niciun fișier modificat nu corespunde căutării",
   "agent.diff.no_net_changes": "Nicio modificare netă",
   "agent.diff.no_patch_content": "Nu există conținut diff textual disponibil pentru această modificare.",
