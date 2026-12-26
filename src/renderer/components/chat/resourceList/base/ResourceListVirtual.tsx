@@ -201,10 +201,8 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
   }
 
   if (view.sections.length > 0) {
-    const showSectionHeaders = view.sections.length > 1
-
     for (const section of view.sections) {
-      if (showSectionHeaders) {
+      if (section.showHeader) {
         groups.push({
           group: toSectionVirtualGroup(section.section),
           header: { type: 'section', section: section.section },
@@ -215,7 +213,7 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
       }
 
       for (const group of section.groups) {
-        appendGroup(group, showSectionHeaders ? section.section.id : undefined)
+        appendGroup(group, section.showHeader ? section.section.id : undefined)
       }
     }
     return groups

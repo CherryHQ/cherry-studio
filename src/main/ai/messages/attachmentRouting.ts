@@ -83,7 +83,9 @@ class NonVisionImageOcrError extends Error {
     if (detail) {
       this.detailI18nKey = NON_VISION_IMAGE_OCR_DETAIL_KEYS[detail.kind]
       if (detail.kind === 'failed') {
-        this.detailI18nValues = { reason: detail.reason.slice(0, MAX_OCR_FAILURE_REASON_LENGTH) }
+        this.detailI18nValues = {
+          reason: detail.reason.slice(0, surrogateSafeEnd(detail.reason, MAX_OCR_FAILURE_REASON_LENGTH))
+        }
       }
     }
   }

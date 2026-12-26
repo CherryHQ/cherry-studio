@@ -9,7 +9,9 @@ import {
   compactOutboundImageDataUrl,
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
+  declaredUpstreamBodyLimit,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  exceedsHardOutboundPayloadCap,
   isInlineImagePart,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
@@ -21,7 +23,9 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 export {
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
+  declaredUpstreamBodyLimit,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  exceedsHardOutboundPayloadCap,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit

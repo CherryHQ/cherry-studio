@@ -78,8 +78,11 @@ const startApp = async () => {
   const upgradeResult = await runLegacyUpgradeGate()
   if (upgradeResult === 'handled') return
 
-  // The toolkit uses the executable path in development, which can exceed Windows' AUMID limit.
-  // Establish the edition identity before bootstrap creates windows or notifications.
+  /**
+   * @quirk windows-aumid-length-limit: Call app.setAppUserModelId directly with edition ID (+ '.Development' in dev) instead of electron-toolkit helper
+   * @why electron-toolkit substitutes process.execPath in development, which can exceed Windows' 128-character no-space AppUserModelID limit
+   * @revisit Permanent Windows Shell AUMID specification constraint
+   */
   if (process.platform === 'win32') {
     app.setAppUserModelId(`${getApplicationId()}${app.isPackaged ? '' : '.Development'}`)
   }

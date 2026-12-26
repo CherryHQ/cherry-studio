@@ -9,6 +9,7 @@ function lint(source: string, filename = 'example.tsx') {
     jsPlugins: [fileURLToPath(new URL('../ui-composition.mjs', import.meta.url))],
     rules: {
       'cherry-ui/explicit-nested-button-icon-size': 'error',
+      'cherry-ui/no-handwritten-menu-row': 'error',
       'cherry-ui/no-popover-menu': 'error',
       'cherry-ui/no-header-in-setting-group': 'error',
       'cherry-ui/dropdown-consistent-inset': 'error',
@@ -16,6 +17,35 @@ function lint(source: string, filename = 'example.tsx') {
     }
   })
 }
+describe('cherry-ui/no-handwritten-menu-row', () => {
+  it('rejects custom full-width selection buttons in lists, including conditional classes', () => {
+    const messages = lint(`
+      import {MenuList as Rows} from '@cherrystudio/ui'
+      const rows = <Rows>
+        <div role="listitem"><button aria-pressed={active} className="flex w-full hover:bg-accent aria-pressed:bg-accent" /></div>
+        <button data-active={active} className={cn('w-full', active && 'bg-accent')} />
+      </Rows>
+      const list = <ul><li><button aria-current="page" className="w-full" /></li></ul>
+    `)
+    expect(messages.map((m) => m.ruleId)).toEqual(Array(3).fill('cherry-ui/no-handwritten-menu-row'))
+  })
+
+  it('allows shared rows, toolbar toggles, list actions and controls with their own roles', () => {
+    expect(
+      lint(`
+      import {MenuList, MenuItem} from '@cherrystudio/ui'
+      const rows = <MenuList>
+        <MenuItem active={active} aria-pressed={active} label="Model" />
+        <button className="w-full">Download</button>
+        <button aria-pressed={favorite}>Star</button>
+        <button className="w-full" role="tab" aria-selected={active}>Details</button>
+      </MenuList>
+      const toggle = <button className="w-full" aria-pressed={active}>Filter</button>
+    `)
+    ).toEqual([])
+  })
+})
+
 describe('cherry-ui/no-popover-menu', () => {
   it('rejects MenuList and MenuItem nested inside PopoverContent', () => {
     const messages = lint(`

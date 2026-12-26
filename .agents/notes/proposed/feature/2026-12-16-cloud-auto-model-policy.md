@@ -8,7 +8,7 @@ English | [中文](2026-12-16-cloud-auto-model-policy.zh.md)
 
 Cherry Cloud used to route a catalog model named `auto` on the server and marked the recommended model with `is_default` in `/v1/models`. Cloud API #333 removed both. Cloud API #392 (commit 54baa14) later restored catalog `is_default` and its admin selection, and the server team has confirmed it is deployed to production. #333 adds `GET /v1/auto-model/policy` instead of the server `auto`: the client receives a virtual Auto entry and, per task profile, an ordered list of real models, then picks the real model for each turn, retries before the first token, and records the model that answered. The protocol is `docs/protocol/auto-model-policy.md` in the Cloud API repository.
 
-The desktop has no client routing. [Adopt the Cherry Cloud catalog default](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md) moves defaults to the catalog `is_default` when a paid plan becomes active, but that model is a free model any signed-in user can use, so a new plan does not move anyone to the model it pays for. A user whose default is `cherryai-subscription::auto` finds it delisted after the next catalog refresh and must pick another model, and nothing offers Auto again.
+The desktop has no client routing. [Adopt the Cherry Cloud catalog default](../../archived/feature/2026-12-07-cloud-default-model-on-subscription.md) moves defaults to the catalog `is_default` when a paid plan becomes active, but that model is a free model any signed-in user can use, so a new plan does not move anyone to the model it pays for. A user whose default is `cherryai-subscription::auto` finds it delisted after the next catalog refresh and must pick another model, and nothing offers Auto again.
 
 ## Proposal
 

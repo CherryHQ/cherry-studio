@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, GitBranch } from 'lucide-react'
+import { ArrowLeft, GitBranch } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import {
   Activity,
@@ -21,7 +21,6 @@ import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
 import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
-  Badge,
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
@@ -32,10 +31,12 @@ import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
-  ScrollArea
+  ScrollArea,
+  Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
+import { ContextUsageMeter } from '@renderer/components/chat/contextUsage'
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
@@ -82,6 +83,7 @@ import ComposerFloatingCapsule from '@renderer/components/composer/ComposerFloat
 import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/components/diff/LazyDiffReviewPanel'
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import type { CommittedLineComment } from '@renderer/components/FileEditor'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
@@ -119,7 +121,7 @@ import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
 import { expandHomeRelativePath } from '@renderer/utils/filePath'
-import { getFilePreviewExtension } from '@renderer/utils/filePreview'
+import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { cn } from '@renderer/utils/style'
@@ -391,6 +393,16 @@ function FileTabEditSessionBridge({
   return null
 }
 
+const EMPTY_COMMITTED_LINE_COMMENTS_BY_PATH: Readonly<Record<string, readonly CommittedLineComment[]>> = {}
+
+function toCommittedCommentPathKey(path: string): string {
+  try {
+    return normalizeFilePreviewPath(path)
+  } catch {
+    return path
+  }
+}
+
 interface AgentRightPaneFileState {
   editMode: AgentFileEditorMode
   getFileEditMode: (file: ArtifactPaneFileSelection | null) => AgentFileEditorMode
@@ -403,6 +415,7 @@ interface AgentRightPaneFileState {
   fileTreeExpandedIds: ReadonlySet<string>
   fileTreeSearchKeyword: string
   workspacePath?: string
+  committedLineCommentsByPath: Readonly<Record<string, readonly CommittedLineComment[]>>
 }
 
 type AgentFileEditorMode = 'preview' | 'edit'
@@ -440,6 +453,9 @@ interface AgentRightPaneActions {
   setSelectedFile: (file: string | null) => void
   setFileTreeExpandedIds: (ids: ReadonlySet<string>) => void
   setFileTreeSearchKeyword: (keyword: string) => void
+  addCommittedLineComment: (path: string, comment: CommittedLineComment) => void
+  removeCommittedLineComment: (path: string, id: string) => void
+  updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
 }
 
 interface AgentRightPanelScope {
@@ -557,8 +573,10 @@ interface AgentRightPaneActionsProviderProps {
   setFileEditModeFor: (file: ArtifactPaneFileSelection | null, mode: AgentFileEditorMode) => void
   setFileTreeExpandedIds: (ids: ReadonlySet<string>) => void
   setFileTreeSearchKeyword: (keyword: string) => void
+  addCommittedLineComment: (path: string, comment: CommittedLineComment) => void
+  removeCommittedLineComment: (path: string, id: string) => void
+  updateCommittedLineComments: (path: string, comments: readonly CommittedLineComment[]) => void
   workspaceCurrent: boolean
-  pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
 }
 
@@ -582,8 +600,10 @@ function AgentRightPaneActionsProvider({
   setFileEditModeFor,
   setFileTreeExpandedIds,
   setFileTreeSearchKeyword,
+  addCommittedLineComment,
+  removeCommittedLineComment,
+  updateCommittedLineComments,
   workspaceCurrent,
-  pluginSessionScope,
   requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
@@ -831,7 +851,10 @@ function AgentRightPaneActionsProvider({
       setFileEditModeFor,
       setSelectedFile,
       setFileTreeExpandedIds,
-      setFileTreeSearchKeyword
+      setFileTreeSearchKeyword,
+      addCommittedLineComment,
+      removeCommittedLineComment,
+      updateCommittedLineComments
     }),
     [
       activateFileTab,
@@ -856,32 +879,14 @@ function AgentRightPaneActionsProvider({
       setFileEditMode,
       setFileEditModeFor,
       setFileTreeExpandedIds,
-      setFileTreeSearchKeyword
+      setFileTreeSearchKeyword,
+      addCommittedLineComment,
+      removeCommittedLineComment,
+      updateCommittedLineComments
     ]
   )
 
-  const pluginSessionActions = useMemo<AgentSessionActions>(
-    () => ({
-      openRightPanel: (panelId: string) => {
-        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
-          panelActions.requestOpen(panelId, { userInitiated: true })
-        }
-      },
-      openDiffReview,
-      openFileInEditor: (filePath: string, line?: number) => {
-        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
-      }
-    }),
-    [openArtifactFile, openDiffReview, panelActions]
-  )
-
-  return (
-    <AgentRightPaneActionsContext value={actions}>
-      <AgentSessionPluginProvider scope={pluginSessionScope} actions={pluginSessionActions}>
-        {children}
-      </AgentSessionPluginProvider>
-    </AgentRightPaneActionsContext>
-  )
+  return <AgentRightPaneActionsContext value={actions}>{children}</AgentRightPaneActionsContext>
 }
 
 function AgentRightPaneStateProvider({
@@ -967,6 +972,55 @@ function AgentRightPaneStateProvider({
   }, [browserOwnerTabId, sessionId])
   const [fileTreeExpandedIds, setFileTreeExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [fileTreeSearchKeyword, setFileTreeSearchKeyword] = useState('')
+  const [committedLineCommentsState, setCommittedLineCommentsState] = useState<{
+    sessionId?: string
+    byPath: Record<string, CommittedLineComment[]>
+  }>(() => ({ sessionId, byPath: {} }))
+  const committedLineCommentsByPath =
+    committedLineCommentsState.sessionId === sessionId
+      ? committedLineCommentsState.byPath
+      : EMPTY_COMMITTED_LINE_COMMENTS_BY_PATH
+  const addCommittedLineComment = useCallback(
+    (path: string, comment: CommittedLineComment) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        const byPath = current.sessionId === sessionId ? current.byPath : {}
+        const existing = byPath[key] ?? []
+        return { sessionId, byPath: { ...byPath, [key]: [...existing, comment] } }
+      })
+    },
+    [sessionId]
+  )
+  const removeCommittedLineComment = useCallback(
+    (path: string, id: string) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        if (current.sessionId !== sessionId) return current
+        const existing = current.byPath[key]
+        if (!existing) return current
+        const next = existing.filter((item) => item.id !== id)
+        if (next.length === existing.length) return current
+        const nextByPath = { ...current.byPath }
+        if (next.length === 0) delete nextByPath[key]
+        else nextByPath[key] = next
+        return { sessionId, byPath: nextByPath }
+      })
+    },
+    [sessionId]
+  )
+  const updateCommittedLineComments = useCallback(
+    (path: string, comments: readonly CommittedLineComment[]) => {
+      const key = toCommittedCommentPathKey(path)
+      setCommittedLineCommentsState((current) => {
+        if (current.sessionId !== sessionId) return current
+        const nextByPath = { ...current.byPath }
+        if (comments.length === 0) delete nextByPath[key]
+        else nextByPath[key] = [...comments]
+        return { sessionId, byPath: nextByPath }
+      })
+    },
+    [sessionId]
+  )
   const previousSessionIdRef = useRef(sessionId)
   const artifactOpenRequestRef = useRef(0)
   const workspaceKey = buildAgentFileWorkspaceKey(workspaceId, workspacePath)
@@ -997,6 +1051,17 @@ function AgentRightPaneStateProvider({
     index.reconcile(messages, diffToolParts, hasOlder)
   }, [index, messages, diffToolParts, hasOlder])
   const previewParts = useAgentToolParts(sessionId, partsByMessageId, isAgentPreviewPart)
+  const flowBackgroundTasks = useAgentSessionBackgroundTasks(flowTab ? sessionId : undefined)
+  const flowTaskEvents = useAgentSessionTaskEvents(flowTab ? sessionId : undefined)
+  const flowStatusParts = useAgentToolParts(flowTab ? sessionId : undefined, partsByMessageId, isAgentStatusPart)
+  const flowLiveness = useAgentRunLiveness(messages, flowBackgroundTasks)
+  const flowTabStatus = useMemo(() => {
+    if (!flowTab) return undefined
+    return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
+      (task) => task.toolUseId === flowTab.toolCallId
+    )?.status
+  }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
+  const flowTabMeta = useMemo(() => (flowTab ? { ...flowTab, status: flowTabStatus } : null), [flowTab, flowTabStatus])
   const previewUrlFrontier = useMemo(() => getAgentPreviewUrlFrontier(messages, previewParts), [messages, previewParts])
   const previewSourceRef = useRef({ messages, partsByMessageId: previewParts })
   const previewUrlFrontierRef = useRef(previewUrlFrontier)
@@ -1446,7 +1511,8 @@ function AgentRightPaneStateProvider({
     setFileTabs([])
     setFileTreeExpandedIds(new Set())
     setFileTreeSearchKeyword('')
-  }, [fileWorkspace.key, workspaceKey, workspacePath, setFileTabs, setPendingLeave])
+    setCommittedLineCommentsState({ sessionId, byPath: {} })
+  }, [fileWorkspace.key, workspaceKey, workspacePath, sessionId, setFileTabs, setPendingLeave])
 
   const fileState = useMemo<AgentRightPaneFileState>(
     () => ({
@@ -1459,9 +1525,11 @@ function AgentRightPaneStateProvider({
       selectedFile,
       fileTreeExpandedIds,
       fileTreeSearchKeyword,
-      workspacePath: fileWorkspace.path
+      workspacePath: fileWorkspace.path,
+      committedLineCommentsByPath
     }),
     [
+      committedLineCommentsByPath,
       editMode,
       fileSession,
       fileTabs,
@@ -1616,8 +1684,10 @@ function AgentRightPaneStateProvider({
                       setFileEditModeFor={requestFileEditModeFor}
                       setFileTreeExpandedIds={setFileTreeExpandedIds}
                       setFileTreeSearchKeyword={setFileTreeSearchKeyword}
+                      addCommittedLineComment={addCommittedLineComment}
+                      removeCommittedLineComment={removeCommittedLineComment}
+                      updateCommittedLineComments={updateCommittedLineComments}
                       workspaceCurrent={fileWorkspace.key === workspaceKey}
-                      pluginSessionScope={pluginSessionScope}
                       requestDiffReviewTarget={requestDiffReviewTarget}>
                       <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                         {editableFileTabs.map((item) => (
@@ -1642,7 +1712,7 @@ function AgentRightPaneStateProvider({
                           fileTabs={fileTabs}
                           activeFileSelection={previewFileSelection}
                           dirtyFileKeys={dirtyFileKeys}
-                          flowTab={flowTab}
+                          flowTab={flowTabMeta}
                           browserUrl={browserUrl}
                           browserProfile={browserProfile}
                           onActivateFileSelection={focusFileSelectionDirectly}
@@ -1650,7 +1720,9 @@ function AgentRightPaneStateProvider({
                           onCloseFlowTab={closeFlowTab}
                           onBottomOpenChange={setBottomOpen}>
                           <AgentWorkbenchRenderBridge scope={scope} pluginCapabilities={pluginCapabilities}>
-                            <AgentDetailsScope present={present}>{children}</AgentDetailsScope>
+                            <AgentDetailsScope present={present} pluginSessionScope={pluginSessionScope}>
+                              {children}
+                            </AgentDetailsScope>
                           </AgentWorkbenchRenderBridge>
                         </AgentWorkbenchProvider>
                       </TerminalResourcesProvider>
@@ -1908,12 +1980,20 @@ function AgentRightPaneFilesPanel({
   const insertSelectionReference = useCallback(
     (reference: ComposerFileReference) => {
       if (!sessionId) return
+      if ('startLine' in reference) {
+        actions.addCommittedLineComment(reference.path, {
+          id: `line-comment:${reference.path}:${crypto.randomUUID()}`,
+          startLine: reference.startLine,
+          endLine: reference.endLine,
+          comment: reference.comment
+        })
+      }
       void EventEmitter.emit(EVENT_NAMES.INSERT_COMPOSER_SELECTION_REFERENCE, {
         topicId: buildAgentSessionTopicId(sessionId),
         reference
       })
     },
-    [sessionId]
+    [actions, sessionId]
   )
   const pane = (
     <ArtifactPaneView
@@ -1953,6 +2033,9 @@ function AgentRightPaneFilesPanel({
       searchKeyword={state.fileTreeSearchKeyword}
       onSearchKeywordChange={actions.setFileTreeSearchKeyword}
       onInsertSelectionReference={insertSelectionReference}
+      committedLineCommentsByPath={state.committedLineCommentsByPath}
+      onRemoveCommittedLineComment={actions.removeCommittedLineComment}
+      onUpdateCommittedLineComments={actions.updateCommittedLineComments}
     />
   )
   const workspacePath = AbsoluteFilePathSchema.safeParse(state.workspacePath)
@@ -2249,9 +2332,7 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
         renderConfig: {
           ...providerValue.state.renderConfig,
           collapseCompletedToolHistory: true,
-          subagentListTitle: t('agent.right_pane.flow.child_subtasks'),
-          fontSize: 14,
-          messageStyle: 'bubble' as const
+          subagentListTitle: t('agent.right_pane.flow.child_subtasks')
         }
       }
     }),
@@ -2286,7 +2367,6 @@ function AgentFlowRightPanel({
 }: RightPanelComponentProps<AgentRightPanelScope> & { group?: WorkbenchDockGroup }) {
   const meta = useAgentRightPaneMeta()
   const runtime = useAgentRightPaneRuntime()
-  const status = useAgentRightPaneStatus(active)
   const { t } = useTranslation()
   const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
   const child = useAgentChildProjection(meta.sessionId ?? '', tab?.toolCallId, active && !!meta.sessionId)
@@ -2321,16 +2401,60 @@ function AgentFlowRightPanel({
 
   if (!tab) return null
 
+  const taskPath = [tab.title]
+  const visited = new Set([tab.toolCallId])
+  let parentId = flow.selectedTool?.parentToolCallId
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId)
+    const parent = flow.toolNodes.find((node) => node.toolCallId === parentId)
+    if (!parent) break
+    taskPath.unshift(parent.title ?? parent.toolName)
+    parentId = parent.parentToolCallId
+  }
+  const isNested = taskPath.length > 1
+  if (isNested) taskPath.unshift(t('agent.right_pane.flow.main_task'))
+  const pathLabel = isNested ? taskPath.join(' › ') : undefined
+  const nestedPathLabel =
+    pathLabel ??
+    (scope.previousFlowTab
+      ? [t('agent.right_pane.flow.main_task'), scope.previousFlowTab.title, tab.title].join(' › ')
+      : undefined)
+  const flowUsage = child?.view ? (
+    <AgentFlowContextUsage
+      sessionId={child.view.sessionId}
+      usage={contextUsage.usage}
+      percentage={contextUsage.percentage}
+    />
+  ) : null
+
   const flowHeader = group ? (
-    <div className="flex shrink-0 items-center border-b-[0.5px] border-border px-2 py-1 text-sm font-medium text-foreground">
+    <>
+      <AgentResourceHeaderControls active={active}>{flowUsage}</AgentResourceHeaderControls>
+      {nestedPathLabel && (
+        <div className="flex h-9 shrink-0 items-center border-b-[0.5px] border-border px-2 text-sm">
+          <AgentFlowPanelTitle
+            title={tab.title}
+            pathLabel={nestedPathLabel}
+            previousTab={scope.previousFlowTab}
+            goBack={scope.goBackFlow}
+            group={group}
+          />
+        </div>
+      )}
+    </>
+  ) : (
+    <div className="flex h-(--navbar-height) shrink-0 items-center gap-1.5 border-b-[0.5px] border-border px-2">
       <AgentFlowPanelTitle
         title={tab.title}
+        pathLabel={nestedPathLabel}
         previousTab={scope.previousFlowTab}
         goBack={scope.goBackFlow}
         group={group}
       />
+      {flowUsage}
+      <RightPanelHeaderControls canMaximize={false} />
     </div>
-  ) : null
+  )
 
   if (!flow.messages.length && !child?.view) {
     return (
@@ -2346,63 +2470,9 @@ function AgentFlowRightPanel({
     )
   }
 
-  const taskPath = [tab.title]
-  const visited = new Set([tab.toolCallId])
-  let parentId = flow.selectedTool?.parentToolCallId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = flow.toolNodes.find((node) => node.toolCallId === parentId)
-    if (!parent) break
-    taskPath.unshift(parent.title ?? parent.toolName)
-    parentId = parent.parentToolCallId
-  }
-  taskPath.unshift(t('agent.right_pane.flow.main_task'))
-  const pathLabel = taskPath.join(' › ')
-  const task = status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
-  const taskStatus = child?.view?.active ? 'in_progress' : task?.status
-  const statusLabels = {
-    pending: t('message.tools.pending'),
-    in_progress: t('message.tools.status.running'),
-    completed: t('common.completed'),
-    error: t('message.tools.status.error'),
-    stopped: t('message.tools.cancelled')
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {flowHeader}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
-          <span className="flex size-5 shrink-0 items-center justify-center">
-            <Bot size={16} aria-hidden="true" />
-          </span>
-          <Breadcrumb className="min-w-0" aria-label={t('agent.right_pane.flow.main_task')}>
-            <BreadcrumbList className="min-w-0 flex-nowrap">
-              <BreadcrumbItem className="min-w-0">
-                <OverflowTooltip content={pathLabel} asChild>
-                  <BreadcrumbPage className="block truncate font-normal text-muted-foreground">
-                    {pathLabel}
-                  </BreadcrumbPage>
-                </OverflowTooltip>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        </div>
-        {taskStatus && (
-          <Badge variant="outline" className="gap-1 border-border-subtle font-normal" role="status">
-            <TaskStatusIcon status={taskStatus} />
-            {statusLabels[taskStatus]}
-          </Badge>
-        )}
-      </div>
-      {child?.view && (
-        <AgentContextUsageSummary
-          usage={contextUsage.usage}
-          percentage={contextUsage.percentage}
-          showCategories={false}
-          className="shrink-0 border-b-[0.5px] border-border px-4 py-2"
-        />
-      )}
       <div className="min-h-0 flex-1">
         <AgentToolFlowMessageList
           archiveSessionId={child?.view?.sessionId}
@@ -2424,13 +2494,57 @@ function AgentFlowRightPanel({
   )
 }
 
+function AgentFlowContextUsage({
+  sessionId,
+  usage,
+  percentage
+}: {
+  sessionId: string
+  usage: ReturnType<typeof useAgentSessionContextUsage>['usage']
+  percentage: number | null
+}) {
+  const { t } = useTranslation()
+  const [tokenFormat] = usePreference('chat.input.context_usage_format')
+  if (!usage || percentage === null) return null
+
+  return (
+    <Tooltip
+      placement="bottom"
+      sideOffset={8}
+      showArrow={false}
+      classNames={{
+        placeholder: 'inline-grid shrink-0',
+        content:
+          'w-64 max-w-64 rounded-md border border-border bg-card p-3 text-card-foreground shadow-md dark:bg-card dark:text-card-foreground'
+      }}
+      content={
+        <AgentContextUsageSummary
+          usage={usage}
+          percentage={percentage}
+          showCategories={false}
+          tokenFormat={tokenFormat}
+        />
+      }>
+      <ContextUsageMeter
+        label={t('agent.right_pane.info.context_usage')}
+        percentage={percentage}
+        onPointerEnter={() => {
+          void ipcApi.request('ai.agent.session.refresh_context_usage', { sessionId })
+        }}
+      />
+    </Tooltip>
+  )
+}
+
 function AgentFlowPanelTitle({
   title,
+  pathLabel,
   previousTab,
   goBack,
   group
 }: {
   title: string
+  pathLabel?: string
   previousTab: AgentFlowTab | null
   goBack: () => void
   group?: WorkbenchDockGroup
@@ -2460,9 +2574,27 @@ function AgentFlowPanelTitle({
         }}>
         <ArrowLeft size={16} />
       </Button>
-      <span data-testid="shell-tab-title" className="min-w-0 flex-1 truncate px-1">
-        {title}
-      </span>
+      {pathLabel ? (
+        <Breadcrumb className="min-w-0 flex-1" aria-label={t('agent.right_pane.flow.main_task')}>
+          <BreadcrumbList className="min-w-0 flex-nowrap gap-1">
+            <BreadcrumbItem className="min-w-0">
+              <OverflowTooltip content={pathLabel} asChild>
+                <BreadcrumbPage
+                  data-testid="shell-tab-title"
+                  className="block min-w-0 truncate text-sm font-normal text-muted-foreground">
+                  {pathLabel}
+                </BreadcrumbPage>
+              </OverflowTooltip>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      ) : (
+        <span
+          data-testid="shell-tab-title"
+          className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground select-none">
+          {title}
+        </span>
+      )}
     </div>
   )
 }
@@ -2641,7 +2773,45 @@ const DesktopControlsContext = createContext<{
   stopApp: DesktopControls['stopApp']
 } | null>(null)
 
-function AgentDetailsScope({ children, present }: { children: ReactNode; present: boolean }) {
+function AgentSessionPluginBridge({ scope, children }: { scope: AgentSessionScope | null; children: ReactNode }) {
+  const panelActions = useRightPanelActions()
+  const { openArtifactFile, openDiffReview } = useAgentRightPaneActions()
+  const { dismissPopup } = useAgentSessionDetails()
+  const pluginSessionActions = useMemo<AgentSessionActions>(
+    () => ({
+      openRightPanel: (panelId: string) => {
+        if (!panelActions.tryOpen(panelId, { userInitiated: true })) {
+          panelActions.requestOpen(panelId, { userInitiated: true })
+        }
+        dismissPopup()
+      },
+      openDiffReview: (target) => {
+        openDiffReview(target)
+        dismissPopup()
+      },
+      openFileInEditor: (filePath: string, line?: number) => {
+        openArtifactFile(filePath, line !== undefined ? { line } : undefined)
+        dismissPopup()
+      }
+    }),
+    [dismissPopup, openArtifactFile, openDiffReview, panelActions]
+  )
+  return (
+    <AgentSessionPluginProvider scope={scope} actions={pluginSessionActions}>
+      {children}
+    </AgentSessionPluginProvider>
+  )
+}
+
+function AgentDetailsScope({
+  children,
+  present,
+  pluginSessionScope
+}: {
+  children: ReactNode
+  present: boolean
+  pluginSessionScope: AgentSessionScope | null
+}) {
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
@@ -2683,12 +2853,14 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
           showProjectGuide={showProject && Boolean(meta.workspaceName)}
           indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
-            <ProfileDetailsExclusivity />
-            <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
-            {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-              <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-            )}
-            {children}
+            <AgentSessionPluginBridge scope={pluginSessionScope}>
+              <ProfileDetailsExclusivity />
+              <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
+              {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+              )}
+              {children}
+            </AgentSessionPluginBridge>
           </AgentRunTaskStopsProvider>
         </AgentSessionDetailsProvider>
       </SessionMcpActivityProvider>
@@ -2965,8 +3137,9 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
       return {
         id: getFlowTabValue(tab.toolCallId),
         instanceKey: `session:${scope.meta.sessionId ?? ''}:flow:${tab.toolCallId}`,
-        title: <AgentFlowPanelTitle title={tab.title} previousTab={scope.previousFlowTab} goBack={scope.goBackFlow} />,
+        title: tab.title,
         readiness: scope.meta.conversationState,
+        headerMode: 'content',
         canMaximize: false
       }
     }

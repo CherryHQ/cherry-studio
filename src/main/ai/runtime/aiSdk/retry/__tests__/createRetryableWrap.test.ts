@@ -1237,6 +1237,40 @@ describe('createRetryableWrap', () => {
     }
   })
 
+  it.each(['cherry-error-code', 'Cherry-Error-Code'])(
+    'does not retry or fall back on a direct 409 conflict with a %s header',
+    async (headerName) => {
+      const primary = vi.fn().mockRejectedValue(
+        new APICallError({
+          message: 'The idempotent request cannot be accepted.',
+          url: 'https://cloud.invalid/v1/messages',
+          requestBodyValues: {},
+          statusCode: 409,
+          responseHeaders: { [headerName]: 'REQUEST_IN_PROGRESS' }
+        })
+      )
+      const fallback = vi.fn().mockResolvedValue(okResult)
+      const model = wrapLanguageModel({
+        model: makeFakeLanguageModel('primary', primary, primary),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(makeFakeLanguageModel('backup', fallback, fallback))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      for (const method of ['doGenerate', 'doStream'] as const) {
+        primary.mockClear()
+        fallback.mockClear()
+        await expect(wrap(model)[method]({ prompt: [] })).rejects.toMatchObject({
+          statusCode: 409,
+          isRetryable: false
+        })
+        expect(primary).toHaveBeenCalledTimes(1)
+        expect(fallback).not.toHaveBeenCalled()
+      }
+    }
+  )
+
   it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
     'does not replay a Cloud generation after %s, including on a fallback model',
     async (code) => {

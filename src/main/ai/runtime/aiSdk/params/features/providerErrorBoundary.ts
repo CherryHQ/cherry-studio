@@ -2,11 +2,17 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type LanguageModelMiddleware } from 'ai'
 
 import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
-import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
+import {
+  getSafeProviderErrorMessage,
+  hasQuotaExhaustedErrorCodeHeader,
+  ProviderContextOverflowError
+} from '@shared/ai/providerError'
 
 export function isCloudGenerationConflict(error: unknown): error is APICallError {
   if (!APICallError.isInstance(error) || error.statusCode !== 409) return false
-  const code = error.responseHeaders?.['cherry-error-code']
+  const code = Object.entries(error.responseHeaders ?? {}).find(
+    ([name]) => name.toLowerCase() === 'cherry-error-code'
+  )?.[1]
   return code === 'REQUEST_ALREADY_COMPLETED' || code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'REQUEST_IN_PROGRESS'
 }
 
@@ -14,13 +20,7 @@ function isCloudQuotaExhausted(error: unknown): error is APICallError {
   if (!APICallError.isInstance(error) || error.statusCode !== 429) return false
   const hasQuotaCode = (payload: unknown) =>
     (payload as { error?: { code?: unknown } } | null)?.error?.code === 'QUOTA_EXHAUSTED'
-  if (
-    Object.entries(error.responseHeaders ?? {}).some(
-      ([key, value]) => key.toLowerCase() === 'cherry-error-code' && value === 'QUOTA_EXHAUSTED'
-    ) ||
-    hasQuotaCode(error.data)
-  )
-    return true
+  if (hasQuotaExhaustedErrorCodeHeader(error.responseHeaders) || hasQuotaCode(error.data)) return true
   if (!error.responseBody) return false
   try {
     return hasQuotaCode(JSON.parse(error.responseBody))

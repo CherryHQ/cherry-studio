@@ -245,6 +245,16 @@ describe('prepareChatMessages — routing', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
+  it('keeps a surrogate pair intact when capping a long OCR failure reason', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    const prefix = 'x'.repeat(499)
+    ocrMock.mockRejectedValueOnce(new Error(`${prefix}😀tail`))
+
+    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
+      detailI18nValues: { reason: prefix }
+    })
+  })
+
   it('inlines extracted text for office docs', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'docx' })
     extractMock.mockResolvedValueOnce('word body')

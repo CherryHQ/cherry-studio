@@ -4316,6 +4316,71 @@ describe('AiService tool approval', () => {
     )
   })
 
+  it('applies Radeon 5 MiB hardBodyLimit pre-fitting in generateText so non-streaming vision requests fit under cap', async () => {
+    const sharp = (await import('sharp')).default
+    const raw = Buffer.alloc(1600 * 1600 * 3)
+    let seed = 0x12345678
+    for (let i = 0; i < raw.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      raw[i] = seed & 0xff
+      if (i + 1 < raw.length) raw[i + 1] = (seed >>> 8) & 0xff
+      if (i + 2 < raw.length) raw[i + 2] = (seed >>> 16) & 0xff
+      if (i + 3 < raw.length) raw[i + 3] = (seed >>> 24) & 0xff
+    }
+    const oversizedPngB64 = (
+      await sharp(raw, { raw: { width: 1600, height: 1600, channels: 3 } })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
+    ).toString('base64')
+    expect(oversizedPngB64.length).toBeGreaterThan(5 * 1024 * 1024)
+
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'radeon-cloud', providerSettings: {}, modelId: 'radeon-vision' },
+      credentialReceipt: { attribution: 'matched', id: 'key-r', masked: 'sk-r****rrrr' },
+      provider: {
+        id: 'radeon-cloud',
+        presetProviderId: 'radeon-cloud',
+        name: 'Radeon Cloud',
+        reportsActualCost: false
+      },
+      model: {
+        id: 'radeon-cloud::radeon-vision',
+        name: 'Radeon Vision',
+        capabilities: ['vision'],
+        inputModalities: ['text', 'image']
+      },
+      tools: undefined,
+      plugins: [],
+      system: undefined,
+      options: {},
+      hookParts: [],
+      assistant: undefined,
+      nativeFileSupport: { image: true, pdf: false, audio: false, video: false }
+    })
+
+    await service.generateText({
+      uniqueModelId: 'radeon-cloud::radeon-vision',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Inspect this screenshot' },
+            { type: 'image', image: oversizedPngB64, mediaType: 'image/png' }
+          ]
+        }
+      ]
+    } as never)
+
+    const agentParams = mockCreateAgent.mock.calls.at(-1)?.[0]
+    expect(agentParams).toBeDefined()
+    const dispatchedMessages = mockAgentGenerate.mock.calls.at(-1)?.[0]?.messages as Array<{
+      content: Array<{ type: string; image?: string }>
+    }>
+    expect(Buffer.byteLength(JSON.stringify(dispatchedMessages), 'utf8')).toBeLessThanOrEqual(5 * 1024 * 1024)
+    expect(dispatchedMessages[0].content[1].image!.length).toBeLessThan(oversizedPngB64.length)
+  })
+
   it('checks rerank models with rerank before embedding or text generation', async () => {
     const service = createService()
     const rerankSpy = vi.spyOn(service, 'rerank').mockResolvedValue({ ranking: [{ originalIndex: 0, score: 1 }] })

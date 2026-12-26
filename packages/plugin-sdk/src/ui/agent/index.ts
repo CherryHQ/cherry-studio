@@ -135,6 +135,7 @@ export interface AgentSessionDetailsSectionContribution extends SlotContribution
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
+  readonly workspaceId?: string
   readonly parentPath: string
   readonly intent?: 'create' | 'fork'
   readonly sourceWorkingDirectory?: string
@@ -171,6 +172,8 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
 }
 
 export interface AgentWorkspaceSettingsProps {
+  /** Register while dirty and unregister on cleanup. Return false to keep the dialog open for retry. */
+  readonly registerSave: (save: () => Promise<boolean>) => () => void
   readonly workspaceId: string
   readonly workspacePath: string
   readonly disabled?: boolean

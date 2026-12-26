@@ -10,7 +10,7 @@ Status: proposed
 
 ## 提案
 
-仅调整支持托管后台执行且提供任务控制工具的桌面端 Pi Durable Bash 调用。缩小[默认 Shell 时限决策](../../implemented/bug-fix/2026-11-12-pi-shell-default-timeout.md)的适用范围，沿用[共享终端契约](../architecture/2026-11-14-shared-agent-terminal.md)。沙箱内的 Bash、缺少任务控制工具的配置、PowerShell、持久终端及其他运行时保持原有行为。不得为了继续执行而离开沙箱。
+仅调整支持托管后台执行且提供任务控制工具的桌面端 Pi Durable Bash 调用。缩小[默认 Shell 时限决策](../../archived/bug-fix/2026-11-12-pi-shell-default-timeout.md)的适用范围，沿用[共享终端契约](../architecture/2026-11-14-shared-agent-terminal.md)。沙箱内的 Bash、缺少任务控制工具的配置、PowerShell、持久终端及其他运行时保持原有行为。不得为了继续执行而离开沙箱。
 
 ### 两种计时规则
 

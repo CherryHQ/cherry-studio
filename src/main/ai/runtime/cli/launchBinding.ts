@@ -83,6 +83,8 @@ function localized(error: unknown): unknown {
       return new Error(t('code.cli_config.missing_credentials', error.params))
     case 'code.cli_config.model_conflict':
       return new Error(t('code.cli_config.model_conflict', error.params))
+    case 'code.cli_config.dotenv_value_incompatible':
+      return new Error(t('code.cli_config.dotenv_value_incompatible'))
     default:
       return error
   }
