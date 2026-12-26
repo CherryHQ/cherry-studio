@@ -6,7 +6,7 @@ import { MiniAppSchema, type MiniAppStatus } from '@shared/data/types/miniApp'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { openLaunchpad } from '../helpers/navigation'
+import { launchpadApps, openLaunchpad } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function launchpadPinning(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -46,9 +46,11 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
   expect(builtin.presetMiniAppId).toBe('deepseek')
   const sidebarButton = () =>
     page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'DeepSeek', exact: true }).last()
-  const miniAppsSection = () =>
-    page.locator('section').filter({ has: page.getByRole('heading', { name: 'MiniApps', exact: true }) })
-  const tile = () => miniAppsSection().getByRole('button', { name: 'DeepSeek', exact: true }).last()
+  // Built-in apps use native buttons and pinned mini apps use role="button" in the same grid.
+  const appTile = (name: string) =>
+    launchpadApps(page).getByRole('button', { name, exact: true }).and(page.locator('button'))
+  const miniAppTiles = () => launchpadApps(page).locator('div[role="button"][aria-label]')
+  const tile = () => miniAppTiles().and(page.getByRole('button', { name: 'DeepSeek', exact: true }))
   const isPinned = () =>
     page.evaluate(async () =>
       (await window.api.preference.get('ui.sidebar_shortcut')).some(
@@ -76,17 +78,14 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
     await setStatus(builtin.appId, 'pinned')
     await page.reload()
     await openLaunchpad(page)
-    const appsSection = page
-      .locator('section')
-      .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
-    await expect(appsSection.getByRole('button', { name: 'Mini Apps', exact: true }).last()).toBeVisible()
-    await expect(appsSection.getByRole('button', { name: 'Notes', exact: true }).last()).toBeVisible()
+    await expect(appTile('Mini Apps')).toBeVisible()
+    await expect(appTile('Notes')).toBeVisible()
     await expect(tile()).toBeVisible()
-    await expect(appsSection.getByRole('button', { name: 'DeepSeek', exact: true })).toHaveCount(0)
+    await expect(appTile('DeepSeek')).toHaveCount(0)
     await expect(sidebarButton()).toHaveCount(0)
 
     await toggleSidebar(true)
-    await screenshot('MP-130 launchpad sections and immediate sidebar pin')
+    await screenshot('MP-130 launchpad grid and immediate sidebar pin')
     await toggleSidebar(false)
     await screenshot('MP-130 sidebar unpinned with launchpad tile retained')
     await toggleSidebar(true)
@@ -124,8 +123,6 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
     expect(await isPinned()).toBe(false)
     await screenshot('MP-130 unpinned state survives application restart')
 
-    // Unpinning every tile hides the whole mini-app section: LaunchpadPage renders it only while the
-    // pinned list is nonempty.
     for (const item of await readApps()) {
       if (item.status === 'pinned') await setStatus(item.appId, 'enabled')
     }
@@ -133,7 +130,8 @@ export async function launchpadPinning(app: RegressionApp, page: Page, testInfo:
     await openLaunchpad(page)
     expect((await readApps()).filter(({ status }) => status === 'pinned')).toEqual([])
     await screenshot('MP-130 launchpad with no pinned mini apps')
-    await expect(miniAppsSection(), 'The mini-app section must disappear while no mini app is pinned').toHaveCount(0)
+    await expect(appTile('Mini Apps')).toBeVisible()
+    await expect(miniAppTiles(), 'No mini app tiles should remain after unpinning all mini apps').toHaveCount(0)
   } finally {
     for (const item of originalApps) {
       if (item.status === 'pinned' || item.appId === builtin.appId) await setStatus(item.appId, item.status)

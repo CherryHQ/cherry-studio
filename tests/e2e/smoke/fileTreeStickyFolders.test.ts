@@ -1,6 +1,7 @@
 import { accessSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { launchpadApps } from '../regression/helpers/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import {
   failureEvidence,
@@ -96,7 +97,7 @@ test('Notes FileTree sticky folders hand off across parent child sibling and roo
     await page.reload()
     await waitForStickyShell(page)
     await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
+    await expect(launchpadApps(page)).toBeVisible()
     await page.getByRole('button', { name: 'Notes', exact: true }).last().click()
     await expect(uiLocator(page, 'notes.view')).toBeVisible()
     const navigation = uiLocator(page, 'notes.navigation')

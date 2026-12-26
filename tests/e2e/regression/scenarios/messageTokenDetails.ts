@@ -230,7 +230,8 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     const row = page.getByRole('row').filter({ hasText: modelId }).filter({ hasText: assistantName })
     await expect(row).toHaveCount(1)
     const cells = row.getByRole('cell')
-    await expect(cells.nth(3)).toHaveText('160')
+    // The tokens cell renders the input/output split under the total (UsageEntriesTable.tsx).
+    await expect(cells.nth(3).getByText('160', { exact: true })).toHaveText('160')
     await expect(cells.nth(4).getByText('Estimated', { exact: true })).toBeVisible()
     await expect(cells.nth(4).getByText('$0.0020', { exact: true })).toBeVisible()
     await expect(cells.nth(5)).toHaveText(ttft)

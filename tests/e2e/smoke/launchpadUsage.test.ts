@@ -32,7 +32,7 @@ async function prepare(page: Page) {
 
 async function openLaunchpad(page: Page) {
   await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/launchpad' }))
-  await expect(page.getByRole('heading', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
 }
 
 test('launchpad omits the usage tile and /app/usage redirects to Settings › Usage', async ({ mainWindow: page }) => {

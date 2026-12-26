@@ -85,7 +85,9 @@ test('Git project rejects a tag and reuses a real branch', async ({ mainWindow: 
   const entries = () => (existsSync(root) ? readdirSync(root) : [])
 
   const { server, url } = await serveRepository(profile)
-  const dialog = page.getByRole('dialog')
+  // The one-time project Overview coachmark is a radix popover with role="dialog"
+  // (OnboardingGuideHost.tsx), so scope to the project-create dialog content.
+  const dialog = page.locator('[data-slot="dialog-content"]')
   const branch = dialog.getByLabel('Branch (optional)')
   const submit = dialog.getByRole('button', { name: 'Create', exact: true })
   const alert = dialog.getByRole('alert')
@@ -95,6 +97,12 @@ test('Git project rejects a tag and reuses a real branch', async ({ mainWindow: 
     await page.getByText('Add new project', { exact: true }).click()
     await dialog.getByRole('tab', { name: 'Git', exact: true }).click()
     await dialog.getByLabel('Repository URL').fill(url)
+  }
+  // The coachmark can appear once the create dialog closes; dismiss it so it cannot intercept clicks.
+  async function dismissProjectGuide() {
+    const guide = page.locator('[data-onboarding-guide]')
+    if (await guide.isVisible().catch(() => false)) await guide.getByRole('button').first().click()
+    await expect(guide).toBeHidden()
   }
 
   try {
@@ -122,6 +130,7 @@ test('Git project rejects a tag and reuses a real branch', async ({ mainWindow: 
     await branch.fill('feat/demo')
     await submit.click()
     await expect(dialog).toBeHidden()
+    await dismissProjectGuide()
     await expect(project).toBeVisible()
     const created = await workspaces(page)
     expect(created).toHaveLength(1)
@@ -132,6 +141,7 @@ test('Git project rejects a tag and reuses a real branch', async ({ mainWindow: 
     await branch.fill('feat/demo')
     await submit.click()
     await expect(dialog).toBeHidden()
+    await dismissProjectGuide()
     await expect(project).toBeVisible()
     expect(await workspaces(page)).toEqual(created)
     expect(git(checkout.path, 'branch', '--show-current')).toBe('feat/demo')
