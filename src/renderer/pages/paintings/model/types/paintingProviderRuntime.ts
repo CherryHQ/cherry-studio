@@ -1,6 +1,7 @@
 import { withoutTrailingSlash } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { ApiKeyEntry, EndpointConfig, Provider } from '@shared/data/types/provider'
+import { hasNewApiAdapterFamily, isNewApiProvider } from '@shared/utils/provider'
 
 export interface PaintingProviderRuntime {
   id: string
@@ -15,15 +16,10 @@ export interface PaintingProviderRuntime {
 
 /**
  * Providers whose painting pipeline speaks the OpenAI images HTTP shape (`/v1/images/generations` et al.)
- * but may arrive without a populated `endpointConfigs` row.
+ * via NewAPI relay routing, even when arriving without a populated `endpointConfigs` row.
  */
-const OPENAI_COMPAT_IMAGE_PROVIDER_IDS = new Set(['new-api', 'cherryin', 'aionly'])
-
-export function isPaintingNewApiProvider(provider: Pick<Provider, 'id' | 'presetProviderId'>) {
-  return (
-    OPENAI_COMPAT_IMAGE_PROVIDER_IDS.has(provider.id) ||
-    (provider.presetProviderId != null && OPENAI_COMPAT_IMAGE_PROVIDER_IDS.has(provider.presetProviderId))
-  )
+export function isPaintingNewApiProvider(provider: Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>) {
+  return isNewApiProvider(provider)
 }
 
 function baseUrlFromEndpointConfigs(
@@ -56,7 +52,10 @@ export function resolvePaintingApiHost(
     return configured
   }
 
-  if (!isPaintingNewApiProvider(provider)) {
+  if (
+    !isPaintingNewApiProvider(provider) &&
+    !hasNewApiAdapterFamily({ endpointConfigs: presetEndpointConfigs ?? undefined })
+  ) {
     return ''
   }
 

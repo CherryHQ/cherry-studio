@@ -177,6 +177,7 @@ import { meta as voyageMeta } from './voyage/meta'
 import { meta as wenxinMeta } from './wenxin/meta'
 import { meta as workersAiMeta } from './workers-ai/meta'
 import { meta as xiaoyiMeta } from './xiaoyi/meta'
+import { meta as xinduMeta } from './xindu/meta'
 import { meta as xinghuoMeta } from './xinghuo/meta'
 import { meta as xirangMeta } from './xirang/meta'
 import { meta as youMeta } from './you/meta'
@@ -358,6 +359,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   wenxin: wenxinMeta,
   'workers-ai': workersAiMeta,
   xiaoyi: xiaoyiMeta,
+  xindu: xinduMeta,
   xinghuo: xinghuoMeta,
   xirang: xirangMeta,
   you: youMeta,

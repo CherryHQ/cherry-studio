@@ -37,6 +37,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { formatApiHost, formatOllamaApiHost, withoutTrailingApiVersion, withoutTrailingSlash } from '@shared/utils/api'
 import { deriveModelGroupName } from '@shared/utils/model'
 import {
+  hasNewApiAdapterFamily,
   isAIGatewayProvider,
   isGeminiProvider,
   isOllamaProvider,
@@ -638,6 +639,7 @@ type NewApiModelResponseItem = z.infer<typeof NewApiModelsResponseSchema>['data'
 const ENDPOINT_TYPE_ALIASES: Record<string, EndpointType> = {
   anthropic: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
   'anthropic:messages': ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+  'dall-e-3': ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
   embeddings: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
   gemini: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
   'gemini:generate-content': ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
@@ -686,7 +688,9 @@ const newApiFetcher: ModelFetcher = {
     p.id === SystemProviderIds['new-api'] ||
     p.presetProviderId === 'new-api' ||
     p.id === SystemProviderIds.cherryin ||
-    p.id === SystemProviderIds.aionly,
+    p.id === SystemProviderIds.aionly ||
+    p.id === SystemProviderIds.xindu ||
+    (hasNewApiAdapterFamily(p) && (p.presetProviderId == null || p.presetProviderId === p.id)),
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -701,6 +705,7 @@ const newApiFetcher: ModelFetcher = {
         const impliedCapability = endpointImpliedCapability(endpointTypes?.[0])
 
         return toModel(m.id, provider, {
+          name: m.name || m.id,
           ownedBy: m.owned_by,
           endpointTypes,
           ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
