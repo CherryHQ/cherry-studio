@@ -9,6 +9,7 @@ import {
 } from '@test-helpers/piTestSupport'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -459,6 +460,31 @@ describe('Pi goal verifier output budget', () => {
     const { host } = await createVerifierHost(script)
     await expect(verifyWith(host)).rejects.toThrow(/not a JSON verdict/i)
     expect(script.calls).toHaveLength(2)
+  })
+
+  it('keeps the usage capture alive across the retry call', async () => {
+    let captureAlive = true
+    let releaseCalls = 0
+    const spy = vi.spyOn(application.get('ApiGatewayService'), 'captureAgentSessionUsage').mockReturnValue({
+      headers: { 'x-capture': '1' },
+      release: () => {
+        releaseCalls++
+        captureAlive = false
+      }
+    })
+    const aliveAtCall: boolean[] = []
+    const script = respondingModel(() => {
+      aliveAtCall.push(captureAlive)
+      return aliveAtCall.length === 1
+        ? assistantReply('prologue with no braces')
+        : assistantReply('{"verdict":"met","reason":"checked"}')
+    })
+    const { host } = await createVerifierHost(script)
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'checked' })
+    expect(aliveAtCall).toEqual([true, true])
+    expect(releaseCalls).toBe(1)
+    expect(script.calls[1].headers).toEqual({ 'x-capture': '1' })
+    spy.mockRestore()
   })
 
   it('truncates a long conversation context to the most recent tail', async () => {

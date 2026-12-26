@@ -141,16 +141,16 @@ export function createPiBehaviorHost(options: HostOptions): {
         const usage = application
           .get('ApiGatewayService')
           .captureAgentSessionUsage(input.sessionId, await options.usageSessionId(thread))
-        const contextJson = JSON.stringify(context)
-        const evidence =
-          contextJson.length > VERIFIER_CONTEXT_CHAR_LIMIT
-            ? contextJson.slice(-VERIFIER_CONTEXT_CHAR_LIMIT)
-            : contextJson
-        const prompt = `${JSON.stringify({ objective, claim })}\n${evidence}`
-        const messages: Message[] = [{ role: 'user', content: prompt, timestamp: Date.now() }]
-        const complete = async () => {
-          const result = await selected.modelRuntime
-            .completeSimple(
+        try {
+          const contextJson = JSON.stringify(context)
+          const evidence =
+            contextJson.length > VERIFIER_CONTEXT_CHAR_LIMIT
+              ? contextJson.slice(-VERIFIER_CONTEXT_CHAR_LIMIT)
+              : contextJson
+          const prompt = `${JSON.stringify({ objective, claim })}\n${evidence}`
+          const messages: Message[] = [{ role: 'user', content: prompt, timestamp: Date.now() }]
+          const complete = async () => {
+            const result = await selected.modelRuntime.completeSimple(
               selected.model,
               { systemPrompt: VERIFIER_SYSTEM_PROMPT, messages },
               {
@@ -159,30 +159,32 @@ export function createPiBehaviorHost(options: HostOptions): {
                 headers: usage.headers
               }
             )
-            .finally(usage.release)
-          signal.throwIfAborted()
-          if (result.stopReason !== 'stop')
-            throw new Error(result.errorMessage ?? `Model request ended: ${result.stopReason}`)
-          return {
-            text: result.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
-            thinking: result.content.flatMap((part) => (part.type === 'thinking' ? [part.thinking] : [])).join('\n')
+            signal.throwIfAborted()
+            if (result.stopReason !== 'stop')
+              throw new Error(result.errorMessage ?? `Model request ended: ${result.stopReason}`)
+            return {
+              text: result.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+              thinking: result.content.flatMap((part) => (part.type === 'thinking' ? [part.thinking] : [])).join('\n')
+            }
           }
-        }
 
-        let reply = await complete()
-        let verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
-        if (!verdict) {
-          logger.debug('Goal verifier reply was not a JSON verdict; retrying once', {
-            replyLength: reply.text.length,
-            thinkingLength: reply.thinking.length
-          })
-          messages[0].content = `${prompt}\n\n[previous reply was not valid JSON]\n${reply.text.slice(0, 1_500)}\nDo not call tools or run commands. Reply now with ONLY one JSON object: {"verdict":"met"|"not_met"|"impossible","reason":"..."}`
-          reply = await complete()
-          verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
+          let reply = await complete()
+          let verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
+          if (!verdict) {
+            logger.debug('Goal verifier reply was not a JSON verdict; retrying once', {
+              replyLength: reply.text.length,
+              thinkingLength: reply.thinking.length
+            })
+            messages[0].content = `${prompt}\n\n[previous reply was not valid JSON]\n${reply.text.slice(0, 1_500)}\nDo not call tools or run commands. Reply now with ONLY one JSON object: {"verdict":"met"|"not_met"|"impossible","reason":"..."}`
+            reply = await complete()
+            verdict = findVerdict(reply.text) ?? findVerdict(reply.thinking)
+          }
+          if (!verdict)
+            throw new Error(`Goal verifier reply was not a JSON verdict: ${reply.text.slice(0, 200) || '(empty)'}`)
+          return verdict
+        } finally {
+          usage.release()
         }
-        if (!verdict)
-          throw new Error(`Goal verifier reply was not a JSON verdict: ${reply.text.slice(0, 200) || '(empty)'}`)
-        return verdict
       }
     },
     observation: { emit: options.observe },
