@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "เริ่มต้นที่เก็บ Git",
   "agent.workspace.create.empty.invalid_name": "ชื่อโปรเจกต์ต้องไม่มีตัวคั่นเส้นทางหรืออักขระชื่อไฟล์ที่ไม่ถูกต้อง",
   "agent.workspace.create.empty.location_label": "ตำแหน่ง",
+  "agent.workspace.create.empty.name_too_long": "ชื่อโปรเจกต์ต้องมีความยาวไม่เกิน {{max}} อักขระ",
   "agent.workspace.create.icon_aria": "เลือกไอคอนโปรเจกต์",
   "agent.workspace.create.icon_reset": "รีเซ็ตไอคอน",
   "agent.workspace.create.icon_tab_emoji": "อีโมจิ",

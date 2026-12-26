@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Inicializovat repozitář Git",
   "agent.workspace.create.empty.invalid_name": "Název projektu nesmí obsahovat oddělovače cesty ani neplatné znaky názvu souboru",
   "agent.workspace.create.empty.location_label": "Umístění",
+  "agent.workspace.create.empty.name_too_long": "Název projektu smí mít nejvýše {{max}} znaků",
   "agent.workspace.create.icon_aria": "Vybrat ikonu projektu",
   "agent.workspace.create.icon_reset": "Obnovit ikonu",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

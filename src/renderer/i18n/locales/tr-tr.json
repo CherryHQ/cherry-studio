@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Git deposunu başlat",
   "agent.workspace.create.empty.invalid_name": "Proje adı yol ayırıcıları veya geçersiz dosya adı karakterleri içeremez",
   "agent.workspace.create.empty.location_label": "Konum",
+  "agent.workspace.create.empty.name_too_long": "Proje adı en fazla {{max}} karakter olmalıdır",
   "agent.workspace.create.icon_aria": "Proje simgesi seç",
   "agent.workspace.create.icon_reset": "Simgeyi sıfırla",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "初始化 Git 仓库",
   "agent.workspace.create.empty.invalid_name": "项目名称不能包含路径分隔符或非法文件名字符",
   "agent.workspace.create.empty.location_label": "存放位置",
+  "agent.workspace.create.empty.name_too_long": "项目名称不能超过 {{max}} 个字符",
   "agent.workspace.create.icon_aria": "选择项目图标",
   "agent.workspace.create.icon_reset": "恢复默认图标",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

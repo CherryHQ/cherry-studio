@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Khởi tạo kho lưu trữ Git",
   "agent.workspace.create.empty.invalid_name": "Tên dự án không được chứa dấu phân cách đường dẫn hoặc ký tự tên tệp không hợp lệ",
   "agent.workspace.create.empty.location_label": "Vị trí",
+  "agent.workspace.create.empty.name_too_long": "Tên dự án không được dài quá {{max}} ký tự",
   "agent.workspace.create.icon_aria": "Chọn biểu tượng dự án",
   "agent.workspace.create.icon_reset": "Đặt lại biểu tượng",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

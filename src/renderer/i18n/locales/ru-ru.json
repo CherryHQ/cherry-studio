@@ -947,6 +947,7 @@
   "agent.workspace.create.empty.init_git_label": "Инициализировать репозиторий Git",
   "agent.workspace.create.empty.invalid_name": "Имя проекта не может содержать разделители пути или недопустимые символы имени файла",
   "agent.workspace.create.empty.location_label": "Расположение",
+  "agent.workspace.create.empty.name_too_long": "Название проекта должно содержать не более {{max}} символов",
   "agent.workspace.create.icon_aria": "Выбрать значок проекта",
   "agent.workspace.create.icon_reset": "Сбросить значок",
   "agent.workspace.create.icon_tab_emoji": "Эмодзи",

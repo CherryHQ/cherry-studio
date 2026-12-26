@@ -947,6 +947,7 @@
   "agent.workspace.create.empty.init_git_label": "Zainicjuj repozytorium Git",
   "agent.workspace.create.empty.invalid_name": "Nazwa projektu nie może zawierać separatorów ścieżki ani niedozwolonych znaków nazwy pliku",
   "agent.workspace.create.empty.location_label": "Lokalizacja",
+  "agent.workspace.create.empty.name_too_long": "Nazwa projektu może mieć maksymalnie {{max}} znaków",
   "agent.workspace.create.icon_aria": "Wybierz ikonę projektu",
   "agent.workspace.create.icon_reset": "Resetuj ikonę",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

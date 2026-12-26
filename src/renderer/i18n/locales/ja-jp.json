@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Git リポジトリを初期化",
   "agent.workspace.create.empty.invalid_name": "プロジェクト名にパス区切り文字や無効なファイル名文字は使用できません",
   "agent.workspace.create.empty.location_label": "保存場所",
+  "agent.workspace.create.empty.name_too_long": "プロジェクト名は {{max}} 文字以内にしてください",
   "agent.workspace.create.icon_aria": "プロジェクトアイコンを選択",
   "agent.workspace.create.icon_reset": "アイコンをリセット",
   "agent.workspace.create.icon_tab_emoji": "絵文字",

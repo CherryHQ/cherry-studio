@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Initialize Git repository",
   "agent.workspace.create.empty.invalid_name": "Project name cannot contain path separators or invalid filename characters",
   "agent.workspace.create.empty.location_label": "Location",
+  "agent.workspace.create.empty.name_too_long": "Project name must be {{max}} characters or fewer",
   "agent.workspace.create.icon_aria": "Select project icon",
   "agent.workspace.create.icon_reset": "Reset icon",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

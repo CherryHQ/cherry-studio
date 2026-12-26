@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Αρχικοποίηση αποθετηρίου Git",
   "agent.workspace.create.empty.invalid_name": "Το όνομα του έργου δεν μπορεί να περιέχει διαχωριστικά διαδρομής ή μη έγκυρους χαρακτήρες ονόματος αρχείου",
   "agent.workspace.create.empty.location_label": "Τοποθεσία",
+  "agent.workspace.create.empty.name_too_long": "Το όνομα του έργου πρέπει να έχει έως {{max}} χαρακτήρες",
   "agent.workspace.create.icon_aria": "Επιλογή εικονιδίου έργου",
   "agent.workspace.create.icon_reset": "Επαναφορά εικονιδίου",
   "agent.workspace.create.icon_tab_emoji": "Emoji",

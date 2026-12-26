@@ -925,6 +925,7 @@
   "agent.workspace.create.empty.init_git_label": "Git 저장소 초기화",
   "agent.workspace.create.empty.invalid_name": "프로젝트 이름에 경로 구분자나 잘못된 파일 이름 문자를 포함할 수 없습니다",
   "agent.workspace.create.empty.location_label": "위치",
+  "agent.workspace.create.empty.name_too_long": "프로젝트 이름은 {{max}}자 이하여야 합니다",
   "agent.workspace.create.icon_aria": "프로젝트 아이콘 선택",
   "agent.workspace.create.icon_reset": "아이콘 초기화",
   "agent.workspace.create.icon_tab_emoji": "이모지",
