@@ -141,6 +141,7 @@
     "typecheck:e2e": "tsrs --noEmit --fast -p tsconfig.e2e.json",
     "typecheck:node": "tsrs --noEmit --fast -p tsconfig.node.json --composite false",
     "typecheck:web": "tsrs --noEmit --fast -p tsconfig.web.json --composite false",
+    "ui:audit:baseline": "tsx scripts/ui-duplication-baseline.ts",
     "ui:contract:query": "tsx scripts/uiContract/query.ts",
     "update:languages": "tsx scripts/update-languages.ts",
     "website-docs:build": "node scripts/websiteDocs/render.mjs build",
