@@ -11,6 +11,7 @@ describe('proxy endpoint normalization', () => {
       port: 1080,
       userId: 'user@name',
       password: 'p:ss',
+      url: 'socks5://user%40name:p%3Ass@proxy.example:1080',
       displayOrigin: 'socks5://proxy.example:1080'
     })
   })
@@ -23,7 +24,16 @@ describe('proxy endpoint normalization', () => {
       port: 1080,
       userId: 'us%er',
       password: 'p%ss',
+      url: 'socks5://us%25er:p%25ss@proxy.example:1080',
       displayOrigin: 'socks5://proxy.example:1080'
+    })
+  })
+
+  it('encodes literal percent signs in HTTP proxy credentials for downstream decoders', () => {
+    expect(normalizeProxyEndpoint('http://us%er:p%ss@proxy.example:8080')).toEqual({
+      kind: 'http',
+      url: 'http://us%25er:p%25ss@proxy.example:8080/',
+      displayOrigin: 'http://proxy.example:8080'
     })
   })
 

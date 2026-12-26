@@ -14,12 +14,12 @@ export type ProxyEndpoint =
       port: number
       userId?: string
       password?: string
+      url: string
       displayOrigin: string
     }
 
 // `new URL()` accepts a raw `%` in userinfo, which `decodeURIComponent` rejects; keep it literal.
-function decodeCredential(value: string | undefined): string | undefined {
-  if (!value) return undefined
+function decodeCredential(value: string): string {
   try {
     return decodeURIComponent(value)
   } catch {
@@ -33,6 +33,14 @@ export function normalizeProxyEndpoint(proxyUrl: string | undefined): ProxyEndpo
 
   const url = new URL(proxyUrl)
   const displayOrigin = `${url.protocol}//${url.host}`
+  const userId = url.username ? decodeCredential(url.username) : undefined
+  const password = url.password ? decodeCredential(url.password) : undefined
+  if (userId !== undefined || password !== undefined) {
+    // Downstream proxy agents run `decodeURIComponent` on userinfo; re-encode the decoded
+    // credential so a literal `%` survives that round trip instead of throwing.
+    url.username = userId === undefined ? '' : encodeURIComponent(userId)
+    url.password = password === undefined ? '' : encodeURIComponent(password)
+  }
   if (url.protocol === 'http:' || url.protocol === 'https:') {
     return { kind: 'http', url: url.toString(), displayOrigin }
   }
@@ -49,8 +57,9 @@ export function normalizeProxyEndpoint(proxyUrl: string | undefined): ProxyEndpo
     version: url.protocol === 'socks4:' ? 4 : 5,
     host: url.hostname,
     port,
-    userId: decodeCredential(url.username),
-    password: decodeCredential(url.password),
+    userId,
+    password,
+    url: url.toString(),
     displayOrigin
   }
 }
