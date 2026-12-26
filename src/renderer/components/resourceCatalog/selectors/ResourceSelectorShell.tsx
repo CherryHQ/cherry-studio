@@ -4,6 +4,7 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -11,9 +12,18 @@ import {
   useRef,
   useState
 } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { Checkbox, EmptyState } from '@cherrystudio/ui'
+import {
+  Checkbox,
+  DEFAULT_SELECTOR_CONTENT_HEIGHT,
+  EmptyState,
+  ScrollArea,
+  Selector,
+  type SelectorContentProps,
+  type SelectorMountStrategy,
+  useSelectorLayout
+} from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import {
@@ -21,12 +31,6 @@ import {
   ModelSelectorRow,
   ModelSelectorRowActionButton
 } from '@renderer/components/ModelSelector'
-import {
-  DEFAULT_SELECTOR_CONTENT_HEIGHT,
-  SelectorShell,
-  type SelectorShellMountStrategy,
-  type SelectorShellProps
-} from '@renderer/components/SelectorShell'
 import { matchesSearchText } from '@renderer/utils/pinyin'
 
 export type ResourceSelectorShellItem = {
@@ -92,10 +96,10 @@ type ResourceSelectorShellSharedProps<T extends ResourceSelectorShellItem> = {
 
   loading?: boolean
   width?: number | string
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
 }
 
 export type ResourceSelectorShellSelectionType = 'id' | 'item'
@@ -174,6 +178,37 @@ function extractValueIds<T extends ResourceSelectorShellItem>(value: unknown): s
 }
 
 const DEFAULT_MIN_LIST_HEIGHT = 144
+
+function ResourceSelectorListBody({
+  listboxId,
+  listRef,
+  multiEnabled,
+  children
+}: {
+  listboxId: string
+  listRef: RefObject<HTMLDivElement | null>
+  multiEnabled: boolean
+  children: ReactNode
+}) {
+  const { availableListHeight } = useSelectorLayout()
+
+  return (
+    <ScrollArea
+      contentProps={{ className: 'px-1 py-1' }}
+      viewportProps={{
+        ref: listRef,
+        id: listboxId,
+        role: 'listbox',
+        'aria-multiselectable': multiEnabled,
+        tabIndex: -1,
+        className: 'scroll-pt-1.5 outline-none'
+      }}
+      className="min-h-0 flex-1"
+      style={{ height: availableListHeight ?? DEFAULT_MIN_LIST_HEIGHT }}>
+      {children}
+    </ScrollArea>
+  )
+}
 
 function ResourceGroupChip({ name, active = true, onClick }: { name: string; active?: boolean; onClick?: () => void }) {
   const chip = (
@@ -299,6 +334,7 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
 const ResourceSelectorOptionRow = memo(ResourceSelectorOptionRowComponent) as typeof ResourceSelectorOptionRowComponent
 
 export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props: ResourceSelectorShellProps<T>) {
+  const { t } = useTranslation()
   const {
     trigger,
     open: openProp,
@@ -682,14 +718,6 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
       </>
     ) : undefined
 
-  const bottomAction = onCreateNew
-    ? {
-        icon: <Plus size={14} className="shrink-0" />,
-        label: labels.createNew,
-        onClick: () => closeBeforeAction(onCreateNew)
-      }
-    : undefined
-
   const listContent = loading ? null : flatItems.length === 0 ? (
     <EmptyState compact description={labels.emptyText} className="min-h-full px-3 py-4" />
   ) : (
@@ -728,61 +756,50 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
   )
 
   return (
-    <SelectorShell
-      key={shellKey}
-      trigger={trigger}
-      open={open}
-      onOpenChange={handleOpenChange}
-      width={width ?? 320}
-      side={side}
-      align={align}
-      sideOffset={sideOffset ?? 6}
-      contentClassName="min-w-[280px]"
-      mountStrategy={mountStrategy}
-      contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}
-      search={{
-        value: searchValue,
-        onChange: setSearchValue,
-        placeholder: labels.searchPlaceholder,
-        inputRef: searchInputRef,
-        ariaControls: listboxId,
-        activeDescendant: activeOptionDomId
-      }}
-      filterContent={filterContent}
-      multiSelect={
-        isMulti
-          ? {
-              checked: multiEnabled,
-              onCheckedChange: handleMultiEnabledChange,
-              label: multiToggleLabel,
-              hint: multiToggleHint
-            }
-          : undefined
-      }
-      bottomAction={bottomAction}
-      contentProps={{
-        onKeyDown: handleKeyDown
-      }}>
-      {({ availableListHeight }) => {
-        const listHeight = availableListHeight ?? DEFAULT_MIN_LIST_HEIGHT
-
-        return (
-          <ScrollArea
-            contentProps={{ className: 'px-1 py-1' }}
-            viewportProps={{
-              ref: listRef,
-              id: listboxId,
-              role: 'listbox',
-              'aria-multiselectable': multiEnabled,
-              tabIndex: -1,
-              className: 'scroll-pt-1.5 outline-none'
-            }}
-            className="min-h-0 flex-1"
-            style={{ height: listHeight }}>
+    <Selector.Root key={shellKey} open={open} onOpenChange={handleOpenChange}>
+      <Selector.Trigger>{trigger}</Selector.Trigger>
+      <Selector.Content
+        width={width ?? 320}
+        side={side}
+        align={align}
+        sideOffset={sideOffset ?? 6}
+        className="min-w-[280px]"
+        mountStrategy={mountStrategy}
+        contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}
+        onKeyDown={handleKeyDown}>
+        <Selector.Search
+          value={searchValue}
+          onChange={setSearchValue}
+          placeholder={labels.searchPlaceholder}
+          clearLabel={t('common.clear')}
+          inputRef={searchInputRef}
+          ariaControls={listboxId}
+          activeDescendant={activeOptionDomId}
+        />
+        {filterContent ? <Selector.Filter>{filterContent}</Selector.Filter> : null}
+        {isMulti ? (
+          <Selector.MultiSelectBar
+            checked={multiEnabled}
+            onCheckedChange={handleMultiEnabledChange}
+            label={multiToggleLabel}
+            hint={multiToggleHint}
+          />
+        ) : null}
+        <Selector.Body>
+          <ResourceSelectorListBody listboxId={listboxId} listRef={listRef} multiEnabled={multiEnabled}>
             {listContent}
-          </ScrollArea>
-        )
-      }}
-    </SelectorShell>
+          </ResourceSelectorListBody>
+        </Selector.Body>
+        {onCreateNew ? (
+          <Selector.Footer className="p-1">
+            <Selector.Action
+              icon={<Plus size={14} className="shrink-0" />}
+              onClick={() => closeBeforeAction(onCreateNew)}>
+              {labels.createNew}
+            </Selector.Action>
+          </Selector.Footer>
+        ) : null}
+      </Selector.Content>
+    </Selector.Root>
   )
 }

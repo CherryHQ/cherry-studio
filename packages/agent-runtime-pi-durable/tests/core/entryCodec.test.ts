@@ -68,7 +68,15 @@ const markers: MarkerFact[] = [
   },
   { type: 'subagent-notification', runs: [{ sessionId: child, run: 1, outcome: 'completed' }], quiet: true },
   { type: 'subagent-status' },
-  { type: 'subagent-message' }
+  { type: 'subagent-message' },
+  {
+    type: 'shell-task-notification',
+    submissionId: 'shell-task:batch-1',
+    batchId: 'batch-1',
+    replyId: 'reply-1',
+    toolCallIds: ['call-1'],
+    executionIds: ['exec-1']
+  }
 ]
 
 describe('entry kinds', () => {
@@ -88,7 +96,8 @@ describe('entry kinds', () => {
       turnStop: 'cherry.turn-stop',
       idleDriverExit: 'cherry.idle-driver-exit',
       subagentSteer: 'cherry.subagent-steer',
-      subagentUserStop: 'cherry.subagent-user-stop'
+      subagentUserStop: 'cherry.subagent-user-stop',
+      shellTaskNotification: 'cherry.shell-task-notification'
     })
   })
 })

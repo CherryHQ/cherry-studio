@@ -7,6 +7,7 @@ import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { getHttpMessageLabelKey, getProviderLabelKey } from '@renderer/i18n/label'
 import type { SerializedError } from '@renderer/types/error'
@@ -71,6 +72,8 @@ const ErrorMessage: React.FC<{
 }> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
+  // Custom providers have no built-in label, so fall back to the id only when settings have no name.
+  const providerDisplayName = useProviderDisplayName(providerId)
 
   if (getProviderAuthenticationFailure(error) || isUnattributedClaudeCodeExit(error)) return null
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
@@ -100,10 +103,14 @@ const ErrorMessage: React.FC<{
     }
 
     if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
+      const providerLabel = providerDisplayName || t(getProviderLabelKey(providerId))
+      // Trans parses interpolated text as markup, so a name like `Backup <strong>QA</strong>` would
+      // render as elements. An empty value plus element children keeps the configured name literal.
+      const providerLabelNode = <React.Fragment key="provider-name">{providerLabel}</React.Fragment>
       return (
         <Trans
           i18nKey={i18nKey}
-          values={{ provider: t(getProviderLabelKey(providerId)) }}
+          values={{ provider: '' }}
           components={{
             provider:
               navigateToRoute && !isManagedCherryProviderId(providerId) ? (
@@ -113,10 +120,11 @@ const ErrorMessage: React.FC<{
                   onClick={(event) => {
                     event.stopPropagation()
                     void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-                  }}
-                />
+                  }}>
+                  {[providerLabelNode]}
+                </button>
               ) : (
-                <span />
+                <span>{[providerLabelNode]}</span>
               )
           }}
         />
@@ -354,8 +362,7 @@ const MessageErrorInfo: React.FC<{
           type="button"
           className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
-          aria-label="close"
-          title={t('common.close')}>
+          aria-label={t('common.close')}>
           <X size={14} />
         </button>
       )}

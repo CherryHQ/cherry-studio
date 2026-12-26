@@ -50,10 +50,8 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
     { agentId: 'a', name: 'Review', workspaceId: 'w' },
     {
       onProgress(progress) {
-        const stage: string = progress.stageKey
-        const typed: WorkspaceEnvironmentProgress = progress
-        void stage
-        void typed
+        progress.stageKey satisfies string
+        progress satisfies WorkspaceEnvironmentProgress
       }
     }
   )
@@ -99,9 +97,9 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
   }
   const serverApi = createPluginApi(transport, lifetime)
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without files.
-  void serverApi.files
+  serverApi.files
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without window.
-  void serverApi.window
+  serverApi.window
 
   return { accepted, session, agents, spreadResult, narrowedResult, wrongOutput, invalidSessionInput }
 }

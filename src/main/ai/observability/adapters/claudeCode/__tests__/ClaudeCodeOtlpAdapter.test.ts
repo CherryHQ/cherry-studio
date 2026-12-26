@@ -239,4 +239,40 @@ describe('ClaudeCodeOtlpAdapter', () => {
     expect(spans).toHaveLength(0)
     expect(events).toHaveLength(0)
   })
+
+  it('does not resolve inherited object keys as span kind or status', () => {
+    const spans = ClaudeCodeOtlpAdapter.spansFromPayload(
+      {
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  {
+                    traceId: traceContext.traceId,
+                    spanId: '6'.repeat(16),
+                    name: 'constructor.kind',
+                    kind: 'constructor',
+                    status: { code: '__proto__' }
+                  },
+                  {
+                    traceId: traceContext.traceId,
+                    spanId: '7'.repeat(16),
+                    name: 'proto.kind',
+                    kind: '__proto__',
+                    status: { code: 'toString' }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      () => traceContext
+    )
+
+    expect(spans).toHaveLength(2)
+    expect(spans[0]).toMatchObject({ kind: 'constructor', status: 'UNSET' })
+    expect(spans[1]).toMatchObject({ kind: '__proto__', status: 'UNSET' })
+  })
 })

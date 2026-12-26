@@ -5,6 +5,7 @@ import type { SpeechModelV3 } from '@ai-sdk/provider'
 
 import { application } from '@application'
 import type { SpeechOptions } from '@cherrystudio/ai-core'
+import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { regionService } from '@main/services/RegionService'
 import {
@@ -163,7 +164,7 @@ export const kokoroSpeechDefinition: SpeechModelDefinition = {
   download: () =>
     application
       .get('LocalModelService')
-      .download(KOKORO_TTS_BUNDLE_ID, async () => ((await regionService.isInChina()) ? 'china-first' : 'global-first'))
+      .download(KOKORO_TTS_BUNDLE_ID, () => resolveDownloadSourcePreference(regionService))
       .catch(() => {
         throw new VoiceRuntimeError('download_failed')
       }),

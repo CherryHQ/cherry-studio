@@ -28,8 +28,10 @@ import { SettingDescription, SettingDivider, SettingsContentBody } from '@render
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { resolveSkillGlobalToggleDisabledReason } from '@renderer/utils/skillGlobalToggle'
 import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
@@ -48,6 +50,8 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   // Received from the list route; handed back on return so the list restores the active tab.
   const { scope }: { scope?: 'all' | 'marketplace' | 'system' | 'builtin' } = useSearch({ strict: false })
   const { data: skill, isLoading, error, refetch } = useQuery('/skills/:skillId', { params: { skillId } })
+  const descriptionText = skill?.description || t('library.skill_detail.no_description')
+  const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(descriptionText)
   const { updateGlobalEnabled, setMirrorEnabled, uninstallSkill, isUpdating } = useSkillMutationsById(skillId)
   const [appExternalExportEnabled] = usePreference('agent.skills.external_export.enabled')
   const mirrorToggleId = useId()
@@ -72,15 +76,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     : undefined
   const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, ownershipContext))
   const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill, ownershipContext) : undefined
-  const parentPlugin = extensionsCtx?.pluginsCatalog.find((plugin) => plugin.id === skill?.sourcePluginId)
-  let toggleDisabledReason: string | undefined
-  if (parentPlugin?.installState === 'installed-disabled') {
-    toggleDisabledReason = `${parentPlugin.display.displayName} · ${t('common.disabled')}. ${t('settings.skills.manageInPlugins')}`
-  } else if (skill?.sourcePluginId && extensionsCtx?.pluginsCatalogStatus === 'loading') {
-    toggleDisabledReason = t('common.loading')
-  } else if (skill?.sourcePluginId && extensionsCtx?.pluginsCatalogStatus === 'error') {
-    toggleDisabledReason = t('marketplace.catalog_load_failed')
-  }
+  const toggleDisabledReason = resolveSkillGlobalToggleDisabledReason(skill, extensionsCtx, t)
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
@@ -94,7 +90,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   }
 
   const handleToggle = async (checked: boolean) => {
-    if (!skill) return
+    if (!skill || toggleDisabledReason !== undefined) return
     try {
       await updateGlobalEnabled(checked)
     } catch (error) {
@@ -219,8 +215,6 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     )
   }
 
-  const descriptionText = skill.description || t('library.skill_detail.no_description')
-
   return (
     <SettingsContentBody
       width="wide"
@@ -254,8 +248,14 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                   </Badge>
                 ) : null}
               </div>
-              <Tooltip title={descriptionText} placement="bottom" asChild>
-                <p className="mt-1 truncate text-[13px] text-muted-foreground leading-5">{descriptionText}</p>
+              <Tooltip
+                title={descriptionText}
+                placement="bottom"
+                isOpen={descriptionOverflows ? undefined : false}
+                asChild>
+                <p ref={descriptionRef} className="mt-1 truncate text-[13px] text-muted-foreground leading-5">
+                  {descriptionText}
+                </p>
               </Tooltip>
             </div>
           </div>

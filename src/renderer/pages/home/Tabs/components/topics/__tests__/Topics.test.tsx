@@ -170,9 +170,21 @@ vi.mock('@renderer/hooks/useWindowFrame', () => ({
 }))
 
 vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
-  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } | null }) => {
+  ResourceEditDialogHost: ({
+    target,
+    onOpenChange
+  }: {
+    target: { kind: string; id: string } | null
+    onOpenChange: (open: boolean) => void
+  }) => {
     resourceEditDialogMocks.renderHost(target)
-    return target ? <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id} /> : null
+    return target ? (
+      <div data-testid="resource-edit-dialog-host" data-kind={target.kind} data-id={target.id}>
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close editor
+        </button>
+      </div>
+    ) : null
   }
 }))
 
@@ -525,6 +537,7 @@ import type { ResourceListRevealRequest } from '@renderer/components/chat/resour
 import { getChatDraftCacheKey, writeChatDraftCache } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type * as TopicDataApiModule from '@renderer/hooks/useTopic'
 import type { Topic } from '@renderer/types/topic'
+import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import {
   applyOptimisticTopicDisplayMove,
   TOPIC_PINNED_GROUP_ID,
@@ -532,6 +545,7 @@ import {
 } from '@renderer/utils/chat/topicsHelpers'
 import type { Pin } from '@shared/data/types/pin'
 import type { Topic as ApiTopic } from '@shared/data/types/topic'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
 
 import {
   clearPendingTopicImageActionsForTest,
@@ -2208,6 +2222,33 @@ describe('Topics', () => {
     expect(topicRenameMocks.finishTopicRenaming).not.toHaveBeenCalled()
   })
 
+  // Observed in 2.2.10: the naming toast appended the provider's English message to its localized title.
+  it('hands a provider naming failure to the localized error toast instead of appending its message', async () => {
+    const failure = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, 'Cherry Cloud model is unavailable', {
+      name: 'ModelUnavailableError',
+      message: 'Cherry Cloud model is unavailable',
+      stack: null
+    })
+    vi.mocked(fetchMessagesSummary).mockResolvedValueOnce({ text: null, error: failure })
+    topicRenameMocks.getTopicMessages.mockResolvedValueOnce([{}, {}])
+    const { getByText } = renderTopicList()
+
+    fireEvent.contextMenu(getByText('Alpha topic'))
+    const alphaMenu = getByText('Alpha topic').closest('[data-testid="context-menu"]')
+    const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+    await act(async () => {
+      fireEvent.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Generate conversation name' }))
+    })
+
+    await vi.waitFor(() =>
+      expect(toast.errorFromException).toHaveBeenCalledExactlyOnceWith(failure, {
+        title: 'message.error.fetchTopicName'
+      })
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(topicDataMocks.updateTopic).not.toHaveBeenCalled()
+  })
+
   it('deletes from the shared context menu without opening a confirmation', async () => {
     topicDataMocks.restoreTopic.mockRejectedValueOnce(DataApiErrorFactory.notFound('Topic', 'topic-a'))
     const getActiveTopic = vi.spyOn(dataApiService, 'get').mockResolvedValue({ id: 'topic-a' })
@@ -2759,6 +2800,64 @@ describe('Topics', () => {
     view = renderTopicList()
 
     topicRow = getTopicRow('Gamma topic')
+  })
+
+  it('keeps stream status, draft, and pin actions inside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'pending')
+    let view = renderTopicList()
+
+    let row = getTopicRow('Gamma topic')
+    let slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [data-testid="topic-stream-indicator"]')
+    ).toBeInTheDocument()
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"] [aria-label="Pin Conversation"]')
+    ).toBeInTheDocument()
+    // Hover and focus actions replace the base layer without changing the slot width.
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toHaveClass('group-hover:opacity-0')
+    expect(slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).toHaveClass(
+      'group-hover:opacity-100'
+    )
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+    view = renderTopicList()
+    act(() => setTopicDraft('topic-c', 'Draft'))
+
+    row = getTopicRow('Gamma topic')
+    slot = row.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(
+      slot?.querySelector('[data-resource-list-trailing-slot-layer="base"] [role="img"][aria-label="Draft"]')
+    ).toBeInTheDocument()
+    expect(within(slot as HTMLElement).queryByTestId('topic-stream-indicator')).not.toBeInTheDocument()
+    act(() => setTopicDraft('topic-c', ''))
+    view.unmount()
+  })
+
+  it('keeps the approval badge outside the shared trailing slot', () => {
+    setTopicStreamCacheStatus('topic-c', 'awaiting-approval')
+    const view = renderTopicList()
+
+    const row = getTopicRow('Gamma topic')
+    const badge = row.querySelector('[data-testid="topic-awaiting-approval-badge"]')
+    expect(badge).toBeInTheDocument()
+    expect(badge?.closest('[data-resource-list-trailing-slot="true"]')).toBeNull()
+
+    view.unmount()
+    clearTopicStreamCache('topic-c')
+  })
+
+  it('lays out a pinned topic action rail beside its slot base content', () => {
+    const view = renderTopicList()
+    const pinnedRow = getByRowText('Beta pinned').closest('[data-testid="topic-list-row"]')
+    const slot = pinnedRow?.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(slot).toHaveClass('gap-1')
+    const actions = slot?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')
+    expect(actions).toHaveAttribute('data-pinned', 'true')
+    expect(actions).toHaveClass('static')
+    view.unmount()
   })
 
   it('shows and clears the draft indicator as draft content changes', () => {
@@ -3479,6 +3578,11 @@ describe('Topics', () => {
       expect.anything()
     )
     requestAnimationFrameSpy.mockRestore()
+
+    const closeEditor = within(editDialogHost).getByRole('button', { name: 'Close editor' })
+    closeEditor.focus()
+    fireEvent.click(closeEditor)
+    expect(moreButton).toHaveFocus()
 
     await userEvent.setup().click(moreButton)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Pin Assistant' }))

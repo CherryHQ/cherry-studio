@@ -317,8 +317,6 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
 
 const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('inherit') }),
-  z.strictObject({ kind: z.literal('workspace-root') }),
-  z.strictObject({ kind: z.literal('existing'), environmentId: z.uuid() }),
   z.strictObject({
     kind: z.literal('provision'),
     pluginId: z.string().trim().min(1),
@@ -649,8 +647,13 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
-    output: z.object({ current: z.string().optional(), latest: z.string().optional(), canUpgrade: z.boolean() })
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
+    output: z.object({
+      current: z.string().optional(),
+      latest: z.string().optional(),
+      canUpgrade: z.boolean(),
+      upgradeHint: z.string().optional()
+    })
   }),
   'ai.local_agents.install': defineRoute({
     input: z.object({

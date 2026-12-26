@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback, Badge, Button, Checkbox, EmptyState, Spinner, T
 import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { getModelLogoRef } from '@renderer/utils/model'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -91,6 +92,10 @@ const ModelRowIdentity = memo(function ModelRowIdentity({
   const { t } = useTranslation()
   const apiModelId = modelIdLine(model)
   const apiModelIdId = `${model.id}-api-model-id`
+  const name = model.name || apiModelId
+  const [nameRef, nameOverflows] = useTextOverflow<HTMLParagraphElement>(name)
+  const hasDistinctId = apiModelId !== name
+  const showIdTooltip = hasDistinctId || nameOverflows
 
   return (
     <>
@@ -98,14 +103,24 @@ const ModelRowIdentity = memo(function ModelRowIdentity({
       <div className="min-w-0 flex-1">
         <div className={modelSyncClasses.manageRowTitleLine}>
           {/* Friendly names can collide, so the raw id must remain keyboard- and screen-reader-accessible. */}
-          <Tooltip content={apiModelId} placement="top" classNames={{ placeholder: 'min-w-0' }}>
-            <p tabIndex={0} aria-describedby={apiModelIdId} className={modelSyncClasses.manageRowTitle}>
-              {model.name || apiModelId}
+          <Tooltip
+            content={apiModelId}
+            placement="top"
+            isOpen={showIdTooltip ? undefined : false}
+            classNames={{ placeholder: 'min-w-0' }}>
+            <p
+              ref={nameRef}
+              tabIndex={showIdTooltip ? 0 : undefined}
+              aria-describedby={hasDistinctId ? apiModelIdId : undefined}
+              className={modelSyncClasses.manageRowTitle}>
+              {name}
             </p>
           </Tooltip>
-          <span id={apiModelIdId} className="sr-only">
-            {apiModelId}
-          </span>
+          {hasDistinctId ? (
+            <span id={apiModelIdId} className="sr-only">
+              {apiModelId}
+            </span>
+          ) : null}
           {model.description ? (
             <Tooltip content={model.description} placement="top">
               <span tabIndex={0} aria-label={model.description} className={modelSyncClasses.manageRowDescriptionHelp}>
@@ -149,11 +164,7 @@ const ManageModelRow = memo(function ManageModelRow({
   onRemoveModels: (modelIds: UniqueModelId[]) => void | Promise<void>
 }) {
   const { t } = useTranslation()
-  const actionTooltip = isAdded
-    ? isDefaultModel
-      ? t('settings.models.manage.default_model_cannot_remove')
-      : t('settings.models.manage.remove_model')
-    : t('button.add')
+  const actionTooltip = isAdded && isDefaultModel ? t('settings.models.manage.default_model_cannot_remove') : undefined
 
   return (
     <div className={modelSyncClasses.manageRow} data-added={isAdded}>

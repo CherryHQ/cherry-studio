@@ -103,6 +103,7 @@ vi.mock('../components/AgentRightPane', () => ({
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentWorkbench: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
@@ -1139,5 +1140,61 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       unmount()
       registration.dispose()
     }
+  })
+  it('captures image and file attachments in the pending prompt preview', async () => {
+    let rejectCreate: ((error: unknown) => void) | undefined
+    vi.spyOn(ipcApi, 'request').mockImplementation((route) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        return new Promise((_resolve, reject) => {
+          rejectCreate = reject
+        })
+      }
+      if (route === 'agent.workspace.environment.cancel') {
+        rejectCreate?.(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
+        return Promise.resolve(undefined) as never
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    const user = userEvent.setup()
+    render(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+
+    let pending!: Promise<boolean>
+    act(() => {
+      pending = mocks.sendViaComposer!({ text: 'Check attachment' }, {
+        body: {
+          userMessageParts: [
+            { type: 'text', text: 'Check attachment' },
+            { type: 'file', mediaType: 'image/png', url: 'file:///tmp/shot.png', filename: 'shot.png' },
+            { type: 'file', mediaType: 'application/pdf', url: 'file:///tmp/spec.pdf', filename: 'spec.pdf' }
+          ]
+        }
+      } as never)
+    })
+
+    expect(agentWorkspaceProvisioningService.getSnapshot(baseSession.id).activity).toMatchObject({
+      text: 'Check attachment',
+      files: ['spec.pdf'],
+      images: [{ url: 'file:///tmp/shot.png' }]
+    })
+
+    await act(async () => {
+      agentWorkspaceProvisioningService.cancel(baseSession.id)
+      await pending
+    })
   })
 })

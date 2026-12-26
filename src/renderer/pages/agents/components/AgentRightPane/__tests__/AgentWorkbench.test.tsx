@@ -13,7 +13,11 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
-import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
+import {
+  ResourcePaneCountButton,
+  useRightPanelActions,
+  useRightPanelState
+} from '@renderer/components/chat/panes/Shell'
 import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/RightPaneHost'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
@@ -91,7 +95,8 @@ const { prefStore, terminalState, ipcRequestMock, rightPaneResizeState } = vi.ho
         }
       ] as Array<Record<string, unknown>>,
       cleanupCount: 0,
-      cleanupRecords: [] as Array<{ id: string; cwd: string }>
+      cleanupRecords: [] as Array<{ id: string; cwd: string }>,
+      failCreate: false
     },
     ipcRequestMock: vi.fn(),
     rightPaneResizeState: ((): { mainRegionSize: { width: number; height: number } | null } => ({
@@ -183,6 +188,9 @@ vi.mock('@renderer/ipc', async (importActual) => ({
         return Promise.resolve(terminalState.cleanupRecords)
       }
       if (route === 'terminal.create') {
+        if (terminalState.failCreate) {
+          return Promise.reject(new Error('Maximum running terminals reached'))
+        }
         const payload = args[0] as { sessionId?: string } | undefined
         const nextId = `term-${terminalState.resources.length + 1}`
         const created = {
@@ -554,6 +562,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     ]
     terminalState.cleanupCount = 0
     terminalState.cleanupRecords = []
+    terminalState.failCreate = false
     rightPaneResizeState.mainRegionSize = { width: 1200, height: 800 }
     ipcRequestMock.mockResolvedValue({ ok: true })
   })
@@ -577,12 +586,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Opening Workbench opens launcher grid listing localized names
     await user.click(screen.getByTestId('agent-workbench-toggle'))
-    const header = screen.getByTestId('agent-resource-header')
-    expect(within(toolbar).queryByTestId('agent-workbench-toggle')).toBeNull()
-    expect(within(toolbar).queryByTestId('agent-workbench-bottom-toggle')).toBeNull()
     expect(within(toolbar).getByRole('button', { name: enUs['agent.right_pane.tabs.details'] })).toBeVisible()
-    expect(within(header).getByTestId('agent-workbench-bottom-toggle')).toBeVisible()
-    expect(within(header).getByRole('button', { name: enUs['common.close_sidebar'] })).toBeVisible()
+    expect(
+      within(toolbar).getByRole('button', { name: enUs['settings.shortcuts.workbench_toggle_bottom'] })
+    ).toBeVisible()
+    expect(within(toolbar).getByRole('button', { name: enUs['common.close_sidebar'], pressed: true })).toBeVisible()
     expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
     expect(screen.getByTestId('workbench-tool-tile-files')).toHaveTextContent(enUs['agent.right_pane.tabs.files'])
     expect(screen.getByTestId('workbench-tool-tile-browser')).toHaveTextContent(enUs['agent.right_pane.tabs.browser'])
@@ -638,9 +646,27 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       await new Promise(requestAnimationFrame)
       expect(files).not.toHaveFocus()
     })
+
+    it('closes the middle-clicked tab without activating it', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      const files = pane.getByRole('tab', { name: 'Files', selected: false })
+      const newTab = pane.getByRole('tab', { name: 'New tab', selected: true })
+
+      await user.pointer({ target: files, keys: '[MouseMiddle]' })
+
+      expect(files).not.toBeInTheDocument()
+      expect(newTab).toHaveAttribute('aria-selected', 'true')
+
+      await user.pointer({ target: newTab, keys: '[MouseMiddle]' })
+
+      expect(newTab).not.toBeInTheDocument()
+      expect(
+        screen.getByTestId(group === 'right' ? 'agent-workbench-toggle' : 'agent-workbench-bottom-toggle')
+      ).toHaveAttribute('aria-pressed', 'false')
+    })
   })
 
-  it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More keeps cleanup only', async () => {
+  it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More omits stale cleanup', async () => {
     const user = userEvent.setup()
     terminalState.resources = []
     terminalState.cleanupCount = 2
@@ -648,8 +674,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     render(<TestWorkbenchHarness />)
 
-    // Cleanup warning appears on collapsed Workbench toggle before opening
-    await waitFor(() => expect(screen.getByTestId('agent-workbench-toggle-warning')).toBeInTheDocument())
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAccessibleName(enUs['agent.workbench.toggle_label'])
 
     // Opening with 0 tabs shows the Launcher directly without a separate Workbench header, Back button, or New tab pill
     await user.click(screen.getByTestId('agent-workbench-toggle'))
@@ -657,7 +682,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.queryByTestId('agent-workbench-header')).not.toBeInTheDocument()
     expect(screen.queryByTestId('workbench-back-button')).not.toBeInTheDocument()
     expect(document.querySelector('[data-workbench-tab-key="new-tab:right"]')).toBeNull()
-    expect(screen.getByTestId('workbench-tile-terminal-warning')).toBeInTheDocument()
+    expect(screen.queryByTestId('workbench-tile-terminal-warning')).not.toBeInTheDocument()
 
     // Open Terminal from grid -> zero Back/Grid buttons; + exposes localized "New tab" label
     await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
@@ -695,12 +720,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(await screen.findByRole('menuitem', { name: new RegExp(enUs['terminal.new_terminal']) })).toBeInTheDocument()
     await user.keyboard('{Escape}')
 
-    // More menu warning dot & menu retain unconfirmed cleanup without duplicating New terminal, Files, or All tools
-    expect(screen.getByTestId('workbench-more-warning')).toBeInTheDocument()
+    // More omits stale cleanup and duplicate shortcuts
+    expect(screen.queryByTestId('workbench-more-warning')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('workbench-more-button'))
     const moreMenu = await screen.findByRole('menu')
-    expect(within(moreMenu).getByText(enUs['terminal.cleanup.unconfirmed'])).toBeInTheDocument()
-    expect(await within(moreMenu).findByText('/tmp/stale-terminal')).toBeInTheDocument()
+    expect(within(moreMenu).queryByText('/tmp/stale-terminal')).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['terminal.new_terminal'])).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['agent.right_pane.tabs.files'])).not.toBeInTheDocument()
     expect(within(moreMenu).queryByText(enUs['agent.workbench.all_tools'])).not.toBeInTheDocument()
@@ -1473,6 +1497,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Toolbar hides while maximized, and switching to Launcher (canMaximize: false) restores dock first
     expect(screen.queryByTestId('agent-workbench-toolbar')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: enUs['common.close_sidebar'] })).toBeVisible()
+    expect(screen.getByRole('button', { name: enUs['settings.shortcuts.workbench_toggle_bottom'] })).toBeVisible()
     await openLauncherViaPlus(user, 'right')
     expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
     expect(screen.getByTestId('agent-workbench-toolbar')).toBeVisible()
@@ -1646,6 +1672,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const launcher = screen.getByTestId('agent-workbench-launcher')
     expect(launcher).toBeVisible()
 
+    const primaryKey = isMac ? 'Meta' : 'Control'
+    const primaryMod = isMac ? { metaKey: true, ctrlKey: false } : { metaKey: false, ctrlKey: true }
+
     for (const [id, key] of [
       ['files', 'F'],
       ['changes', 'C'],
@@ -1655,20 +1684,72 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     ] as const) {
       const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
       expect(tile).toHaveAttribute('aria-keyshortcuts', key)
-      expect(tile.querySelectorAll('kbd')).toHaveLength(1)
+      expect(tile.querySelectorAll('kbd')).toHaveLength(0)
       const labelSpan = tile.querySelector('span.truncate.text-xs')
       expect(labelSpan).toHaveClass('font-normal')
       expect(labelSpan).not.toHaveClass('font-medium')
+      expect(screen.queryByTestId(`workbench-tool-shortcut-${id}`)).not.toBeInTheDocument()
+    }
+    expect(screen.getByTestId('workbench-tool-tile-custom-slot')).not.toHaveAttribute('aria-keyshortcuts')
+    expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    // Holding Command/Ctrl reveals lightweight single-key badges; releasing or blurring hides them
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    for (const [id, key] of [
+      ['files', 'F'],
+      ['changes', 'C'],
+      ['browser', 'B'],
+      ['terminal', 'T'],
+      ['trace', 'R']
+    ] as const) {
+      const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
+      expect(tile.querySelectorAll('kbd')).toHaveLength(1)
       const kbdEl = screen.getByTestId(`workbench-tool-shortcut-${id}`)
       expect(kbdEl.tagName).toBe('KBD')
       expect(kbdEl).toHaveAttribute('data-slot', 'kbd')
       expect(kbdEl).toHaveClass('font-normal')
       expect(kbdEl.textContent).toBe(key)
     }
-    expect(screen.getByTestId('workbench-tool-tile-custom-slot')).not.toHaveAttribute('aria-keyshortcuts')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain('·')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain(terminalShortcutDisplay)
     expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.blur(window)
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+
+    // Pressing an ordinary key chord clears badges immediately while the modifier is still held
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC', ...primaryMod })
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
+
+    // Capture-phase stopPropagation from sibling window listeners (e.g., dictation shortcuts) must not strand badges
+    const stopPropagationListener = (event: KeyboardEvent) => event.stopPropagation()
+    window.addEventListener('keydown', stopPropagationListener, true)
+    window.addEventListener('keyup', stopPropagationListener, true)
+    try {
+      const target = composerRef.current ?? launcher
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyDown(target, { key: 'Alt', code: 'AltLeft', altKey: true, ...primaryMod })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+      fireEvent.keyUp(target, { key: 'Alt', code: 'AltLeft', altKey: false, ...primaryMod })
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    } finally {
+      window.removeEventListener('keydown', stopPropagationListener, true)
+      window.removeEventListener('keyup', stopPropagationListener, true)
+    }
 
     // Tool hover/focus Tooltips expose live global chords while Launcher <Kbd> stays purely local single keys
     // and screen-reader local single key lives in .sr-only without duplicating visible <Kbd>
@@ -1738,7 +1819,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         true
       )
     })
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
     expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
     await user.unhover(filesTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
 
@@ -1775,7 +1858,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(reboundTerminalTooltipDisplay))
       ).toBe(true)
     })
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
     expect(screen.getByTestId('workbench-tool-shortcut-terminal')).toHaveTextContent('T')
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
     await user.unhover(terminalTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
 
@@ -1946,8 +2031,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       'agent-workbench-launcher'
     )
     expect(document.activeElement).toBe(rightLauncher)
+    expect(within(rightLauncher).queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: isMac ? 'Meta' : 'Control', ...modInit })
     expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
     expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files').textContent).toBe('F')
+    fireEvent.keyUp(window, { key: isMac ? 'Meta' : 'Control', metaKey: false, ctrlKey: false })
 
     // Press T on Launcher to open Terminal 5 in-place
     fireEvent.keyDown(rightLauncher, { key: 't', code: 'KeyT' })
@@ -2044,7 +2132,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const launcher = screen.getByTestId('agent-workbench-launcher')
     expect(launcher.className).not.toContain('bg-background')
     expect(screen.getByTestId('workbench-tool-tile-files').className).toContain('dark:hover:bg-resource-list-row-hover')
+    fireEvent.keyDown(window, { key: isMac ? 'Meta' : 'Control', metaKey: isMac, ctrlKey: !isMac })
     expect(screen.getByTestId('workbench-tool-shortcut-files').className).toContain('dark:bg-muted/70')
+    fireEvent.keyUp(window, { key: isMac ? 'Meta' : 'Control', metaKey: false, ctrlKey: false })
 
     // Move a terminal to Bottom and verify Bottom group mirrors the exact same scoped dark tokens
     await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
@@ -2188,5 +2278,169 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     } finally {
       errorSpy.mockRestore()
     }
+  })
+
+  it('opens the right workbench from an active right resource pane when it was previously closed', async () => {
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('workbench-launcher')
+    expect(screen.getByTestId('workbench-tool-tile-files')).toBeVisible()
+  })
+
+  it('clears the active toggle state on switching to resources and re-opens the right workbench cleanly', async () => {
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+    expect(screen.getByTestId('probe-right-active').textContent).toBeTruthy()
+  })
+
+  it('switches from the right resource pane to a pinned workbench tool and back without ping-ponging', async () => {
+    const user = userEvent.setup()
+    prefStore.setPref('agent.workbench.config', {
+      ...DEFAULT_CONFIG,
+      pinnedIds: ['files']
+    })
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    await user.click(screen.getByTestId('workbench-pin-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+  })
+
+  it('keeps resources visible when clicking a pin whose tab is owned by the collapsed bottom dock', async () => {
+    const user = userEvent.setup()
+    prefStore.setPref('agent.workbench.config', {
+      ...DEFAULT_CONFIG,
+      pinnedIds: ['files']
+    })
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-files-bottom"
+            onClick={() => workbench?.openTool('files', { group: 'bottom' })}
+          />
+          <button type="button" data-testid="test-close-bottom" onClick={() => workbench?.closeGroup('bottom')} />
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+        </>
+      )
+    }
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={
+          <>
+            <ResourcePaneCountButton label="Sessions" count={2} />
+            <Actions />
+          </>
+        }
+      />
+    )
+
+    await user.click(screen.getByTestId('test-open-files-bottom'))
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+    await user.click(screen.getByTestId('test-close-bottom'))
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    // Topbar pin calls openTool('files') with default targetGroup='right', but files is owned by bottom.
+    await user.click(screen.getByTestId('workbench-pin-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+  })
+
+  it('keeps resources visible when creating a new right terminal fails with existing terminals', async () => {
+    const user = userEvent.setup()
+    terminalState.failCreate = true
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+          <button
+            type="button"
+            data-testid="test-new-terminal-right"
+            onClick={() => workbench?.openTool('terminal', { createNew: true, group: 'right' })}
+          />
+        </>
+      )
+    }
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={
+          <>
+            <ResourcePaneCountButton label="Sessions" count={2} />
+            <Actions />
+          </>
+        }
+      />
+    )
+
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    await user.click(screen.getByTestId('test-new-terminal-right'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
   })
 })

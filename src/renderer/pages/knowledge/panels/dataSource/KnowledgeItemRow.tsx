@@ -1,4 +1,4 @@
-import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
+import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -24,12 +25,14 @@ import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/se
 
 export interface KnowledgeItemRowProps {
   item: KnowledgeItem
+  /** False for BM25-only bases, which have no vectors to force re-embedding on. */
+  canForceReindex?: boolean
   selected: boolean
   onToggleSelect: (next: boolean) => void
   onClick: () => void
   onDelete: () => void | Promise<unknown>
   onPreviewSource: () => void | Promise<unknown>
-  onReindex: () => void | Promise<unknown>
+  onReindex: (options?: { force?: boolean }) => void | Promise<unknown>
   onViewChunks: () => void
 }
 
@@ -159,10 +162,17 @@ const KnowledgeItemStatusBadge = ({
   if (failureReason) {
     return (
       <NormalTooltip
-        content={failureReason}
+        content={
+          <div className="max-h-(--radix-tooltip-content-available-height) overflow-x-hidden overflow-y-auto overscroll-contain rounded-md px-3 py-1.5 [--scrollbar-thumb:var(--scrollbar-thumb-dark)] [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)]">
+            {failureReason}
+          </div>
+        }
         side="bottom"
         contentProps={{
-          className: 'max-w-72'
+          'aria-label': failureReason,
+          collisionPadding: 8,
+          className: 'max-w-72 p-0',
+          onClick: (event) => event.stopPropagation()
         }}>
         {content}
       </NormalTooltip>
@@ -197,9 +207,9 @@ const DirectoryStatus = ({
   return (
     <div className="min-w-0">
       <KnowledgeItemStatusBadge status={status} failureReason={reason} statusText={t(status.labelKey)} />
-      <div className="line-clamp-1 text-xs text-error" title={reason}>
-        {reason}
-      </div>
+      <OverflowTitle title={reason}>
+        <div className="line-clamp-1 text-xs text-error">{reason}</div>
+      </OverflowTitle>
     </div>
   )
 }
@@ -262,6 +272,7 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
 
 const KnowledgeItemRow = ({
   item,
+  canForceReindex = true,
   selected,
   onToggleSelect,
   onClick,
@@ -344,17 +355,28 @@ const KnowledgeItemRow = ({
     }
 
     if (canReindex) {
+      const reindex = (options?: { force?: boolean }) => {
+        void Promise.resolve(onReindex(options)).catch((error) => {
+          toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
+        })
+      }
       items.push({
         type: 'command',
         id: 'reindex',
         label: t('knowledge.data_source.actions.reindex'),
         icon: <RefreshCw className="size-3.5" />,
-        run: () => {
-          void Promise.resolve(onReindex()).catch((error) => {
-            toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
-          })
-        }
+        run: () => reindex()
       })
+      // Folders already embed everything again, and BM25-only bases have no vectors to force.
+      if (canForceReindex && item.type !== 'directory') {
+        items.push({
+          type: 'command',
+          id: 'force-reindex',
+          label: t('knowledge.data_source.actions.force_reindex'),
+          icon: <RotateCcw className="size-3.5" />,
+          run: () => reindex({ force: true })
+        })
+      }
     }
 
     items.push({ type: 'separator' })
@@ -372,7 +394,7 @@ const KnowledgeItemRow = ({
     })
 
     return items
-  }, [canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
+  }, [canForceReindex, canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
 
   // Keyboard equivalent for the row's primary click action. Only handle keys raised on the row
   // itself so Enter/Space on the checkbox (which bubble up) don't also open chunks.

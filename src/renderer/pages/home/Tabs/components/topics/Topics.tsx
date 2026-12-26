@@ -2,7 +2,6 @@ import { Plus, Unlink } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
@@ -52,6 +51,7 @@ import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import {
   cancelTopicRenaming,
@@ -155,6 +155,7 @@ const TOPIC_ASSISTANT_UNGROUPED_SECTION_ID = `${TOPIC_ASSISTANT_GROUP_SECTION_PR
 const EMPTY_TOPIC_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 interface Props {
+  className?: string
   activeTopic?: Topic
   assistantTopicsSource: AssistantTopicsSource
   assistantIdFilter?: string | null
@@ -201,6 +202,7 @@ function getAssistantGroupIdFromTopicSectionId(sectionId: string) {
 }
 
 export function Topics({
+  className,
   activeTopic,
   assistantTopicsSource,
   assistantIdFilter,
@@ -362,6 +364,7 @@ export function Topics({
     isCreating: isCreatingTopicGroup
   } = useGroupMutations('topic', { refreshOnDelete: ['/topics'] })
   const { reorderGroup: reorderGroupOrder } = useGroupReorder()
+  const sidebarAvailable = useSidebarAvailable()
   const closeConversationTabs = useCloseConversationTabs()
   const { deleteAssistant, restoreAssistant } = useAssistantMutations()
   const listRef = useRef<HTMLDivElement>(null)
@@ -369,6 +372,7 @@ export function Topics({
   const [deletingAssistantId, setDeletingAssistantId] = useState<string | null>(null)
   const deletingAssistantGroupIdRef = useRef<string | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
+  const editDialogTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [pendingGroupTopicId, setPendingGroupTopicId] = useState<string | null>(null)
   const [renamingTopicGroup, setRenamingTopicGroup] = useState<CustomGroupMenuTarget | null>(null)
@@ -825,7 +829,9 @@ export function Topics({
             toast.error(message)
           }
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         if (didPersistRename) {
@@ -1043,7 +1049,8 @@ export function Topics({
         : 'idle'
   const dragReady = isFullyLoaded && !isLoadingAll && !isRefreshing
   const hasActiveCenterSurface = manageAssistantsActive || historyRecordsActive
-  const openAssistantEditor = useCallback((assistantId: string) => {
+  const openAssistantEditor = useCallback((assistantId: string, trigger: HTMLButtonElement | null = null) => {
+    editDialogTriggerRef.current = trigger
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
   const openTopicInNewTab = useCallback(
@@ -1318,14 +1325,12 @@ export function Topics({
         if (!customGroup) return null
 
         return (
-          <Tooltip title={t('common.more')} delay={500}>
-            <CustomGroupHeaderMoreMenu
-              group={{ id: customGroup.id, name: customGroup.name }}
-              onDelete={handleDeleteTopicGroup}
-              onRename={setRenamingTopicGroup}
-              t={t}
-            />
-          </Tooltip>
+          <CustomGroupHeaderMoreMenu
+            group={{ id: customGroup.id, name: customGroup.name }}
+            onDelete={handleDeleteTopicGroup}
+            onRename={setRenamingTopicGroup}
+            t={t}
+          />
         )
       }
 
@@ -1341,44 +1346,40 @@ export function Topics({
       return (
         <>
           {assistantGroupId && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <AssistantGroupMoreMenu
-                assistantId={assistantGroupId}
-                assistantIconType={assistantIconType}
-                deleteAssistantDisabled={deletingAssistantId !== null}
-                deleteTopicsDisabled={
-                  deletingAssistantGroupId !== null ||
-                  deletingAssistantId !== null ||
-                  !assistantIdsWithTopics.has(assistantGroupId)
-                }
-                disabled={isAssistantPinActionDisabled}
-                isGroupGrouping={isGroupGrouping}
-                onDeleteAssistant={handleDeleteAssistant}
-                onPermanentDeleteAssistant={handlePermanentDeleteAssistant}
-                permanentDeleteShortcut={permanentDeleteShortcut}
-                pinned={assistantPinnedIdSet.has(assistantGroupId)}
-                onDeleteAllTopics={handleDeleteAssistantTopics}
-                onEdit={openAssistantEditor}
-                onSetAssistantIconType={setAssistantIconType}
-                onToggleGrouping={() => setAssistantSortType(isGroupGrouping ? 'list' : 'tags')}
-                onTogglePin={handleToggleAssistantPin}
-                onToggleSidebar={handleToggleAssistantSidebar}
-                sidebarPinned={sidebarAssistantFavoriteIdSet.has(assistantGroupId)}
-              />
-            </Tooltip>
+            <AssistantGroupMoreMenu
+              assistantId={assistantGroupId}
+              assistantIconType={assistantIconType}
+              deleteAssistantDisabled={deletingAssistantId !== null}
+              deleteTopicsDisabled={
+                deletingAssistantGroupId !== null ||
+                deletingAssistantId !== null ||
+                !assistantIdsWithTopics.has(assistantGroupId)
+              }
+              disabled={isAssistantPinActionDisabled}
+              isGroupGrouping={isGroupGrouping}
+              onDeleteAssistant={handleDeleteAssistant}
+              onPermanentDeleteAssistant={handlePermanentDeleteAssistant}
+              permanentDeleteShortcut={permanentDeleteShortcut}
+              pinned={assistantPinnedIdSet.has(assistantGroupId)}
+              onDeleteAllTopics={handleDeleteAssistantTopics}
+              onEdit={openAssistantEditor}
+              onSetAssistantIconType={setAssistantIconType}
+              onToggleGrouping={() => setAssistantSortType(isGroupGrouping ? 'list' : 'tags')}
+              onTogglePin={handleToggleAssistantPin}
+              onToggleSidebar={handleToggleAssistantSidebar}
+              sidebarPinned={sidebarAssistantFavoriteIdSet.has(assistantGroupId)}
+            />
           )}
-          <Tooltip title={t('chat.conversation.new')} delay={500}>
-            <ResourceList.GroupHeaderActionButton
-              data-ui="chat.topic-list.action.create"
-              type="button"
-              aria-label={t('chat.conversation.new')}
-              onClick={(event) => {
-                event.stopPropagation()
-                void onNewTopic?.({ assistantId: assistantGroupId })
-              }}>
-              <NewConversationIcon className="block" />
-            </ResourceList.GroupHeaderActionButton>
-          </Tooltip>
+          <ResourceList.GroupHeaderActionButton
+            data-ui="chat.topic-list.action.create"
+            type="button"
+            aria-label={t('chat.conversation.new')}
+            onClick={(event) => {
+              event.stopPropagation()
+              void onNewTopic?.({ assistantId: assistantGroupId })
+            }}>
+            <NewConversationIcon className="block" />
+          </ResourceList.GroupHeaderActionButton>
         </>
       )
     },
@@ -1455,7 +1456,7 @@ export function Topics({
         onSetAssistantIconType: setAssistantIconType,
         onToggleGrouping: () => setAssistantSortType(isGroupGrouping ? 'list' : 'tags'),
         onTogglePin: handleToggleAssistantPin,
-        onToggleSidebar: handleToggleAssistantSidebar,
+        onToggleSidebar: sidebarAvailable ? handleToggleAssistantSidebar : undefined,
         pinned: assistantPinnedIdSet.has(assistantId),
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
@@ -1482,6 +1483,7 @@ export function Topics({
       openAssistantEditor,
       setAssistantIconType,
       setAssistantSortType,
+      sidebarAvailable,
       sidebarAssistantFavoriteIdSet,
       t,
       topicGroupById
@@ -1963,7 +1965,9 @@ export function Topics({
   return (
     <>
       <TopicResourceList<Topic>
+        className={className}
         active={dataEnabled}
+
         key={isRightPanel ? `topic-resource-panel:${assistantIdFilter ?? 'blank'}` : 'topic-resource-left-panel'}
         permanentDelete={{
           isItemEligible: (item) => !item.pinned && !isTopicPermanentDeleteBusy(item.id),
@@ -2125,7 +2129,11 @@ export function Topics({
           <ResourceEditDialogHost
             target={editDialogTarget}
             onOpenChange={(open) => {
-              if (!open) setEditDialogTarget(null)
+              if (open) return
+              setEditDialogTarget(null)
+              const trigger = editDialogTriggerRef.current
+              editDialogTriggerRef.current = null
+              if (trigger?.isConnected) trigger.focus()
             }}
           />
         </Suspense>

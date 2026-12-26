@@ -18,6 +18,8 @@ import './KnowledgeItemList.css'
 export interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
   onSortChange?: (sortBy: KnowledgeItemSortBy) => void
+  /** False for BM25-only bases, which have no vectors to force re-embedding on. */
+  canForceReindex?: boolean
   items: KnowledgeItem[]
   isLoading: boolean
   hasMore: boolean
@@ -30,7 +32,7 @@ export interface KnowledgeItemListProps {
   onActivate: (item: KnowledgeItem) => void
   onDelete: (item: KnowledgeItem) => void | Promise<unknown>
   onPreviewSource: (item: KnowledgeItem) => void | Promise<unknown>
-  onReindex: (item: KnowledgeItem) => void | Promise<unknown>
+  onReindex: (item: KnowledgeItem, options?: { force?: boolean }) => void | Promise<unknown>
   onViewChunks: (itemId: string) => void
 }
 
@@ -39,6 +41,7 @@ const ITEM_ESTIMATED_HEIGHT = 44
 const KnowledgeItemList = ({
   sort = null,
   onSortChange,
+  canForceReindex = true,
   items,
   isLoading,
   hasMore,
@@ -56,6 +59,7 @@ const KnowledgeItemList = ({
   const { t } = useTranslation()
   const pendingLoadMoreRef = useRef(false)
   const deferredItems = useDeferredValue(items)
+  const scrollElementRef = useRef<HTMLDivElement>(null)
   const [focusedRow, setFocusedRow] = useState<HTMLElement | null>(null)
   const focusedIndex = focusedRow
     ? deferredItems.findIndex((item) => item.id === focusedRow.dataset.knowledgeItemId)
@@ -63,22 +67,72 @@ const KnowledgeItemList = ({
 
   useLayoutEffect(() => {
     if (!focusedRow) return
-    let bounds = focusedRow.getBoundingClientRect()
+    const scroller = scrollElementRef.current ?? focusedRow.closest('[role="rowgroup"]')
+    const isVisible = () => {
+      const viewport = scroller?.getBoundingClientRect()
+      if (!viewport?.height) return true
+      const row = focusedRow.getBoundingClientRect()
+      return row.bottom > viewport.top && row.top < viewport.bottom
+    }
+    let wasVisible = isVisible()
+    let width = focusedRow.getBoundingClientRect().width
     let frame = 0
-    const observer = new ResizeObserver(() => {
-      const previousBounds = bounds
-      bounds = focusedRow.getBoundingClientRect()
-      if (bounds.width === previousBounds.width || bounds.height === previousBounds.height) return
+    const trackVisibility = () => {
+      if (!frame && focusedRow.getBoundingClientRect().width === width) {
+        wasVisible = isVisible()
+      }
+    }
+
+    // Keep watching for two quiet frames: virtual row offsets can commit after the first reveal.
+    const scheduleReveal = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (focusedRow.contains(document.activeElement)) {
           focusedRow.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         }
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            trackVisibility()
+          })
+        })
       })
+    }
+
+    const observer = new ResizeObserver(() => {
+      const nextWidth = focusedRow.getBoundingClientRect().width
+      if (nextWidth === width) {
+        trackVisibility()
+        return
+      }
+      const shouldReveal = wasVisible || isVisible()
+      width = nextWidth
+      if (shouldReveal) scheduleReveal()
     })
+    const positionObserver = new MutationObserver(() => {
+      if (frame) scheduleReveal()
+      else trackVisibility()
+    })
+    // Native context menus can wrap the row inside the virtualizer's positioned element.
+    if (scroller?.contains(focusedRow)) {
+      for (
+        let ancestor = focusedRow.parentElement;
+        ancestor && ancestor !== scroller;
+        ancestor = ancestor.parentElement
+      ) {
+        positionObserver.observe(ancestor, { attributeFilter: ['style'] })
+      }
+    } else {
+      const wrapper = focusedRow.closest<HTMLElement>('[data-index]') ?? focusedRow.parentElement
+      if (wrapper) positionObserver.observe(wrapper, { attributeFilter: ['style'] })
+    }
     observer.observe(focusedRow)
+    if (scroller && scroller !== focusedRow) observer.observe(scroller)
+    scroller?.addEventListener('scroll', trackVisibility)
     return () => {
+      scroller?.removeEventListener('scroll', trackVisibility)
       observer.disconnect()
+      positionObserver.disconnect()
       cancelAnimationFrame(frame)
     }
   }, [focusedRow])
@@ -115,16 +169,17 @@ const KnowledgeItemList = ({
     (item: KnowledgeItem) => (
       <KnowledgeItemRow
         item={item}
+        canForceReindex={canForceReindex}
         selected={selectedIds.has(item.id)}
         onToggleSelect={(next) => onToggleOne(item.id, next)}
         onClick={() => onActivate(item)}
         onDelete={() => onDelete(item)}
         onPreviewSource={() => onPreviewSource(item)}
-        onReindex={() => onReindex(item)}
+        onReindex={(options) => onReindex(item, options)}
         onViewChunks={() => onViewChunks(item.id)}
       />
     ),
-    [onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
+    [canForceReindex, onActivate, onDelete, onPreviewSource, onReindex, onToggleOne, onViewChunks, selectedIds]
   )
 
   if (items.length === 0 && !isLoading) {
@@ -217,6 +272,7 @@ const KnowledgeItemList = ({
             <DynamicVirtualList
               key={`${sort?.sortBy ?? 'default'}:${sort?.sortOrder ?? ''}`}
               list={deferredItems}
+              scrollElementRef={scrollElementRef}
               getItemKey={getItemKey}
               keepMountedIndexes={focusedIndex < 0 ? [] : [focusedIndex]}
               estimateSize={estimateItemSize}

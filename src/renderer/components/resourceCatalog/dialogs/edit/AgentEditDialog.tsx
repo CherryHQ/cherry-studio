@@ -22,7 +22,7 @@ import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/us
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
-import { getPermissionModeCards } from '@renderer/utils/agent'
+import { getAgentAvatarFromConfiguration, getPermissionModeCards } from '@renderer/utils/agent'
 import {
   type AgentFormState,
   type AgentLanguageMode,
@@ -579,7 +579,11 @@ function AgentEditDialogContent({
               open ? (
                 <AgentAvatarPicker
                   agentId={resource.id}
-                  emoji={values.avatar}
+                  emoji={getAgentAvatarFromConfiguration(
+                    { ...resource.configuration, avatar: values.avatar },
+                    undefined,
+                    resource.id
+                  )}
                   avatarSrc={avatarSrc}
                   onChanged={(next) => {
                     setAvatarSrc(next.avatarSrc)
@@ -613,14 +617,6 @@ function AgentEditDialogContent({
               />
             }
           />
-          <p className="-mt-3 text-center text-muted-foreground text-xs">
-            {t('library.config.agent.field.model.runtime_hint', {
-              runtime: t(
-                AGENT_RUNTIME_CAPABILITIES[resource.type].labelKey,
-                AGENT_RUNTIME_CAPABILITIES[resource.type].labelFallback
-              )
-            })}
-          </p>
           <AgentSettingsCards
             agent={resource}
             form={form}
@@ -755,7 +751,7 @@ function AgentSettingsCards({
   const { channels } = useChannels({ agentId: agent.id })
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
-  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0)
+  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
   const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
@@ -836,7 +832,7 @@ function AgentSettingsCards({
           <p className="text-muted-foreground text-xs">
             {t(
               'library.config.agent.field.permission_mode.support_headless_hint',
-              'Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.'
+              "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
             )}
           </p>
         ) : null}

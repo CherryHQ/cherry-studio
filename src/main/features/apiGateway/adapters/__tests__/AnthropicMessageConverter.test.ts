@@ -207,6 +207,48 @@ describe('AnthropicMessageConverter.toUIMessages', () => {
     ])
   })
 
+  it('merges replay metadata without dropping anthropic signature or redactedData', () => {
+    const replayConverter = new AnthropicMessageConverter({
+      getReplayMetadata: (block) =>
+        block.type === 'thinking'
+          ? { cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' } }
+          : block.type === 'redacted_thinking'
+            ? { cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' } }
+            : undefined
+    })
+    const msgs = replayConverter.toUIMessages(
+      params({
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'hmm', signature: '' },
+              { type: 'redacted_thinking', data: 'cipher' }
+            ]
+          }
+        ] as MessageCreateParams['messages']
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'reasoning',
+        text: 'hmm',
+        providerMetadata: {
+          cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' },
+          anthropic: { signature: '' }
+        }
+      },
+      {
+        type: 'reasoning',
+        text: '',
+        providerMetadata: {
+          cherry: { replayRouteId: 'route-1', replayBinding: 'opaque-state' },
+          anthropic: { redactedData: 'cipher' }
+        }
+      }
+    ])
+  })
+
   it('pairs a tool_use with its later tool_result into an output-available part', () => {
     const msgs = converter.toUIMessages(
       params({

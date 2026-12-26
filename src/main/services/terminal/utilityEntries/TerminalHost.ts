@@ -273,8 +273,6 @@ export class TerminalHost {
       if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
       if (this.resources.get(command.id)) return rejected('identity_conflict')
-      if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
-        return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
       return this.start(command)
     }
@@ -512,8 +510,9 @@ export class TerminalHost {
     )
   }
 
-  private async engine(): Promise<GhosttyRuntime> {
-    return (this.runtime ??= (async () => {
+  private engine(): Promise<GhosttyRuntime> {
+    if (this.runtime) return this.runtime
+    const pending = (async () => {
       const directory = this.init.ghosttyDirectory
       const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
         ghosttyRevision: string
@@ -534,7 +533,12 @@ export class TerminalHost {
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
-    })())
+    })()
+    this.runtime = pending
+    void pending.catch(() => {
+      if (this.runtime === pending) this.runtime = undefined
+    })
+    return pending
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
@@ -1224,7 +1228,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }
