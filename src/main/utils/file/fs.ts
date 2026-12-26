@@ -503,7 +503,7 @@ const MAX_SYMLINK_HOPS = 40
  * end of its chain and the file it names is created. Any other resolution failure
  * (`ELOOP`, `EACCES`) propagates as-is.
  */
-async function resolveWriteTarget(target: AbsoluteFilePath): Promise<AbsoluteFilePath> {
+export async function resolveWriteTarget(target: AbsoluteFilePath): Promise<AbsoluteFilePath> {
   try {
     if (!(await fsLstat(target)).isSymbolicLink()) return target
   } catch {

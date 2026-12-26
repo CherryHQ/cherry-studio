@@ -366,9 +366,10 @@ the running service in a separate action. External services are open-only.
 - DeepSeek Harness uses `dsh --profile acp`. The managed ACP, WebUI and headless
   profiles share the home `cordis.patch.yml`. Retained catalogs support resuming
   sessions after `settings.yaml` migrates. Credentials, settings and profile
-  patches share write and rollback checks. Explicit `DSH_HOME` uses its own
-  profile. Managed tasks connect on first send, so the model remains editable
-  until then.
+  patches share write and rollback checks. A direct model selection fails before
+  writing if two config paths point to the same file, including through symbolic
+  links. Explicit `DSH_HOME` uses its own profile. Managed tasks connect on first
+  send, so the model remains editable until then.
 - A DeepSeek Harness gateway selection writes no route or credential to the
   DSH home. Each WebUI or ACP process gets a `--patch` overlay rendered from the
   user's current files and a credential scoped to that process, or to its

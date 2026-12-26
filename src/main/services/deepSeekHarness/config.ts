@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
-import { atomicWriteFile } from '@main/utils/file'
+import { atomicWriteFile, resolveWriteTarget } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -626,14 +626,25 @@ export async function writeDeepSeekHarnessConfig(
   configDir: AbsoluteFilePath,
   projection: DeepSeekHarnessProjection
 ): Promise<DeepSeekHarnessConfigReceipt> {
+  const files = configFiles(configDir)
   const {
     credentials: credentialsPath,
     settings: settingsPath,
     profile: profilePath,
     headless: headlessPath,
     acp: acpPath
-  } = configFiles(configDir)
+  } = files
   return withDeepSeekHarnessConfigLock(configDir, async () => {
+    const targets = new Map<string, string>()
+    for (const [name, file] of Object.entries(files)) {
+      const target = await resolveWriteTarget(file)
+      // The file may not exist yet, but the lock directories do.
+      const resolvedTarget = path.join(await fs.realpath(path.dirname(target)), path.basename(target))
+      const previous = targets.get(resolvedTarget)
+      if (previous) throw new Error(`DeepSeek Harness ${previous} and ${name} configs target the same file`)
+      targets.set(resolvedTarget, name)
+    }
+
     const credentials = await readSnapshot(credentialsPath)
     const settings = await readSnapshot(settingsPath)
     const profile = await readSnapshot(profilePath)
