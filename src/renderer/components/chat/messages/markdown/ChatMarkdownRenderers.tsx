@@ -3,6 +3,7 @@ import { type ComponentProps, type JSX, type ReactNode, useMemo } from 'react'
 import type { Components, ExtraProps } from '@cherrystudio/ui'
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
 import { ClickableFilePath } from '@renderer/components/chat/messages/tools/shared/ClickableFilePath'
+import { useIsInsideFilePath } from '@renderer/components/chat/messages/tools/shared/FilePathAction'
 import { useMarkdownCode } from '@renderer/components/markdown'
 import { useFileStat } from '@renderer/hooks/useFileStat'
 import { isInlineFilePath, normalizeInlineFilePath, parseInlineFileTarget } from '@renderer/utils/filePath'
@@ -62,10 +63,11 @@ function useVerifiedMarkdownFilePath(
 
 function ChatCodeRenderer(props: MarkdownRendererProps<'code'>) {
   const { blockId, inlineHtmlPreviewMode, isStreaming } = useChatMarkdownRenderContext()
+  const isInsideFilePath = useIsInsideFilePath()
   const code = useMarkdownCode(props.children, props.className)
 
-  // Keep growing fences as code until streaming completes.
-  const path = getCodeFilePath(code)
+  // Keep growing fences as code until streaming completes, and avoid nesting file links.
+  const path = isInsideFilePath ? null : getCodeFilePath(code)
   const isNavPath = Boolean(path && isKnownNavigationPath(path))
   const fileExists = useVerifiedMarkdownFilePath(path && !isNavPath ? code.text : null)
   if (isNavPath && path) return <NavigateToolInline input={{ path }} />
