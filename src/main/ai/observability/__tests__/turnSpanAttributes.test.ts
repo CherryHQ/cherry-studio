@@ -160,3 +160,25 @@ describe('applyTurnOutputAttributes', () => {
     expect(attributes.inputs).toContain('[truncated')
   })
 })
+
+it.each([
+  ['inputs', MAX_TURN_INPUT_CHARS],
+  ['outputs', MAX_TURN_OUTPUT_CHARS]
+] as const)('keeps surrogate pairs intact when truncating %s at the cap', (field, max) => {
+  const { span, attributes } = fakeSpan()
+  const text = `${'a'.repeat(max - 1)}😀tail`
+  if (field === 'inputs') {
+    applyTurnInputAttributes(span, {
+      modelId: 'openai::gpt-4',
+      topicId: 't',
+      operation: 'chat',
+      // biome-ignore lint/suspicious/noExplicitAny: minimal UIMessage fixture
+      messages: [{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }] as any
+    })
+  } else {
+    // biome-ignore lint/suspicious/noExplicitAny: minimal CherryUIMessage fixture
+    applyTurnOutputAttributes(span, { id: 'a', role: 'assistant', parts: [{ type: 'text', text }] } as any)
+  }
+
+  expect(attributes[field]).toBe(`${'a'.repeat(max - 1)}…[truncated ${'😀tail'.length} chars]`)
+})

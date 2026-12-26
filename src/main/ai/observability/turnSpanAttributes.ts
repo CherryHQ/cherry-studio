@@ -5,6 +5,7 @@ import { loggerService } from '@logger'
 import { getProviderModelId, type ExecutionId } from '@shared/ai/executionIdentity'
 import { parseUniqueModelId } from '@shared/data/types/model'
 import { KB } from '@shared/utils/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { CherryUIMessage } from '../streamManager'
 
@@ -103,7 +104,9 @@ function countToolParts(parts: ReadonlyArray<{ type?: string }> | undefined): nu
 }
 
 function truncate(str: string, max: number): string {
-  const preview = str.length > max ? `${str.slice(0, max)}…[truncated ${str.length - max} chars]` : str
+  if (str.length <= max) return str
+  const end = clampSurrogateBoundary(str, max)
+  const preview = `${str.slice(0, end)}…[truncated ${str.length - end} chars]`
   // Copy UTF-16 code units so the bounded preview cannot retain the full turn's backing string.
   return Buffer.from(preview, 'utf16le').toString('utf16le')
 }
